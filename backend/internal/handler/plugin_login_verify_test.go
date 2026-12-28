@@ -198,3 +198,42 @@ func TestRewriteVerifyJSONBodyURLs(t *testing.T) {
 	require.Equal(t, prefix+"/already?x=1", rewriteVerifyJSONString(prefix+"/already?x=1", prefix, "https://www.zhihu.com"))
 	require.Equal(t, "https://www.zhihu.com.evil.test/a", rewriteVerifyJSONString("https://www.zhihu.com.evil.test/a", prefix, "https://www.zhihu.com"))
 }
+
+func TestVerifyProxyAllowedOriginsRewriting(t *testing.T) {
+	const (
+		prefix  = "/api/plugin-login-verify/tok"
+		main    = "https://www.zhihu.com"
+		captcha = "https://captcha.zhihu.com"
+	)
+	om := newVerifyProxyOrigins(prefix, main, []string{captcha})
+
+	// 验证页子域（captcha）的 JSON 需改写到 /_o/1 前缀；根相对地址必须输出宿主绝对地址，
+	// 否则上游 JS 的 new URL(str) 校验会失败。
+	in := []byte(`{"script":["https://captcha.zhihu.com/load.js","/api/v1/captcha/js?appId=1"],"redirect":"https://www.zhihu.com/account/unhuman"}`)
+	out := rewriteVerifyJSONBodyFor(in, prefix, om, captcha, "http://127.0.0.1:15530")
+	var decoded struct {
+		Script   []string `json:"script"`
+		Redirect string   `json:"redirect"`
+	}
+	require.NoError(t, json.Unmarshal(out, &decoded))
+	require.Equal(t, "http://127.0.0.1:15530"+prefix+"/_o/1/load.js", decoded.Script[0])
+	require.Equal(t, "http://127.0.0.1:15530"+prefix+"/_o/1/api/v1/captcha/js?appId=1", decoded.Script[1])
+	require.Equal(t, "http://127.0.0.1:15530"+prefix+"/account/unhuman", decoded.Redirect)
+
+	loc, ok := rewriteVerifyLocationFor("/account/unhuman", prefix, om, captcha)
+	require.True(t, ok)
+	require.Equal(t, prefix+"/_o/1/account/unhuman", loc)
+	loc, ok = rewriteVerifyLocationFor("https://www.zhihu.com/signin", prefix, om, captcha)
+	require.True(t, ok)
+	require.Equal(t, prefix+"/signin", loc)
+	_, ok = rewriteVerifyLocationFor("https://evil.example/x", prefix, om, captcha)
+	require.False(t, ok)
+
+	body := string(rewriteVerifyBodyURLsFor([]byte(`<script src="https://captcha.zhihu.com/load.js"></script><a href="/account/unhuman"></a>`), prefix, om, captcha))
+	require.Contains(t, body, `src="`+prefix+`/_o/1/load.js"`)
+	require.Contains(t, body, `href="`+prefix+`/_o/1/account/unhuman"`)
+
+	html := string(injectPluginVerifyScript([]byte(`<html><head></head></html>`), prefix, "tok", main, nil, captcha))
+	require.Contains(t, html, `"https://captcha.zhihu.com"`)
+	require.Contains(t, html, `ORIGB.push(oi === 0 ? P : P + "/_o/" + oi)`)
+}

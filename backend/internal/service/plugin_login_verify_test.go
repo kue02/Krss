@@ -70,6 +70,7 @@ func TestPluginLoginVerifySessionAndProxy(t *testing.T) {
 		ResumeActionID:      "login.resume",
 		Params:              map[string]any{"qrcodeKey": "qr-key-1"},
 		Origin:              "https://www.zhihu.com",
+		AllowedOrigins:      []string{"https://captcha.zhihu.com"},
 		EntryPath:           "/account/unhuman?type=S6E3V1",
 		AllowedPathPrefixes: []string{"/account/", "/api/"},
 		SuccessTexts:        []string{"验证成功"},
@@ -112,6 +113,15 @@ func TestPluginLoginVerifySessionAndProxy(t *testing.T) {
 	reqMap = verifyReq.Params["request"].(map[string]any)
 	require.Equal(t, "POST", reqMap["method"])
 	require.Equal(t, base64.StdEncoding.EncodeToString(body), reqMap["bodyBase64"])
+	// 允许的同站子域走 /_o/<i> 映射；请求 URL 用子域实际源，越界下标拒绝。
+	_, err = verifySvc.ProxyLoginVerify(ctx, info.Token, http.MethodPost, "/_o/1/api/v1/captcha?x=1", nil, body)
+	require.NoError(t, err)
+	reqMap = verifyReq.Params["request"].(map[string]any)
+	require.Equal(t, "https://captcha.zhihu.com/api/v1/captcha?x=1", reqMap["url"])
+	_, err = verifySvc.ProxyLoginVerify(ctx, info.Token, http.MethodGet, "/_o/2/api/v1/captcha", nil, nil)
+	require.ErrorIs(t, err, service.ErrInvalid)
+	_, err = verifySvc.ProxyLoginVerify(ctx, info.Token, http.MethodGet, "/_o/1/evil", nil, nil)
+	require.ErrorIs(t, err, service.ErrInvalid)
 	// 查询串里合法的 %2F（上游常把回调 URL 编进 query）允许，路径里的编码斜杠仍拒绝。
 	_, err = verifySvc.ProxyLoginVerify(ctx, info.Token, http.MethodGet, "/api/v4/unhuman?next=https%2F%2Fwww.zhihu.com", nil, nil)
 	require.NoError(t, err)
@@ -148,5 +158,7 @@ func TestPluginLoginVerifySessionAndProxy(t *testing.T) {
 	_, err = verifySvc.CreateLoginVerifySession(ctx, "zhihu-comments", service.PluginLoginVerifyDescriptor{ActionID: "a", ResumeActionID: "b", Origin: "https://www.zhihu.com", EntryPath: "//evil.com"})
 	require.ErrorIs(t, err, service.ErrInvalid)
 	_, err = verifySvc.CreateLoginVerifySession(ctx, "zhihu-comments", service.PluginLoginVerifyDescriptor{ActionID: "a", ResumeActionID: "b", Origin: "https://www.zhihu.com", AllowedPathPrefixes: []string{"/api/../x"}})
+	require.ErrorIs(t, err, service.ErrInvalid)
+	_, err = verifySvc.CreateLoginVerifySession(ctx, "zhihu-comments", service.PluginLoginVerifyDescriptor{ActionID: "a", ResumeActionID: "b", Origin: "https://www.zhihu.com", AllowedOrigins: []string{"https://captcha.zhihu.com/path"}})
 	require.ErrorIs(t, err, service.ErrInvalid)
 }
