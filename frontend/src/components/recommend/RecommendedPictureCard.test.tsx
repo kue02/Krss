@@ -159,8 +159,9 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
     expect(main.className).not.toContain("sm:contents");
     expect(feedback!.className).not.toMatch(/sm:order-/);
     expect(time!.className).not.toContain("sm:ml-auto");
-    // 一句话摘要在订阅名那一行下面（相纸 / 标题之前），不再放图下说明里
+    // 一句话摘要在订阅名下面，标题紧跟摘要下面（相纸之前），不再放图下说明里
     const brief = contentCol!.querySelector("[data-entry-brief]")!;
+    const title = contentCol!.querySelector('[data-testid="recommend-picture-title"]')!;
     const print = contentCol!.querySelector('[data-testid="recommend-picture-print"]')!;
     expect(brief).not.toBeNull();
     expect(brief.textContent).toContain("图片里是一张关键图表");
@@ -168,7 +169,10 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
       sourceRow.compareDocumentPosition(brief) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      brief.compareDocumentPosition(print) & Node.DOCUMENT_POSITION_FOLLOWING,
+      brief.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      title.compareDocumentPosition(print) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(contentCol!.querySelectorAll("[data-entry-brief]")).toHaveLength(1);
     expect(badge!.getAttribute("aria-label")).not.toBeNull();
@@ -204,23 +208,39 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
     expect(selected.className).toContain("sm:border-border/60");
   });
 
-  it("相纸在右列内左对齐：去掉居中（justify-center / mx-auto），宽度上限桌面 360、移动 240", () => {
+  it("标题在一句话摘要下面（相纸之前），图片区域在内容列内居中：限宽桌面 360、移动 240", () => {
     const { container, rerender } = render(
       <RecommendedPictureCard entry={entry} feed={feed} onSelect={() => undefined} />,
     );
+    const brief = container.querySelector("[data-entry-brief]")!;
+    const desktopTitle = container.querySelector(
+      '[data-testid="recommend-picture-title"]',
+    )!;
     const desktopPrint = container.querySelector(
       '[data-testid="recommend-picture-print"]',
-    )!;
-    expect(desktopPrint.className).not.toContain("justify-center");
+    ) as HTMLElement;
+    expect(
+      brief.compareDocumentPosition(desktopTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      desktopTitle.compareDocumentPosition(desktopPrint) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     const desktopBody = container.querySelector(
       '[data-testid="recommend-picture-body"]',
     ) as HTMLElement;
-    expect(desktopBody.style.maxWidth).toBe("min(100%, 360px)");
+    expect(desktopBody.style.maxWidth).toBe("");
+    const desktopCenter = container.querySelector(
+      '[data-testid="recommend-picture-print-center"]',
+    )!;
+    expect(desktopCenter.className).toContain("flex");
+    expect(desktopCenter.className).toContain("justify-center");
+    expect(desktopPrint.style.maxWidth).toBe("360px");
+    expect(desktopPrint.className).toContain("w-full");
+    expect(desktopPrint.firstElementChild!.className).toContain("mx-auto");
     const desktopCaption = container.querySelector(
       '[data-testid="recommend-picture-caption"]',
     )!;
-    expect(desktopCaption.className).not.toContain("mx-auto");
-    expect(desktopCaption.parentElement).toBe(desktopBody);
+    expect(desktopCaption.compareDocumentPosition(desktopPrint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     rerender(
       <RecommendedPictureCard
@@ -232,12 +252,11 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
     );
     const mobilePrint = container.querySelector(
       '[data-testid="recommend-picture-print"]',
-    )!;
-    expect(mobilePrint.className).not.toContain("justify-center");
-    const mobileBody = container.querySelector(
-      '[data-testid="recommend-picture-body"]',
     ) as HTMLElement;
-    expect(mobileBody.style.maxWidth).toBe("min(100%, 240px)");
+    expect(mobilePrint.style.maxWidth).toBe("240px");
+    expect(
+      container.querySelector('[data-testid="recommend-picture-print-center"]')!.className,
+    ).toContain("justify-center");
   });
 
   it("推荐视图选跟随所属视图：打开灯箱按图片视图的已读判定解析", () => {

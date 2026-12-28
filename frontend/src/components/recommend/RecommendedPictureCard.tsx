@@ -60,8 +60,8 @@ interface RecommendedPictureCardProps {
  * 推荐视图 · 图片条目「照片叠卡」。
  *
  * 排版与推荐流其它卡（社媒卡 / 已改好的文章卡）同构：左列 20px 订阅图标（未读标记压在图标上），
- * 右列顶行 = 订阅名 + 相对时间；相纸、标题、摘要、类型徽标 / 理由 / 反馈全部排在头像右侧，
- * 头像正下方不留内容。相纸在右列内左对齐（桌面 ≤360、移动 ≤240），原图比例不裁切；
+ * 右列顶行 = 订阅名 + 相对时间；顶行下方依次是一句话摘要、标题、相纸（图片区域居中显示，桌面 ≤360、移动 ≤240），
+ * 类型徽标 / 理由 / 反馈全部在顶行，头像正下方不留内容。相纸按原图比例不裁切；
  * 保留多图向上叠层、玻璃张数角标、悬停「开灯箱」提示与同一个灯箱。
  * 关闭「多图叠加」时只显示封面（与图片视图同口径）。
  */
@@ -193,11 +193,10 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
   const publishedAt = entry.publishedAt
     ? formatRelativeTime(entry.publishedAt, t)
     : null;
-  // 相纸在右列内左对齐：桌面宽 ≤360、移动 ≤240；说明块同宽上限，与相纸左缘对齐。
+  // 相纸限宽：桌面 ≤360、移动 ≤240，按原图比例不裁切；图片区域在内容列内水平居中。
   const printWidth = isMobile
     ? Math.min(240, MAX_PRINT_HEIGHT * ratio)
     : Math.min(MAX_PRINT_WIDTH, MAX_PRINT_HEIGHT * ratio);
-  const captionWidth = isMobile ? Math.min(240, MAX_PRINT_WIDTH) : MAX_PRINT_WIDTH;
 
   if (!imageSrc || isFailed) return null;
 
@@ -225,32 +224,57 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
       }}
     >
       <R18Blur active={r18}>
-        <div
-          data-testid="recommend-picture-body"
-          className="mt-1.5"
-          style={{ maxWidth: `min(100%, ${captionWidth}px)` }}
-        >
-          {/* 相纸：按原图比例不裁切，宽 ≤360（移动 ≤240）、高 ≤340，右列内左对齐；
+        <div data-testid="recommend-picture-body" className="mt-1.5">
+          {/* 标题放在一句话摘要下面（相纸之前），宽度跟随内容列 */}
+          <div data-testid="recommend-picture-caption">
+            {displayTitle && (
+              <div className="flex items-start gap-1.5">
+                <span
+                  data-testid="recommend-picture-title"
+                  className="line-clamp-2 min-w-0 flex-1 text-[14px] font-medium leading-snug text-foreground"
+                >
+                  {displayTitle}
+                </span>
+                {summaryBadgeState === "done" && (
+                  <MachineTranslatedBadge
+                    state="done"
+                    service={translationStatus?.summary?.service}
+                    provider={translationStatus?.summary?.provider}
+                    model={translationStatus?.summary?.model}
+                    variant="summary"
+                    className="mt-0.5 shrink-0 text-muted-foreground"
+                  />
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 图片区域居中显示：相纸按原图比例不裁切，宽 ≤360（移动 ≤240）、高 ≤340；
               多图向上叠纸片 + 张数角标 */}
           <div
-            role="button"
-            tabIndex={0}
-            aria-label={entry.title ?? t("entry.untitled")}
-            data-testid="recommend-picture-print"
-            className="w-full cursor-zoom-in rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-            onClick={handleOpenLightbox}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                event.stopPropagation();
-                openPicture();
-              }
-            }}
+            data-testid="recommend-picture-print-center"
+            className="mt-2 flex justify-center"
           >
             <div
-              className={cn("relative", stacked && stack.pad)}
-              style={{ width: `min(100%, ${printWidth}px)` }}
+              role="button"
+              tabIndex={0}
+              aria-label={entry.title ?? t("entry.untitled")}
+              data-testid="recommend-picture-print"
+              style={{ maxWidth: `${printWidth}px` }}
+              className="w-full cursor-zoom-in rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              onClick={handleOpenLightbox}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  openPicture();
+                }
+              }}
             >
+              <div
+                className={cn("relative mx-auto", stacked && stack.pad)}
+                style={{ width: `min(100%, ${printWidth}px)` }}
+              >
               {stacked && (
                 <div
                   aria-hidden
@@ -334,31 +358,8 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
               </div>
             </div>
           </div>
-
-          {/* 图下说明：标题（+ 译文徽章）；一句话摘要与类型标签 / 理由 / 反馈已统一收到顶行（订阅名下面） */}
-          <div data-testid="recommend-picture-caption" className="mt-2">
-            {displayTitle && (
-              <div className="flex items-start gap-1.5">
-                <span
-                  data-testid="recommend-picture-title"
-                  className="line-clamp-2 min-w-0 flex-1 text-[14px] font-medium leading-snug text-foreground"
-                >
-                  {displayTitle}
-                </span>
-                {summaryBadgeState === "done" && (
-                  <MachineTranslatedBadge
-                    state="done"
-                    service={translationStatus?.summary?.service}
-                    provider={translationStatus?.summary?.provider}
-                    model={translationStatus?.summary?.model}
-                    variant="summary"
-                    className="mt-0.5 shrink-0 text-muted-foreground"
-                  />
-                )}
-              </div>
-            )}
-          </div>
         </div>
+      </div>
       </R18Blur>
     </RecommendAvatarCard>
   );
