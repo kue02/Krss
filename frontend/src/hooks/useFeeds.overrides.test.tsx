@@ -75,6 +75,31 @@ describe("useUpdateFeedsOverrides", () => {
     expect(mockProxy).not.toHaveBeenCalled();
   });
 
+  it("只改 R18 时：仍发 AI 请求且请求体只带 isR18，不调用代理接口", async () => {
+    const { result } = renderHook(() => useUpdateFeedsOverrides(), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        feedIds: ["f1", "f2"],
+        autoTranslate: undefined,
+        autoSummary: undefined,
+        qualityAutoScore: undefined,
+        readerMode: undefined,
+        isR18: true,
+        proxyMode: undefined,
+      });
+    });
+
+    expect(mockAI).toHaveBeenCalledTimes(2);
+    for (const call of mockAI.mock.calls) {
+      const payload = JSON.parse(
+        JSON.stringify(call[1] as Record<string, unknown>),
+      ) as Record<string, unknown>;
+      expect(payload).toEqual({ isR18: true });
+    }
+    expect(mockProxy).not.toHaveBeenCalled();
+  });
+
   it("有 AI 改动时：AI 请求体不含 isR18 键（不修改），且不调用代理接口", async () => {
     const { result } = renderHook(() => useUpdateFeedsOverrides(), { wrapper });
 
