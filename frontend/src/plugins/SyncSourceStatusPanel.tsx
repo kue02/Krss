@@ -34,11 +34,14 @@ function formatTime(value: string, fallback: string): string {
 export function SyncSourceStatusPanel({
   icon,
   name,
+  active = false,
 }: {
   /** 当前同步源插件图标名（可选） */
   icon?: string;
   /** 当前同步源插件显示名（可选） */
   name?: string;
+  /** 是否为当前生效的同步源（卡片内展示「当前同步源」标记） */
+  active?: boolean;
 } = {}) {
   const { t } = useTranslation();
   const [status, setStatus] = useState<SyncSourceStatus | null>(null);
@@ -170,6 +173,11 @@ export function SyncSourceStatusPanel({
         <span className="text-xs font-medium text-foreground">
           {t("plugins.sync_title")}
         </span>
+        {active && (
+          <Chip size="sm" variant="tertiary" className="border border-border text-muted-foreground">
+            {t("plugins.sync_source_active")}
+          </Chip>
+        )}
         {status.syncing && (
           <Chip size="sm" color="accent">
             {t("plugins.syncing")}
