@@ -149,6 +149,8 @@ type pluginCatalogItem struct {
 	Settings *plugin.SettingsSchema `json:"settings,omitempty"`
 	// Permissions 声明式权限/能力词（manifest 为准）；前端据此识别 sync.source 等插件能力，不写死插件 id。
 	Permissions []string `json:"permissions,omitempty"`
+	// Sync 同步源通用订阅能力声明（manifest "sync" 段）：订阅写操作、额外字段、文件夹约束、新增路由。
+	Sync *plugin.SyncCapabilities `json:"sync,omitempty"`
 }
 
 // toCatalogItems 清单出参（三条路由共用一份映射，别各写一遍）。
@@ -173,6 +175,7 @@ func toCatalogItems(items []plugin.CatalogItem) []pluginCatalogItem {
 			Title:           item.Title,
 			Settings:        item.Settings,
 			Permissions:     item.Permissions,
+			Sync:            item.Sync,
 		})
 	}
 	return out

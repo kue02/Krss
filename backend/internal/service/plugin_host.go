@@ -93,6 +93,9 @@ type pluginManifest struct {
 	// Areas 统一形状的界面贡献（K0 · F1）：宿主渲染，插件只声明结构。
 	// 与 Contributions / Views 一样以磁盘上的 plugin.json 为准，不信插件进程自报。
 	Areas []plugin.AreaContribution `json:"areas,omitempty"`
+	// Sync 同步源通用订阅能力声明（manifest "sync" 段）：订阅写操作、额外字段、文件夹约束、
+	// 新增订阅路由。宿主只按声明通用路由/渲染/校验，不解释字段语义。
+	Sync *plugin.SyncCapabilities `json:"sync,omitempty"`
 	// I18n 插件自带字典：lang → key → 文案（K0 · F1）。宿主下发，贡献里用 {"$t":"key"} 引用。
 	I18n map[string]map[string]string `json:"i18n,omitempty"`
 	// Title 插件卡片标题的可选文本引用（审查 P2-10）：`{"$t":"key"}` 或普通字符串。
@@ -530,6 +533,7 @@ func newShellPlugin(manifest pluginManifest) plugin.Plugin {
 		Transport:   plugin.TransportHTTP,
 		Permissions: manifest.Permissions,
 		Network:     manifest.Network,
+		Sync:        manifest.Sync,
 	}}
 }
 
@@ -787,6 +791,7 @@ func (h *PluginHost) registerLocked(p *externalPluginProcess) error {
 		return fmt.Errorf("%w：需要 v%d，插件报 v%d（插件需用新 SDK 重新编译）", ErrPluginProtocolIncompatible, plugin.ProtocolVersion, got)
 	}
 	remote = plugin.AttachManifest(remote, p.manifest.Contributions, p.manifest.Views, p.manifest.Permissions, p.manifest.Network, p.manifest.CredentialSites, p.manifest.Sections, p.manifest.Settings)
+	remote = plugin.AttachSyncManifest(remote, p.manifest.Sync)
 	remote = plugin.AttachAreaManifest(remote, p.manifest.Areas, p.manifest.I18n)
 	remote = plugin.AttachTitle(remote, p.manifest.Title)
 	remote = plugin.AttachIcon(remote, p.manifest.Icon)
@@ -1322,6 +1327,24 @@ func (h *PluginHost) GetSettings(ctx context.Context, id string) (map[string]str
 		return nil, err
 	}
 	return client.GetSettings(ctx)
+}
+
+// readSettingsFile 直接读磁盘上外部插件目录下的 settings.json（裸键）。
+// 不走在跑进程：停用/崩溃/尚未拉起的插件也能读到上次落盘的设置；文件缺失或 JSON 坏 ⇒ 返回 nil。
+func (h *PluginHost) readSettingsFile(id string) map[string]string {
+	if h == nil || strings.TrimSpace(id) == "" {
+		return nil
+	}
+	path := filepath.Join(h.dir, id, "settings.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var values map[string]string
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return nil
+	}
+	return values
 }
 
 // PutSettings 写外部插件设置，返回写完的值。
