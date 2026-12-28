@@ -97,30 +97,37 @@ export function FeedsSettings() {
     });
   }, [overrideFilter, searchQuery, sortedFeeds]);
 
-  const visibleSelectedIds = visibleFeeds.filter((feed) =>
+  // 同步源插件托管的订阅只读：不参与勾选/批量删除（后端仍会 409 兜底）。
+  const isManagedFeed = (feed: Feed) => feed.sourceType === "plugin";
+  const selectableVisibleFeeds = visibleFeeds.filter(
+    (feed) => !isManagedFeed(feed),
+  );
+  const visibleSelectedIds = selectableVisibleFeeds.filter((feed) =>
     selectedIds.has(feed.id),
   );
   const isAllSelected =
-    visibleFeeds.length > 0 &&
-    visibleSelectedIds.length === visibleFeeds.length;
+    selectableVisibleFeeds.length > 0 &&
+    visibleSelectedIds.length === selectableVisibleFeeds.length;
   const isPartialSelected =
     visibleSelectedIds.length > 0 &&
-    visibleSelectedIds.length < visibleFeeds.length;
+    visibleSelectedIds.length < selectableVisibleFeeds.length;
 
   const handleSelectAll = () => {
     if (isAllSelected) {
-      // 只取消当前可见项，被筛选 / 搜索隐藏的已选项保持不变
+      // 只取消当前可见且可勾选项，被筛选 / 搜索隐藏的已选项保持不变
       const next = new Set(selectedIds);
-      visibleFeeds.forEach((feed) => next.delete(feed.id));
+      selectableVisibleFeeds.forEach((feed) => next.delete(feed.id));
       setSelectedIds(next);
     } else {
       const next = new Set(selectedIds);
-      visibleFeeds.forEach((feed) => next.add(feed.id));
+      selectableVisibleFeeds.forEach((feed) => next.add(feed.id));
       setSelectedIds(next);
     }
   };
 
   const handleSelect = (id: string) => {
+    const feed = feeds.find((item) => item.id === id);
+    if (feed && isManagedFeed(feed)) return;
     const newSelected = new Set(selectedIds);
     if (newSelected.has(id)) {
       newSelected.delete(id);
@@ -150,8 +157,11 @@ export function FeedsSettings() {
   };
 
   const handleDeleteSelected = async () => {
-    // 只删除当前可见且已勾选的项，避免误删被筛选 / 搜索隐藏的订阅
-    const idsToDelete = visibleSelectedIds.map((feed) => feed.id);
+    // 只删除当前可见且已勾选的项，避免误删被筛选 / 搜索隐藏的订阅；
+    // 同步源托管订阅排除（只读保护）。
+    const idsToDelete = visibleSelectedIds
+      .filter((feed) => !isManagedFeed(feed))
+      .map((feed) => feed.id);
     if (idsToDelete.length === 0) return;
 
     setError(null);
@@ -359,6 +369,7 @@ export function FeedsSettings() {
               <tbody className="divide-y divide-border">
                 {visibleFeeds.map((feed: Feed) => {
                   const isSelected = selectedIds.has(feed.id);
+                  const isManaged = isManagedFeed(feed);
                   return (
                     <tr
                       key={feed.id}
@@ -371,11 +382,24 @@ export function FeedsSettings() {
                         <button
                           type="button"
                           onClick={() => handleSelect(feed.id)}
+                          disabled={isManaged}
+                          title={
+                            isManaged
+                              ? t("feeds.sync_source_managed_hint")
+                              : undefined
+                          }
+                          aria-label={
+                            isManaged
+                              ? t("feeds.sync_source_badge")
+                              : undefined
+                          }
                           className={cn(
                             "flex size-4 items-center justify-center rounded border transition-colors",
-                            isSelected
-                              ? "border-primary bg-primary text-primary-foreground"
-                              : "border-border bg-background hover:border-primary/50",
+                            isManaged
+                              ? "cursor-not-allowed border-border/50 bg-secondary/40 opacity-40"
+                              : isSelected
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : "border-border bg-background hover:border-primary/50",
                           )}
                         >
                           {isSelected && (
@@ -426,6 +450,11 @@ export function FeedsSettings() {
                           >
                             {feed.title}
                           </span>
+                          {isManaged && (
+                            <span className="shrink-0 rounded border border-border/60 bg-secondary/60 px-1.5 py-px text-[10px] leading-4 text-muted-foreground">
+                              {t("feeds.sync_source_badge")}
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="hidden sm:table-cell px-3 py-2 text-muted-foreground">

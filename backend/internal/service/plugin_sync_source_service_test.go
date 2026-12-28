@@ -76,7 +76,6 @@ func (f *fakeSyncPlugin) setHandler(h func(ctx context.Context, req plugin.SyncR
 	f.mu.Unlock()
 }
 
-
 type syncTestEnv struct {
 	db       *sql.DB
 	syncRepo repository.PluginSyncRepository
@@ -87,7 +86,6 @@ type syncTestEnv struct {
 	plugin   *fakeSyncPlugin
 	svc      service.SyncSourceService
 }
-
 
 func newSyncTestEnv(t *testing.T, filterSvc service.FilterService, opts ...service.SyncSourceOption) *syncTestEnv {
 	t.Helper()
@@ -723,4 +721,180 @@ func TestSyncSource_StatusAndTrigger(t *testing.T) {
 	require.NotEmpty(t, st.LastSyncAt)
 	require.NotEmpty(t, st.LastAttemptAt)
 	require.Equal(t, 0, st.PendingChanges)
+}
+
+func TestSyncSource_PostPullFlushRunsWhileSyncFlagHeld(t *testing.T) {
+	env := newSyncTestEnv(t, nil)
+	ctx := context.Background()
+
+	// 首轮建订阅与条目。
+	env.plugin.setHandler(func(_ context.Context, req plugin.SyncRequest) (plugin.SyncResponse, error) {
+		return syncResp(plugin.SyncPullResult{NextCursor: "c1", Done: true, ReplaceFeeds: true, Feeds: []plugin.SyncFeed{
+			{Key: "f1", URL: "https://example.com/feed.xml", Title: "Feed"},
+		}, Entries: []plugin.SyncEntry{
+			{Key: "e1", FeedKey: "f1", URL: "https://example.com/1", Title: "One"},
+		}}), nil
+	})
+	_, err := env.svc.SyncIfConfigured(ctx)
+	require.NoError(t, err)
+	link, err := env.syncRepo.GetEntryLink(ctx, syncTestPluginID, "e1")
+	require.NoError(t, err)
+	require.NotNil(t, link)
+
+	// 入队一条待回写；去抖设成 1h，如果 runSync 收尾不主动 push，这里不会发生推送。
+	ok, err := env.syncRepo.EnqueueOutbox(ctx, syncTestPluginID, link.EntryID, plugin.SyncActionRead, time.Now().UTC().Format(time.RFC3339))
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	pushCalls := 0
+	env.plugin.setHandler(func(_ context.Context, req plugin.SyncRequest) (plugin.SyncResponse, error) {
+		switch req.Op {
+		case plugin.SyncOpPull:
+			return syncResp(plugin.SyncPullResult{NextCursor: "c2", Done: true}), nil
+		case plugin.SyncOpPush:
+			pushCalls++
+			return plugin.SyncResponse{Op: plugin.SyncOpPush, Push: &plugin.SyncPushResult{Accepted: req.Changes}}, nil
+		default:
+			return plugin.SyncResponse{}, errors.New("unexpected op")
+		}
+	})
+
+	_, err = env.svc.SyncIfConfigured(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, pushCalls, "pull Done 后必须立即推一轮 outbox（即使单飞标志仍在）")
+	items, err := env.syncRepo.ListOutbox(ctx, syncTestPluginID, 10)
+	require.NoError(t, err)
+	require.Empty(t, items)
+}
+
+type fakeRegistrySyncPlugin struct {
+	id           string
+	label        string
+	capability   bool
+	withProvider bool
+}
+
+func (p fakeRegistrySyncPlugin) Meta() plugin.Meta {
+	return plugin.Meta{
+		ID:          p.id,
+		Name:        p.label,
+		Version:     "0.1.0",
+		Permissions: []string{plugin.PermissionSyncSource},
+	}
+}
+func (fakeRegistrySyncPlugin) Actions() []plugin.Action                   { return nil }
+func (fakeRegistrySyncPlugin) SettingsSections() []plugin.SettingsSection { return nil }
+func (fakeRegistrySyncPlugin) EntryProcessors() []plugin.EntryProcessor   { return nil }
+func (fakeRegistrySyncPlugin) FetchClassifiers() []plugin.FetchClassifier { return nil }
+func (p fakeRegistrySyncPlugin) Providers() []plugin.ProviderDescriptor {
+	if !p.withProvider {
+		return nil
+	}
+	return []plugin.ProviderDescriptor{{Kind: service.SyncSourceProviderKind, ID: "default", Label: p.label}}
+}
+func (p fakeRegistrySyncPlugin) CapabilityKeys() []string {
+	if !p.capability {
+		return nil
+	}
+	return []string{plugin.CapabilityKeySyncSource}
+}
+func (p fakeRegistrySyncPlugin) DispatchCapability(context.Context, plugin.CapabilityRequest) (plugin.CapabilityResult, error) {
+	return plugin.CapabilityResult{}, errors.New("not invoked in status tests")
+}
+
+func TestSyncSource_ResolveBranches(t *testing.T) {
+	env := newSyncTestEnv(t, nil)
+	ctx := context.Background()
+	env.plugin.granted = map[string]bool{plugin.PermissionSyncSource: true}
+	require.NoError(t, env.settings.Set(ctx, syncProviderKey, `{"kind":"sync.source","pluginId":"fake-sync","id":"default"}`))
+
+	newSvc := func(reg *plugin.Registry) service.SyncSourceService {
+		return service.NewSyncSourceService(service.SyncSourceDeps{
+			Plugins:   env.plugin,
+			Providers: service.NewProviderService(reg, env.settings),
+			Registry:  reg,
+			Settings:  env.settings,
+			Sync:      env.syncRepo,
+			Feeds:     env.feeds,
+			Folders:   env.folders,
+			Entries:   env.entries,
+		}, service.WithSyncSourceAutoCooldown(0), service.WithSyncSourceFlushDebounce(time.Hour))
+	}
+
+	t.Run("plugin missing", func(t *testing.T) {
+		reg := plugin.NewRegistry()
+		svc := newSvc(reg)
+		st, err := svc.Status(ctx)
+		require.NoError(t, err)
+		require.True(t, st.Configured)
+		require.False(t, st.Enabled)
+		require.Contains(t, st.Reason, "未安装")
+		_, err = svc.TriggerSync(ctx)
+		require.ErrorIs(t, err, service.ErrSyncSourceDisabled)
+	})
+
+	t.Run("plugin disabled", func(t *testing.T) {
+		reg := plugin.NewRegistry()
+		require.NoError(t, reg.Register(fakeRegistrySyncPlugin{id: "fake-sync", label: "Fake Sync", capability: true, withProvider: true}))
+		reg.SetEnabled("fake-sync", false)
+		svc := newSvc(reg)
+		st, err := svc.Status(ctx)
+		require.NoError(t, err)
+		require.True(t, st.Configured)
+		require.False(t, st.Enabled)
+		require.Contains(t, st.Reason, "已停用")
+		_, err = svc.TriggerSync(ctx)
+		require.ErrorIs(t, err, service.ErrSyncSourceDisabled)
+	})
+
+	t.Run("capability missing", func(t *testing.T) {
+		reg := plugin.NewRegistry()
+		require.NoError(t, reg.Register(fakeRegistrySyncPlugin{id: "fake-sync", label: "Fake Sync", capability: false, withProvider: true}))
+		svc := newSvc(reg)
+		st, err := svc.Status(ctx)
+		require.NoError(t, err)
+		require.True(t, st.Configured)
+		require.False(t, st.Enabled)
+		require.Contains(t, st.Reason, "未注册")
+		_, err = svc.TriggerSync(ctx)
+		require.ErrorIs(t, err, service.ErrSyncSourceCapabilityMissing)
+	})
+
+	t.Run("enabled and usable", func(t *testing.T) {
+		reg := plugin.NewRegistry()
+		require.NoError(t, reg.Register(fakeRegistrySyncPlugin{id: "fake-sync", label: "Fake Sync", capability: true, withProvider: true}))
+		svc := newSvc(reg)
+		st, err := svc.Status(ctx)
+		require.NoError(t, err)
+		require.True(t, st.Configured)
+		require.True(t, st.Enabled)
+		require.Equal(t, "Fake Sync", st.Label)
+		require.Equal(t, "fake-sync", st.PluginID)
+		require.Equal(t, "default", st.ProviderID)
+	})
+
+	t.Run("provider descriptor missing", func(t *testing.T) {
+		reg := plugin.NewRegistry()
+		require.NoError(t, reg.Register(fakeRegistrySyncPlugin{id: "fake-sync", label: "Fake Sync", capability: true, withProvider: false}))
+		svc := newSvc(reg)
+		st, err := svc.Status(ctx)
+		require.NoError(t, err)
+		require.True(t, st.Configured)
+		require.False(t, st.Enabled)
+		require.Contains(t, st.Reason, "Provider 不可用")
+	})
+
+	t.Run("kind mismatch", func(t *testing.T) {
+		require.NoError(t, env.settings.Set(ctx, syncProviderKey, `{"kind":"other.kind","pluginId":"fake-sync","id":"default"}`))
+		defer env.settings.Set(ctx, syncProviderKey, `{"kind":"sync.source","pluginId":"fake-sync","id":"default"}`)
+		reg := plugin.NewRegistry()
+		require.NoError(t, reg.Register(fakeRegistrySyncPlugin{id: "fake-sync", label: "Fake Sync", capability: true, withProvider: true}))
+		svc := newSvc(reg)
+		st, err := svc.Status(ctx)
+		require.NoError(t, err)
+		require.False(t, st.Configured)
+		require.Contains(t, st.Reason, "类型不匹配")
+		_, err = svc.TriggerSync(ctx)
+		require.ErrorIs(t, err, service.ErrSyncSourceNotConfigured)
+	})
 }

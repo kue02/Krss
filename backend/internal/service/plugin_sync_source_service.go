@@ -226,10 +226,44 @@ func (s *syncSourceService) resolve(ctx context.Context) syncTarget {
 		target.Reason = "未配置同步源"
 		return target
 	}
+	if strings.TrimSpace(ref.Kind) != SyncSourceProviderKind {
+		target.Reason = "同步源选择类型不匹配"
+		return target
+	}
 	target.Configured = true
 	target.PluginID = strings.TrimSpace(ref.PluginID)
 	target.ProviderID = strings.TrimSpace(ref.ID)
 	target.Label = target.PluginID
+	// 走 ProviderService.SelectedProvider 解析当前选择（与 Provider 注册表同一口径）；
+	// 选中项消失/停用时仍保留原因给状态页，便于前端引导用户去插件页处理。
+	if s.deps.Providers != nil {
+		selected, selErr := s.deps.Providers.SelectedProvider(ctx, SyncSourceProviderKind)
+		if selErr != nil {
+			target.Reason = "读取同步源选择失败"
+			return target
+		}
+		if selected == nil {
+			if s.deps.Registry != nil {
+				if _, ok := s.deps.Registry.Meta(target.PluginID); !ok {
+					target.Reason = "同步源插件未安装"
+					return target
+				}
+				target.Exists = true
+				if !s.deps.Registry.Enabled(target.PluginID) {
+					target.Reason = "同步源插件已停用"
+					return target
+				}
+				target.PluginEnabled = true
+				target.Reason = "同步源 Provider 不可用"
+				return target
+			}
+			target.Reason = "同步源插件未安装"
+			return target
+		}
+		target.PluginID = strings.TrimSpace(selected.PluginID)
+		target.ProviderID = strings.TrimSpace(selected.ID)
+		target.Label = target.PluginID
+	}
 	if s.deps.Registry != nil {
 		if _, ok := s.deps.Registry.Meta(target.PluginID); !ok {
 			target.Reason = "同步源插件未安装"
@@ -464,7 +498,9 @@ func (s *syncSourceService) runSync(ctx context.Context, pluginID string) (SyncR
 		return summary, err
 	}
 	// pull 结束后把 outbox 里攒的变更推一轮（pull 期间去抖回调用会被合并到这里）。
-	if err := s.FlushOutbox(ctx, pluginID); err != nil {
+	// runSync 仍持有单飞标志，这里要走内部入口跳过 IsSyncing 守卫，否则这一轮永远不执行；
+	// flushMu 仍然保证与其它 flush 互斥。
+	if err := s.flushOutboxNow(ctx, pluginID); err != nil {
 		logger.Warn("同步源 outbox 推送失败", "module", "plugin_sync", "pluginId", pluginID, "error", err.Error())
 	}
 	return summary, nil
@@ -1049,12 +1085,20 @@ func (s *syncSourceService) scheduleFlush(pluginID string) {
 }
 
 // FlushOutbox 把该插件的待回写队列分批 push 给插件；失败保留行等待下次重试。
-// pull 在跑时直接返回（pull 结束会再推一轮，自然合并）。
+// pull 在跑时直接返回（pull 结束时会由 runSync 调 flushOutboxNow 再推一轮，自然合并）。
 func (s *syncSourceService) FlushOutbox(ctx context.Context, pluginID string) error {
 	if pluginID == "" || s.deps.Sync == nil {
 		return nil
 	}
 	if s.IsSyncing() {
+		return nil
+	}
+	return s.flushOutboxNow(ctx, pluginID)
+}
+
+// flushOutboxNow 实际执行 push（不检查 IsSyncing；由 FlushOutbox 与 runSync 收尾调用）。
+func (s *syncSourceService) flushOutboxNow(ctx context.Context, pluginID string) error {
+	if pluginID == "" || s.deps.Sync == nil {
 		return nil
 	}
 	invoker, ok := s.deps.Plugins.(capabilityInvoker)

@@ -929,8 +929,7 @@ func (h *PluginHandler) NetHosts(c echo.Context) error {
 // @Param id path string true "插件 id"
 // @Param body body pluginNetHostsRequest true "{origin}"
 // @Success 200 {object} service.PluginNetHostsResult
-// @Failure 400 {object} errorResponse "origin 不合法 / 插件未声明 network 权限"
-// @Failure 404 {object} errorResponse
+// @Failure 400 {object} errorResponse "origin 不合法 / 插件不存在 / 插件未声明 network 权限"
 // @Failure 409 {object} errorResponse "用户主机已到上限"
 // @Router /api/plugins/{id}/net/hosts [post]
 func (h *PluginHandler) AddNetHost(c echo.Context) error {

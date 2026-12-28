@@ -302,6 +302,10 @@ func (s *pluginService) NetHosts(ctx context.Context, pluginID string) (PluginNe
 func (s *pluginService) AddNetHost(ctx context.Context, pluginID, rawOrigin string) (PluginNetHostsResult, error) {
 	meta, err := s.pluginMeta(ctx, pluginID)
 	if err != nil {
+		// 计划 §2.5：新增主机时插件不存在也按 400 处理（与“未声明 network 权限”一致）。
+		if errors.Is(err, ErrPluginNotFound) {
+			return PluginNetHostsResult{}, fmt.Errorf("%w: plugin not found", ErrInvalid)
+		}
 		return PluginNetHostsResult{}, err
 	}
 	if !plugin.DeclaresPermission(meta, plugin.PermissionNetwork) {

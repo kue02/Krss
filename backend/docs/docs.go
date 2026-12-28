@@ -2722,13 +2722,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "origin 不合法 / 插件未声明 network 权限",
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.errorResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
+                        "description": "origin 不合法 / 插件不存在 / 插件未声明 network 权限",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.errorResponse"
                         }

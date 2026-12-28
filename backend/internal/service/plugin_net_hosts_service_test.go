@@ -130,10 +130,11 @@ func TestNetHosts_AddWithoutNetworkPermissionRejected(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrInvalid)
 }
 
-func TestNetHosts_AddUnknownPluginNotFound(t *testing.T) {
+func TestNetHosts_AddUnknownPluginRejectedAsInvalid(t *testing.T) {
 	svc, _ := newNetHostsService(t, []string{plugin.PermissionNetwork})
 	_, err := svc.AddNetHost(context.Background(), "ghost", "https://self.example.com")
-	require.ErrorIs(t, err, service.ErrPluginNotFound)
+	// 计划 §2.5：新增主机时插件不存在按 400（ErrInvalid）处理。
+	require.ErrorIs(t, err, service.ErrInvalid)
 }
 
 func TestNetHosts_RemoveIdempotent(t *testing.T) {

@@ -33,6 +33,8 @@ vi.mock("react-i18next", () => ({
         "feeds.last_update": "最后更新",
         "feeds.actions": "操作",
         "feeds.edit": "编辑",
+        "feeds.sync_source_badge": "同步源",
+        "feeds.sync_source_managed_hint": "同步源订阅请在同步源中管理",
       };
       let text = map[key] ?? key;
       if (params && typeof params.count !== "undefined") {
@@ -243,6 +245,44 @@ describe("FeedsSettings 订阅源设置", () => {
 
     fireEvent.click(headerCheckbox);
     expect(headerCheckbox.querySelector("svg")).toBeNull();
+  });
+
+  it("同步源订阅只读：行内徽标、复选框禁用、全选与批量删除均排除", async () => {
+    queryState.feeds = [
+      ...baseFeeds.map((f) => ({ ...f })),
+      makeFeed({
+        id: "f4",
+        title: "Miniflux 订阅",
+        url: "https://reader.example.com/feed.xml",
+        sourceType: "plugin",
+      }),
+    ];
+    render(<FeedsSettings />);
+
+    const table = screen.getByRole("table");
+    const rows = within(table).getAllByRole("row").slice(1);
+    const managedRow = rows.find((row) =>
+      row.textContent?.includes("Miniflux 订阅"),
+    )!;
+    expect(within(managedRow).getByText("同步源")).toBeTruthy();
+
+    const managedCheckbox = within(managedRow).getAllByRole(
+      "button",
+    )[0] as HTMLButtonElement;
+    expect(managedCheckbox.disabled).toBe(true);
+    expect(managedCheckbox.title).toBe("同步源订阅请在同步源中管理");
+    fireEvent.click(managedCheckbox);
+    expect(getDeleteButton("删除 (0)").disabled).toBe(true);
+
+    // 表头全选只选中可勾选项（3 条普通订阅），托管订阅不计数
+    const headerCheckbox = within(table).getAllByRole("button")[0]!;
+    fireEvent.click(headerCheckbox);
+    await waitFor(() =>
+      expect(getDeleteButton("删除 (3)").disabled).toBe(false),
+    );
+    fireEvent.click(getDeleteButton("删除 (3)"));
+    await waitFor(() => expect(deleteFeeds).toHaveBeenCalledTimes(1));
+    expect(deleteFeeds).toHaveBeenCalledWith(["f1", "f2", "f3"]);
   });
 
   it("未勾选时删除按钮禁用；点击全部更新触发刷新", async () => {

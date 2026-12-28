@@ -146,6 +146,34 @@ describe("PluginNetHostsPanel", () => {
     );
   });
 
+  it("后端拒绝（未声明 network / 400）时把错误信息透出到 toast", async () => {
+    mocks.fetchPluginNetHosts.mockResolvedValue(HOSTS);
+    mocks.addPluginNetHost.mockRejectedValue(
+      new Error("plugin has not declared network permission"),
+    );
+    render(<PluginNetHostsPanel pluginId="p1" />);
+
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText("plugin_grants.hosts_input_placeholder")).toBeTruthy(),
+    );
+    fireEvent.change(screen.getByPlaceholderText("plugin_grants.hosts_input_placeholder"), {
+      target: { value: "https://new.example.com" },
+    });
+    fireEvent.click(screen.getByText("plugin_grants.hosts_add"));
+    await screen.findByText("plugin_grants.hosts_confirm_title");
+    fireEvent.click(screen.getByText("plugin_grants.hosts_confirm_add"));
+
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith(
+        "plugin_grants.hosts_add_failed：plugin has not declared network permission",
+      ),
+    );
+    // 失败不把输入清掉，用户可改后重试
+    expect(
+      (screen.getByPlaceholderText("plugin_grants.hosts_input_placeholder") as HTMLInputElement).value,
+    ).toBe("https://new.example.com");
+  });
+
   it("加载失败：展示失败与重试", async () => {
     mocks.fetchPluginNetHosts.mockRejectedValue(new Error("boom"));
     render(<PluginNetHostsPanel pluginId="p1" />);
