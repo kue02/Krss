@@ -366,6 +366,18 @@ const verifyInjectScriptTemplate = `(function () {
   var P = "__PREFIX__", T = "__TOKEN__", O = "__ORIGIN__", S = __TEXTS__;
   var H = O.replace(/^https?:\/\//, "");
   var O2 = O.indexOf("https:") === 0 ? "http:" + O.slice(6) : O;
+  // 把地址栏路径还原成上游原始路径（去掉代理前缀），让上游 SPA 路由（如 React Router
+  // 的 catch-all）读到 /account/unhuman 而不是 /api/plugin-login-verify/<token>/account/unhuman，
+  // 否则它会反复 window.location = pathname+search 造成整页重载死循环。页面内请求与
+  // 后续跳转仍由 fetch/XHR 包装、服务端 HTML/JSON 改写留在代理会话里。
+  try {
+    var CP = location.pathname || "";
+    if (CP === P) {
+      history.replaceState(history.state, "", "/" + location.search + location.hash);
+    } else if (CP.indexOf(P + "/") === 0) {
+      history.replaceState(history.state, "", CP.slice(P.length) + location.search + location.hash);
+    }
+  } catch (e) {}
   // 沙箱 iframe（无 allow-same-origin）里访问 localStorage/sessionStorage/document.cookie 会抛
   // SecurityError，像知乎安全验证页这类 SPA 会因此在启动阶段直接白屏。用内存 Storage 与空 cookie
   // 兜底：验证页只读不写本机登录态，真正的上游 Cookie 由宿主插件的 cookie jar 持有。
@@ -440,18 +452,6 @@ const verifyInjectScriptTemplate = `(function () {
         try { return OS(M(u), d); } catch (e) { return OS(u, d); }
       };
     }
-  } catch (e) {}
-  try {
-    var HP = history.pushState;
-    if (HP) history.pushState = function () {
-      try { arguments[2] = M(arguments[2]); } catch (e) {}
-      return HP.apply(this, arguments);
-    };
-    var HR = history.replaceState;
-    if (HR) history.replaceState = function () {
-      try { arguments[2] = M(arguments[2]); } catch (e) {}
-      return HR.apply(this, arguments);
-    };
   } catch (e) {}
   try {
     if (typeof Location !== "undefined" && Location.prototype) {
