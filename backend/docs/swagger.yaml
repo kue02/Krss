@@ -1506,6 +1506,10 @@ definitions:
         type: array
       builtin:
         type: boolean
+      compatibility:
+        allOf:
+        - $ref: '#/definitions/krss_backend_internal_service.PluginCompatibility'
+        description: Compatibility 相对当前宿主的兼容状态（与安装拦截同一套规则）。
       credentialSites:
         description: CredentialSites 插件声明要读的站点（契约 v2）；设置页据此渲染「站点凭证」输入框。
         items:
@@ -1522,6 +1526,8 @@ definitions:
       lastError:
         description: LastError 外部插件最近一次故障（非空 ⇒ UI 显示「已崩溃 / 起不来」）
         type: string
+      minHostVersion:
+        type: string
       name:
         type: string
       permissions:
@@ -1530,6 +1536,9 @@ definitions:
         items:
           type: string
         type: array
+      sdkVersion:
+        description: SDKVersion / MinHostVersion 插件声明的 SDK 与最低宿主版本要求（缺省 = 不限）。
+        type: string
       sections:
         items:
           $ref: '#/definitions/plugin.SettingsSection'
@@ -1540,6 +1549,9 @@ definitions:
         description: |-
           Settings 原生设置 schema（契约 v2 §3.2）；前端据此走通用 SettingsSchemaForm。
           CatalogItem 虽嵌了 Meta 带 Settings，但这个手写投影必须显式带出，否则目录接口丢字段。
+      size:
+        description: Size 外部插件目录静态占用（字节，不含 .home / tmp / 日志 / socket）；内置插件缺省。
+        type: integer
       source:
         type: string
       sync:
@@ -2807,6 +2819,10 @@ definitions:
     properties:
       author:
         type: string
+      compatibility:
+        allOf:
+        - $ref: '#/definitions/krss_backend_internal_service.PluginCompatibility'
+        description: Compatibility 相对当前宿主 SDK / 应用版本的兼容判定（与安装拦截共用规则）。
       description:
         type: string
       homepage:
@@ -2852,6 +2868,9 @@ definitions:
           SDKVersion / MinHostVersion 兼容声明（registry 索引 + 包内 manifest 同源）：
           缺省 = 旧插件，不拦截；显式声明后安装/更新由 checkPluginCompat 校验。
         type: string
+      size:
+        description: Size 当前平台安装包大小（字节，取 platforms[当前平台].size）；当前平台无包时缺省。
+        type: integer
       source:
         description: 来自哪个源（registry 地址）；只由宿主按来源填
         type: string
@@ -2939,6 +2958,24 @@ definitions:
           type: object
         description: I18n 插件自带字典：pluginID → lang → key → 文案。
         type: object
+    type: object
+  krss_backend_internal_service.PluginCompatIssue:
+    properties:
+      code:
+        type: string
+      currentVersion:
+        type: string
+      requiredVersion:
+        type: string
+    type: object
+  krss_backend_internal_service.PluginCompatibility:
+    properties:
+      compatible:
+        type: boolean
+      issues:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.PluginCompatIssue'
+        type: array
     type: object
   krss_backend_internal_service.PluginGrants:
     properties:

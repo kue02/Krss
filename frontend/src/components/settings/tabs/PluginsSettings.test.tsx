@@ -790,6 +790,162 @@ describe("设置 → 插件（55-8）", () => {
     expect(await screen.findByText("plugins.detail_empty")).toBeTruthy();
   });
 
+  it("已安装分组：展示大小 / SDK / Krss 要求，卡头可折叠并保留开关", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({
+        id: "ext",
+        name: "Ext 插件",
+        description: "扩展说明",
+        builtin: false,
+        transport: "http",
+        enabled: true,
+        size: 3565158,
+        sdkVersion: "0.1.6",
+        minHostVersion: "1.4.8",
+        compatibility: { compatible: true },
+      }),
+    ]);
+
+    render(<PluginsSettings />);
+    await screen.findByText("Ext 插件");
+    expect(screen.getByText("3.4 MB")).toBeTruthy();
+    expect(screen.getByText("plugins.spec_sdk(version=0.1.6)")).toBeTruthy();
+    expect(screen.getByText("plugins.spec_host(version=1.4.8)")).toBeTruthy();
+    expect(screen.getByText("扩展说明")).toBeTruthy();
+
+    const toggle = screen.getByTestId("plugin-group-toggle-ext");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("扩展说明")).toBeNull();
+    // 折叠不隐藏开关：停用/启用仍可直接操作
+    expect(screen.getByRole("switch")).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("扩展说明")).toBeTruthy();
+  });
+
+  it("已安装分组：内置插件显示随宿主大小与未声明要求（不限）", async () => {
+    render(<PluginsSettings />);
+    await screen.findByText("Demo 插件");
+    expect(screen.getByText("plugins.size_bundled")).toBeTruthy();
+    expect(screen.getByText("plugins.spec_sdk_any")).toBeTruthy();
+    expect(screen.getByText("plugins.spec_host_any")).toBeTruthy();
+  });
+
+  it("发现：不兼容插件安装按钮置灰，点击与悬停都展示原因且不弹安装确认", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "future",
+        name: "未来插件",
+        description: "要求更高版本宿主",
+        version: "1.0.0",
+        size: 5242880,
+        sdkVersion: "0.2.0",
+        minHostVersion: "99.99.99",
+        compatibility: {
+          compatible: false,
+          issues: [
+            { code: "sdk_minor", requiredVersion: "0.2.0", currentVersion: "0.1.6" },
+            { code: "host_too_old", requiredVersion: "99.99.99", currentVersion: "1.4.8" },
+          ],
+        },
+        tier: "official",
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 5242880 } },
+        installed: false,
+        updateAvailable: false,
+      },
+    ]);
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("未来插件");
+    expect(screen.getByText("5.0 MB")).toBeTruthy();
+    expect(screen.getByText("plugins.spec_sdk(version=0.2.0)")).toBeTruthy();
+    expect(screen.getByText("plugins.spec_host(version=99.99.99)")).toBeTruthy();
+
+    const blocked = screen.getByTestId("plugin-market-blocked-future");
+    expect(blocked.getAttribute("aria-disabled")).toBe("true");
+    const sdkReason = "plugins.compat_sdk_minor(required=0.2.0,current=0.1.6)";
+    const hostReason = "plugins.compat_host_too_old(required=99.99.99,current=1.4.8)";
+
+    // 点击：展示完整原因，不弹安装确认、不调安装接口
+    fireEvent.click(blocked);
+    await screen.findByText(sdkReason);
+    expect(screen.getByText(hostReason)).toBeTruthy();
+    expect(screen.queryByText(/plugins\.install_confirm_title/)).toBeNull();
+    expect(screen.queryByText("plugins.install_permissions")).toBeNull();
+    expect(mocks.installFromMarket).not.toHaveBeenCalled();
+
+    // 悬停：鼠标移入同样展示原因
+    fireEvent.mouseLeave(blocked);
+    fireEvent.mouseEnter(blocked);
+    await waitFor(() => expect(screen.getByText(sdkReason)).toBeTruthy());
+    expect(screen.getByText(hostReason)).toBeTruthy();
+    expect(screen.queryByText(/plugins\.install_confirm_title/)).toBeNull();
+  });
+
+  it("发现：兼容插件展示大小与版本要求，安装按钮仍可弹出确认", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "bark",
+        name: "Bark 推送",
+        description: "推送到手机",
+        version: "1.1.0",
+        size: 1536,
+        sdkVersion: "0.1.6",
+        minHostVersion: "1.4.8",
+        compatibility: { compatible: true },
+        tier: "official",
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1536 } },
+        installed: false,
+        updateAvailable: false,
+      },
+    ]);
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("Bark 推送");
+    expect(screen.getByText("1.5 KB")).toBeTruthy();
+    expect(screen.getByText("plugins.spec_sdk(version=0.1.6)")).toBeTruthy();
+    expect(screen.getByText("plugins.spec_host(version=1.4.8)")).toBeTruthy();
+    expect(screen.getByText("plugins.market_install")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("plugins.market_install"));
+    await screen.findByText("plugins.install_confirm_title(name=Bark 推送)");
+  });
+
+  it("发现：详情弹窗头部展示大小 / SDK / Krss 要求", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "bark",
+        name: "Bark 推送",
+        description: "推送到手机",
+        version: "0.0.1",
+        size: 2097152,
+        sdkVersion: "0.1.6",
+        minHostVersion: "1.4.8",
+        compatibility: { compatible: true },
+        tier: "official",
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 2097152 } },
+        installed: false,
+        updateAvailable: false,
+      },
+    ]);
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("Bark 推送");
+    fireEvent.click(screen.getByTestId("plugin-market-item-bark"));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("2.0 MB")).toBeTruthy();
+    expect(within(dialog).getByText("plugins.spec_sdk(version=0.1.6)")).toBeTruthy();
+    expect(within(dialog).getByText("plugins.spec_host(version=1.4.8)")).toBeTruthy();
+  });
+
   it("已安装页顶部不再渲染全局 Provider 选择 / 同步状态区块", async () => {
     render(<PluginsSettings />);
     await screen.findByText("Demo 插件");

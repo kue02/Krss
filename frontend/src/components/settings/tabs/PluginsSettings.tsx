@@ -1,9 +1,11 @@
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, ComponentType } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertDialog, Button, Chip, Dropdown, Label, Modal, Tabs } from "@heroui/react";
+import type { TFunction } from "i18next";
+import { AlertDialog, Button, Chip, Dropdown, Label, Modal, Tabs, Tooltip, TooltipContent, TooltipTrigger } from "@heroui/react";
 import type { Components } from "hast-util-to-jsx-runtime";
 import {
+  ChevronDown,
   Compass,
   Download,
   ExternalLink,
@@ -40,7 +42,7 @@ import {
   emptyGrants,
   type PluginGrants,
 } from "@/plugins/grants";
-import type { PluginMeta, PluginSection } from "@/plugins/types";
+import type { PluginCompatIssue, PluginCompatibility, PluginMeta, PluginSection } from "@/plugins/types";
 import { PLUGIN_ICONS, isPluginIconName } from "@/plugins/icon-names";
 import { PluginFieldControl } from "@/plugins/fields";
 import { SettingsSchemaForm } from "@/plugins/SettingsSchemaForm";
@@ -65,6 +67,7 @@ import { queryClient } from "@/lib/queryClient";
 import { parseHtml } from "@/lib/parse-html";
 import { HeroSwitch } from "@/components/ui/hero-switch";
 import { ApiError } from "@/api";
+import { cn } from "@/lib/utils";
 
 /**
  * 插件图标按 manifest 声明的 icon **名字**映射（不再按插件 id 硬编码）：
@@ -112,6 +115,213 @@ function PluginTierChip({ tier }: { tier?: string }) {
     >
       {t(key)}
     </Chip>
+  );
+}
+
+type Translate = TFunction<"translation", undefined>;
+
+/** 字节数 → 人读大小（B / KB 一位小数 / MB 一位小数）；0 或非法值返回 null。 */
+function formatPluginSize(bytes?: number): string | null {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) {
+    return null;
+  }
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+/** 版本不满足的结构化原因 → 当前界面语言文案；未知代码给通用兜底。 */
+function compatIssueText(issue: PluginCompatIssue, t: Translate): string {
+  const vars = {
+    required: issue.requiredVersion,
+    current: issue.currentVersion,
+  };
+  switch (issue.code) {
+    case "sdk_major":
+      return t("plugins.compat_sdk_major", vars);
+    case "sdk_minor":
+      return t("plugins.compat_sdk_minor", vars);
+    case "sdk_too_old":
+      return t("plugins.compat_sdk_too_old", vars);
+    case "host_too_old":
+      return t("plugins.compat_host_too_old", vars);
+    default:
+      return t("plugins.compat_issue_generic");
+  }
+}
+
+/**
+ * 插件规格行：大小 · SDK 要求 · Krss 要求（已安装 / 发现 / 详情共用同一套口径）。
+ * 不满足的那一项标红；未声明写「不限」，内置插件大小写「随宿主」。
+ */
+function PluginSpecs({
+  size,
+  builtin,
+  sdkVersion,
+  minHostVersion,
+  compatibility,
+  className,
+}: {
+  size?: number;
+  builtin?: boolean;
+  sdkVersion?: string;
+  minHostVersion?: string;
+  compatibility?: PluginCompatibility;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  const sizeText = formatPluginSize(size) ?? (builtin ? t("plugins.size_bundled") : null);
+  const sdkIssue = compatibility?.issues?.some((issue) => issue.code.startsWith("sdk_"));
+  const hostIssue = compatibility?.issues?.some((issue) => issue.code === "host_too_old");
+  const parts: { key: string; text: string; destructive?: boolean }[] = [];
+  if (sizeText) parts.push({ key: "size", text: sizeText });
+  parts.push({
+    key: "sdk",
+    text: sdkVersion
+      ? t("plugins.spec_sdk", { version: sdkVersion })
+      : t("plugins.spec_sdk_any"),
+    destructive: sdkIssue,
+  });
+  parts.push({
+    key: "host",
+    text: minHostVersion
+      ? t("plugins.spec_host", { version: minHostVersion })
+      : t("plugins.spec_host_any"),
+    destructive: hostIssue,
+  });
+  return (
+    <span
+      data-slot="plugin-specs"
+      className={cn(
+        "inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-4 tabular-nums text-muted-foreground",
+        className,
+      )}
+    >
+      {parts.map((part, index) => (
+        <span key={part.key} className="inline-flex items-center gap-1.5">
+          {index > 0 && (
+            <span aria-hidden className="text-muted-foreground/40">
+              ·
+            </span>
+          )}
+          <span
+            data-slot={`plugin-spec-${part.key}`}
+            className={cn(part.destructive && "font-medium text-destructive")}
+          >
+            {part.text}
+          </span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * 版本不兼容时的置灰安装/更新按钮：保留按钮语义（aria-disabled），
+ * 悬停、点击（含触屏点按 / 键盘 Enter·空格）都弹出同一条原因浮层；
+ * 点击不会冒泡去开安装确认，也不触发安装请求。
+ */
+function CompatBlockedInstallButton({
+  itemId,
+  label,
+  issues,
+}: {
+  itemId: string;
+  label: string;
+  issues?: PluginCompatIssue[];
+}) {
+  const { t } = useTranslation();
+  const [hoverOpen, setHoverOpen] = useState(false);
+  // 触屏没有 hover：点按后「钉住」原因浮层，点别处 / Esc / 再点一次收起。
+  // 否则移动端点按会先 focus 打开、随后被触摸合成的 hover end 立刻关掉。
+  const [pinned, setPinned] = useState(false);
+  const reasons =
+    issues && issues.length > 0
+      ? issues.map((issue) => compatIssueText(issue, t))
+      : [t("plugins.compat_issue_generic")];
+  const isTouchPointer = () =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(hover: none)").matches;
+
+  useEffect(() => {
+    if (!pinned) return;
+    const triggerSelector = `[data-testid="plugin-market-blocked-${itemId}"]`;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest(triggerSelector)) return;
+      if (target.closest(`[data-compat-tooltip="${itemId}"]`)) return;
+      setPinned(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPinned(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [pinned, itemId]);
+
+  return (
+    <Tooltip
+      delay={100}
+      closeDelay={80}
+      isOpen={hoverOpen || pinned}
+      onOpenChange={setHoverOpen}
+    >
+      <TooltipTrigger
+        tabIndex={0}
+        aria-disabled="true"
+        aria-label={t("plugins.compat_blocked_label", { reason: reasons.join("；") })}
+        data-testid={`plugin-market-blocked-${itemId}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (isTouchPointer()) {
+            setPinned((value) => !value);
+          } else {
+            setHoverOpen(true);
+          }
+        }}
+        onFocus={() => setHoverOpen(true)}
+        onBlur={() => setHoverOpen(false)}
+        onMouseEnter={() => setHoverOpen(true)}
+        onMouseLeave={() => setHoverOpen(false)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            setHoverOpen(true);
+          }
+        }}
+        className="inline-flex h-8 shrink-0 cursor-not-allowed select-none items-center justify-center gap-1.5 rounded-full border border-border bg-secondary px-3 text-xs font-medium text-muted-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40"
+      >
+        <Download className="size-4" aria-hidden />
+        {label}
+      </TooltipTrigger>
+      <TooltipContent
+        offset={8}
+        className="max-w-[min(20rem,calc(100vw-2rem))] rounded-lg border border-border/60 bg-popover/95 px-3 py-2 text-left text-xs leading-relaxed text-popover-foreground backdrop-blur-xl shadow-nf-md"
+      >
+        <div data-compat-tooltip={itemId}>
+          <div className="font-medium text-foreground">
+            {t("plugins.compat_blocked_title")}
+          </div>
+          <ul className="mt-1 space-y-1 text-muted-foreground">
+            {reasons.map((reason, index) => (
+              <li key={index} className="flex gap-1.5">
+                <span aria-hidden className="text-destructive">
+                  •
+                </span>
+                <span>{reason}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -706,6 +916,10 @@ export function PluginsSettings() {
   const [detailHtml, setDetailHtml] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailFailed, setDetailFailed] = useState(false);
+  // 已安装分组折叠状态（按插件 id 记，默认全部展开）：与编辑订阅「来自插件」分组一致。
+  const [collapsedPlugins, setCollapsedPlugins] = useState<Record<string, boolean>>({});
+  const togglePluginCollapsed = (id: string) =>
+    setCollapsedPlugins((prev) => ({ ...prev, [id]: !prev[id] }));
 
   // 权限词人话说明：优先用后端下发的中英说明，缺省回落 i18n 文案，再回落原始词。
   const describePermission = (
@@ -1169,48 +1383,63 @@ export function PluginsSettings() {
                         plugin: plugin.id,
                         lang: pluginLang(i18n?.language),
                       }) || plugin.name;
+                    const collapsed = Boolean(collapsedPlugins[plugin.id]);
+                    const panelId = `plugin-panel-${plugin.id}`;
                     return (
-                      <div
+                      <section
                         key={plugin.id}
                         data-testid={`plugin-item-${plugin.id}`}
-                        className="rounded-lg border border-border/60"
+                        data-plugin-collapsed={collapsed ? "true" : "false"}
+                        className="overflow-hidden rounded-lg border border-border/60"
                       >
-                        {/* 卡头：图标 + 名称/版本/说明/错误 + 右侧开关与卸载 */}
-                        <div className="flex flex-wrap items-start justify-between gap-3 p-3.5">
-                          <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                            <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                              <Icon className="size-4" aria-hidden />
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                                <h3 className="text-sm font-medium text-foreground">
-                                  {cardTitle}
-                                </h3>
-                                <PluginTierChip tier={plugin.tier ?? plugin.source} />
-                                {plugin.version && (
-                                  <span className="text-[11px] tabular-nums text-muted-foreground/70">
-                                    v{plugin.version}
+                        {/* 分组卡头（对齐编辑订阅「来自插件」）：图标盒 + 名称/来源/版本/规格 + 折叠箭头；开关与卸载独立在右侧 */}
+                        <div className="flex flex-col transition-colors hover:bg-secondary/40 md:flex-row md:items-center md:gap-2 md:pr-4">
+                          <button
+                            type="button"
+                            aria-expanded={!collapsed}
+                            aria-controls={collapsed ? undefined : panelId}
+                            data-testid={`plugin-group-toggle-${plugin.id}`}
+                            onClick={() => togglePluginCollapsed(plugin.id)}
+                            className="flex w-full min-w-0 items-center justify-between gap-2 px-3.5 pb-2 pt-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 md:flex-1 md:px-4 md:py-3"
+                          >
+                            <span className="flex min-w-0 flex-1 items-center gap-2">
+                              <span className="flex size-7 shrink-0 items-center justify-center rounded-[8px] border border-border/60 bg-secondary/50 text-muted-foreground">
+                                <Icon className="size-4" aria-hidden />
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <span className="min-w-0 truncate text-[13px] font-semibold text-foreground">
+                                    {cardTitle}
                                   </span>
-                                )}
-                              </div>
-
-                              {plugin.description && (
-                                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                                  {plugin.description}
-                                </p>
+                                  <PluginTierChip tier={plugin.tier ?? plugin.source} />
+                                  {plugin.version && (
+                                    <span className="shrink-0 rounded-full bg-secondary/70 px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums leading-4 text-muted-foreground">
+                                      v{plugin.version}
+                                    </span>
+                                  )}
+                                </span>
+                                <PluginSpecs
+                                  size={plugin.size}
+                                  builtin={plugin.builtin}
+                                  sdkVersion={plugin.sdkVersion}
+                                  minHostVersion={plugin.minHostVersion}
+                                  compatibility={plugin.compatibility}
+                                  className="mt-1"
+                                />
+                              </span>
+                            </span>
+                            <ChevronDown
+                              className={cn(
+                                "size-4 shrink-0 text-muted-foreground transition-transform",
+                                collapsed && "-rotate-90",
                               )}
+                              aria-hidden
+                            />
+                          </button>
 
-                              {/* 崩溃 / 起不来：宿主把原因写在 lastError 里，用户得一眼看见为什么点了没反应 */}
-                              {plugin.lastError && (
-                                <p className="mt-1 text-xs text-destructive">
-                                  {plugin.lastError}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* 开关常驻；卸载是破坏性操作，收进行尾「⋯」菜单，卡片上不再占一行按钮 */}
-                          <div className="flex shrink-0 items-start gap-1">
+                          {/* 开关常驻；卸载是破坏性操作，收进行尾「⋯」菜单。
+                              窄屏时操作区另起一行右对齐，避免把标题和规格挤成竖排 */}
+                          <div className="flex shrink-0 items-center justify-end gap-1 px-3.5 pb-2.5 md:px-0 md:pb-0">
                             <HeroSwitch
                               aria-label={plugin.name}
                               isSelected={plugin.enabled}
@@ -1237,21 +1466,40 @@ export function PluginsSettings() {
                           </div>
                         </div>
 
-                        {/* 授权开关（K0 · F3）：声明 ≠ 授权，逐条开/关；没声明任何能力就整块不出现 */}
-                        {/* key=plugin.id:epoch：换插件时整块重挂；权限确认允许后 epoch+1 重挂，摘要立刻变全开 */}
-                        <PluginGrantsPanel key={`${plugin.id}:${grantsEpoch}`} pluginId={plugin.id} />
+                        {!collapsed && (
+                          <div id={panelId} data-slot="plugin-group-body">
+                            {(plugin.description || plugin.lastError) && (
+                              <div className="space-y-1 border-t border-border/50 px-3.5 py-3 md:px-4">
+                                {plugin.description && (
+                                  <p className="text-xs leading-relaxed text-muted-foreground">
+                                    {plugin.description}
+                                  </p>
+                                )}
+                                {/* 崩溃 / 起不来：宿主把原因写在 lastError 里，用户得一眼看见为什么点了没反应 */}
+                                {plugin.lastError && (
+                                  <p className="text-xs text-destructive">
+                                    {plugin.lastError}
+                                  </p>
+                                )}
+                              </div>
+                            )}
 
-                        {/* 选项：启用且有设置段时直接接在分组内，用一条分隔线与卡头分开；
-                            段自身的标题/说明就是这组选项的标签，不再另加小标题或底色面板 */}
-                        {plugin.enabled && (
-                          <PluginSettingsPanel plugin={plugin} />
+                            {/* 授权开关（K0 · F3）：声明 ≠ 授权，逐条开/关；没声明任何能力就整块不出现 */}
+                            {/* key=plugin.id:epoch：换插件时整块重挂；权限确认允许后 epoch+1 重挂，摘要立刻变全开 */}
+                            <PluginGrantsPanel key={`${plugin.id}:${grantsEpoch}`} pluginId={plugin.id} />
+
+                            {/* 选项：启用且有设置段时直接接在分组内；段自身的标题/说明就是这组选项的标签 */}
+                            {plugin.enabled && (
+                              <PluginSettingsPanel plugin={plugin} />
+                            )}
+                            <PluginTasksPanel pluginId={plugin.id} />
+                            {/* 同步源区块收进插件分组内部：停用插件也按 permissions 渲染并给原因引导 */}
+                            {plugin.permissions?.includes(SYNC_SOURCE_KIND) && (
+                              <SyncSourcePluginSection plugin={plugin} />
+                            )}
+                          </div>
                         )}
-                        <PluginTasksPanel pluginId={plugin.id} />
-                        {/* 同步源区块收进插件卡片内部：停用插件也按 permissions 渲染并给原因引导 */}
-                        {plugin.permissions?.includes(SYNC_SOURCE_KIND) && (
-                          <SyncSourcePluginSection plugin={plugin} />
-                        )}
-                      </div>
+                      </section>
                     );
                   })}
                 </div>
@@ -1295,6 +1543,10 @@ export function PluginsSettings() {
                         const isInstalled = local !== undefined || item.installed;
                         const localVersion = local?.version ?? item.installedVersion;
                         const Icon = pluginIcon(item.icon);
+                        const incompatIssues = item.compatibility?.compatible === false
+                          ? item.compatibility.issues
+                          : undefined;
+                        const blocked = item.compatibility?.compatible === false;
                         return (
                           <div
                             key={item.id}
@@ -1340,8 +1592,15 @@ export function PluginsSettings() {
                                     </span>
                                   )}
                                 </div>
+                                <PluginSpecs
+                                  size={item.size}
+                                  sdkVersion={item.sdkVersion}
+                                  minHostVersion={item.minHostVersion}
+                                  compatibility={item.compatibility}
+                                  className="mt-1"
+                                />
                                 {item.description && (
-                                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                                  <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
                                     {item.description}
                                   </p>
                                 )}
@@ -1360,6 +1619,16 @@ export function PluginsSettings() {
                                 <Button size="sm" variant="ghost" isDisabled>
                                   {t("plugins.market_installed")}
                                 </Button>
+                              ) : blocked ? (
+                                <CompatBlockedInstallButton
+                                  itemId={item.id}
+                                  label={
+                                    item.updateAvailable
+                                      ? t("plugins.market_update")
+                                      : t("plugins.market_install")
+                                  }
+                                  issues={incompatIssues}
+                                />
                               ) : (
                                 <Button
                                   size="sm"
@@ -1734,13 +2003,6 @@ export function PluginsSettings() {
                     <span className="tabular-nums">v{detailItem.version}</span>
                   )}
                   {detailItem?.author && <span>{detailItem.author}</span>}
-                  {detailItem?.minHostVersion && (
-                    <span className="tabular-nums">
-                      {t("plugins.detail_requires_host", {
-                        version: detailItem.minHostVersion,
-                      })}
-                    </span>
-                  )}
                   {isSafeHref(detailItem?.homepage) && (
                     <a
                       href={detailItem.homepage}
@@ -1753,6 +2015,15 @@ export function PluginsSettings() {
                     </a>
                   )}
                 </div>
+                {detailItem && (
+                  <PluginSpecs
+                    size={detailItem.size}
+                    sdkVersion={detailItem.sdkVersion}
+                    minHostVersion={detailItem.minHostVersion}
+                    compatibility={detailItem.compatibility}
+                    className="mt-1"
+                  />
+                )}
               </Modal.Header>
               <Modal.Body>
                 <div className="max-h-[52vh] overflow-y-auto rounded-xl border border-border/50 bg-card/40 px-3.5 py-3">
