@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/kue02/krss/sdk/plugin"
@@ -173,16 +172,4 @@ func applyPluginSelection(ctx context.Context, fields map[string]string, site, a
 		}
 	}
 	return fields
-}
-
-// sortedCredentialSites 稳定排序插件声明的站点，便于响应一致。
-func sortedCredentialSites(sites []string) []string {
-	out := make([]string, 0, len(sites))
-	for _, site := range sites {
-		if site = strings.TrimSpace(site); site != "" {
-			out = append(out, site)
-		}
-	}
-	sort.Strings(out)
-	return out
 }

@@ -14,11 +14,11 @@ import type {
 import { showToast } from "@/stores/toast-store";
 import { cn } from "@/lib/utils";
 import {
-  credentialAccountInitials,
   credentialAccountMeta,
   credentialAccountName,
   credentialSiteName,
 } from "@/plugins/credential-display";
+import { CredentialAccountAvatar } from "@/plugins/CredentialAccountAvatar";
 
 const SITE_MARKS: Record<string, string> = {
   bilibili: "B",
@@ -183,21 +183,11 @@ export function CredentialsSettings() {
                             index > 0 && "border-t border-border/50",
                           )}
                         >
-                          {account.avatar ? (
-                            <img
-                              src={account.avatar}
-                              alt=""
-                              className="size-8 shrink-0 rounded-full bg-muted object-cover"
-                              referrerPolicy="no-referrer"
-                            />
-                          ) : (
-                            <span
-                              aria-hidden="true"
-                              className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary"
-                            >
-                              {credentialAccountInitials(displayName)}
-                            </span>
-                          )}
+                          <CredentialAccountAvatar
+                            account={account}
+                            displayName={displayName}
+                            className="size-8"
+                          />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
                               <span className="truncate">{displayName}</span>

@@ -2041,7 +2041,16 @@
     "schema_qr_verify_help": "验证在弹窗内嵌页面完成；通过后原二维码会自动作废并刷新为新码，扫码成功后将自动保存凭证。",
     "schema_qr_verify_load_failed": "安全验证页加载失败：{{reason}}",
     "schema_qr_resume_failed": "继续登录失败，请重试",
-    "schema_qr_verify_unsupported": "当前插件版本不支持内嵌安全验证，请更新插件后重试"
+    "schema_qr_verify_unsupported": "当前插件版本不支持内嵌安全验证，请更新插件后重试",
+    "credential_clear": "清除此凭证",
+    "credential_clear_confirm_title": "清除已保存凭证？",
+    "credential_clear_site_warning": "将删除凭证库中「{{site}}」的全部 {{count}} 个已保存账号，收藏登录、播放器和其他插件都会失去该站点登录态。",
+    "credential_clear_site_empty": "将清除该插件里「{{site}}」保存的凭证；凭证库目前没有该站点的账号。",
+    "credential_clear_generic": "将清除该设置项已保存的凭证值。",
+    "credential_clear_success": "已清除凭证",
+    "credential_clear_confirm": "确认清除",
+    "schema_clear_credential_warning": "将同时删除凭证库中「{{site}}」的全部 {{count}} 个已保存账号，收藏登录、播放器和其他插件都会失去该站点登录态。",
+    "schema_clear_credential_empty": "凭证库中「{{site}}」目前没有已保存账号，只会清除插件侧选择。"
   },
   "automation": {
     "title": "自动化",

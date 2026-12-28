@@ -1,12 +1,10 @@
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import type { PluginCredentialAccount } from "./api";
-import {
-  credentialAccountInitials,
-  credentialAccountMeta,
-  credentialAccountName,
-} from "./credential-display";
+import { credentialAccountMeta } from "./credential-display";
+import { CredentialAccountRadioList } from "./CredentialAccountRadioList";
 
 /**
  * 凭证字段（契约 v2 §3.2 credential 类型）。
@@ -37,6 +35,10 @@ export interface CredentialFieldProps {
   selectingAccount?: boolean;
   /** 凭证权限/接口错误提示（如插件未获 credentials 授权） */
   credentialError?: string;
+  /** 提供后显示「清除此凭证」入口（任何 credential 字段都能清，不只 Cookie 动作） */
+  onClear?: () => void;
+  /** 正在清除凭证 */
+  clearing?: boolean;
 }
 
 export function CredentialField({
@@ -54,6 +56,8 @@ export function CredentialField({
   onSelectAccount,
   selectingAccount = false,
   credentialError,
+  onClear,
+  clearing = false,
 }: CredentialFieldProps) {
   const { t } = useTranslation();
   const fieldId = useId();
@@ -69,14 +73,27 @@ export function CredentialField({
   return (
     <div className="space-y-3">
       <div>
-        <label htmlFor={fieldId} className="block text-sm font-medium text-foreground">
-          {label}
-          {invalid && (
-            <span className="ml-0.5 text-destructive" aria-hidden="true">
-              *
-            </span>
+        <div className="flex items-start justify-between gap-2">
+          <label htmlFor={fieldId} className="block text-sm font-medium text-foreground">
+            {label}
+            {invalid && (
+              <span className="ml-0.5 text-destructive" aria-hidden="true">
+                *
+              </span>
+            )}
+          </label>
+          {onClear && (
+            <Button
+              size="sm"
+              variant="ghost"
+              isDisabled={disabled || clearing}
+              onPress={onClear}
+              className="-my-1 h-7 shrink-0 px-2 text-[11px] text-muted-foreground"
+            >
+              {t("plugins.credential_clear")}
+            </Button>
           )}
-        </label>
+        </div>
         {help && (
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{help}</p>
         )}
@@ -96,79 +113,20 @@ export function CredentialField({
           <div className="mb-1.5 text-[11px] text-muted-foreground">
             {t("plugins.credential_saved_accounts")}
           </div>
-          <div
-            className="overflow-hidden rounded-xl border border-border bg-card"
-            role="radiogroup"
-            aria-label={t("plugins.credential_saved_accounts")}
-          >
-            {accounts.map((account) => {
-              const active = account.id === selectedId;
-              const displayName = credentialAccountName(
-                account,
-                t("plugins.credential_unnamed_account"),
-              );
-              const meta = credentialAccountMeta(account, displayName, t);
-              return (
-                <button
-                  key={account.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  disabled={disabled || selectingAccount || !onSelectAccount}
-                  onClick={() => {
-                    if (!active) onSelectAccount?.(account.id);
-                  }}
-                  className={cn(
-                    "flex min-h-[52px] w-full items-center gap-2.5 px-3 py-2 text-left transition-colors",
-                    "border-b border-border/60 last:border-b-0",
-                    active ? "bg-accent/5" : "hover:bg-item-hover",
-                    "disabled:cursor-default disabled:opacity-60",
-                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                  )}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "flex size-4 shrink-0 items-center justify-center rounded-full border",
-                      active ? "border-accent bg-accent" : "border-border",
-                    )}
-                  >
-                    {active && <span className="size-1.5 rounded-full bg-accent-foreground" />}
-                  </span>
-                  {account.avatar ? (
-                    <img
-                      src={account.avatar}
-                      alt=""
-                      className="size-7 shrink-0 rounded-full bg-muted object-cover"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    <span
-                      aria-hidden="true"
-                      className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-semibold text-primary"
-                    >
-                      {credentialAccountInitials(displayName)}
-                    </span>
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-                      <span className="truncate">{displayName}</span>
-                      {account.primary && (
-                        <span className="inline-flex h-[18px] shrink-0 items-center rounded-md bg-primary px-1.5 text-[10px] font-medium text-primary-foreground">
-                          {t("credentials.default_badge")}
-                        </span>
-                      )}
-                    </span>
-                    {meta && (
-                      <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
-                        {meta}
-                      </span>
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <CredentialAccountRadioList
+            accounts={accounts}
+            value={selectedId}
+            onChange={(accountId) => {
+              if (accountId !== selectedId) onSelectAccount?.(accountId);
+            }}
+            ariaLabel={t("plugins.credential_saved_accounts")}
+            isDisabled={disabled || selectingAccount || !onSelectAccount}
+            unnamedLabel={t("plugins.credential_unnamed_account")}
+            defaultBadgeLabel={t("credentials.default_badge")}
+            renderMeta={(account, displayName) =>
+              credentialAccountMeta(account, displayName, t)
+            }
+          />
         </div>
       )}
 

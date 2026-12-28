@@ -1,10 +1,15 @@
 package handler
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
+
+	"krss/backend/internal/service"
 )
 
 func TestRewriteVerifyLocation(t *testing.T) {
@@ -55,12 +60,44 @@ func TestRewriteVerifyBodyURLs(t *testing.T) {
 	require.NotContains(t, out, "www.zhihu.com")
 	// 上游 HTML 没有 http-equiv refresh 时原样返回可解析内容。
 	require.Contains(t, string(rewriteVerifyBodyURLs(body, prefix, "")), "www.zhihu.com")
+
+	// 根相对资源/导航、srcset、CSS url()、裸 origin 与 meta refresh 都留在代理前缀下；
+	// 协议相对地址与站外域名保持原样，不生成 prefix.evil.example。
+	rich := []byte(`<link rel="stylesheet" href="/static/app.css">` +
+		`<script src=/js/app.js></script>` +
+		`<img src="/img/a.png" srcset="/img/a.png 1x, /img/a@2x.png 2x">` +
+		`<div style="background:url('/img/bg.png')"></div>` +
+		`<form action="/api/submit"></form><iframe src="//cdn.example/frame"></iframe>` +
+		`<meta http-equiv="refresh" content="0;url=/account/unhuman">` +
+		`<base href="https://www.zhihu.com">` +
+		`<a href="//www.zhihu.com/top">top</a>` +
+		`<a href="https://www.zhihu.com.evil.example/x">evil-suffix</a>`)
+	got := string(rewriteVerifyBodyURLs(rich, prefix, origin))
+	require.Contains(t, got, `href="`+prefix+`/static/app.css"`)
+	require.Contains(t, got, `src=`+prefix+`/js/app.js`)
+	require.Contains(t, got, `src="`+prefix+`/img/a.png"`)
+	require.Contains(t, got, `srcset="`+prefix+`/img/a.png 1x, `+prefix+`/img/a@2x.png 2x"`)
+	require.Contains(t, got, `url('`+prefix+`/img/bg.png')`)
+	require.Contains(t, got, `action="`+prefix+`/api/submit"`)
+	require.Contains(t, got, `src="//cdn.example/frame"`)
+	require.Contains(t, got, `url=`+prefix+`/account/unhuman`)
+	require.Contains(t, got, `href="`+prefix+`/"`)
+	require.Contains(t, got, `href="`+prefix+`/top"`)
+	require.Contains(t, got, `href="https://www.zhihu.com.evil.example/x"`)
+	require.NotContains(t, got, prefix+prefix, "已改写的地址不能再被二次加前缀")
+	// CSS 响应同源改写。
+	css := string(rewriteVerifyBodyURLs([]byte(`body{background:url(/static/bg.png)} a{background:url(https://www.zhihu.com/i.png)}`), prefix, origin))
+	require.Contains(t, css, `url(`+prefix+`/static/bg.png)`)
+	require.Contains(t, css, `url(`+prefix+`/i.png)`)
 }
 
 func TestInjectPluginVerifyScriptPatchesLocationAndPostsToken(t *testing.T) {
 	body := []byte(`<html><head><meta charset="utf-8"></head><body>ok</body></html>`)
 	out := string(injectPluginVerifyScript(body, "/api/plugin-login-verify/tok", "tok", "https://www.zhihu.com", []string{"验证成功"}))
 	require.Contains(t, out, "Location.prototype.replace")
+	require.Contains(t, out, "Element.prototype.setAttribute")
+	require.Contains(t, out, "MutationObserver")
+	require.Contains(t, out, `PP(window.HTMLImageElement, "src")`)
 	require.Contains(t, out, "Location.prototype.assign")
 	require.Contains(t, out, `"krss-login-verified"`)
 	require.Contains(t, out, `T = "tok"`)
@@ -71,4 +108,47 @@ func TestInjectPluginVerifyScriptPatchesLocationAndPostsToken(t *testing.T) {
 	escaped := string(injectPluginVerifyScript(body, "/p", `x"</script>`, "https://www.zhihu.com", nil))
 	require.NotContains(t, escaped, `T="x"</script>"`)
 	require.Contains(t, escaped, `\u003c/script\u003e`)
+}
+
+func TestWriteVerifyProxyResponseSetsSandboxCSPAndRewritesLocation(t *testing.T) {
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/api/plugin-login-verify/tok", nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+	err := writeVerifyProxyResponse(c, "tok", &service.PluginLoginVerifyProxyResponse{
+		Status:   http.StatusFound,
+		Origin:   "https://www.zhihu.com",
+		Location: "https://www.zhihu.com/account/unhuman?type=unhuman",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self'", rec.Header().Get("Content-Security-Policy"))
+	require.Equal(t, "/api/plugin-login-verify/tok/account/unhuman?type=unhuman", rec.Header().Get("Location"))
+	require.Equal(t, "no-referrer", rec.Header().Get("Referrer-Policy"))
+}
+
+func TestLoginVerifyErrorPageSetsSandboxCSP(t *testing.T) {
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/api/plugin-login-verify/tok", nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+	require.NoError(t, loginVerifyErrorPage(c, http.StatusBadGateway, "失败"))
+	require.Equal(t, http.StatusBadGateway, rec.Code)
+	require.Equal(t, "sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self'", rec.Header().Get("Content-Security-Policy"))
+	require.Equal(t, "no-referrer", rec.Header().Get("Referrer-Policy"))
+}
+
+func TestWriteVerifyProxyResponseBlocksOffOriginLocation(t *testing.T) {
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/api/plugin-login-verify/tok", nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+	err := writeVerifyProxyResponse(c, "tok", &service.PluginLoginVerifyProxyResponse{
+		Status:   http.StatusFound,
+		Origin:   "https://www.zhihu.com",
+		Location: "https://evil.example/steal",
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadGateway, rec.Code)
+	require.Empty(t, rec.Header().Get("Location"))
+	require.Contains(t, rec.Body.String(), "站外")
 }

@@ -10,10 +10,10 @@ import type {
 } from "./bridge";
 import type { PluginCredentialAccount } from "./api";
 import {
-  credentialAccountInitials,
-  credentialAccountName,
+  credentialAccountMeta,
   credentialSiteName,
 } from "./credential-display";
+import { CredentialAccountRadioList } from "./CredentialAccountRadioList";
 
 /**
  * 插件自带界面的沙箱容器（56-25）。
@@ -310,77 +310,20 @@ export function SandboxFrame({
                       site: credentialSiteName(pickRequest.site, t),
                     })}
                   </div>
-                  <div
-                    className="mt-3 overflow-hidden rounded-xl border border-border bg-card"
-                    role="radiogroup"
-                    aria-label={t("plugins.credential_pick_title", {
-                      site: credentialSiteName(pickRequest.site, t),
-                    })}
-                  >
-                    {pickRequest.accounts.map((account) => {
-                      const active = account.id === pickedAccountId;
-                      const displayName = credentialAccountName(
-                        account,
-                        t("plugins.credential_unnamed_account"),
-                      );
-                      return (
-                        <button
-                          key={account.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          onClick={() => setPickedAccountId(account.id)}
-                          className={cn(
-                            "flex min-h-[52px] w-full items-center gap-2.5 border-b border-border/60 px-3 py-2 text-left last:border-b-0",
-                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                            active ? "bg-accent/5" : "hover:bg-item-hover",
-                          )}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              "flex size-4 shrink-0 items-center justify-center rounded-full border",
-                              active ? "border-accent bg-accent" : "border-border",
-                            )}
-                          >
-                            {active && (
-                              <span className="size-1.5 rounded-full bg-accent-foreground" />
-                            )}
-                          </span>
-                          {account.avatar ? (
-                            <img
-                              src={account.avatar}
-                              alt=""
-                              className="size-7 shrink-0 rounded-full bg-muted object-cover"
-                              referrerPolicy="no-referrer"
-                            />
-                          ) : (
-                            <span
-                              aria-hidden="true"
-                              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-semibold text-primary"
-                            >
-                              {credentialAccountInitials(displayName)}
-                            </span>
-                          )}
-                          <span className="min-w-0 flex-1">
-                            <span className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-                              <span className="truncate">{displayName}</span>
-                              {account.primary && (
-                                <span className="inline-flex h-[18px] shrink-0 items-center rounded-md bg-primary px-1.5 text-[10px] font-medium text-primary-foreground">
-                                  {t("credentials.default_badge")}
-                                </span>
-                              )}
-                            </span>
-                            {account.label?.trim() &&
-                              account.label.trim() !== displayName && (
-                                <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
-                                  {account.label.trim()}
-                                </span>
-                              )}
-                          </span>
-                        </button>
-                      );
-                    })}
+                  <div className="mt-3">
+                    <CredentialAccountRadioList
+                      accounts={pickRequest.accounts}
+                      value={pickedAccountId}
+                      onChange={setPickedAccountId}
+                      ariaLabel={t("plugins.credential_pick_title", {
+                        site: credentialSiteName(pickRequest.site, t),
+                      })}
+                      unnamedLabel={t("plugins.credential_unnamed_account")}
+                      defaultBadgeLabel={t("credentials.default_badge")}
+                      renderMeta={(account, displayName) =>
+                        credentialAccountMeta(account, displayName, t)
+                      }
+                    />
                   </div>
                 </Modal.Body>
                 <Modal.Footer>
