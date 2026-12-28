@@ -378,7 +378,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
 
   if (avatarAside) {
     // 推荐视图混排：头像左列外壳。顶行 = 订阅名 + 视图标签 + 理由 + 反馈 + 相对时间（贴右）；
-    // 内容列 = 封面 64px + 标题 / 时长·字幕徽章 / 摘要 / 简介 / 进度（不再重复标签·理由·反馈）；
+    // 内容列 = 左封面 64px + 右列（标题 / 一句话摘要 / 时长·字幕徽章 / 简介 / 进度）；
     // 队列 + 播放钮原样收进内容列最右竖排按钮列。
     const asideCard = (
       <RecommendAvatarCard
@@ -390,6 +390,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
         onSelectFeedFromEntry={onSelectFeedFromEntry}
         timeLabel={relativeTime || null}
         showContentTypeBadge={showContentTypeBadge}
+        showBrief={false}
         rootProps={{
           ...longPress.touchHandlers,
           "data-entry-card": "",
@@ -399,33 +400,35 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
           onClick: handleOpen,
         }}
       >
-        <R18Blur active={r18} className="mt-1.5 flex gap-2.5">
-          {coverNode}
-          <div className="flex min-w-0 flex-1 items-start gap-2">
-            <div className="flex min-w-0 flex-1 flex-col">
-              <h3 className="line-clamp-2 min-w-0 text-[14.5px] font-semibold leading-snug text-foreground transition-colors group-hover:text-primary sm:text-[15px]">
-                {title}
-              </h3>
-              {(durationLabel || entry.hasTranscript) && (
-                <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                  {durationLabel && (
-                    <span className="shrink-0 tabular-nums">{durationLabel}</span>
-                  )}
-                  {durationLabel && entry.hasTranscript && (
-                    <span aria-hidden="true">·</span>
-                  )}
-                  {transcriptBadge}
-                </div>
-              )}
-              {/* 一句话摘要已统一收到头像壳顶行订阅名下面（RecommendAvatarCard），不再放标题下面 */}
-              {description && (
-                <p className="mt-1.5 line-clamp-1 text-[13px] leading-relaxed text-muted-foreground/85">
-                  {description}
-                </p>
-              )}
-              {progressNode}
+        <R18Blur active={r18}>
+          <div className="mt-1.5 flex gap-2.5">
+            {coverNode}
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              <div className="flex min-w-0 flex-1 flex-col">
+                <h3 className="line-clamp-2 min-w-0 text-[14.5px] font-semibold leading-snug text-foreground transition-colors group-hover:text-primary sm:text-[15px]">
+                  {title}
+                </h3>
+                <EntryBriefLine entryId={entry.id} dimmed={entry.read} />
+                {(durationLabel || entry.hasTranscript) && (
+                  <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                    {durationLabel && (
+                      <span className="shrink-0 tabular-nums">{durationLabel}</span>
+                    )}
+                    {durationLabel && entry.hasTranscript && (
+                      <span aria-hidden="true">·</span>
+                    )}
+                    {transcriptBadge}
+                  </div>
+                )}
+                {description && (
+                  <p className="mt-1.5 line-clamp-1 text-[13px] leading-relaxed text-muted-foreground/85">
+                    {description}
+                  </p>
+                )}
+                {progressNode}
+              </div>
+              {actionButtons}
             </div>
-            {actionButtons}
           </div>
         </R18Blur>
       </RecommendAvatarCard>

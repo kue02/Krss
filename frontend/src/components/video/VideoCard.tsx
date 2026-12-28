@@ -223,11 +223,10 @@ export const VideoCard = memo(function VideoCard({
       aria-label={displayTitle}
       className={cn(
         "relative block aspect-video overflow-hidden bg-muted text-left",
-        isList
+        // 推荐视图（avatarSide）与原生列表一致：左图右文（标题 + 一句话摘要）
+        isList || avatarAside
           ? "w-32 shrink-0 self-start rounded-lg sm:w-40"
-          : avatarAside
-            ? "w-full rounded-lg"
-            : "w-full",
+          : "w-full",
       )}
     >
       {previewing && directSrc ? (
@@ -263,13 +262,13 @@ export const VideoCard = memo(function VideoCard({
           <span
             className={cn(
               "flex items-center justify-center rounded-full bg-black/45 text-white shadow-lg backdrop-blur-sm transition-transform duration-200 group-hover:scale-110",
-              isList ? "size-9" : "size-12",
+              isList || avatarAside ? "size-9" : "size-12",
             )}
           >
             <Play
               className={cn(
                 "ml-0.5 fill-white text-white",
-                isList ? "size-4" : "size-6",
+                isList || avatarAside ? "size-4" : "size-6",
               )}
             />
           </span>
@@ -315,7 +314,7 @@ export const VideoCard = memo(function VideoCard({
   );
 
   if (avatarAside) {
-    // 推荐视图混排：头像左列外壳；内容列内缩略图布局继续跟随视频视图设置（list 左图右文 / grid 大图在上）
+    // 推荐视图混排：头像左列外壳；内容列固定左图右文（缩略图在左，标题 + 一句话摘要在右）
     return (
       <ContextMenu>
         <ContextMenuTrigger asChild disabled={isMobile}>
@@ -327,6 +326,7 @@ export const VideoCard = memo(function VideoCard({
             onSelectFeedFromEntry={onSelectFeedFromEntry}
             timeLabel={publishedAt}
             showContentTypeBadge={showContentTypeBadge}
+            showBrief={false}
             rootProps={{
               ...longPress.touchHandlers,
               "data-entry-card": "",
@@ -339,22 +339,13 @@ export const VideoCard = memo(function VideoCard({
               onMouseLeave: handleLeave,
             }}
           >
-            <R18Blur
-              active={r18}
-              className={cn(
-                "mt-1.5 flex",
-                isList ? "flex-row items-start gap-3" : "flex-col",
-              )}
-            >
-              {thumbnail}
-              <div
-                className={cn(
-                  "flex min-w-0 flex-1 flex-col gap-1",
-                  isList && "justify-center",
-                )}
-              >
-                {titleRow}
-                {/* 一句话摘要已统一收到头像壳顶行订阅名下面（RecommendAvatarCard），不再放标题下面 */}
+            <R18Blur active={r18}>
+              <div className="mt-1.5 flex items-start gap-3">
+                {thumbnail}
+                <div className="flex min-w-0 flex-1 flex-col gap-1 justify-center">
+                  {titleRow}
+                  <EntryBriefLine entryId={entry.id} dimmed={entry.read} />
+                </div>
               </div>
             </R18Blur>
           </RecommendAvatarCard>

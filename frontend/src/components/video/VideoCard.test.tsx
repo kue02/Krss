@@ -427,13 +427,10 @@ describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
     expect(main.className).not.toContain("sm:contents");
     expect(feedback!.className).not.toMatch(/sm:order-/);
     expect(time!.className).not.toContain("sm:ml-auto");
-    // 一句话摘要在订阅名那一行下面（标题 / 缩略图之前），不再放标题下面
+    // 左图右文：标题和一句话摘要在缩略图右侧的同一列（摘要紧跟标题下面）
     const brief = contentCol.querySelector("[data-entry-brief]")!;
     expect(brief).not.toBeNull();
     expect(brief.textContent).toContain("视频的一句话在订阅名下面");
-    expect(
-      sourceRow.compareDocumentPosition(brief) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
     expect(contentCol.querySelectorAll("[data-entry-brief]")).toHaveLength(1);
     // 移动端标签只留图标：文字 hidden sm:inline，aria-label / title 补文字
     expect(badge!.getAttribute("aria-label")).not.toBeNull();
@@ -456,12 +453,41 @@ describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
     expect(contentCol.querySelectorAll('[data-testid="entry-reason-chips"]')).toHaveLength(1);
     expect(contentCol.querySelectorAll('[data-testid="entry-feedback-actions"]')).toHaveLength(1);
     expect(contentCol.textContent).not.toContain("·");
-    // 标题在摘要下面（摘要紧跟顶行）
+    // 左图右文：缩略图在左，标题和摘要所在的文字列在右、同一行 flex 排布
     const titleEl = contentCol.querySelector("button.line-clamp-2")!;
+    const textCol = brief.parentElement!;
+    const layoutRow = thumb.parentElement!;
+    expect(layoutRow.className).toContain("flex");
+    expect(layoutRow.className).toContain("items-start");
+    expect(layoutRow.contains(textCol)).toBe(true);
+    expect(textCol.contains(titleEl)).toBe(true);
     expect(
-      brief.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING,
+      thumb.compareDocumentPosition(textCol) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      titleEl.compareDocumentPosition(brief) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     unmount();
+
+    // 即使视频视图设置是 grid（默认），推荐视图头像左列形态也固定左图右文
+    const gridAside = render(
+      <VideoCard
+        entry={makeEntry({ id: "aside-video-grid" })}
+        feed={recFeed}
+        onOpen={() => undefined}
+        avatarAside
+        showContentTypeBadge
+      />,
+    );
+    const gridContent = gridAside.container.querySelector("[data-entry-content-col]")!;
+    const gridThumb = gridContent.querySelector<HTMLButtonElement>(
+      "button[data-long-press-root][aria-label]",
+    )!;
+    const gridTitle = gridContent.querySelector("button.line-clamp-2")!;
+    expect(gridThumb.parentElement!.className).toContain("flex");
+    expect(gridThumb.className).toContain("w-32");
+    expect(gridThumb.parentElement!.contains(gridTitle)).toBe(true);
+    gridAside.unmount();
 
     // 原生视频视图（不传 avatarAside）：无头像列，仍是原来的卡片壳
     const native = render(
