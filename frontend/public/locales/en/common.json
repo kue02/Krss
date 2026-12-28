@@ -1244,6 +1244,8 @@
     "check_title": "Version update",
     "current_version": "Current version",
     "latest_version": "Latest version",
+    "commit": "Commit",
+    "release_date": "Release date",
     "check_now": "Check for updates",
     "recheck": "Check again",
     "checking": "Checking…",
