@@ -1500,6 +1500,26 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("migrate sync entries multi alias: %w", err)
 	}
 
+	// Migration 86: 同步源脱离记录（本地托管订阅转换为本地 RSS 后的 durable exclusion）。
+	// 记录 plugin_id + remote_feed_key + feed_id：对账时同 remote key 直接忽略、同 URL 不接管、
+	// 远端缺失不删除本地订阅；local feed 删除时随外键级联清理。幂等（CREATE TABLE IF NOT EXISTS）。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS plugin_sync_detached_feeds (
+			plugin_id       TEXT NOT NULL,
+			remote_feed_key TEXT NOT NULL,
+			feed_id         INTEGER NOT NULL,
+			detached_at     TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (plugin_id, remote_feed_key),
+			UNIQUE (feed_id),
+			FOREIGN KEY (feed_id) REFERENCES feeds(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create plugin_sync_detached_feeds table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_plugin_sync_detached_feeds_plugin ON plugin_sync_detached_feeds(plugin_id)`); err != nil {
+		return fmt.Errorf("create plugin_sync_detached_feeds index: %w", err)
+	}
+
 	return nil
 }
 

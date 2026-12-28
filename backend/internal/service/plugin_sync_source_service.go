@@ -49,6 +49,10 @@ var (
 	ErrSyncSourceDisabled          = errors.New("同步源插件未启用")
 	ErrSyncSourceNotAuthorized     = errors.New("同步源插件未获授权 sync.source")
 	ErrSyncSourceCapabilityMissing = errors.New("同步源插件未注册 sync.source 能力")
+	// ErrFeedNotManaged 本地订阅当前不由任何同步源插件托管（或已脱离），不能执行托管转换。
+	ErrFeedNotManaged = errors.New("该订阅当前不由同步源插件托管")
+	// ErrFeedManagedByOtherPlugin 本地订阅由其它同步源插件托管，当前插件不能脱离它。
+	ErrFeedManagedByOtherPlugin = errors.New("该订阅由其它同步源插件托管，无法转换")
 )
 
 // SyncSourceStatus GET /api/sync-source/status 的响应体（字段名是前端契约，不可改）。
@@ -100,6 +104,9 @@ type SyncSourceService interface {
 	FlushOutbox(ctx context.Context, pluginID string) error
 	// AddPolicy 新增订阅路由策略（通用同步源写网关入口）。
 	AddPolicy(ctx context.Context) (SyncSourceAddPolicy, error)
+	// ConvertManagedFeedToLocal 将插件托管的本地订阅脱离为普通本地 RSS 订阅（仅本地事务，
+	// 不访问远端；ownerPluginID 必须与当前托管映射所属插件一致）。
+	ConvertManagedFeedToLocal(ctx context.Context, feedID int64, ownerPluginID string) (model.Feed, error)
 }
 
 // SyncSourceDeps 同步源服务的依赖（main.go 装配）。
@@ -171,14 +178,19 @@ type syncSourceService struct {
 	autoCooldown  time.Duration
 	invokeTimeout time.Duration
 
-	runMu    sync.Mutex
-	syncing  bool
-	autoMu   sync.Mutex
-	lastAuto time.Time
-	flushMu  sync.Mutex
-	flushing bool
-	timerMu  sync.Mutex
-	timer    *time.Timer
+	runMu      sync.Mutex
+	syncing    bool
+	converting bool
+	autoMu     sync.Mutex
+	lastAuto   time.Time
+	flushMu    sync.Mutex
+	flushing   bool
+	flushDone  chan struct{}
+	timerMu    sync.Mutex
+	timer      *time.Timer
+	// opMu 串行化实际同步执行与转换（转换期间与同步单飞互斥）；convertMu 串行化并发转换请求。
+	opMu      sync.Mutex
+	convertMu sync.Mutex
 }
 
 // NewSyncSourceService 构造同步源服务。
@@ -361,10 +373,16 @@ func (s *syncSourceService) IsSyncing() bool {
 	return s.syncing
 }
 
+func (s *syncSourceService) isConverting() bool {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	return s.converting
+}
+
 func (s *syncSourceService) tryBeginSync() bool {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
-	if s.syncing {
+	if s.syncing || s.converting {
 		return false
 	}
 	s.syncing = true
@@ -454,6 +472,9 @@ type syncFeedAccum struct {
 
 // runSync 一轮完整同步（调用方已持有单飞标志）。
 func (s *syncSourceService) runSync(ctx context.Context, pluginID string) (SyncRunSummary, error) {
+	// 与「转换为本地订阅」互斥：同一时刻只允许一轮同步或一次转换进入真实工作阶段。
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	summary := SyncRunSummary{Ran: true, New: map[int64]int{}, Updated: map[int64]int{}}
 	if s.deps.Sync == nil {
 		return summary, errors.New("同步源仓储未装配")
@@ -633,7 +654,7 @@ func (s *syncSourceService) ingestEntries(
 	if len(entries) == 0 {
 		return nil
 	}
-	links, err := s.deps.Sync.ListFeedLinks(ctx, pluginID)
+	links, ex, err := s.activeFeedLinks(ctx, pluginID)
 	if err != nil {
 		return err
 	}
@@ -668,6 +689,10 @@ func (s *syncSourceService) ingestEntries(
 			continue
 		}
 		feedKey := strings.TrimSpace(remote.FeedKey)
+		// 已脱离同步源的远端订阅条目：不再入库、不再建映射，静默跳过（不算异常 warning）。
+		if _, detached := ex.byKey[feedKey]; detached {
+			continue
+		}
 		feedLink, ok := feedLinkByKey[feedKey]
 		if !ok {
 			warn("条目 %s 引用了未知远端订阅 %s，已跳过", key, feedKey)
@@ -860,10 +885,164 @@ func (s *syncSourceService) postProcessTouched(ctx context.Context, touched map[
 	}
 }
 
+// waitFlushIdle 等正在进行的 outbox 推送结束（转换前确保没有并发 push 写回）。
+func (s *syncSourceService) waitFlushIdle(ctx context.Context) error {
+	for {
+		s.flushMu.Lock()
+		if !s.flushing {
+			s.flushMu.Unlock()
+			return nil
+		}
+		done := s.flushDone
+		s.flushMu.Unlock()
+		if done == nil {
+			continue
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// syncExclusions 当前插件已脱离同步源的订阅索引：按 remote key 与本地 feed id。
+type syncExclusions struct {
+	byKey  map[string]repository.PluginSyncDetachedFeed
+	byFeed map[int64]repository.PluginSyncDetachedFeed
+}
+
+func (s *syncSourceService) loadExclusions(ctx context.Context, pluginID string) (syncExclusions, error) {
+	ex := syncExclusions{
+		byKey:  make(map[string]repository.PluginSyncDetachedFeed),
+		byFeed: make(map[int64]repository.PluginSyncDetachedFeed),
+	}
+	items, err := s.deps.Sync.ListDetachedFeeds(ctx, pluginID)
+	if err != nil {
+		return ex, err
+	}
+	for _, item := range items {
+		ex.byKey[item.RemoteFeedKey] = item
+		ex.byFeed[item.FeedID] = item
+	}
+	return ex, nil
+}
+
+// activeFeedLinks 读取有效托管映射：过滤已脱离订阅（防漏删/遗留映射）并顺手清掉悬挂映射。
+func (s *syncSourceService) activeFeedLinks(ctx context.Context, pluginID string) ([]repository.PluginSyncFeedLink, syncExclusions, error) {
+	ex, err := s.loadExclusions(ctx, pluginID)
+	if err != nil {
+		return nil, ex, err
+	}
+	raw, err := s.deps.Sync.ListFeedLinks(ctx, pluginID)
+	if err != nil {
+		return nil, ex, err
+	}
+	links := make([]repository.PluginSyncFeedLink, 0, len(raw))
+	for _, link := range raw {
+		_, byKey := ex.byKey[link.RemoteFeedKey]
+		_, byFeed := ex.byFeed[link.FeedID]
+		if byKey || byFeed {
+			if err := s.deps.Sync.DeleteFeedLink(ctx, pluginID, link.RemoteFeedKey); err != nil {
+				return nil, ex, err
+			}
+			continue
+		}
+		links = append(links, link)
+	}
+	return links, ex, nil
+}
+
+// ConvertManagedFeedToLocal 将插件托管的本地订阅脱离为普通本地 RSS 订阅。
+// 只做本地原子事务（不访问远端、不取消远端订阅）；写入 durable exclusion 后，
+// reconcileFeeds / ingestEntries / outbox 均把该订阅视为普通本地订阅。
+func (s *syncSourceService) ConvertManagedFeedToLocal(ctx context.Context, feedID int64, ownerPluginID string) (model.Feed, error) {
+	if s.deps.Sync == nil || s.deps.Feeds == nil {
+		return model.Feed{}, errors.New("同步源存储未装配")
+	}
+	ownerPluginID = strings.TrimSpace(ownerPluginID)
+	s.convertMu.Lock()
+	defer s.convertMu.Unlock()
+
+	s.runMu.Lock()
+	s.converting = true
+	s.runMu.Unlock()
+	defer func() {
+		s.runMu.Lock()
+		s.converting = false
+		s.runMu.Unlock()
+	}()
+
+	// 等待正在进行的同步 / 转换释放 opMu；同时 converting=true 阻止新同步启动。
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if err := s.waitFlushIdle(ctx); err != nil {
+		return model.Feed{}, err
+	}
+
+	feed, err := s.deps.Feeds.GetByID(ctx, feedID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return model.Feed{}, ErrNotFound
+		}
+		return model.Feed{}, fmt.Errorf("读取订阅失败: %w", err)
+	}
+	// 幂等：已经转换完成的本地 RSS（同一插件再次调用）直接成功，不再触碰数据。
+	if feed.SourceType == model.FeedSourceRSS {
+		detached, derr := s.deps.Sync.GetDetachedFeedByFeedID(ctx, feed.ID)
+		if derr != nil {
+			return model.Feed{}, fmt.Errorf("查询同步源脱离记录: %w", derr)
+		}
+		if detached != nil && detached.PluginID == ownerPluginID {
+			return feed, nil
+		}
+		return model.Feed{}, ErrFeedNotManaged
+	}
+	if feed.SourceType != model.FeedSourcePlugin {
+		return model.Feed{}, ErrFeedNotManaged
+	}
+	link, err := s.deps.Sync.GetFeedLinkByFeedID(ctx, feed.ID)
+	if err != nil {
+		return model.Feed{}, fmt.Errorf("查询同步源订阅映射: %w", err)
+	}
+	if link == nil {
+		return model.Feed{}, ErrFeedNotManaged
+	}
+	if link.PluginID != ownerPluginID {
+		return model.Feed{}, ErrFeedManagedByOtherPlugin
+	}
+	if err := s.deps.Sync.DetachFeedToLocal(ctx, link.PluginID, feed.ID, nowRFC3339()); err != nil {
+		switch {
+		case errors.Is(err, repository.ErrSyncFeedOwnershipMismatch):
+			return model.Feed{}, ErrFeedManagedByOtherPlugin
+		case errors.Is(err, repository.ErrSyncFeedNotManaged):
+			return model.Feed{}, ErrFeedNotManaged
+		default:
+			return model.Feed{}, fmt.Errorf("转换本地订阅失败: %w", err)
+		}
+	}
+	updated, err := s.deps.Feeds.GetByID(ctx, feed.ID)
+	if err != nil {
+		return model.Feed{}, fmt.Errorf("读取转换后的订阅失败: %w", err)
+	}
+	// 转换成功后触发一次本地 RSS 刷新（异步；失败只记日志，不回滚已完成的转换）。
+	if s.deps.Refresh != nil {
+		id := updated.ID
+		go func() {
+			rctx, cancel := context.WithTimeout(context.Background(), syncSourceMutationTimeout)
+			defer cancel()
+			if err := s.deps.Refresh.RefreshFeed(rctx, id); err != nil {
+				logger.Warn("转换后的订阅本地刷新失败", "module", "plugin_sync", "action", "convert", "resource", "feed", "feed_id", id, "error", err.Error())
+			}
+		}()
+	}
+	return updated, nil
+}
+
 // reconcileFeeds ReplaceFeeds=true 的全量对账：建/更新/接管/删除本地订阅，写映射。
 func (s *syncSourceService) reconcileFeeds(ctx context.Context, pluginID string, remoteFeeds []plugin.SyncFeed, warn func(string, ...interface{})) error {
 	now := nowRFC3339()
-	links, err := s.deps.Sync.ListFeedLinks(ctx, pluginID)
+	links, ex, err := s.activeFeedLinks(ctx, pluginID)
 	if err != nil {
 		return err
 	}
@@ -877,6 +1056,11 @@ func (s *syncSourceService) reconcileFeeds(ctx context.Context, pluginID string,
 		key := strings.TrimSpace(remote.Key)
 		if key == "" {
 			warn("远端订阅缺少 key，已跳过")
+			continue
+		}
+		// 已脱离同步源的同 remote key：完全忽略，不 apply、不接管、不重建映射；
+		// 即使远端 URL/标题/字段发生变化也不影响已转换的本地订阅。
+		if _, detached := ex.byKey[key]; detached {
 			continue
 		}
 		if seen[key] {
@@ -920,6 +1104,17 @@ func (s *syncSourceService) reconcileFeeds(ctx context.Context, pluginID string,
 		existing, err := s.deps.Feeds.FindByURL(ctx, remoteURL)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
+		}
+		if existing != nil {
+			// 已脱离同步源的本地订阅：同 URL 的新 remote key 也不得接管（按冲突跳过）。
+			detached, derr := s.deps.Sync.GetDetachedFeedByFeedID(ctx, existing.ID)
+			if derr != nil {
+				return derr
+			}
+			if detached != nil {
+				warn("远端订阅 %s 与已脱离同步源的本地订阅 %d URL 冲突，已跳过", key, existing.ID)
+				continue
+			}
 		}
 		if existing == nil {
 			feed := model.Feed{
@@ -1032,7 +1227,7 @@ func (s *syncSourceService) localRemoteIconHashes(ctx context.Context, pluginID 
 	if s.deps.Sync == nil || s.deps.Feeds == nil || s.deps.Icons == nil {
 		return nil
 	}
-	links, err := s.deps.Sync.ListFeedLinks(ctx, pluginID)
+	links, _, err := s.activeFeedLinks(ctx, pluginID)
 	if err != nil || len(links) == 0 {
 		return nil
 	}
@@ -1287,7 +1482,7 @@ func (s *syncSourceService) FlushOutbox(ctx context.Context, pluginID string) er
 	if pluginID == "" || s.deps.Sync == nil {
 		return nil
 	}
-	if s.IsSyncing() {
+	if s.IsSyncing() || s.isConverting() {
 		return nil
 	}
 	return s.flushOutboxNow(ctx, pluginID)
@@ -1308,10 +1503,14 @@ func (s *syncSourceService) flushOutboxNow(ctx context.Context, pluginID string)
 		return nil
 	}
 	s.flushing = true
+	done := make(chan struct{})
+	s.flushDone = done
 	s.flushMu.Unlock()
 	defer func() {
 		s.flushMu.Lock()
 		s.flushing = false
+		s.flushDone = nil
+		close(done)
 		s.flushMu.Unlock()
 	}()
 

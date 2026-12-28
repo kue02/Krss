@@ -78,6 +78,8 @@ type SyncSourceFeedGateway interface {
 	ManagedFeedUnavailableError(ctx context.Context, feedID int64) error
 	// UnlinkManagedFeed 显式删除本地订阅对应的远端映射（级联兜底；best-effort 调用）。
 	UnlinkManagedFeed(ctx context.Context, feedID int64) error
+	// ConvertManagedFeedToLocal 将托管订阅脱离为本地 RSS（仅本地事务，不取消远端订阅）。
+	ConvertManagedFeedToLocal(ctx context.Context, feedID int64, ownerPluginID string) (model.Feed, error)
 }
 
 // isTruthySetting 插件开关设置值：true/1/on（trim + 小写）视为开启。

@@ -88,6 +88,21 @@ func (mr *MockFeedServiceMockRecorder) AddWithoutFetch(ctx, feedURL, folderID, t
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddWithoutFetch", reflect.TypeOf((*MockFeedService)(nil).AddWithoutFetch), ctx, feedURL, folderID, titleOverride, feedType)
 }
 
+// ConvertToLocal mocks base method.
+func (m *MockFeedService) ConvertToLocal(ctx context.Context, id int64, ownerPluginID string) (model.Feed, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ConvertToLocal", ctx, id, ownerPluginID)
+	ret0, _ := ret[0].(model.Feed)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ConvertToLocal indicates an expected call of ConvertToLocal.
+func (mr *MockFeedServiceMockRecorder) ConvertToLocal(ctx, id, ownerPluginID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ConvertToLocal", reflect.TypeOf((*MockFeedService)(nil).ConvertToLocal), ctx, id, ownerPluginID)
+}
+
 // Delete mocks base method.
 func (m *MockFeedService) Delete(ctx context.Context, id int64) error {
 	m.ctrl.T.Helper()

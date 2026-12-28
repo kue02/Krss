@@ -114,6 +114,11 @@ type Contribution struct {
 	// settings.schema.groups[].actions[].permissions 归一写入，与插件级 Permissions 区分；
 	// invoke 时按命中该贡献的 RequirePermissions 施加动作级门（feeds:write 允许 hostOps 写 feed 等）。
 	RequirePermissions []string `json:"requirePermissions,omitempty"`
+	// MatchOwnerPlugin 通用的归属匹配开关：为 true 时，只有当前挂点上下文的资源归属插件
+	// 等于贡献所属插件（item.Plugin）才显示/可调用；资源归属由宿主按 surface 注入
+	// （例如 feed.contextmenu 取订阅的同步源插件 id）。本地资源或其它插件的资源不显示。
+	// 空/false = 不限制归属（旧贡献行为不变）。
+	MatchOwnerPlugin bool `json:"matchOwnerPlugin,omitempty"`
 }
 
 // PanelMatch 富面板挂点的匹配谓词对象形式（契约 v2 §5.4）：types/feedIds/hosts 三者

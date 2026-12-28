@@ -448,6 +448,21 @@ func (m *MockPluginFeedHost) EXPECT() *MockPluginFeedHostMockRecorder {
 	return m.recorder
 }
 
+// ConvertToLocal mocks base method.
+func (m *MockPluginFeedHost) ConvertToLocal(ctx context.Context, id int64, ownerPluginID string) (model.Feed, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ConvertToLocal", ctx, id, ownerPluginID)
+	ret0, _ := ret[0].(model.Feed)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ConvertToLocal indicates an expected call of ConvertToLocal.
+func (mr *MockPluginFeedHostMockRecorder) ConvertToLocal(ctx, id, ownerPluginID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ConvertToLocal", reflect.TypeOf((*MockPluginFeedHost)(nil).ConvertToLocal), ctx, id, ownerPluginID)
+}
+
 // List mocks base method.
 func (m *MockPluginFeedHost) List(ctx context.Context, folderID *int64) ([]model.Feed, error) {
 	m.ctrl.T.Helper()

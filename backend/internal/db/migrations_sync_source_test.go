@@ -15,7 +15,7 @@ func TestMigrate_SyncSourceTables(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { conn.Close() })
 
-	for _, table := range []string{"plugin_sync_state", "plugin_sync_feeds", "plugin_sync_entries", "plugin_sync_outbox"} {
+	for _, table := range []string{"plugin_sync_state", "plugin_sync_feeds", "plugin_sync_entries", "plugin_sync_outbox", "plugin_sync_detached_feeds"} {
 		var name string
 		require.NoError(t, conn.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name))
 		require.Equal(t, table, name)
@@ -37,9 +37,11 @@ func TestMigrate_SyncSourceTables(t *testing.T) {
 	require.NoError(t, err)
 	_, err = conn.Exec(`INSERT INTO plugin_sync_outbox (plugin_id, entry_id, kind, action, created_at, updated_at) VALUES ('mf', 20, 'status', 'read', 'now', 'now')`)
 	require.NoError(t, err)
+	_, err = conn.Exec(`INSERT INTO plugin_sync_detached_feeds (plugin_id, remote_feed_key, feed_id, detached_at) VALUES ('mf', 'rf-detached', 10, 'now')`)
+	require.NoError(t, err)
 	_, err = conn.Exec(`DELETE FROM feeds WHERE id = 10`)
 	require.NoError(t, err)
-	for _, table := range []string{"plugin_sync_feeds", "plugin_sync_entries", "plugin_sync_outbox"} {
+	for _, table := range []string{"plugin_sync_feeds", "plugin_sync_entries", "plugin_sync_outbox", "plugin_sync_detached_feeds"} {
 		var count int
 		require.NoError(t, conn.QueryRow(`SELECT COUNT(*) FROM `+table).Scan(&count))
 		require.Equal(t, 0, count, table+" 必须随 feed 级联清空")
@@ -274,4 +276,26 @@ func TestMigrate_SyncEntriesMultiAliasUpgrade(t *testing.T) {
 	require.Equal(t, 0, entryLinks)
 	require.NoError(t, conn.QueryRow(`SELECT COUNT(*) FROM plugin_sync_outbox`).Scan(&outboxRows))
 	require.Equal(t, 0, outboxRows)
+}
+
+func TestMigration86AddsDetachedFeedTable(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { conn.Close() })
+
+	_, err = conn.Exec(`INSERT INTO feeds (id, title, url, created_at, updated_at) VALUES (50, 'f', 'https://example.com/f', 'now', 'now')`)
+	require.NoError(t, err)
+	_, err = conn.Exec(`INSERT INTO plugin_sync_detached_feeds (plugin_id, remote_feed_key, feed_id, detached_at) VALUES ('mf', 'rf', 50, 'now')`)
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, conn.QueryRow(`SELECT COUNT(*) FROM plugin_sync_detached_feeds`).Scan(&count))
+	require.Equal(t, 1, count)
+
+	// 同一 feed 只能有一条脱离记录；同插件同 remote key 全局唯一。
+	_, err = conn.Exec(`INSERT INTO plugin_sync_detached_feeds (plugin_id, remote_feed_key, feed_id, detached_at) VALUES ('other', 'rf2', 50, 'now')`)
+	require.Error(t, err)
+	require.NoError(t, db.Migrate(conn))
+	var version int
+	require.NoError(t, conn.QueryRow(`PRAGMA user_version`).Scan(&version))
+	require.Equal(t, db.SchemaVersion, version)
 }

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/kue02/krss/sdk/model"
 )
 
 // 同步源（sync.source）持久化（迁移 81）：
@@ -33,6 +35,22 @@ type PluginSyncFeedLink struct {
 	FeedID        int64
 	CreatedAt     string
 }
+
+// PluginSyncDetachedFeed 已从同步源脱离的本地订阅（转换为本地 RSS 的 durable exclusion）。
+// 对账时按 (PluginID, RemoteFeedKey) 忽略同 key，按 FeedID 阻止同 URL 接管与远端缺失删除；
+// feed 删除时随外键级联清理。
+type PluginSyncDetachedFeed struct {
+	PluginID      string
+	RemoteFeedKey string
+	FeedID        int64
+	DetachedAt    string
+}
+
+// ErrSyncFeedNotManaged 本地订阅当前没有同步源托管映射（或已不是插件托管状态）。
+var ErrSyncFeedNotManaged = errors.New("feed is not managed by sync source")
+
+// ErrSyncFeedOwnershipMismatch 本地订阅由其它同步源插件托管，调用方无权脱离。
+var ErrSyncFeedOwnershipMismatch = errors.New("feed is managed by another plugin")
 
 // PluginSyncEntryLink 远端 entry ↔ 本地 entry 映射。同一本地 entry 可被同一插件多个远端 key 映射
 // （通用多对一，不写死同步源特例）；RemoteRead/RemoteStarred 是该别名最近一次已知的远端状态。
@@ -88,6 +106,15 @@ type PluginSyncRepository interface {
 	GetFeedLinkByFeedID(ctx context.Context, feedID int64) (*PluginSyncFeedLink, error)
 	UpsertFeedLink(ctx context.Context, pluginID, remoteFeedKey string, feedID int64, now string) error
 	DeleteFeedLink(ctx context.Context, pluginID, remoteFeedKey string) error
+
+	// ListDetachedFeeds 列出该插件已脱离的订阅（remote_feed_key/feed_id 排除集）。
+	ListDetachedFeeds(ctx context.Context, pluginID string) ([]PluginSyncDetachedFeed, error)
+	// GetDetachedFeedByFeedID 按本地 feed 反查脱离记录（不限插件；无记录返回 nil）。
+	GetDetachedFeedByFeedID(ctx context.Context, feedID int64) (*PluginSyncDetachedFeed, error)
+	// DetachFeedToLocal 单事务把托管订阅转成本地 RSS：校验托管归属、置 source_type='rss'、
+	// 清空 sync_fields/etag/last_modified，写 durable exclusion，并清理该 feed 的 feed link、
+	// entry 映射与 outbox 待写项。任何一步失败整体回滚。
+	DetachFeedToLocal(ctx context.Context, pluginID string, feedID int64, now string) error
 
 	GetEntryLink(ctx context.Context, pluginID, remoteEntryKey string) (*PluginSyncEntryLink, error)
 	// ListEntryLinks 列出该插件全部 entry 映射（同步开始前快照用）。
@@ -225,6 +252,104 @@ func (r *pluginSyncRepository) DeleteFeedLink(ctx context.Context, pluginID, rem
 	_, err := r.db.ExecContext(ctx, `DELETE FROM plugin_sync_feeds WHERE plugin_id = ? AND remote_feed_key = ?`, pluginID, remoteFeedKey)
 	if err != nil {
 		return fmt.Errorf("delete plugin sync feed link: %w", err)
+	}
+	return nil
+}
+
+func (r *pluginSyncRepository) ListDetachedFeeds(ctx context.Context, pluginID string) ([]PluginSyncDetachedFeed, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT plugin_id, remote_feed_key, feed_id, detached_at
+		FROM plugin_sync_detached_feeds WHERE plugin_id = ? ORDER BY remote_feed_key
+	`, pluginID)
+	if err != nil {
+		return nil, fmt.Errorf("list plugin sync detached feeds: %w", err)
+	}
+	defer rows.Close()
+	out := make([]PluginSyncDetachedFeed, 0)
+	for rows.Next() {
+		var item PluginSyncDetachedFeed
+		if err := rows.Scan(&item.PluginID, &item.RemoteFeedKey, &item.FeedID, &item.DetachedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *pluginSyncRepository) GetDetachedFeedByFeedID(ctx context.Context, feedID int64) (*PluginSyncDetachedFeed, error) {
+	var item PluginSyncDetachedFeed
+	err := r.db.QueryRowContext(ctx, `
+		SELECT plugin_id, remote_feed_key, feed_id, detached_at
+		FROM plugin_sync_detached_feeds WHERE feed_id = ?
+	`, feedID).Scan(&item.PluginID, &item.RemoteFeedKey, &item.FeedID, &item.DetachedAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get plugin sync detached feed: %w", err)
+	}
+	return &item, nil
+}
+
+func (r *pluginSyncRepository) DetachFeedToLocal(ctx context.Context, pluginID string, feedID int64, now string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin detach feed transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var linkPluginID, remoteFeedKey string
+	err = tx.QueryRowContext(ctx, `
+		SELECT plugin_id, remote_feed_key FROM plugin_sync_feeds WHERE feed_id = ?
+	`, feedID).Scan(&linkPluginID, &remoteFeedKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrSyncFeedNotManaged
+	}
+	if err != nil {
+		return fmt.Errorf("query feed sync link: %w", err)
+	}
+	if linkPluginID != pluginID {
+		return ErrSyncFeedOwnershipMismatch
+	}
+
+	res, err := tx.ExecContext(ctx, `
+		UPDATE feeds
+		SET source_type = ?, sync_fields = '{}', etag = NULL, last_modified = NULL, error_message = NULL, updated_at = ?
+		WHERE id = ? AND source_type = ?
+	`, model.FeedSourceRSS, now, feedID, model.FeedSourcePlugin)
+	if err != nil {
+		return fmt.Errorf("detach feed source: %w", err)
+	}
+	changed, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("detach feed rows affected: %w", err)
+	}
+	if changed != 1 {
+		return ErrSyncFeedNotManaged
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM plugin_sync_detached_feeds WHERE feed_id = ?`, feedID); err != nil {
+		return fmt.Errorf("clear old detached feed: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO plugin_sync_detached_feeds (plugin_id, remote_feed_key, feed_id, detached_at)
+		VALUES (?, ?, ?, ?)
+	`, linkPluginID, remoteFeedKey, feedID, now); err != nil {
+		return fmt.Errorf("insert detached feed: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM plugin_sync_entries WHERE feed_id = ?`, feedID); err != nil {
+		return fmt.Errorf("clear feed entry links: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM plugin_sync_outbox WHERE entry_id IN (SELECT id FROM entries WHERE feed_id = ?)
+	`, feedID); err != nil {
+		return fmt.Errorf("clear feed outbox: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM plugin_sync_feeds WHERE feed_id = ?`, feedID); err != nil {
+		return fmt.Errorf("clear feed sync link: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit detach feed transaction: %w", err)
 	}
 	return nil
 }

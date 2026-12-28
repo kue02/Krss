@@ -3790,6 +3790,13 @@ definitions:
           需要 types/feedIds/hosts 对象谓词时写 MatchSpec（或让 JSON 的 `match` 是对象，
           UnmarshalJSON 会自动解析进 MatchSpec，见下）。
         type: string
+      matchOwnerPlugin:
+        description: |-
+          MatchOwnerPlugin 通用的归属匹配开关：为 true 时，只有当前挂点上下文的资源归属插件
+          等于贡献所属插件（item.Plugin）才显示/可调用；资源归属由宿主按 surface 注入
+          （例如 feed.contextmenu 取订阅的同步源插件 id）。本地资源或其它插件的资源不显示。
+          空/false = 不限制归属（旧贡献行为不变）。
+        type: boolean
       matchSpec:
         allOf:
         - $ref: '#/definitions/plugin.MatchSpec'

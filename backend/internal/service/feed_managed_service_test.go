@@ -82,6 +82,10 @@ func (g *fakeManagedGateway) UnlinkManagedFeed(_ context.Context, feedID int64) 
 	return nil
 }
 
+func (g *fakeManagedGateway) ConvertManagedFeedToLocal(_ context.Context, feedID int64, _ string) (model.Feed, error) {
+	return model.Feed{ID: feedID, SourceType: model.FeedSourceRSS}, nil
+}
+
 func newManagedFeedService(ctrl *gomock.Controller, gw service.SyncSourceFeedGateway) (service.FeedService, *mock.MockFeedRepository, *mock.MockFolderRepository) {
 	feeds := mock.NewMockFeedRepository(ctrl)
 	folders := mock.NewMockFolderRepository(ctrl)

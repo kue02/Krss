@@ -40,7 +40,11 @@ type recordingFeedHost struct {
 		ID  int64
 		URL string
 	}
-	merged   []struct{ Src, Tgt int64 }
+	merged    []struct{ Src, Tgt int64 }
+	converted []struct {
+		ID    int64
+		Owner string
+	}
 	listErr  error
 	writeErr error
 }
@@ -62,14 +66,24 @@ func (h *recordingFeedHost) MergeInto(_ context.Context, sourceID, targetID int6
 	return service.FeedMergeResult{}, h.writeErr
 }
 
+func (h *recordingFeedHost) ConvertToLocal(_ context.Context, id int64, ownerPluginID string) (model.Feed, error) {
+	h.converted = append(h.converted, struct {
+		ID    int64
+		Owner string
+	}{ID: id, Owner: ownerPluginID})
+	return model.Feed{ID: id, SourceType: model.FeedSourceRSS}, h.writeErr
+}
+
 // settingsPlugin 是带 Meta.Settings 的插件替身（动作本身另挂在 Actions 上供 LookupAction 命中）。
 type settingsPlugin struct {
-	meta    plugin.Meta
-	actions []plugin.Action
+	meta          plugin.Meta
+	actions       []plugin.Action
+	contributions []plugin.Contribution
 }
 
 func (p *settingsPlugin) Meta() plugin.Meta                          { return p.meta }
 func (p *settingsPlugin) Actions() []plugin.Action                   { return p.actions }
+func (p *settingsPlugin) Contributions() []plugin.Contribution       { return p.contributions }
 func (p *settingsPlugin) SettingsSections() []plugin.SettingsSection { return nil }
 func (p *settingsPlugin) EntryProcessors() []plugin.EntryProcessor   { return nil }
 func (p *settingsPlugin) FetchClassifiers() []plugin.FetchClassifier { return nil }
@@ -220,4 +234,97 @@ func TestPluginInvoke_HostOpsForbidden(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrPluginHostOpsForbidden)
 	require.Empty(t, feedHost.updated, "被拒绝时不得执行任何写操作")
 	require.Empty(t, feedHost.merged)
+}
+
+// TestPluginInvoke_HostOpsConvertToLocal 通用 hostOps feed.convertToLocal 复用已有 sync.source 授权，
+// 不需要 feeds:write 或新 permission；宿主收到贡献所属插件作为归属校验方，回执保留插件文案。
+func TestPluginInvoke_HostOpsConvertToLocal(t *testing.T) {
+	ctx := context.Background()
+	payload, err := json.Marshal(map[string]any{"ops": []map[string]any{
+		{"op": "feed.convertToLocal", "feedId": 42},
+	}})
+	require.NoError(t, err)
+	action := &settingsResultAction{id: "convertToLocal", result: plugin.InvokeResult{
+		Kind: "hostOps", Payload: payload, Message: "已转换为本地订阅",
+	}}
+	feedHost := &recordingFeedHost{}
+	p := &settingsPlugin{
+		meta: plugin.Meta{ID: "sync-plugin", Name: "Sync", Permissions: []string{"sync.source"}},
+		contributions: []plugin.Contribution{{
+			Plugin: "sync-plugin", ID: "convertToLocal", Surface: plugin.SurfaceFeedContextMenu, Action: "convertToLocal",
+			Label: "转换为订阅", Selection: plugin.SelectionSingle,
+			RequirePermissions: []string{"sync.source"}, MatchOwnerPlugin: true,
+		}},
+		actions: []plugin.Action{action},
+	}
+	svc := newSettingsInvokeService(t, p, feedHost)
+
+	result, err := svc.Invoke(ctx, "sync-plugin", "convertToLocal", plugin.InvokeRequest{
+		Surface: plugin.SurfaceFeedContextMenu, Selection: plugin.Selection{FeedIDs: []int64{42}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "hostOps", result.Kind)
+	require.Equal(t, "已转换为本地订阅", result.Message)
+	require.Contains(t, result.Refresh, "feeds")
+	require.Contains(t, result.Refresh, "entries")
+	require.Len(t, feedHost.converted, 1)
+	require.Equal(t, int64(42), feedHost.converted[0].ID)
+	require.Equal(t, "sync-plugin", feedHost.converted[0].Owner)
+	require.Empty(t, feedHost.updated, "convertToLocal 不应触发 feed.updateUrl")
+	require.Empty(t, feedHost.merged, "convertToLocal 不应触发 feed.merge")
+	var receipt struct {
+		OK      bool     `json:"ok"`
+		Applied int      `json:"applied"`
+		Errors  []string `json:"errors"`
+	}
+	require.NoError(t, json.Unmarshal(result.Payload, &receipt))
+	require.True(t, receipt.OK)
+	require.Equal(t, 1, receipt.Applied)
+	require.Empty(t, receipt.Errors)
+}
+
+// TestPluginInvoke_HostOpsConvertToLocalPermissionGate 转换 op 的权限门：无 sync.source/feeds:write 拒绝；
+// 只有 sync.source 不能借道执行 feed.updateUrl（必须 feeds:write）；混合 op 同样按 feeds:write 门。
+func TestPluginInvoke_HostOpsConvertToLocalPermissionGate(t *testing.T) {
+	ctx := context.Background()
+	convertPayload, err := json.Marshal(map[string]any{"ops": []map[string]any{{"op": "feed.convertToLocal", "feedId": 42}}})
+	require.NoError(t, err)
+	updatePayload, err := json.Marshal(map[string]any{"ops": []map[string]any{{"op": "feed.updateUrl", "feedId": 7, "url": "https://new.example/rss"}}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name    string
+		payload []byte
+		perms   []string
+	}{
+		{name: "convert no permission", payload: convertPayload, perms: nil},
+		{name: "sync.source cannot updateUrl", payload: updatePayload, perms: []string{"sync.source"}},
+		{name: "mixed requires feeds:write", payload: func() []byte {
+			raw, _ := json.Marshal(map[string]any{"ops": []map[string]any{
+				{"op": "feed.convertToLocal", "feedId": 42},
+				{"op": "feed.updateUrl", "feedId": 7, "url": "https://new.example/rss"},
+			}})
+			return raw
+		}(), perms: []string{"sync.source"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			action := &settingsResultAction{id: "convertToLocal", result: plugin.InvokeResult{Kind: "hostOps", Payload: tc.payload}}
+			feedHost := &recordingFeedHost{}
+			p := &settingsPlugin{
+				meta: plugin.Meta{ID: "sync-plugin", Name: "Sync", Permissions: []string{"sync.source", "feeds:write"}},
+				contributions: []plugin.Contribution{{
+					Plugin: "sync-plugin", ID: "convertToLocal", Surface: plugin.SurfaceFeedContextMenu, Action: "convertToLocal",
+					Label: "转换为订阅", Selection: plugin.SelectionSingle, RequirePermissions: tc.perms, MatchOwnerPlugin: true,
+				}},
+				actions: []plugin.Action{action},
+			}
+			svc := newSettingsInvokeService(t, p, feedHost)
+			_, err := svc.Invoke(ctx, "sync-plugin", "convertToLocal", plugin.InvokeRequest{
+				Surface: plugin.SurfaceFeedContextMenu, Selection: plugin.Selection{FeedIDs: []int64{42}},
+			})
+			require.ErrorIs(t, err, service.ErrPluginHostOpsForbidden)
+			require.Empty(t, feedHost.converted)
+			require.Empty(t, feedHost.updated)
+		})
+	}
 }

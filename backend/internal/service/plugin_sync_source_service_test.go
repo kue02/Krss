@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"krss/backend/internal/repository/testutil"
 	"krss/backend/internal/service"
 	servicemock "krss/backend/internal/service/mock"
+	"krss/backend/pkg/network"
 )
 
 const (
@@ -129,7 +131,7 @@ func newSyncTestEnvReg(t *testing.T, reg *plugin.Registry, filterSvc service.Fil
 	settings := repository.NewSettingsRepository(db)
 	require.NoError(t, settings.Set(ctx, syncProviderKey, `{"kind":"sync.source","pluginId":"`+syncTestPluginID+`","id":"`+syncTestProviderID+`"}`))
 	fake := &fakeSyncPlugin{}
-	refresh := service.NewRefreshService(feeds, entries, nil, nil, nil, nil, nil, filterSvc)
+	refresh := service.NewRefreshService(feeds, entries, nil, nil, network.NewClientFactoryForTest(&http.Client{}), nil, nil, filterSvc)
 	deps := service.SyncSourceDeps{
 		Plugins:   fake,
 		Providers: nil,

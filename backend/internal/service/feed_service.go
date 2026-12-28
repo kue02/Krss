@@ -79,6 +79,8 @@ type FeedService interface {
 	WithPluginDataCleaner(cleaner PluginDataEntryCleaner) FeedService
 	// WithSyncSourceFeedGateway 装上同步源托管订阅写网关（可选；nil = 本地 RSS/MCP 行为不变）。
 	WithSyncSourceFeedGateway(gateway SyncSourceFeedGateway) FeedService
+	// ConvertToLocal 将当前由 ownerPluginID 托管的订阅脱离为普通本地 RSS 订阅（通用 hostOps 入口）。
+	ConvertToLocal(ctx context.Context, id int64, ownerPluginID string) (model.Feed, error)
 }
 
 type FeedPreview struct {
@@ -2242,4 +2244,13 @@ func (s *feedService) MergeInto(ctx context.Context, sourceID, targetID int64) (
 		"source_feed_id", source.ID, "target_feed_id", target.ID,
 		"moved_entries", moved, "deduped_entries", deduped)
 	return FeedMergeResult{TargetID: target.ID, MovedEntries: moved, DedupedEntries: deduped}, nil
+}
+
+// ConvertToLocal 将插件托管的订阅脱离为普通本地 RSS 订阅（宿主通用 hostOps 入口）。
+// 委托同步源网关执行单事务本地转换；不访问远端、不取消远端订阅。
+func (s *feedService) ConvertToLocal(ctx context.Context, id int64, ownerPluginID string) (model.Feed, error) {
+	if s.syncFeeds == nil {
+		return model.Feed{}, errors.New("同步源订阅能力未启用")
+	}
+	return s.syncFeeds.ConvertManagedFeedToLocal(ctx, id, ownerPluginID)
 }

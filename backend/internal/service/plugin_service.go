@@ -147,6 +147,9 @@ type PluginFeedHost interface {
 	List(ctx context.Context, folderID *int64) ([]model.Feed, error)
 	UpdateURL(ctx context.Context, id int64, feedURL string) (model.Feed, error)
 	MergeInto(ctx context.Context, sourceID, targetID int64) (FeedMergeResult, error)
+	// ConvertToLocal 把当前由 ownerPluginID 托管的订阅脱离为普通本地 RSS 订阅
+	// （宿主按托管归属校验，只做本地事务，不访问远端）。
+	ConvertToLocal(ctx context.Context, id int64, ownerPluginID string) (model.Feed, error)
 }
 
 // PluginFeedStatsReader 按 feed id 统计条目数/星标数（复用 EntryRepository.FeedEntryStats）。
@@ -1272,7 +1275,7 @@ func isSettingsSurface(surface plugin.Surface) bool {
 // invokeKindHostOps 是 hostOps 结果渲染方式的 Kind（v2 §4.2）。
 const invokeKindHostOps = "hostOps"
 
-// hostOp 是插件 hostOps 结果里的一条写操作（v2 §4.3.1 白名单：feed.updateUrl / feed.merge）。
+// hostOp 是插件 hostOps 结果里的一条写操作（白名单：feed.updateUrl / feed.merge / feed.convertToLocal）。
 // 字段形状与前端 HostOp 类型、插件返回 JSON 对齐。
 type hostOp struct {
 	Op           string `json:"op"`
@@ -1289,14 +1292,13 @@ type hostOpsReceipt struct {
 	Errors  []string `json:"errors"`
 }
 
-// executeHostOps 在宿主侧执行插件返回的 hostOps 写操作（feed.updateUrl / feed.merge）。
-// 权限门取命中 Contribution 的 RequirePermissions（动作级，§3.4/§4.3.1）：未声明 feeds:write 直接拒绝
-// （§九-6 负例）；写能力必须由宿主 feed-service 执行，插件进程只出 JSON、绝不直接写库。
+// executeHostOps 在宿主侧执行插件返回的 hostOps 写操作（feed.updateUrl / feed.merge / feed.convertToLocal）。
+// 权限门取命中 Contribution 的 RequirePermissions（动作级，§3.4/§4.3.1）：未声明对应能力直接拒绝；
+// feed.updateUrl / feed.merge 需要 feeds:write；feed.convertToLocal 复用插件已有的 sync.source 授权
+// （或 feeds:write），由宿主校验订阅归属，不要求重新授权新 permission。
+// 写能力必须由宿主 feed-service 执行，插件进程只出 JSON、绝不直接写库。
 // 返回的 InvokeResult 仍是 Kind=hostOps，但 Payload 换成执行回执 {ok,applied,errors}。
 func (s *pluginService) executeHostOps(ctx context.Context, contribution plugin.Contribution, result plugin.InvokeResult) (plugin.InvokeResult, error) {
-	if !hasPermission(contribution.RequirePermissions, permFeedsWrite) {
-		return plugin.InvokeResult{}, fmt.Errorf("%w: 动作 %s 未声明 %s", ErrPluginHostOpsForbidden, contribution.Action, permFeedsWrite)
-	}
 	if s.feedHost == nil {
 		return plugin.InvokeResult{}, ErrPluginHostOpsUnavailable
 	}
@@ -1307,6 +1309,20 @@ func (s *pluginService) executeHostOps(ctx context.Context, contribution plugin.
 		if err := json.Unmarshal(result.Payload, &payload); err != nil {
 			return plugin.InvokeResult{}, fmt.Errorf("%w: hostOps 载荷解析失败: %v", ErrInvalid, err)
 		}
+	}
+	onlyConvert := len(payload.Ops) > 0
+	for _, op := range payload.Ops {
+		if op.Op != "feed.convertToLocal" {
+			onlyConvert = false
+			break
+		}
+	}
+	if onlyConvert {
+		if !hasPermission(contribution.RequirePermissions, plugin.PermissionSyncSource) && !hasPermission(contribution.RequirePermissions, permFeedsWrite) {
+			return plugin.InvokeResult{}, fmt.Errorf("%w: 动作 %s 未声明 %s", ErrPluginHostOpsForbidden, contribution.Action, plugin.PermissionSyncSource)
+		}
+	} else if !hasPermission(contribution.RequirePermissions, permFeedsWrite) {
+		return plugin.InvokeResult{}, fmt.Errorf("%w: 动作 %s 未声明 %s", ErrPluginHostOpsForbidden, contribution.Action, permFeedsWrite)
 	}
 	applied := 0
 	errs := make([]string, 0)
@@ -1332,6 +1348,16 @@ func (s *pluginService) executeHostOps(ctx context.Context, contribution plugin.
 			} else {
 				applied++
 			}
+		case "feed.convertToLocal":
+			if op.FeedID <= 0 {
+				errs = append(errs, "feed.convertToLocal: feedId 缺失")
+				continue
+			}
+			if _, err := s.feedHost.ConvertToLocal(ctx, op.FeedID, contribution.Plugin); err != nil {
+				errs = append(errs, fmt.Sprintf("feed.convertToLocal(%d): %v", op.FeedID, err))
+			} else {
+				applied++
+			}
 		default:
 			errs = append(errs, fmt.Sprintf("未知 hostOps 操作: %s", op.Op))
 		}
@@ -1342,7 +1368,13 @@ func (s *pluginService) executeHostOps(ctx context.Context, contribution plugin.
 	if !ok {
 		level = "error"
 	}
-	return plugin.InvokeResult{Kind: invokeKindHostOps, Payload: raw, Level: level, Refresh: []string{"feeds"}}, nil
+	refresh := []string{"feeds"}
+	if onlyConvert {
+		refresh = []string{"feeds", "entries"}
+	}
+	return plugin.InvokeResult{
+		Kind: invokeKindHostOps, Payload: raw, Message: result.Message, Level: level, Refresh: refresh,
+	}, nil
 }
 
 // hasPermission 判断权限切片里是否含某权限（去空白，大小写敏感）。
