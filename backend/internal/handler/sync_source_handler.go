@@ -24,6 +24,7 @@ func NewSyncSourceHandler(svc service.SyncSourceService) *SyncSourceHandler {
 func (h *SyncSourceHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/sync-source/status", h.Status)
 	g.POST("/sync-source/sync", h.Sync)
+	g.GET("/sync-source/add-policy", h.AddPolicy)
 }
 
 type syncSourceSyncResponse struct {
@@ -43,6 +44,22 @@ func (h *SyncSourceHandler) Status(c echo.Context) error {
 		return writeServiceError(c, err)
 	}
 	return c.JSON(http.StatusOK, status)
+}
+
+// AddPolicy godoc
+// @Summary 新增订阅路由策略（当前是否把新增订阅先交给同步源插件创建；active=false 即走本地 RSS/MCP）
+// @Tags sync-source
+// @Produce json
+// @Success 200 {object} service.SyncSourceAddPolicy
+// @Failure 409 {object} errorResponse "多个同步源插件同时开启自动新增订阅"
+// @Router /api/sync-source/add-policy [get]
+func (h *SyncSourceHandler) AddPolicy(c echo.Context) error {
+	policy, err := h.service.AddPolicy(c.Request().Context())
+	if err != nil {
+		logger.Error("sync source add policy failed", "module", "handler", "action", "get", "resource", "sync_source", "result", "failed", "error", err)
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, policy)
 }
 
 // Sync godoc

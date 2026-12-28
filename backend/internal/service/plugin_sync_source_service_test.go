@@ -36,6 +36,8 @@ type fakeSyncPlugin struct {
 	requests []plugin.SyncRequest
 	handler  func(ctx context.Context, req plugin.SyncRequest) (plugin.SyncResponse, error)
 	granted  map[string]bool
+	catalog  []plugin.CatalogItem
+	settings map[string]map[string]string
 }
 
 func (f *fakeSyncPlugin) InvokeCapability(ctx context.Context, pluginID, key string, payload json.RawMessage) (plugin.CapabilityResult, error) {
@@ -73,6 +75,30 @@ func (f *fakeSyncPlugin) PermissionGranted(_ context.Context, _ string, perm str
 func (f *fakeSyncPlugin) setHandler(h func(ctx context.Context, req plugin.SyncRequest) (plugin.SyncResponse, error)) {
 	f.mu.Lock()
 	f.handler = h
+	f.mu.Unlock()
+}
+
+// Catalog / PluginSetting 供同步源订阅写网关测试（新增订阅路由策略）。
+func (f *fakeSyncPlugin) Catalog(_ context.Context) ([]plugin.CatalogItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.catalog, nil
+}
+
+func (f *fakeSyncPlugin) PluginSetting(_ context.Context, pluginID, key string) (string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.settings == nil {
+		return "", false
+	}
+	v, ok := f.settings[pluginID][key]
+	return v, ok
+}
+
+func (f *fakeSyncPlugin) setCatalog(items []plugin.CatalogItem, settings map[string]map[string]string) {
+	f.mu.Lock()
+	f.catalog = items
+	f.settings = settings
 	f.mu.Unlock()
 }
 
@@ -231,6 +257,17 @@ func countEntries(t *testing.T, entries repository.EntryRepository, feedID int64
 	list, err := entries.List(context.Background(), repository.EntryListFilter{FeedID: &feedID, IncludeMuted: true, IncludeFolded: true})
 	require.NoError(t, err)
 	return len(list)
+}
+
+func (e *syncTestEnv) seedManagedFeed(t *testing.T) int64 {
+	t.Helper()
+	feed, err := e.feeds.Create(context.Background(), model.Feed{
+		Title:      "Managed",
+		URL:        "https://example.com/managed",
+		SourceType: model.FeedSourcePlugin,
+	})
+	require.NoError(t, err)
+	return feed.ID
 }
 
 func TestSyncSource_PullContractViolation_CursorNotAdvanced(t *testing.T) {
@@ -680,16 +717,15 @@ func TestSyncSource_ManagedFeedProtection(t *testing.T) {
 	feedSvc := service.NewFeedService(env.feeds, env.folders, env.entries, nil, nil, nil, nil, nil)
 	folderSvc := service.NewFolderService(env.folders, env.feeds)
 
-	require.ErrorIs(t, feedSvc.Delete(ctx, managedID), service.ErrPluginFeedManaged)
-	_, err := feedSvc.UpdateURL(ctx, managedID, "https://example.com/other.xml")
-	require.ErrorIs(t, err, service.ErrPluginFeedManaged)
-	require.ErrorIs(t, feedSvc.DeleteBatch(ctx, []int64{normalID, managedID}), service.ErrPluginFeedManaged)
-	// 批量拒绝是整批拒绝：normal 未被删。
-	_, err = env.feeds.GetByID(ctx, normalID)
-	require.NoError(t, err)
 	// 文件夹子树里有托管订阅：整棵拒绝（父与子都在）。
 	require.ErrorIs(t, folderSvc.Delete(ctx, folderID), service.ErrPluginFeedManaged)
 	require.ErrorIs(t, folderSvc.Delete(ctx, childID), service.ErrPluginFeedManaged)
+
+	// 单条/批量删除、改地址均改由同步源网关先远端后本地处理；本环境未接网关，
+	// 不做托管只读拦截（生产环境网关已接线，远端失败会保留本地订阅）。
+	require.NoError(t, feedSvc.Delete(ctx, managedID))
+	_, err := env.feeds.GetByID(ctx, managedID)
+	require.ErrorIs(t, err, sql.ErrNoRows)
 
 	// 普通订阅不受保护逻辑影响。
 	require.NoError(t, feedSvc.Delete(ctx, normalID))

@@ -712,6 +712,11 @@ definitions:
         type: string
       summaryPromptReminder:
         type: string
+      syncFields:
+        additionalProperties:
+          type: string
+        description: SyncFields 托管订阅额外字段 id → 原始文本值（宿主不解析内容）。
+        type: object
       syncSource:
         allOf:
         - $ref: '#/definitions/krss_backend_internal_service.FeedSyncSourceInfo'
@@ -1519,6 +1524,10 @@ definitions:
           CatalogItem 虽嵌了 Meta 带 Settings，但这个手写投影必须显式带出，否则目录接口丢字段。
       source:
         type: string
+      sync:
+        allOf:
+        - $ref: '#/definitions/plugin.SyncCapabilities'
+        description: Sync 同步源通用订阅能力声明（manifest "sync" 段）：订阅写操作、额外字段、文件夹约束、新增路由。
       tier:
         description: Tier / Source 插件来源（builtin / official / thirdparty / community
           / local）
@@ -2223,8 +2232,16 @@ definitions:
         type: integer
       summaryPromptReminder:
         type: string
+      syncFields:
+        additionalProperties:
+          type: string
+        description: SyncFields 可选：托管订阅额外字段整体覆盖；nil = 不改，非 nil（含空 map）= 回传覆盖。
+        type: object
       title:
         description: Title 允许留空：空 = 「恢复默认名称」（52-3，服务端重抓取取名，不是 400）。
+        type: string
+      url:
+        description: URL 可选：只托管订阅允许改地址；nil = 不改。
         type: string
     type: object
   internal_handler.updateFeedURLRequest:
@@ -3260,6 +3277,27 @@ definitions:
         type: object
       version:
         type: integer
+    type: object
+  krss_backend_internal_service.SyncSourceAddPolicy:
+    properties:
+      active:
+        type: boolean
+      allowNestedFolders:
+        type: boolean
+      feedFields:
+        items:
+          $ref: '#/definitions/plugin.SyncFeedField'
+        type: array
+      feedOperations:
+        items:
+          type: string
+        type: array
+      pluginId:
+        type: string
+      pluginName:
+        type: string
+      unavailableReason:
+        type: string
     type: object
   krss_backend_internal_service.SyncSourceStatus:
     properties:
@@ -4363,6 +4401,63 @@ definitions:
     - SurfaceAppCommand
     - SurfaceViewToolbar
     - SurfaceEntryDetailFooter
+  plugin.SyncCapabilities:
+    properties:
+      allowNestedFolders:
+        description: |-
+          AllowNestedFolders 是否允许把托管订阅放进嵌套文件夹（有父级的文件夹）。
+          nil / true = 允许（旧行为）；false = 拒绝并提示，新增订阅也受此约束。
+        type: boolean
+      feedFields:
+        description: FeedFields 插件额外订阅字段声明：宿主在订阅编辑弹层通用渲染，保存时原样回传插件。
+        items:
+          $ref: '#/definitions/plugin.SyncFeedField'
+        type: array
+      feedOperations:
+        description: |-
+          FeedOperations 支持的订阅变更操作：create / update / delete。
+          缺省 = 不支持任何写操作（旧插件只读行为不变）。
+        items:
+          type: string
+        type: array
+      newFeed:
+        allOf:
+        - $ref: '#/definitions/plugin.SyncNewFeedPolicy'
+        description: NewFeed 新增订阅路由声明：开启后宿主把新增订阅先交给本插件创建（作为 plugin 托管订阅）。
+    type: object
+  plugin.SyncFeedField:
+    properties:
+      contexts:
+        description: Contexts 字段出现的位置：edit / create；缺省 = ["edit"]。
+        items:
+          type: string
+        type: array
+      default:
+        type: string
+      help:
+        type: string
+      id:
+        type: string
+      label:
+        type: string
+      options:
+        description: type=select 时的候选值
+        items:
+          $ref: '#/definitions/plugin.Option'
+        type: array
+      placeholder:
+        type: string
+      required:
+        type: boolean
+      type:
+        description: text | textarea | select | password
+        type: string
+    type: object
+  plugin.SyncNewFeedPolicy:
+    properties:
+      enabledSettingKey:
+        type: string
+    type: object
   plugin.Text:
     properties:
       key:
@@ -6551,6 +6646,22 @@ paths:
       summary: Proxy external image
       tags:
       - proxy
+  /api/sync-source/add-policy:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.SyncSourceAddPolicy'
+        "409":
+          description: 多个同步源插件同时开启自动新增订阅
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 新增订阅路由策略（当前是否把新增订阅先交给同步源插件创建；active=false 即走本地 RSS/MCP）
+      tags:
+      - sync-source
   /api/sync-source/status:
     get:
       produces:

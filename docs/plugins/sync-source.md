@@ -10,7 +10,7 @@
 - 同步源插件必须是已安装、**已启用**且用户显式授权了 `sync.source` 权限、并在注册表注册了 `sync.source` 能力的插件。
 - 同步源当前选中的插件记录在设置 `plugin.provider.sync.source`（值为 `ProviderRef` JSON：`{"kind":"sync.source","pluginId":"<id>","id":"<providerId>"}`）。当可用 `sync.source` Provider 只有一个时，无需用户显式选择，ProviderService 自动将其视为当前生效同步源；多个同步源插件时由用户在插件卡片内部的「当前同步源」选择器切换。
 - 插件由用户主动安装并授权；同步源能力调用走宿主的插件能力派发通道（`InvokeCapability`），不直接暴露给其他插件。
-- 同步源创建的本地订阅 `source_type = "plugin"`（`model.FeedSourcePlugin`），由宿主保护为只读：本地不能删除/批量删除/改 URL，文件夹子树内含有插件源订阅时整棵拒绝删除；仅同步源对账可以创建、更新与删除这些订阅。标题、文件夹、阅读模式等本地展示设置仍可修改。
+- 同步源创建的本地订阅 `source_type = "plugin"`（`model.FeedSourcePlugin`）。这类订阅的标题/文件夹/地址/额外字段/删除都经由通用同步源写网关先回写远端、成功后才落本地；远端失败本地保持不变。本地展示设置（阅读模式、自动翻译/摘要、R18 标记、代理覆盖等）仍只改本地，不回写远端。文件夹子树内含有插件源订阅时整棵拒绝删除的保护仍然有效。
 
 ## 2. 能力契约（`sync.source`）
 
@@ -95,6 +95,73 @@
   - 未在 `accepted`/`failed` 中回报的变更按失败处理（记录「插件未回报该条结果」）。
   - 本批没有任何成功删除则停手返回，避免空转；有成功删除则继续下一轮直到清空或失败保留。
 
+### feed.create / feed.update / feed.delete（订阅变更）
+
+`sync.source` 能力除 pull/push 外还支持通用订阅写操作。载荷与结果都放在 `SyncRequest` / `SyncResponse` 的对应字段，错误不通过 RPC 传输错误丢，而是放在 `SyncResponse.Error`（`SyncError`）。
+
+**op=feed.create**（宿主在本地新建订阅、且路由策略开启时先调用）：
+
+```json
+{
+  "op": "feed.create",
+  "feedCreate": {
+    "url": "https://example.com/feed.xml",
+    "title": "用户填写的标题（可空）",
+    "folder": "Tech",
+    "fields": { "field-id": "原始文本值" }
+  }
+}
+```
+
+成功出参：
+
+```json
+{ "op": "feed.create", "feedCreate": { "feed": { "key": "remote-id", "url": "https://example.com/feed.xml", "title": "Title", "folder": "Tech", "fields": { "field-id": "值" } } } }
+```
+
+**op=feed.update**（按远端 `feedKey` 更新；nil 指针维度不改；`folder` 非 nil = 移动，空串 = 移到根目录；`fields` 非 nil = 覆盖对应额外字段，空串 = 清空）：
+
+```json
+{ "op": "feed.update", "feedUpdate": { "feedKey": "remote-id", "title": "新标题", "url": "https://example.com/feed.xml", "folder": "Tech", "fields": { "field-id": "值" } } }
+```
+
+成功出参：`{ "feedUpdate": { "feed": { ... } } }`，字段同 create。
+
+**op=feed.delete**：
+
+```json
+{ "op": "feed.delete", "feedDelete": { "feedKey": "remote-id" } }
+```
+
+成功出参：`{ "feedDelete": { "deleted": true } }`；远端 404 用 `{ "alreadyGone": true }`（宿主同样清本地映射）。
+
+**错误（`SyncError`）**：
+
+```json
+{ "code": "invalid", "message": "上游返回的可读文案", "upstreamStatus": 422, "retryable": false }
+```
+
+宿主按 `code` 映射 HTTP 状态，`message` 原样透出给前端：
+
+| code | 含义 | HTTP |
+| --- | --- | --- |
+| `invalid` | 参数/规则校验失败 | 400 |
+| `not_configured` | 插件未配置（缺地址/Token 等） | 400 |
+| `unsupported` | 插件不支持该操作/字段 | 400 |
+| `conflict` | 冲突/重复（重复 URL 等） | 409 |
+| `unauthorized` | 未认证/无权限 | 409 |
+| `disabled` | 插件/能力不可用 | 409 |
+| `not_found` | 远端对象不存在 | 404 |
+| `upstream` | 上游 5xx / 网络错误 | 502 |
+
+宿主语义：
+
+- 新增订阅是否先交给插件，由 manifest `sync.newFeed.enabledSettingKey` 对应的插件设置开关决定（见 manifest 文档）；0 个开关开启走本地 RSS/MCP 原路径，>1 个开启返回 409 冲突。
+- 编辑/移动/删除托管订阅时，宿主先按本地映射反查 `pluginId + remote feedKey` 调对应 op；插件停用/未授权/缺能力/不可达时保留本地订阅并返回错误。
+- 删除远端返回 404 / `alreadyGone` 视为成功；本地无映射时直接清本地。
+- 文件夹嵌套约束由插件 manifest `sync.allowNestedFolders` 声明：`false` 时托管订阅只能放顶层文件夹，宿主按插件名生成拒绝文案，不写死具体同步源。
+- 本地展示设置（阅读模式、翻译/摘要、R18、代理等）不进入上述 op，只改本地。
+
 ## 3. 持久化（迁移 81）
 
 | 表 | 作用 |
@@ -147,6 +214,26 @@
 - 已在同步中返回 `{"started": false}`（200）。
 - 错误映射：未配置 → 400；插件未安装/停用、未授权 `sync.source`、未注册能力 → 409。
 
+### `GET /api/sync-source/add-policy`
+
+返回当前新增订阅路由策略，字段名是前端契约：
+
+```json
+{
+  "active": true,
+  "pluginId": "miniflux",
+  "pluginName": "Miniflux",
+  "allowNestedFolders": true,
+  "feedOperations": ["create", "update", "delete"],
+  "feedFields": [ { "id": "custom_field", "label": "附加字段", "type": "text" } ],
+  "unavailableReason": ""
+}
+```
+
+- `active=false`：新增订阅走本地 RSS/MCP 原路径。
+- `active=true` 且 `unavailableReason` 非空：策略指向的插件已停用/未授权/缺能力，宿主新建订阅会直接报错，不静默回退本地。
+- 多个开关同时开启 → 409。
+
 ## 5. 自动同步路径
 
 - 全局刷新结束后、单插件源订阅刷新、调度器每 tick 后调用 `SyncIfConfigured`：未配置静默跳过；不可用记 warning 并跳过；自动路径有去重窗口（默认 10s）避免同一轮连跑；pull 单飞，手动触发期间重复点返回 `started=false`。
@@ -158,5 +245,6 @@
 
 - `ErrSyncSourceNotConfigured` → 400。
 - `ErrSyncSourceDisabled` / `ErrSyncSourceNotAuthorized` / `ErrSyncSourceCapabilityMissing` / `ErrPluginFeedManaged` → 409。
+- 订阅变更的 `*service.SyncSourceError`：按 `code` 映射（见 §2「订阅变更」表），`message` 原样透出，响应 `code` 前缀 `sync_source_`。
 
-`ErrPluginFeedManaged` 覆盖：`FeedService.Delete`、`DeleteBatch`（含任意托管订阅整批拒绝）、`UpdateURL`、`FolderService.Delete`（子树内任意托管订阅整棵拒绝）。同步源对账内部删除使用仓储层 `Feeds.Delete`，不受该保护拦截。
+`ErrPluginFeedManaged` 目前只用于文件夹删除保护（子树内含托管订阅整棵拒绝）；单条/批量删除、改 URL 均改由网关按先远端后本地处理，远端失败保留本地。同步源对账内部删除使用仓储层 `Feeds.Delete`，不受该保护拦截。

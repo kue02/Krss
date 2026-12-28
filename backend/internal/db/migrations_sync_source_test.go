@@ -1,6 +1,7 @@
 package db_test
 
 import (
+	"database/sql"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -147,4 +148,39 @@ func TestMigrate_OutboxSplitKindUpgrade(t *testing.T) {
 	require.Equal(t, 0, count20)
 	require.NoError(t, conn.QueryRow(`SELECT COUNT(*) FROM plugin_sync_outbox WHERE entry_id = 21`).Scan(&count21))
 	require.Equal(t, 2, count21)
+}
+
+func TestMigration84AddsFeedSyncFields(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { conn.Close() })
+
+	var cols []string
+	rows, err := conn.Query(`PRAGMA table_info(feeds)`)
+	require.NoError(t, err)
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notnull int
+		var dflt any
+		var pk int
+		require.NoError(t, rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk))
+		cols = append(cols, name)
+	}
+	rows.Close()
+	require.Contains(t, cols, "sync_fields")
+
+	_, err = conn.Exec(`INSERT INTO feeds (id, title, url, created_at, updated_at) VALUES (30, 'f', 'https://example.com/f', 'now', 'now')`)
+	require.NoError(t, err)
+	var raw sql.NullString
+	require.NoError(t, conn.QueryRow(`SELECT sync_fields FROM feeds WHERE id = 30`).Scan(&raw))
+	require.False(t, raw.Valid)
+
+	_, err = conn.Exec(`UPDATE feeds SET sync_fields = '{"k":"v"}' WHERE id = 30`)
+	require.NoError(t, err)
+	require.NoError(t, conn.QueryRow(`SELECT sync_fields FROM feeds WHERE id = 30`).Scan(&raw))
+	require.True(t, raw.Valid)
+	require.JSONEq(t, `{"k":"v"}`, raw.String)
+
+	require.NoError(t, db.Migrate(conn))
 }

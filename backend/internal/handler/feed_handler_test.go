@@ -199,7 +199,7 @@ func TestFeedHandler_Update_Success(t *testing.T) {
 	}
 
 	mockService.EXPECT().
-		Update(gomock.Any(), int64(123), "Updated Title", gomock.Any(), gomock.Any(), gomock.Any()).
+		UpdateFeed(gomock.Any(), gomock.Any()).
 		Return(updatedFeed, nil)
 
 	err := h.Update(c)
@@ -231,7 +231,7 @@ func TestFeedHandler_Update_EmptyTitleRestoresDefault(t *testing.T) {
 	setPathParams(c, map[string]string{"id": "123"})
 
 	mockService.EXPECT().
-		Update(gomock.Any(), int64(123), "   ", (*int64)(nil), gomock.Any(), gomock.Any()).
+		UpdateFeed(gomock.Any(), gomock.Any()).
 		Return(model.Feed{ID: 123, Title: "少数派", Type: "article"}, nil)
 
 	err := h.Update(c)
@@ -434,9 +434,9 @@ func TestFeedHandler_Update_WithSortOrder(t *testing.T) {
 
 	var gotSort *int64
 	mockService.EXPECT().
-		Update(gomock.Any(), int64(123), "New Title", gomock.Any(), gomock.Any(), gomock.Any()).
-		DoAndReturn(func(_ context.Context, _ int64, _ string, _ *int64, _ *string, sortOrder *int64) (model.Feed, error) {
-			gotSort = sortOrder
+		UpdateFeed(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, in service.FeedUpdateInput) (model.Feed, error) {
+			gotSort = in.SortOrder
 			return model.Feed{ID: 123, Title: "New Title", SortOrder: 7}, nil
 		})
 

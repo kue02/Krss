@@ -98,6 +98,8 @@ type SyncSourceService interface {
 	IsSyncing() bool
 	// FlushOutbox 立即推送该插件的待回写队列（去抖回调也用这个）。
 	FlushOutbox(ctx context.Context, pluginID string) error
+	// AddPolicy 新增订阅路由策略（通用同步源写网关入口）。
+	AddPolicy(ctx context.Context) (SyncSourceAddPolicy, error)
 }
 
 // SyncSourceDeps 同步源服务的依赖（main.go 装配）。

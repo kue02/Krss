@@ -53,6 +53,9 @@ type Meta struct {
 	// Settings 插件声明的 settings.schema（v2 §3.2）。nil = 没走 schema，退回 legacy sections。
 	// 宿主把这份作者态 schema 原样下发给前端 SettingsSchemaForm 通用渲染。
 	Settings *SettingsSchema `json:"settings,omitempty"`
+	// Sync 同步源插件声明的通用订阅能力（manifest 的 "sync" 段）：订阅写操作、额外编辑字段、
+	// 文件夹约束、新增订阅路由。nil = 旧插件只读行为。宿主只按声明通用路由，不写死具体同步源语义。
+	Sync *SyncCapabilities `json:"sync,omitempty"`
 	// I18n 插件自带的多语言字典（K0 · F1）：lang（zh / en）→ key → 文案。
 	// 界面贡献里用 {"$t":"key"} 引用；宿主把字典下发给前端，缺失键回落成 key 本身。
 	// 中英必须同步（契约测试会查两边的键集合是否一致）。

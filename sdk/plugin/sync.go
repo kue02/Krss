@@ -41,6 +41,10 @@ type SyncRequest struct {
 	// 插件据此判断哪些远端图标宿主已有，避免每轮重复拉取图标数据并放大同步载荷。
 	// 宿主没有/已清掉该订阅的远端图标时 key 缺省或 value 为空，插件应重新携带 IconData。
 	IconHashes map[string]string `json:"iconHashes,omitempty"`
+	// FeedCreate / FeedUpdate / FeedDelete 对应 op=feed.create/update/delete 的载荷。
+	FeedCreate *SyncFeedCreateRequest `json:"feedCreate,omitempty"`
+	FeedUpdate *SyncFeedUpdateRequest `json:"feedUpdate,omitempty"`
+	FeedDelete *SyncFeedDeleteRequest `json:"feedDelete,omitempty"`
 }
 
 // SyncResponse 一次同步源能力调用的出参。
@@ -48,6 +52,11 @@ type SyncResponse struct {
 	Op   string          `json:"op"`
 	Pull *SyncPullResult `json:"pull,omitempty"`
 	Push *SyncPushResult `json:"push,omitempty"`
+	// FeedCreate / FeedUpdate / FeedDelete 对应订阅变更结果；Error 是通用结构化失败。
+	FeedCreate *SyncFeedCreateResult `json:"feedCreate,omitempty"`
+	FeedUpdate *SyncFeedUpdateResult `json:"feedUpdate,omitempty"`
+	FeedDelete *SyncFeedDeleteResult `json:"feedDelete,omitempty"`
+	Error      *SyncError            `json:"error,omitempty"`
 }
 
 // SyncFeed 远端的一条订阅（拉取结果里 ReplaceFeeds=true 时随 Feeds 返回）。
@@ -68,6 +77,9 @@ type SyncFeed struct {
 	IconMimeType string `json:"iconMimeType,omitempty"`
 	// IconData 是图标原始字节的标准 base64（不含 data: 前缀）。仅当宿主未持有 IconHash 时携带。
 	IconData string `json:"iconData,omitempty"`
+	// Fields 插件声明的额外订阅字段（SyncCapabilities.FeedFields）在远端的当前值：字段 id → 原始文本。
+	// 宿主不解析内容，只原样存储并在编辑弹层回显、在 feed.update 时回传。
+	Fields map[string]string `json:"fields,omitempty"`
 }
 
 // SyncEntry 远端的一条条目。Key / FeedKey 是远端稳定 id（映射主键）。
@@ -118,4 +130,132 @@ type SyncPushFailure struct {
 type SyncPushResult struct {
 	Accepted []SyncChange      `json:"accepted,omitempty"`
 	Failed   []SyncPushFailure `json:"failed,omitempty"`
+}
+
+// ---- 订阅变更能力（sync.source 通用扩展，SDK 0.1.4 向后兼容新增）----
+//
+// sync.source 能力除 pull/push 外，还支持通用订阅写操作：
+//   - op=feed.create：在远端创建订阅（POST），返回 SyncFeedCreateResult.Feed；
+//   - op=feed.update：按远端 feedKey 更新订阅（PUT），返回 SyncFeedUpdateResult.Feed；
+//   - op=feed.delete：按远端 feedKey 删除订阅（DELETE；404 视为远端已不存在，AlreadyGone=true）。
+//
+// 语义约定：
+//   - 所有载荷/结果都放在 SyncRequest / SyncResponse 的对应字段里；错误不通过 RPC 传输错误丢，
+//     而是放在 SyncResponse.Error（SyncError），宿主据此把 Code/Message 原样映射给前端。
+//   - SyncFeed.Fields 是插件声明的额外订阅字段（见 Manifest.Sync.FeedFields）在远端的当前值：
+//     key = 字段 id，value = 当前文本值。插件负责解释字段含义并在 create/update 时映射到自家 API；
+//     宿主不解析、不校验、不执行这些字段。
+//   - SyncCapabilities 由插件 manifest 的 "sync" 段声明（宿主信任边界），用于告诉宿主：
+//     支持哪些订阅写操作、编辑弹层展示哪些额外字段、是否允许嵌套文件夹、新增订阅是否交给本插件。
+const (
+	// SyncOpFeedCreate / SyncOpFeedUpdate / SyncOpFeedDelete：SyncRequest.Op 的订阅变更取值。
+	SyncOpFeedCreate = "feed.create"
+	SyncOpFeedUpdate = "feed.update"
+	SyncOpFeedDelete = "feed.delete"
+
+	// SyncFeedFieldContextEdit / Create：额外字段出现的位置（默认只 edit）。
+	SyncFeedFieldContextEdit   = "edit"
+	SyncFeedFieldContextCreate = "create"
+
+	// SyncFeedOperationCreate / Update / Delete：SyncCapabilities.FeedOperations 取值。
+	SyncFeedOperationCreate = "create"
+	SyncFeedOperationUpdate = "update"
+	SyncFeedOperationDelete = "delete"
+
+	// SyncErrorCode*：SyncError.Code 的通用取值（宿主映射 HTTP 状态；插件可只选这些）。
+	SyncErrorCodeInvalid       = "invalid"        // 参数/规则校验失败（上游 400/422）→ 400
+	SyncErrorCodeConflict      = "conflict"       // 冲突/重复（上游 409 或重复 URL）→ 409
+	SyncErrorCodeNotFound      = "not_found"      // 远端对象不存在（上游 404）→ 404
+	SyncErrorCodeUnauthorized  = "unauthorized"   // 未认证/无权限（上游 401/403）→ 409
+	SyncErrorCodeNotConfigured = "not_configured" // 插件未配置（如缺服务器地址/Token）→ 400
+	SyncErrorCodeDisabled      = "disabled"       // 插件/能力不可用 → 409
+	SyncErrorCodeUnsupported   = "unsupported"    // 插件不支持该操作/字段 → 400
+	SyncErrorCodeUpstream      = "upstream"       // 上游 5xx / 网络错误 → 502
+)
+
+// SyncCapabilities 插件 manifest 的 "sync" 段：通用同步源订阅能力声明。
+// 宿主只按声明做路由、渲染与约束（不写死任何具体同步源的字段名/语义）。
+type SyncCapabilities struct {
+	// FeedOperations 支持的订阅变更操作：create / update / delete。
+	// 缺省 = 不支持任何写操作（旧插件只读行为不变）。
+	FeedOperations []string `json:"feedOperations,omitempty"`
+	// FeedFields 插件额外订阅字段声明：宿主在订阅编辑弹层通用渲染，保存时原样回传插件。
+	FeedFields []SyncFeedField `json:"feedFields,omitempty"`
+	// AllowNestedFolders 是否允许把托管订阅放进嵌套文件夹（有父级的文件夹）。
+	// nil / true = 允许（旧行为）；false = 拒绝并提示，新增订阅也受此约束。
+	AllowNestedFolders *bool `json:"allowNestedFolders,omitempty"`
+	// NewFeed 新增订阅路由声明：开启后宿主把新增订阅先交给本插件创建（作为 plugin 托管订阅）。
+	NewFeed *SyncNewFeedPolicy `json:"newFeed,omitempty"`
+}
+
+// SyncFeedField 插件声明的一个额外订阅字段（通用表单字段描述）。
+// 宿主只负责渲染与回传原始文本；字段语义、校验、发送给上游全部由插件负责。
+type SyncFeedField struct {
+	ID          string   `json:"id"`
+	Label       string   `json:"label"`
+	Type        string   `json:"type"` // text | textarea | select | password
+	Placeholder string   `json:"placeholder,omitempty"`
+	Help        string   `json:"help,omitempty"`
+	Required    bool     `json:"required,omitempty"`
+	Options     []Option `json:"options,omitempty"` // type=select 时的候选值
+	Default     string   `json:"default,omitempty"`
+	// Contexts 字段出现的位置：edit / create；缺省 = ["edit"]。
+	Contexts []string `json:"contexts,omitempty"`
+}
+
+// SyncNewFeedPolicy 新增订阅路由策略：插件设置里 enabledSettingKey（switch 类型，值 "true"）开启时，
+// 宿主把 Krss 的新增订阅先调用本插件的 feed.create，成功后再在本地产成 plugin 托管订阅并建立映射。
+// 宿主不解释该设置键的业务含义，只读取插件设置值并路由/回显错误。
+type SyncNewFeedPolicy struct {
+	EnabledSettingKey string `json:"enabledSettingKey"`
+}
+
+// SyncError 订阅变更失败的结构化错误（宿主按 Code 映射 HTTP 状态，Message 原样展示给用户）。
+type SyncError struct {
+	Code           string `json:"code"`
+	Message        string `json:"message"`
+	UpstreamStatus int    `json:"upstreamStatus,omitempty"`
+	Retryable      bool   `json:"retryable,omitempty"`
+}
+
+// SyncFeedCreateRequest op=feed.create 的入参。
+type SyncFeedCreateRequest struct {
+	URL string `json:"url"`
+	// Title 可选：用户填写的标题；空 = 由远端取默认标题。
+	Title string `json:"title,omitempty"`
+	// Folder 可选：目标顶层文件夹名（对应远端分类）；nil = 交给远端默认分类。
+	Folder *string `json:"folder,omitempty"`
+	// Fields 插件声明的额外字段 id → 原始文本值（可选）。
+	Fields map[string]string `json:"fields,omitempty"`
+}
+
+// SyncFeedUpdateRequest op=feed.update 的入参。nil 指针表示该维度不改；Fields 允许清空字段（传空串）。
+type SyncFeedUpdateRequest struct {
+	FeedKey string  `json:"feedKey"`
+	Title   *string `json:"title,omitempty"`
+	URL     *string `json:"url,omitempty"`
+	// Folder 非 nil = 要移动文件夹；指向空串 = 移到根目录（是否支持由插件决定并返回 SyncError）。
+	Folder *string `json:"folder,omitempty"`
+	// Fields 非 nil = 更新这些额外字段（未出现的字段不改；出现空串 = 清空）。
+	Fields map[string]string `json:"fields,omitempty"`
+}
+
+// SyncFeedDeleteRequest op=feed.delete 的入参。
+type SyncFeedDeleteRequest struct {
+	FeedKey string `json:"feedKey"`
+}
+
+// SyncFeedCreateResult / SyncFeedUpdateResult：成功时返回远端最新订阅状态（含 Fields）。
+type SyncFeedCreateResult struct {
+	Feed *SyncFeed `json:"feed,omitempty"`
+}
+
+type SyncFeedUpdateResult struct {
+	Feed *SyncFeed `json:"feed,omitempty"`
+}
+
+// SyncFeedDeleteResult：Deleted=true 表示远端已删除；AlreadyGone=true 表示远端 404（同样可继续清本地）。
+type SyncFeedDeleteResult struct {
+	Deleted     bool `json:"deleted,omitempty"`
+	AlreadyGone bool `json:"alreadyGone,omitempty"`
 }

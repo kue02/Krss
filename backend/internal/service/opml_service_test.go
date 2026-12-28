@@ -311,6 +311,10 @@ func (s *feedServiceStub) Update(ctx context.Context, id int64, title string, fo
 	return model.Feed{}, nil
 }
 
+func (s *feedServiceStub) UpdateFeed(ctx context.Context, input service.FeedUpdateInput) (model.Feed, error) {
+	return model.Feed{}, nil
+}
+
 func (s *feedServiceStub) MoveToFolder(ctx context.Context, id int64, folderID *int64) (model.Feed, error) {
 	return model.Feed{}, nil
 }
@@ -357,6 +361,11 @@ func (s *feedServiceStub) WithPipeline(_ *service.PipelineRunner) service.FeedSe
 
 // WithPluginDataCleaner 条目级插件数据清理：stub 不接，返回自己即可。
 func (s *feedServiceStub) WithPluginDataCleaner(_ service.PluginDataEntryCleaner) service.FeedService {
+	return s
+}
+
+// WithSyncSourceFeedGateway 同步源托管订阅写网关：stub 不接，返回自己即可。
+func (s *feedServiceStub) WithSyncSourceFeedGateway(_ service.SyncSourceFeedGateway) service.FeedService {
 	return s
 }
 

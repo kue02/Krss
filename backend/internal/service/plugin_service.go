@@ -45,6 +45,10 @@ type PluginService interface {
 	Uninstall(ctx context.Context, id string) ([]plugin.CatalogItem, error)
 	// GetSettings 读插件设置（secret 掩码）。
 	GetSettings(ctx context.Context, id string) (PluginSettingsResult, error)
+	// PluginSetting 读单个插件设置键的裸值（不做掩码、不做前缀补全）：
+	// 内置插件读 settings 表 `plugin.<id>.<key>`；外部插件直接读磁盘 settings.json。
+	// 停用插件也能读。不存在 / 坏 JSON / 键缺失 ⇒ ("", false)。
+	PluginSetting(ctx context.Context, pluginID, key string) (string, bool)
 	// PutSettings 写插件设置；值为掩码 = 不改这一项。
 	PutSettings(ctx context.Context, id string, values map[string]string) (PluginSettingsResult, error)
 	// TestAction 让动作自己发一条测试（Bark「发送测试推送」）。
@@ -848,6 +852,26 @@ func (s *pluginService) GetSettings(ctx context.Context, id string) (PluginSetti
 		values[key] = setting.Value
 	}
 	return PluginSettingsResult{Values: values}, nil
+}
+
+// PluginSetting 读单个裸键设置（不掩码、不补前缀），供同步源新增订阅路由等宿主通用能力判断开关。
+// 内置插件读 settings 表 `plugin.<id>.<key>`；外部插件直接读磁盘 settings.json（停用也能读）。
+func (s *pluginService) PluginSetting(ctx context.Context, pluginID, key string) (string, bool) {
+	pluginID = strings.TrimSpace(pluginID)
+	key = strings.TrimSpace(key)
+	if pluginID == "" || key == "" {
+		return "", false
+	}
+	if s.isExternal(pluginID) {
+		values := s.host.readSettingsFile(pluginID)
+		v, ok := values[key]
+		return v, ok
+	}
+	setting, err := s.settings.Get(ctx, settingsPrefix(pluginID)+key)
+	if err != nil || setting == nil {
+		return "", false
+	}
+	return setting.Value, true
 }
 
 // remoteSecretKeys 该插件 secret 字段的**裸键**（外部插件的设置值不带 plugin.<id>. 前缀）。

@@ -38,6 +38,7 @@
 | `credentialSites` | 否 | 本插件使用的站点共享凭证站点 key 列表（如 `["bilibili"]`，站点可任意自取）；凭证按站点存于统一凭证层（规范键 `site.<site>.credentials`，JSON 字段表 `{field: value}`，字段名不限 `cookie`），同站点跨插件共享；插件凭据接口只能读写这里声明过的站点，详见下文 [credentialSites](#credentials)。 |
 | `contributions` | 否 | 界面贡献声明，见 [ui.md](ui.md)。 |
 | `views` | 否 | 视图声明，见 [ui.md](ui.md)。 |
+| `sync` | 否 | 同步源通用订阅能力声明（写操作、额外字段、文件夹约束、新增订阅路由），见下文 [sync](#sync)。 |
 
 ## permissions
 
@@ -132,6 +133,30 @@
 - **接口**：`GET/PUT /api/plugins/<id>/credentials`、bridge `credentials.get(site)` / `credentials.set(site, values)`、settings schema `type:"credential"` 字段（`site` + `field`）都按站点 + 字段通用读写，不硬编码字段名。
 - **边界**：统一凭证层只存 `site → 字段值`，不存账号列表、主账号标记、昵称头像、来源标签、同步状态等账号元数据；这类收藏视图模型归宿主收藏模块自有存储。
 - 旧站点键（`site.<site>.cookie` / `site.<site>.cookies` / legacy 评论插件设置键）仅作升级兼容回退读取，新插件按上面的字段表口径使用即可。
+
+## sync
+
+`sync` 段声明插件作为同步源（`sync.source`）时的通用订阅能力。宿主只按这份声明做路由、渲染与约束，不写死任何具体同步源的字段名或语义。
+
+```json
+"sync": {
+  "feedOperations": ["create", "update", "delete"],
+  "allowNestedFolders": false,
+  "feedFields": [
+    { "id": "custom_field", "label": "附加字段", "type": "text", "contexts": ["edit", "create"] }
+  ],
+  "newFeed": { "enabledSettingKey": "sync_enabled" }
+}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `feedOperations` | 支持的订阅变更操作：`create` / `update` / `delete`；缺省 = 不支持写操作（旧插件只读行为不变）。 |
+| `feedFields` | 额外订阅字段声明：宿主在编辑弹层通用渲染，保存时原样回传插件；字段语义、校验、发送给上游全部由插件负责。`type` ∈ `text` / `textarea` / `select` / `password`；`contexts` ∈ `edit` / `create`，缺省 `["edit"]`；`select` 用 `options` 给候选值。 |
+| `allowNestedFolders` | 是否允许把托管订阅放进嵌套文件夹；`nil` / `true` = 允许，`false` = 只能放顶层文件夹。 |
+| `newFeed` | 新增订阅路由：`enabledSettingKey` 对应插件设置里的开关（switch，值 `"true"`）；开启后宿主把新增订阅先交本插件 `feed.create`。 |
+
+> 只有声明了 `sync.source` 能力并授权的插件，`sync` 段才会被宿主用于订阅写路由；具体 op 载荷与错误码见 [sync-source.md](sync-source.md)。
 
 ## 兼容声明
 

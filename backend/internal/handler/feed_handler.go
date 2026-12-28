@@ -75,6 +75,10 @@ type updateFeedRequest struct {
 	SummaryPromptReminder *string `json:"summaryPromptReminder"`
 	// SortOrder 拖动排序（迁移 39）：可选，传了才改；只传它（不带 title）即纯排序，不触发重抓默认名。
 	SortOrder *int64 `json:"sortOrder"`
+	// URL 可选：只托管订阅允许改地址；nil = 不改。
+	URL *string `json:"url"`
+	// SyncFields 可选：托管订阅额外字段整体覆盖；nil = 不改，非 nil（含空 map）= 回传覆盖。
+	SyncFields map[string]string `json:"syncFields"`
 }
 
 // 改地址时撞上另一个订阅（RSSHub 换实例后同源）：带上是哪条，前端据此弹「确认合并」
@@ -182,6 +186,8 @@ type feedResponse struct {
 	QualityAutoScore *bool `json:"qualityAutoScore,omitempty"`
 	// SyncSource 插件托管订阅的同步源展示信息（插件 id / 显示名 / 图标），供列表行图标角标使用。
 	SyncSource *service.FeedSyncSourceInfo `json:"syncSource,omitempty"`
+	// SyncFields 托管订阅额外字段 id → 原始文本值（宿主不解析内容）。
+	SyncFields map[string]string `json:"syncFields,omitempty"`
 }
 
 // feedProxyResponse PATCH /feeds/:id/proxy 的回显：订阅本体 + 这一条**实际生效**的结果
@@ -467,7 +473,15 @@ func (h *FeedHandler) Update(c echo.Context) error {
 		}
 		folderID = &fid
 	}
-	feed, err := h.service.Update(c.Request().Context(), id, req.Title, folderID, req.SummaryPromptReminder, req.SortOrder)
+	feed, err := h.service.UpdateFeed(c.Request().Context(), service.FeedUpdateInput{
+		ID:                    id,
+		Title:                 req.Title,
+		FolderID:              folderID,
+		SummaryPromptReminder: req.SummaryPromptReminder,
+		SortOrder:             req.SortOrder,
+		URL:                   req.URL,
+		SyncFields:            req.SyncFields,
+	})
 	if err != nil {
 		logger.Error("feed update failed", "module", "handler", "action", "update", "resource", "feed", "result", "failed", "feed_id", id, "error", err)
 		return writeServiceError(c, err)
@@ -1000,6 +1014,7 @@ func toFeedResponse(feed model.Feed) feedResponse {
 		MCPConfig:             rawJSONOrNil(feed.MCPConfig),
 		IsR18:                 feed.IsR18,
 		QualityAutoScore:      feed.QualityAutoScore,
+		SyncFields:            feed.SyncFields,
 	}
 }
 
