@@ -1665,9 +1665,23 @@ describe("EditFeedDialog 同步源字段（合入主树即时保存）", () => {
     );
     renderDialog(buildPluginFeed());
 
+    // 同步字段不再出现在「常规」页，而是并入「来自插件」里所属插件的分组卡片
+    await waitFor(() => expect(mocks.fetchPlugins).toHaveBeenCalled());
+    expect(screen.queryByTestId("sync-fields-card")).toBeNull();
+    expect(screen.queryByText("feeds.sync_fields_title")).toBeNull();
+    expect(screen.queryByText("备注")).toBeNull();
+    goToSection("feeds.edit_section_plugins");
     await waitFor(() => expect(screen.getByText("备注")).toBeTruthy());
-    expect(screen.getByText("分类")).toBeTruthy();
-    expect(screen.getByText("Token")).toBeTruthy();
+    const minifluxGroup = document.querySelector(
+      'section[data-plugin-id="miniflux"]',
+    ) as HTMLElement;
+    expect(minifluxGroup).not.toBeNull();
+    const syncCard = within(minifluxGroup).getByTestId("sync-fields-card");
+    expect(within(syncCard).getByText("feeds.sync_fields_title")).toBeTruthy();
+    expect(within(minifluxGroup).getByText("Miniflux 适配")).toBeTruthy();
+    expect(within(syncCard).getByText("分类")).toBeTruthy();
+    expect(within(syncCard).getByText("Token")).toBeTruthy();
+    expect(within(minifluxGroup).getByText("1 项")).toBeTruthy();
     expect(screen.getByLabelText("备注")).toHaveProperty("value", "已有备注");
 
     const note = screen.getByLabelText("备注") as HTMLTextAreaElement;
@@ -1696,6 +1710,7 @@ describe("EditFeedDialog 同步源字段（合入主树即时保存）", () => {
     renderDialog(
       buildPluginFeed({ syncFields: { category: "", token: "" } }),
     );
+    goToSection("feeds.edit_section_plugins");
     await waitFor(() => expect(screen.getByText("备注")).toBeTruthy());
     const note = screen.getByLabelText("备注") as HTMLTextAreaElement;
     expect(note.value).toBe("默认备注");
@@ -1725,6 +1740,7 @@ describe("EditFeedDialog 同步源字段（合入主树即时保存）", () => {
         onOpenChange={mocks.onOpenChange}
       />,
     );
+    goToSection("feeds.edit_section_plugins");
     await waitFor(() => expect(screen.getByLabelText("备注")).toBeTruthy());
 
     const note = screen.getByLabelText("备注") as HTMLTextAreaElement;
@@ -1769,7 +1785,8 @@ describe("EditFeedDialog 同步源字段（合入主树即时保存）", () => {
 
   it("plugin 源：URL 可解锁编辑，走 updateFeedUrl，不走本地合并预览", async () => {
     renderDialog(buildPluginFeed());
-    await waitFor(() => expect(screen.getByText("分类")).toBeTruthy());
+    await waitFor(() => expect(mocks.fetchPlugins).toHaveBeenCalled());
+    expect(screen.queryByTestId("sync-fields-card")).toBeNull();
 
     const input = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
     expect(input.readOnly).toBe(true);
@@ -1794,7 +1811,7 @@ describe("EditFeedDialog 同步源字段（合入主树即时保存）", () => {
       new ApiError("Miniflux 拒绝请求：分类不存在", 400),
     );
     renderDialog(buildPluginFeed());
-    await waitFor(() => expect(screen.getByText("分类")).toBeTruthy());
+    await waitFor(() => expect(mocks.fetchPlugins).toHaveBeenCalled());
 
     const input = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
     fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
@@ -1828,6 +1845,21 @@ describe("EditFeedDialog 同步源字段（合入主树即时保存）", () => {
       name: "feeds.sync_plugin_fields_locked",
     }) as HTMLButtonElement;
     expect(editUrl.disabled).toBe(true);
+    expect(screen.queryByTestId("sync-fields-card")).toBeNull();
+
+    goToSection("feeds.edit_section_plugins");
+    await waitFor(() =>
+      expect(
+        screen.getByText("feeds.sync_plugin_paused_edit_hint"),
+      ).toBeTruthy(),
+    );
+    const minifluxGroup = document.querySelector(
+      'section[data-plugin-id="miniflux"]',
+    ) as HTMLElement;
+    expect(minifluxGroup).not.toBeNull();
+    expect(
+      within(minifluxGroup).getByTestId("sync-fields-card"),
+    ).toBeTruthy();
     const note = screen.getByLabelText("备注") as HTMLTextAreaElement;
     expect(note.disabled).toBe(true);
     expect(note.value).toBe("已有备注");
@@ -1859,6 +1891,7 @@ describe("EditFeedDialog 同步源字段（合入主树即时保存）", () => {
 
   it("plugin 源：select 字段变更后立即提交全量 syncFields", async () => {
     renderDialog(buildPluginFeed());
+    goToSection("feeds.edit_section_plugins");
     await waitFor(() => expect(screen.getByText("分类")).toBeTruthy());
 
     await openSelect("分类");
@@ -1898,6 +1931,7 @@ describe("EditFeedDialog 同步源字段（合入主树即时保存）", () => {
         syncFields: {},
       }),
     );
+    goToSection("feeds.edit_section_plugins");
     await waitFor(() =>
       expect(screen.getAllByText(/^字段 \d+$/)).toHaveLength(12),
     );
@@ -1907,10 +1941,48 @@ describe("EditFeedDialog 同步源字段（合入主树即时保存）", () => {
     expect(scroll.className).toContain("flex-1");
   });
 
-  it("本地 RSS：插件声明的字段区块不渲染", async () => {
+  it("本地 RSS：插件声明的字段区块不渲染，来自插件保持空态", async () => {
     renderDialog(buildFeed());
     await waitFor(() => expect(mocks.fetchPlugins).toHaveBeenCalled());
+    expect(screen.queryByTestId("sync-fields-card")).toBeNull();
     expect(screen.queryByText("feeds.sync_fields_title")).toBeNull();
     expect(screen.queryByText("分类")).toBeNull();
+    goToSection("feeds.edit_section_plugins");
+    expect(screen.getByTestId("feed-plugins-empty")).toBeTruthy();
+  });
+
+  it("同步字段与同一插件的 feed.edit 贡献合并在同一张插件卡里，不出现重复分组", async () => {
+    mocks.areaContribs.current = [
+      {
+        id: "miniflux-settings",
+        plugin: "miniflux",
+        area: "feed.edit",
+        title: "Miniflux 设置",
+      } as never,
+    ];
+    renderDialog(buildPluginFeed());
+    goToSection("feeds.edit_section_plugins");
+    await waitFor(() =>
+      expect(screen.getByTestId("feed-plugin-area-miniflux-settings")).toBeTruthy(),
+    );
+    const groups = document.querySelectorAll('section[data-plugin-id="miniflux"]');
+    expect(groups).toHaveLength(1);
+    const group = groups[0] as HTMLElement;
+    expect(within(group).getByText("Miniflux 适配")).toBeTruthy();
+    expect(within(group).getByTestId("feed-plugin-area-miniflux-settings")).toBeTruthy();
+    expect(within(group).getByTestId("sync-fields-card")).toBeTruthy();
+    expect(within(group).getByText("2 项")).toBeTruthy();
+    expect(within(group).queryByText("feeds.edit_plugins_empty_title")).toBeNull();
+  });
+
+  it("托管订阅但插件没有可编辑 sync.feedFields 且无贡献时，来自插件仍显示空态", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      buildSyncPlugin({ sync: { feedFields: [] } }),
+    ]);
+    renderDialog(buildPluginFeed({ syncFields: {} }));
+    await waitFor(() => expect(mocks.fetchPlugins).toHaveBeenCalled());
+    goToSection("feeds.edit_section_plugins");
+    await waitFor(() => expect(screen.getByTestId("feed-plugins-empty")).toBeTruthy());
+    expect(screen.queryByTestId("sync-fields-card")).toBeNull();
   });
 });

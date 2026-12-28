@@ -1278,7 +1278,15 @@
     "folder_overrides_has_custom": "Customized",
     "folder_overrides_confirm_action": "Confirm changes",
     "folder_overrides_diff_colon": ": ",
-    "folder_overrides_confirm_back": "Back"
+    "folder_overrides_confirm_back": "Back",
+    "folder_overrides_set_value": "Set",
+    "folder_overrides_plugins_empty_title": "No plugin-managed feeds in this folder",
+    "folder_overrides_plugins_empty_desc": "Only feeds managed by a sync source plugin have plugin fields that can be bulk-set.",
+    "folder_overrides_plugin_feed_count": "{{count}} managed feeds",
+    "folder_overrides_plugin_loading": "Loading fields for plugin \"{{plugin}}\"…",
+    "folder_overrides_plugin_unavailable": "Plugin \"{{plugin}}\" is disabled or unavailable; its feed fields cannot be set.",
+    "folder_overrides_plugin_no_fields": "Plugin \"{{plugin}}\" has no feed fields to set.",
+    "folder_overrides_plugin_empty_value": "(empty)"
   },
   "entry_list": {
     "all_articles": "All Articles",
