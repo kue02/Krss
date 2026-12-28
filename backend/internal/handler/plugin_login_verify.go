@@ -139,6 +139,7 @@ func writeVerifyProxyResponse(c echo.Context, token string, resp *service.Plugin
 		if contentType == "" {
 			contentType = "text/html; charset=utf-8"
 		}
+		body = rewriteVerifyBodyURLs(body, prefix, resp.Origin)
 		body = injectPluginVerifyScript(body, prefix, token, resp.Origin, resp.SuccessTexts)
 	}
 	return c.Blob(resp.Status, contentType, body)
@@ -171,33 +172,59 @@ func rewriteVerifyLocation(location, origin, prefix string) (string, bool) {
 	if location == "" {
 		return "", true
 	}
-	if origin != "" && strings.HasPrefix(location, origin) {
-		rest := strings.TrimPrefix(location, origin)
-		if rest == "" {
-			rest = "/"
-		}
-		if !strings.HasPrefix(rest, "/") {
-			return "", false
-		}
-		return prefix + rest, true
-	}
-	if parsed, err := url.Parse(origin); err == nil && parsed.Host != "" {
-		hostPrefix := "//" + parsed.Host
-		if strings.HasPrefix(location, hostPrefix) {
-			rest := strings.TrimPrefix(location, hostPrefix)
-			if rest == "" {
-				rest = "/"
-			}
-			if !strings.HasPrefix(rest, "/") {
-				return "", false
-			}
-			return prefix + rest, true
-		}
-	}
 	if strings.HasPrefix(location, "/") && !strings.HasPrefix(location, "//") {
 		return prefix + location, true
 	}
-	return "", false
+	base, err := url.Parse(origin)
+	if err != nil || base.Host == "" {
+		return "", false
+	}
+	target, err := url.Parse(location)
+	if err != nil || target.Host == "" || target.User != nil {
+		return "", false
+	}
+	// 只允许 http / https（含协议相对 //host/...），且主机必须与验证页同源。
+	if target.Scheme == "" && !strings.HasPrefix(location, "//") {
+		return "", false
+	}
+	if target.Scheme != "" && target.Scheme != "http" && target.Scheme != "https" {
+		return "", false
+	}
+	if !strings.EqualFold(target.Host, base.Host) {
+		return "", false
+	}
+	path := target.EscapedPath()
+	if path == "" {
+		path = "/"
+	}
+	rest := path
+	if target.RawQuery != "" {
+		rest += "?" + target.RawQuery
+	}
+	if target.Fragment != "" {
+		rest += "#" + target.EscapedFragment()
+	}
+	return prefix + rest, true
+}
+
+// rewriteVerifyBodyURLs 把上游 HTML 里指向自身 origin 的绝对 URL（https://host、http://host、
+// //host）改写到当前会话代理前缀下。
+//
+// 为什么要改正文而不只改请求拦截：像知乎安全验证页会用内联脚本 window.location.replace('http://host/...')
+// 或 <meta http-equiv="refresh"> 做整页跳转，脚本拦截（fetch/XHR/anchor）覆盖不到 location 赋值，
+// 一旦跳出代理前缀，验证会话 cookie 与后续请求就带不回宿主了。改写同源绝对地址后，跳转仍留在
+// 代理会话里，由宿主统一转发给插件上游。
+func rewriteVerifyBodyURLs(body []byte, prefix, origin string) []byte {
+	base, err := url.Parse(strings.TrimSpace(origin))
+	if err != nil || base.Host == "" {
+		return body
+	}
+	s := string(body)
+	// 先替换带协议的绝对地址，再替换协议相对地址；代理前缀本身不含 //host，不会二次命中。
+	for _, target := range []string{"https://" + base.Host, "http://" + base.Host, "//" + base.Host} {
+		s = strings.ReplaceAll(s, target, prefix)
+	}
+	return []byte(s)
 }
 
 // injectPluginVerifyScript 给代理回来的验证页注入路径改写与验证成功通知脚本。
@@ -213,7 +240,7 @@ func injectPluginVerifyScript(body []byte, prefix, token, origin string, success
 	tokenLiteral, _ := json.Marshal(token)
 	originLiteral, _ := json.Marshal(origin)
 	textsLiteral, _ := json.Marshal(successTexts)
-	script := `<script>(function(){var P=` + string(prefixLiteral) + `,T=` + string(tokenLiteral) + `,O=` + string(originLiteral) + `,S=` + string(textsLiteral) + `;var H=O.replace(/^https?:\/\//,"");function M(u){if(typeof u!=="string"||!u)return u;try{if(u.indexOf(O+"/")===0)return P+u.slice(O.length);if(u===O)return P+"/";if(u.indexOf("//"+H)===0)return P+u.slice(2+H.length);if(u[0]==="/"&&u.indexOf("//")!==0&&u.indexOf(P+"/")!==0&&u!==P)return P+u;}catch(e){}return u}var OF=window.fetch;if(OF){window.fetch=function(input,init){try{if(typeof input==="string"){var ni=M(input);if(ni!==input){input=ni}}else if(input&&input.url){var nu=M(input.url);if(nu!==input.url){init=init||{};init.method=init.method||input.method;if(!init.headers)init.headers=input.headers;if(!init.body&&input.body)init.body=input.body;input=nu}}}catch(e){}return OF.call(this,input,init)}}var OO=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(method,url){try{arguments[1]=M(arguments[1])}catch(e){}return OO.apply(this,arguments)};if(navigator.sendBeacon){var OS=navigator.sendBeacon.bind(navigator);navigator.sendBeacon=function(u,d){try{return OS(M(u),d)}catch(e){return OS(u,d)}}}var HP=history.pushState;if(HP){history.pushState=function(){try{arguments[2]=M(arguments[2])}catch(e){}return HP.apply(this,arguments)}}var HR=history.replaceState;if(HR){history.replaceState=function(){try{arguments[2]=M(arguments[2])}catch(e){}return HR.apply(this,arguments)}}document.addEventListener("click",function(e){try{var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;if(!a)return;var h=a.getAttribute("href");if(!h||h[0]==="#"||h.indexOf("javascript:")===0)return;var m=M(h);if(m!==h){e.preventDefault();window.location.href=m}}},true);document.addEventListener("submit",function(e){try{var f=e.target;if(!f||!f.getAttribute)return;var a=f.getAttribute("action");if(!a)return;var m=M(a);if(m!==a)f.setAttribute("action",m)}catch(e){}},true);var sent=false;function check(){if(sent)return;var t=(document.body&&document.body.innerText)||"";for(var i=0;i<S.length;i++){if(S[i]&&t.indexOf(S[i])>=0){sent=true;try{parent.postMessage({type:"krss-login-verified",token:T},"*")}catch(e){}return}}}setInterval(check,300);check()})();</script>`
+	script := `<script>(function(){var P=` + string(prefixLiteral) + `,T=` + string(tokenLiteral) + `,O=` + string(originLiteral) + `,S=` + string(textsLiteral) + `;var H=O.replace(/^https?:\/\//,"");function M(u){if(typeof u!=="string"||!u)return u;try{var O2=O.replace(/^https:/,"http:");if(u.indexOf(O+"/")===0)return P+u.slice(O.length);if(u.indexOf(O2+"/")===0)return P+u.slice(O2.length);if(u===O||u===O2)return P+"/";if(u.indexOf("//"+H)===0)return P+u.slice(2+H.length);if(u[0]==="/"&&u.indexOf("//")!==0&&u.indexOf(P+"/")!==0&&u!==P)return P+u;}catch(e){}return u}var OF=window.fetch;if(OF){window.fetch=function(input,init){try{if(typeof input==="string"){var ni=M(input);if(ni!==input){input=ni}}else if(input&&input.url){var nu=M(input.url);if(nu!==input.url){init=init||{};init.method=init.method||input.method;if(!init.headers)init.headers=input.headers;if(!init.body&&input.body)init.body=input.body;input=nu}}}catch(e){}return OF.call(this,input,init)}}var OO=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(method,url){try{arguments[1]=M(arguments[1])}catch(e){}return OO.apply(this,arguments)};if(navigator.sendBeacon){var OS=navigator.sendBeacon.bind(navigator);navigator.sendBeacon=function(u,d){try{return OS(M(u),d)}catch(e){return OS(u,d)}}}var HP=history.pushState;if(HP){history.pushState=function(){try{arguments[2]=M(arguments[2])}catch(e){}return HP.apply(this,arguments)}}var HR=history.replaceState;if(HR){history.replaceState=function(){try{arguments[2]=M(arguments[2])}catch(e){}return HR.apply(this,arguments)}}try{var LR=Location.prototype.replace,LA=Location.prototype.assign;if(LR){Location.prototype.replace=function(u){return LR.call(this,M(String(u)))}}if(LA){Location.prototype.assign=function(u){return LA.call(this,M(String(u)))}}}catch(e){}try{var HD=Object.getOwnPropertyDescriptor(Location.prototype,"href");if(HD&&HD.set){Object.defineProperty(Location.prototype,"href",{get:HD.get,set:function(u){HD.set.call(this,M(String(u)))},configurable:true})}}catch(e){}try{var WO=window.open;if(WO){window.open=function(u){var m=M(u);return WO.apply(window,[m].concat([].slice.call(arguments,1)))}}}catch(e){}document.addEventListener("click",function(e){try{var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;if(!a)return;var h=a.getAttribute("href");if(!h||h[0]==="#"||h.indexOf("javascript:")===0)return;var m=M(h);if(m!==h){e.preventDefault();window.location.href=m}}},true);document.addEventListener("submit",function(e){try{var f=e.target;if(!f||!f.getAttribute)return;var a=f.getAttribute("action");if(!a)return;var m=M(a);if(m!==a)f.setAttribute("action",m)}catch(e){}},true);var sent=false;function check(){if(sent)return;var t=(document.body&&document.body.innerText)||"";for(var i=0;i<S.length;i++){if(S[i]&&t.indexOf(S[i])>=0){sent=true;try{parent.postMessage({type:"krss-login-verified",token:T},"*")}catch(e){}return}}}setInterval(check,300);check()})();</script>`
 	out := make([]byte, 0, len(body)+len(script)+64)
 	inserted := false
 	lower := strings.ToLower(string(body))
