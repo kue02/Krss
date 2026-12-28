@@ -375,10 +375,11 @@ interface UISettings {
    */
   mobileSwipeActionStyle: "flat" | "circle";
   /**
-   * 移动端正文页滑动切篇（左右滑动 + 页边上下拉）总开关。
-   * 两项手势合并成一个设置项：开启后所有视图正文都可滑动切上下篇。
+   * 移动端正文页滑动切篇的手势模式（所有视图正文生效）：
+   *  - horizontal = 左右滑动（默认）：左滑上一篇、右滑下一篇
+   *  - vertical   = 上下滑动：在页边下拉上一篇、上拉下一篇
    */
-  mobileEntrySwipeSwitch: boolean;
+  mobileEntrySwipeMode: "horizontal" | "vertical";
   /** 社交媒体视图里，条目正文过短（只给摘要）时是否自动抓正文 */
   fetchReadableByView: ViewFlags;
   /**
@@ -649,6 +650,7 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "articleQuickActionMode",
   "articleMobileFullTitle",
   "mobileSwipeActionStyle",
+  "mobileEntrySwipeMode",
   "inoreaderSplitterPromptShown",
   "articlePaneFrame",
   "hoverImageSize",
@@ -857,6 +859,11 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
       if (value === "list" || value === "inoreader" || value === "rows") {
         out[key] = value;
       }
+      continue;
+    }
+    // 移动端正文滑动切篇模式：只认 horizontal / vertical，脏值丢弃回落默认左右滑动。
+    if (key === "mobileEntrySwipeMode") {
+      if (value === "horizontal" || value === "vertical") out[key] = value;
       continue;
     }
     if (fallback !== undefined && fallback !== null) {
@@ -1071,7 +1078,7 @@ export const defaultUISettings: UISettings = {
   mobileSidebarShowViews: false,
   mobileEntryMenuPlacement: "sheet",
   mobileSwipeActionStyle: "flat",
-  mobileEntrySwipeSwitch: true,
+  mobileEntrySwipeMode: "horizontal",
   fetchReadableByView: {
     article: false,
     picture: false,

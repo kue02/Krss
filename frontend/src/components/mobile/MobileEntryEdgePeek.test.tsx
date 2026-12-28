@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   selectEntry: vi.fn(),
   pages: [] as { entries: Entry[] }[],
   feeds: [] as { id: string; title: string }[],
-  swipeSwitchEnabled: true,
+  swipeMode: "vertical" as "horizontal" | "vertical",
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -28,7 +28,7 @@ vi.mock("@/hooks/useFeeds", () => ({
 
 vi.mock("@/hooks/useUISettings", () => ({
   useUISettingKey: (key: string) =>
-    key === "mobileEntrySwipeSwitch" ? mocks.swipeSwitchEnabled : undefined,
+    key === "mobileEntrySwipeMode" ? mocks.swipeMode : undefined,
 }));
 
 vi.mock("react-i18next", () => ({
@@ -155,7 +155,7 @@ beforeEach(() => {
     value: 390,
   });
   setMobileEntrySwitchDirection("next");
-  mocks.swipeSwitchEnabled = true;
+  mocks.swipeMode = "vertical";
   mocks.selectEntry.mockReset();
   mocks.pages = [
     {
@@ -414,8 +414,8 @@ describe("MobileEntryEdgePeek", () => {
     expect(requestSiblingSwitch).toHaveBeenCalledWith("previous");
   });
 
-  it("设置关闭 mobileEntrySwipeSwitch 时：不渲染页边预览、不挂手势", () => {
-    mocks.swipeSwitchEnabled = false;
+  it("默认左右滑动模式（horizontal）下：不渲染页边预览、不挂手势", () => {
+    mocks.swipeMode = "horizontal";
     const { container } = render(<Harness />);
     expect(container.querySelector("[data-entry-peek-panel]")).toBeNull();
     const root = screen.getByTestId("root");
