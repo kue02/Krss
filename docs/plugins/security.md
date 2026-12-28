@@ -128,7 +128,7 @@
 
 | 方案 | 现状 | 本批决定 |
 | --- | --- | --- |
-| macOS `sandbox-exec`（seatbelt） | 本机 `/usr/bin/sandbox-exec` 存在且可执行。宿主在 spawn 时外层套受限 profile：`allow default` 打底（保证 Go / Node 运行库、动态链接器、证书读取不被误伤），再 deny 宿主数据目录（数据库 / 配置 / 其它插件目录）与**整个用户家目录**（`~/Library`、`~/Documents`、`~/Downloads`、`~/Desktop`、`~/Pictures` 等全部内容读写），最后 re-allow 插件自身目录；同时 `(deny network-outbound (remote ip "localhost:*"))` 封回环出站、`(deny network-inbound)` 封 TCP 入站（只对插件自身 `plugin.sock` 一条 Unix socket 放行入站/出站）、`(deny process-fork)` 封子进程派生。公网直连保留：官方 bark 推送、B 站/知乎扫码登录直接用 `net/http`，不走宿主 `/net`；非回环私网地址的出站无法用 seatbelt 按网段过滤，是已承认的残留（见 §4）。路径经 `EvalSymlinks` 解析真实路径（`/tmp`→`/private/tmp`，否则 deny 不命中）；对数据目录与家目录放行 `file-read-metadata`（stat / 遍历），仅拒绝内容读写，避免 `getcwd` 解析父链 EPERM 导致脚本起不来 | **已启用（best-effort）**：`sandbox-exec` 不存在 / profile 生成失败时退回 §2.3 环境隔离 + 无 OS 文件沙箱直启，记 warn，不阻断启动 |
+| macOS `sandbox-exec`（seatbelt） | 本机 `/usr/bin/sandbox-exec` 存在且可执行。宿主在 spawn 时外层套受限 profile：`allow default` 打底（保证 Go / Node 运行库、动态链接器、证书读取不被误伤），再 deny 宿主数据目录（数据库 / 配置 / 其它插件目录）与**整个用户家目录**（`~/Library`、`~/Documents`、`~/Downloads`、`~/Desktop`、`~/Pictures` 等全部内容读写），最后 re-allow 插件自身目录；同时 `(deny network-outbound (remote ip "localhost:*"))` 封回环出站，但**精确放行宿主自身 HTTP API 的回环端口**（由 `KRSS_PLUGIN_API` 推导，例如 `http://127.0.0.1:<port>`，仅当端口为 1–65535 数字时生成 `(allow network-outbound (remote ip "localhost:<port>"))`；插件经该端口回调 `/api/plugins/<自己>/{data,net}`，由 token 中间件限制只能访问自己），其它回环端口仍拒绝；`(deny network-inbound)` 封 TCP 入站（只对插件自身 `plugin.sock` 一条 Unix socket 放行入站/出站）、`(deny process-fork)` 封子进程派生。公网直连保留：官方 bark 推送、B 站/知乎扫码登录直接用 `net/http`，不走宿主 `/net`；非回环私网地址的出站无法用 seatbelt 按网段过滤，是已承认的残留（见 §4）。路径经 `EvalSymlinks` 解析真实路径（`/tmp`→`/private/tmp`，否则 deny 不命中）；对数据目录与家目录放行 `file-read-metadata`（stat / 遍历），仅拒绝内容读写，避免 `getcwd` 解析父链 EPERM 导致脚本起不来 | **已启用（best-effort）**：`sandbox-exec` 不存在 / profile 生成失败时退回 §2.3 环境隔离 + 无 OS 文件沙箱直启，记 warn，不阻断启动 |
 | Windows Job Object | `CreateJobObject` + `SetInformationJobObject`（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` \| `JOB_OBJECT_LIMIT_PROCESS_MEMORY`，单进程内存上限 2 GiB）+ `OpenProcess` 后 `AssignProcessToJobObject`；句柄存在 `externalPluginProcess.jobHandle`，`cleanupPluginProc` 关闭句柄触发残留进程回收 | **已落地**（仅 `GOOS=windows` 交叉编译验证；本机无法跑 Windows 测试，见 §5） |
 | Linux Landlock / namespaces / bwrap | 需要内核 5.13+ 与 syscall / 挂载命名空间接线；隔离文件系统需部署模型配合 | **未做**；Linux 目前仅有 §2.3 环境变量隔离 + rlimit（`RLIMIT_AS` / `NPROC=4096` 粗上限） |
 | Linux cgroup v2 | `SysProcAttr.CgroupFD` 可把进程放进 cgroup 做内存 / CPU 强限；需宿主创建 cgroup 并传 fd | 本轮不做；是 Linux 侧资源强限的后续方向 |
@@ -145,7 +145,8 @@
 3. **macOS 资源上限缺口**：`RLIMIT_AS` / `DATA` 不可设、`RLIMIT_RSS` 不强制、`RLIMIT_NPROC`
    按系统 UID 计费不宜收紧；内存由采样式 RSS 看门狗兜底（有采样间隔与口径局限）。进程派生由 seatbelt
    `(deny process-fork)` 直接阻断（插件不能 fork / exec 子进程）；回环出站与 TCP 入站由 seatbelt 阻断，
-   只留自身 `plugin.sock`。公网直连保留（官方插件直接用 net/http）；**非回环私网地址的出站 seatbelt 无法按网段过滤**
+   只留自身 `plugin.sock` 与宿主自身 HTTP API 的精确回环端口（用于插件回调宿主 `/data`、`/net`，token 限制只能访问自己），
+   其它回环端口仍拒绝。公网直连保留（官方插件直接用 net/http）；**非回环私网地址的出站 seatbelt 无法按网段过滤**
    （只支持 `*` 或 `localhost`），需要走 `/net` 的插件不能用沙箱强行封网，此残留见 §4 第 5 条。
    非 macOS 平台没有对应 OS 级网络 / 进程限制（见本节第 1 条）。
 4. **Windows 测试覆盖**：Job Object 代码仅经 `GOOS=windows GOARCH=amd64 go build` / vet 编译验证，
@@ -185,6 +186,8 @@
   被拒（`operation not permitted`），读插件自身目录内 helper 成功放行。
 - `TestPluginSandbox_BlocksHomeNetworkForkAllowsSocket`：整个家目录（Library / Documents / Downloads / Desktop）
   枚举与写入被拒；直连本地 TCP、fork 子进程均 `operation not permitted`；自身目录读写与自身 `plugin.sock` 放行。
+- `TestPluginSandbox_AllowsHostAPILoopbackOnly`：传入 `KRSS_PLUGIN_API` 回环基址后，仅该精确端口可连，
+  其它回环端口仍 `operation not permitted`；空 / 非回环 / 非 http / 非法端口不生成放行规则。
 - `TestMemoryWatchdog_KillsOverLimit`：RSS 看门狗对超阈值进程组整组 `SIGKILL`，`Wait` 回收后退出。
 - `TestPluginHost_ProcessGroupIsolated`：插件 pgid = 子进程 pid，且与宿主进程组不同。
 - `TestPluginHost_StopKillsGrandchildren`：插件 fork 的 `sleep` 孙进程在停用后随整组被杀。
