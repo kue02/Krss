@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Chip, Modal } from "@heroui/react";
@@ -14,9 +14,14 @@ import {
   type RemoteAccessEndpoint,
   type RemoteAccessItem,
 } from "@/plugins/remote-access";
-import { QrCodeSvg } from "@/plugins/QrCode";
 import { isSafeHref } from "@/plugins/areas";
 import type { PluginMeta } from "@/plugins/types";
+
+// 二维码库只在打开二维码弹窗时用到，按需加载避免撑大主入口包。
+const QrCodeSvg = lazy(async () => {
+  const mod = await import("@/plugins/QrCode");
+  return { default: mod.QrCodeSvg };
+});
 
 /** 声明该权限的插件会在卡片内挂远程访问区块（manifest permissions 通用匹配，不按 id 硬编码）。 */
 export const REMOTE_ACCESS_PERMISSION = "remote.access";
@@ -174,7 +179,16 @@ export function PluginRemoteAccessSection({ plugin }: { plugin: PluginMeta }) {
               </div>
               {qrFor && qrSafe && (
                 <div className="mt-4 flex flex-col items-center gap-3">
-                  <QrCodeSvg url={qrFor.url} />
+                  <Suspense
+                    fallback={
+                      <div
+                        className="h-48 w-full animate-pulse rounded-lg bg-secondary"
+                        aria-hidden
+                      />
+                    }
+                  >
+                    <QrCodeSvg url={qrFor.url} />
+                  </Suspense>
                   <div className="w-full min-w-0 text-center">
                     {qrFor.label && (
                       <div className="text-xs text-muted-foreground">
