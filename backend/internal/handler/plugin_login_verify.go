@@ -283,6 +283,33 @@ const verifyInjectScriptTemplate = `(function () {
   var P = "__PREFIX__", T = "__TOKEN__", O = "__ORIGIN__", S = __TEXTS__;
   var H = O.replace(/^https?:\/\//, "");
   var O2 = O.indexOf("https:") === 0 ? "http:" + O.slice(6) : O;
+  // 沙箱 iframe（无 allow-same-origin）里访问 localStorage/sessionStorage/document.cookie 会抛
+  // SecurityError，像知乎安全验证页这类 SPA 会因此在启动阶段直接白屏。用内存 Storage 与空 cookie
+  // 兜底：验证页只读不写本机登录态，真正的上游 Cookie 由宿主插件的 cookie jar 持有。
+  function MS() {
+    var d = {};
+    return {
+      getItem: function (k) { k = String(k); return Object.prototype.hasOwnProperty.call(d, k) ? d[k] : null; },
+      setItem: function (k, v) { d[String(k)] = String(v); },
+      removeItem: function (k) { delete d[String(k)]; },
+      clear: function () { d = {}; },
+      key: function (i) { var ks = Object.keys(d); return i >= 0 && i < ks.length ? ks[i] : null; },
+      get length() { return Object.keys(d).length; }
+    };
+  }
+  try { Object.defineProperty(window, "localStorage", { value: MS(), configurable: true }); } catch (e) {}
+  try { Object.defineProperty(window, "sessionStorage", { value: MS(), configurable: true }); } catch (e) {}
+  try {
+    var DC = Document.prototype;
+    var CD = Object.getOwnPropertyDescriptor(DC, "cookie");
+    if (CD && CD.get) {
+      Object.defineProperty(DC, "cookie", {
+        configurable: true,
+        get: function () { try { return CD.get.call(this); } catch (e) { return ""; } },
+        set: function (v) { try { CD.set.call(this, v); } catch (e) {} }
+      });
+    }
+  } catch (e) {}
   function M(u) {
     if (typeof u !== "string" || !u) return u;
     try {
