@@ -1350,16 +1350,14 @@ html[data-icon-radius] [data-slot="feed-icon"] {
 
 
 /* 双语对照（issue #31）：一段原文 + 一段译文。
-   原文块用低对比度文字 + 发丝左边线压住节奏，译文保持正文正常样式；
-   只做排版与层级提示，不改字号体系（跟随阅读设置）。 */
+   原文块用低对比度文字压住节奏（不加侧边色条或色块，贴合 Tone 只用字重/灰度分层的口径），
+   译文保持正文正常样式；只做排版与层级提示，不改字号体系（跟随阅读设置）。 */
 .entry-content .prose .bilingual-pair {
   margin-block: 1.05em;
 }
 .entry-content .prose .bilingual-pair .bilingual-source {
-  margin-bottom: 0.35em;
-  padding-left: 0.85em;
-  border-left: 2px solid color-mix(in srgb, var(--border) 78%, transparent);
-  color: color-mix(in srgb, var(--foreground) 58%, transparent);
+  margin-bottom: 0.45em;
+  color: color-mix(in srgb, var(--foreground) 68%, transparent);
 }
 .entry-content .prose .bilingual-source :where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, table) {
   color: inherit;
