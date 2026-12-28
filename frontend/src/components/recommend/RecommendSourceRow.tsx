@@ -20,15 +20,15 @@ import type { Entry, Feed } from "@/types/api";
  *   → 画像 / 推荐理由 chips → 感兴趣 / 不感兴趣（紧凑档，置于时间前）→ 时间（贴右）。
  *
  * 移动（< sm）：
- *   - 视图标签只显示图标（不显示「文章」「社交媒体」等文字，aria-label / title 补文字）；
- *   - 视图标签图标与 感兴趣 / 不感兴趣 跟时间同一侧：`[视图标签图标][👍👎][时间]` 紧挨着贴右，
- *     时间仍最右；画像 / 推荐理由 chips 不跟它们挤在一起；
- *   - 订阅名那组（订阅名 + 星标 / 静音 + 画像 / 理由 chips）在左侧，放不下时在左侧区域内折行。
+ *   - 视图标签只显示图标（不显示「文章」「社交媒体」等文字，aria-label / title 补文字），
+ *     位置不变：仍在订阅名（+ 星标 / 静音）之后、画像 / 理由 chips 之前；
+ *   - 只有 感兴趣 / 不感兴趣（👍👎）挪到时间那一侧：`[👍👎][时间]` 紧挨着贴右，时间仍最右；
+ *   - 左侧组（订阅名 + 星标 / 静音 + 视图标签图标 + 画像 / 理由 chips）放不下时在左侧区域内折行。
  *
- * 实现：外框是一个 flex；左侧 `[data-entry-source-main]` 与右侧 `[data-entry-source-meta]` 两个分组。
- * 右侧分组在 ≥ sm 用 `sm:contents` 打散回外框（子项按 `sm:order-*` 还原成桌面顺序），
- * 移动端它保持为一个真实容器、`ml-auto` 贴右。订阅名用 `min-w-0 shrink`（不设 flex-1）：短名时
- * 与后面内容贴在一起，长名时先压缩自己走跑马灯，不把整行撑破。
+ * 实现：外框是一个 flex；左侧 `[data-entry-source-main]`（订阅名 / 星标 / 静音 / 视图标签 / 理由 chips）
+ * 与右侧 `[data-entry-source-meta]`（感兴趣 / 不感兴趣 / 时间）两个分组。右侧分组在 ≥ sm 用 `sm:contents`
+ * 打散回外框（子项按 `sm:order-*` 还原成桌面顺序），移动端它保持为一个真实容器、`ml-auto` 贴右。
+ * 订阅名用 `min-w-0 shrink`（不设 flex-1）：短名时与后面内容贴在一起，长名时先压缩自己走跑马灯，不把整行撑破。
  *
  * 只服务推荐视图；原生各视图的来源行仍是各自原有实现，不经过这里。
  */
@@ -73,7 +73,7 @@ export function RecommendSourceRow({
         isUnread ? "text-muted-foreground" : "text-muted-foreground/70",
       )}
     >
-      {/* 左侧组：订阅名 + 星标 / 静音 + 画像 / 推荐理由 chips。
+      {/* 左侧组：订阅名 + 星标 / 静音 + 视图标签（移动端仅图标）+ 画像 / 推荐理由 chips。
           移动端：在左侧区域内折行；桌面端（sm:contents）打散回外框，按 sm:order-* 排进桌面顺序。 */}
       <div
         data-entry-source-main=""
@@ -101,6 +101,14 @@ export function RecommendSourceRow({
             className="sm:order-1"
           />
         )}
+        {showContentTypeBadge && (
+          /* 移动端只留图标（aria-label / title 补文字），桌面端仍是图标 + 文字；位置在订阅名之后、chips 之前 */
+          <ContentTypeBadge
+            type={feed?.type ?? "article"}
+            iconOnlyOnMobile
+            className="sm:order-2"
+          />
+        )}
         {hasReasonChips && (
           <EntryReasonChips
             reasons={entry.reasons}
@@ -108,20 +116,12 @@ export function RecommendSourceRow({
           />
         )}
       </div>
-      {/* 右侧组：视图标签图标 + 感兴趣 / 不感兴趣 + 时间。
-          移动端：紧挨着贴右（时间最右）；桌面端（sm:contents）打散：标签/反馈排回订阅名之后、时间贴右。 */}
+      {/* 右侧组：感兴趣 / 不感兴趣 + 时间（移动端只有这两项，紧挨着贴右、时间最右）；
+          桌面端（sm:contents）打散：反馈排回标签 / chips 之后、时间贴右。 */}
       <div
         data-entry-source-meta=""
         className="ml-auto flex min-h-5 shrink-0 items-center gap-x-1.5 sm:contents"
       >
-        {showContentTypeBadge && (
-          /* 移动端只留图标（aria-label / title 补文字），桌面端仍是图标 + 文字 */
-          <ContentTypeBadge
-            type={feed?.type ?? "article"}
-            iconOnlyOnMobile
-            className="sm:order-2"
-          />
-        )}
         <EntryFeedbackButtons
           entry={entry}
           size="sm"
