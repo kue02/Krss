@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -152,6 +153,11 @@ func writeVerifyProxyResponse(c echo.Context, token string, resp *service.Plugin
 	} else if strings.Contains(lowerContentType, "text/css") {
 		// 代理回来的样式表里的 url(/...) / 同源绝对地址也要留在验证会话前缀下。
 		body = rewriteVerifyBodyURLs(body, prefix, resp.Origin)
+	} else if strings.Contains(lowerContentType, "application/json") || strings.Contains(lowerContentType, "+json") {
+		// 上游 403 等 JSON 里的 redirect / next 也常带同源绝对 URL（知乎风控返回
+		// {"error":{"redirect":"https:\/\/www.zhihu.com\/account\/unhuman?..."}}），
+		// 前端脚本会直接 location.href = redirect；不改写就会跳出代理会话。
+		body = rewriteVerifyJSONBody(body, prefix, resp.Origin)
 	}
 	return c.Blob(resp.Status, contentType, body)
 }
@@ -265,6 +271,74 @@ func rewriteVerifyBodyURLs(body []byte, prefix, origin string) []byte {
 	return []byte(s)
 }
 
+// rewriteVerifyJSONBody 递归改写 JSON 响应里的字符串 URL，使其留在验证会话前缀下。
+func rewriteVerifyJSONBody(body []byte, prefix, origin string) []byte {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return body
+	}
+	var v any
+	if err := json.Unmarshal(trimmed, &v); err != nil {
+		return body
+	}
+	out, err := json.Marshal(rewriteVerifyJSONValue(v, prefix, origin))
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+func rewriteVerifyJSONValue(v any, prefix, origin string) any {
+	switch t := v.(type) {
+	case string:
+		return rewriteVerifyJSONString(t, prefix, origin)
+	case []any:
+		for i := range t {
+			t[i] = rewriteVerifyJSONValue(t[i], prefix, origin)
+		}
+		return t
+	case map[string]any:
+		for k, val := range t {
+			t[k] = rewriteVerifyJSONValue(val, prefix, origin)
+		}
+		return t
+	default:
+		return v
+	}
+}
+
+func rewriteVerifyJSONString(raw, prefix, origin string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return raw
+	}
+	base, err := url.Parse(strings.TrimSpace(origin))
+	if err != nil || base.Host == "" {
+		return raw
+	}
+	otherScheme := "http://"
+	if base.Scheme == "http" {
+		otherScheme = "https://"
+	}
+	switch {
+	case s == origin || s == otherScheme+base.Host:
+		return prefix + "/"
+	case strings.HasPrefix(s, "https://"+base.Host+"/"):
+		return prefix + s[len("https://"+base.Host):]
+	case strings.HasPrefix(s, "http://"+base.Host+"/"):
+		return prefix + s[len("http://"+base.Host):]
+	case strings.HasPrefix(s, "//"+base.Host+"/"):
+		return prefix + s[len("//"+base.Host):]
+	case strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "//"):
+		if strings.HasPrefix(s, prefix+"/") || s == prefix {
+			return raw
+		}
+		return prefix + s
+	default:
+		return raw
+	}
+}
+
 // rewriteSrcsetAttrs 改写 srcset 属性里的根相对候选地址（如 "/a.png 1x, /b.png 2x"）。
 func rewriteSrcsetAttrs(html, prefix string) string {
 	re := regexp.MustCompile(`(?i)(\s(?:srcset|imagesrcset|data-srcset)\s*=\s*)(["'])([^"']*)(["'])`)
@@ -330,23 +404,6 @@ const verifyInjectScriptTemplate = `(function () {
     } catch (e) {}
     return u;
   }
-  // 当前应用源（如 http://127.0.0.1:15530）与代理前缀。页面脚本用相对路径或
-  // location.origin + 路径做跳转时，浏览器会解析成应用源根路径；Navigation API
-  // 拦截到的正是这种绝对地址，要再补回代理前缀，否则会跳出验证会话。
-  var B = "";
-  try {
-    var bi = location.href.indexOf(P);
-    if (bi >= 0) B = location.href.slice(0, bi);
-  } catch (e) {}
-  function MN(u) {
-    if (typeof u !== "string" || !u) return u;
-    var m = M(u);
-    if (m !== u) return m;
-    try {
-      if (B && u.indexOf(B + "/") === 0 && u.indexOf(B + P) !== 0) return P + u.slice(B.length);
-    } catch (e) {}
-    return u;
-  }
   try {
     var OF = window.fetch;
     if (OF) {
@@ -387,12 +444,12 @@ const verifyInjectScriptTemplate = `(function () {
   try {
     var HP = history.pushState;
     if (HP) history.pushState = function () {
-      try { arguments[2] = MN(arguments[2]); } catch (e) {}
+      try { arguments[2] = M(arguments[2]); } catch (e) {}
       return HP.apply(this, arguments);
     };
     var HR = history.replaceState;
     if (HR) history.replaceState = function () {
-      try { arguments[2] = MN(arguments[2]); } catch (e) {}
+      try { arguments[2] = M(arguments[2]); } catch (e) {}
       return HR.apply(this, arguments);
     };
   } catch (e) {}
@@ -526,25 +583,6 @@ const verifyInjectScriptTemplate = `(function () {
       if (m !== a) f.setAttribute("action", m);
     } catch (e) {}
   }, true);
-  // Location 的 href/replace/assign 在 Chrome 里是不可配置的实例属性，JS 补丁改不动；
-  // 用 Navigation API 拦截跨文档跳转（location.href 赋值、form 提交、锚点等都会触发），
-  // 取消后改跳到代理前缀内的地址；已在代理前缀内的导航与原样放行。
-  try {
-    if (window.navigation && window.navigation.addEventListener) {
-      window.navigation.addEventListener("navigate", function (e) {
-        try {
-          if (!e.cancelable) return;
-          if (e.destination && e.destination.sameDocument) return;
-          var dest = e.destination && e.destination.url;
-          if (!dest || !B) return;
-          if (dest.indexOf(B + P) === 0) return;
-          e.preventDefault();
-          var mapped = MN(dest);
-          if (mapped !== dest) setTimeout(function () { location.assign(mapped); }, 0);
-        } catch (e) {}
-      });
-    }
-  } catch (e) {}
   var sent = false;
   function check() {
     if (sent) return;

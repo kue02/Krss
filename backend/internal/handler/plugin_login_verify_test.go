@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -100,8 +101,6 @@ func TestInjectPluginVerifyScriptPatchesLocationAndPostsToken(t *testing.T) {
 	require.Contains(t, out, `PP(window.HTMLImageElement, "src")`)
 	require.Contains(t, out, "Object.defineProperty(window, \"localStorage\"")
 	require.Contains(t, out, "Object.getOwnPropertyDescriptor(DC, \"cookie\")")
-	require.Contains(t, out, "window.navigation")
-	require.Contains(t, out, "function MN(u)")
 	require.Contains(t, out, "Location.prototype.assign")
 	require.Contains(t, out, `"krss-login-verified"`)
 	require.Contains(t, out, `T = "tok"`)
@@ -177,4 +176,23 @@ func TestSetVerifyCORSHeadersForSandboxOrigin(t *testing.T) {
 	setVerifyCORSHeaders(e.NewContext(req2, rec2))
 	require.Equal(t, "*", rec2.Header().Get("Access-Control-Allow-Origin"))
 	require.Empty(t, rec2.Header().Get("Access-Control-Allow-Credentials"))
+}
+
+func TestRewriteVerifyJSONBodyURLs(t *testing.T) {
+	const prefix = "/api/plugin-login-verify/tok"
+	in := []byte(`{"error":{"need_login":true,"redirect":"https:\/\/www.zhihu.com\/account\/unhuman?type=S6E3V1&need_login=true&session=abc&from=anticrawl","path":"/api/v4/search/preset_words","other":"https://example.com/x"}}`)
+	out := rewriteVerifyJSONBody(in, prefix, "https://www.zhihu.com")
+	var decoded struct {
+		Error struct {
+			Redirect string `json:"redirect"`
+			Path     string `json:"path"`
+			Other    string `json:"other"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(out, &decoded))
+	require.Equal(t, prefix+"/account/unhuman?type=S6E3V1&need_login=true&session=abc&from=anticrawl", decoded.Error.Redirect)
+	require.Equal(t, prefix+"/api/v4/search/preset_words", decoded.Error.Path)
+	require.Equal(t, "https://example.com/x", decoded.Error.Other)
+	require.Equal(t, prefix+"/already?x=1", rewriteVerifyJSONString(prefix+"/already?x=1", prefix, "https://www.zhihu.com"))
+	require.Equal(t, "https://www.zhihu.com.evil.test/a", rewriteVerifyJSONString("https://www.zhihu.com.evil.test/a", prefix, "https://www.zhihu.com"))
 }
