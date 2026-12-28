@@ -15,6 +15,7 @@ import {
 } from "@/hooks/useFeeds";
 import { useFolders } from "@/hooks/useFolders";
 import { requestEntriesHeadSync } from "@/lib/entries-head-sync";
+import { preflightEditFeed } from "@/lib/sync-source-metadata";
 import { useEditingFeedStore } from "@/stores/editing-feed-store";
 import type { FeedMenuActions } from "@/components/feed/FeedContextMenuItems";
 import type { ContentType, Folder } from "@/types/api";
@@ -40,9 +41,12 @@ export function useFeedMenuActions(): Required<FeedMenuActions> & {
   const handleEditFeed = useCallback(
     (feedId: string) => {
       const feed = allFeeds.find((item) => item.id === feedId);
-      if (feed) openForFeed(feed);
+      if (!feed) return;
+      // 插件托管订阅：打开弹层前先跑轻量元数据同步（最多等 1.5s，超时/失败静默继续）；
+      // 本地 RSS / MCP 预检直接 resolve，不发请求。
+      void preflightEditFeed(feed, queryClient).then(() => openForFeed(feed));
     },
-    [allFeeds, openForFeed],
+    [allFeeds, openForFeed, queryClient],
   );
 
   const handleDeleteFeed = useCallback(

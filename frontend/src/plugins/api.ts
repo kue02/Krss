@@ -658,6 +658,8 @@ export interface SyncSourceStatus {
   lastError: string;
   lastWarning: string;
   pendingChanges: number;
+  /** 最近一次轻量订阅元数据同步的时间戳（ISO 字符串；旧后端缺省空串） */
+  lastFeedsSyncAt: string;
 }
 
 /** 拉取当前生效同步源的状态（未配置也回 200 结构，前端据此给引导）。 */
@@ -675,6 +677,7 @@ export function fetchSyncSourceStatus(): Promise<SyncSourceStatus> {
     lastError: data?.lastError ?? "",
     lastWarning: data?.lastWarning ?? "",
     pendingChanges: Number(data?.pendingChanges ?? 0),
+    lastFeedsSyncAt: data?.lastFeedsSyncAt ?? "",
   }));
 }
 
@@ -683,6 +686,40 @@ export function triggerSyncSourceSync(): Promise<{ started: boolean }> {
   return request<{ started: boolean }>("/api/sync-source/sync", {
     method: "POST",
   }).then((data) => ({ started: Boolean(data?.started) }));
+}
+
+/**
+ * 轻量订阅元数据同步（规则 / 额外字段等托管订阅的附属元数据）。
+ *
+ * 与整轮 `POST /api/sync-source/sync` 不同：后端在自身短超时（约 8s）内立即返回；
+ * 已有整轮 / 转换 / outbox 在跑、刚同步过处于 cooldown、或插件不支持轻量能力时，
+ * 后端 200 返回 `synced:false` 与 `reason`（busy / cooldown / unsupported / in_progress …），
+ * 这属于正常响应，前端照常刷新本地缓存即可，不要弹错误提示。
+ */
+export interface SyncSourceFeedsSyncResult {
+  synced: boolean;
+  lastFeedsSyncAt: string;
+  /** 后端给出的未触发 / 跳过原因；空串 = 无 */
+  reason: string;
+}
+
+/** 轻量元数据同步请求超时：后端自身约 8s 短超时返回，前端兜底取同档，别 1.5s 就 abort。 */
+const SYNC_FEEDS_REQUEST_TIMEOUT_MS = 8_000;
+
+/** 触发一次轻量订阅元数据同步（不等整轮同步跑完）。 */
+export function triggerSyncSourceFeedsSync(): Promise<SyncSourceFeedsSyncResult> {
+  return request<{
+    synced?: boolean;
+    lastFeedsSyncAt?: string;
+    reason?: string;
+  }>("/api/sync-source/sync-feeds", {
+    method: "POST",
+    timeoutMs: SYNC_FEEDS_REQUEST_TIMEOUT_MS,
+  }).then((data) => ({
+    synced: Boolean(data?.synced),
+    lastFeedsSyncAt: data?.lastFeedsSyncAt ?? "",
+    reason: data?.reason ?? "",
+  }));
 }
 
 // ---- 宿主原生同步源订阅转换（单条 / 按插件批量 / 托管计数） ----

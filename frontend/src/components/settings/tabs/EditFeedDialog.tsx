@@ -82,6 +82,11 @@ export function EditFeedDialog({
   const [isMerging, setIsMerging] = useState(false);
   // 防合并按钮极快双击重复 POST（第二次源已删会报错），state 在同一 tick 内不可靠，用 ref 卡
   const mergingRef = useRef(false);
+  // 当前表单属于哪一条订阅：只在打开弹层 / 切换到另一 feed（id 变化）时整表初始化；
+  // 同一打开会话内后台 refetch 带来的 feed prop 更新不整表复位。
+  const sessionFeedIdRef = useRef<string | null>(null);
+  // 同步字段 dirty 标记：用户在本会话内改过的字段，后台最新 syncFields 不再覆盖其输入值
+  const syncFieldDirtyRef = useRef<Record<string, boolean>>({});
   const [autoTranslate, setAutoTranslate] = useState<boolean | null>(null);
   const [autoSummary, setAutoSummary] = useState<boolean | null>(null);
   // 质量打分覆盖（issue #12）：三态 null=跟随全局类型范围 / true=开 / false=关
@@ -123,44 +128,72 @@ export function EditFeedDialog({
   const reminderLength = Array.from(summaryPromptReminder).length;
   const reminderTooLong = reminderLength > SUMMARY_PROMPT_REMINDER_MAX_LENGTH;
 
+  // 整表初始化：仅弹层打开（feed 由 null 进入）或切换到另一条订阅（id 变化）时跑；
+  // 同一打开会话内 feed prop 因后台轻量同步 / 晚到 refetch 更新，不复位用户已输入的内容。
   useEffect(() => {
-    if (feed) {
-      /* eslint-disable react-hooks/set-state-in-effect */
-      setTitle(feed.title);
-      setSummaryPromptReminder(feed.summaryPromptReminder ?? "");
-      setUrl(feed.url);
-      setUrlEditing(false);
-      setAutoTranslate(feed.autoTranslate ?? null);
-      setAutoSummary(feed.autoSummary ?? null);
-      setQualityAutoScore(feed.qualityAutoScore ?? null);
-      setReaderMode(feed.readerMode ?? null);
-      setR18(feed.isR18 ?? false);
-      setProxyMode(feed.proxyMode ?? "inherit");
-      setEffective(null);
-      setError(null);
-      setMergePreview(null);
-      const values: Record<string, string> = {};
-      for (const [fieldId, fieldValue] of Object.entries(feed.syncFields ?? {})) {
-        values[fieldId] = fieldValue ?? "";
-      }
-      setSyncFieldValues(values);
-      /* eslint-enable react-hooks/set-state-in-effect */
+    if (!feed) {
+      sessionFeedIdRef.current = null;
+      return;
     }
+    if (sessionFeedIdRef.current === feed.id) return;
+    sessionFeedIdRef.current = feed.id;
+    setTitle(feed.title);
+    setSummaryPromptReminder(feed.summaryPromptReminder ?? "");
+    setUrl(feed.url);
+    setUrlEditing(false);
+    setAutoTranslate(feed.autoTranslate ?? null);
+    setAutoSummary(feed.autoSummary ?? null);
+    setQualityAutoScore(feed.qualityAutoScore ?? null);
+    setReaderMode(feed.readerMode ?? null);
+    setR18(feed.isR18 ?? false);
+    setProxyMode(feed.proxyMode ?? "inherit");
+    setEffective(null);
+    setError(null);
+    setMergePreview(null);
+    syncFieldDirtyRef.current = {};
+    const values: Record<string, string> = {};
+    for (const [fieldId, fieldValue] of Object.entries(feed.syncFields ?? {})) {
+      values[fieldId] = fieldValue ?? "";
+    }
+    setSyncFieldValues(values);
   }, [feed]);
 
-  // 额外字段初始值：订阅当前值 > 插件声明缺省值 > 空串（声明字段在目录落地后补齐缺省）
+  // 额外字段初始值：订阅当前值 > 插件声明缺省值 > 空串（声明字段在目录落地后补齐缺省）。
+  // 用户改过的 dirty 字段不参与兜底；未改字段的最新值由下面的会话内合并 effect 同步。
   useEffect(() => {
     if (!feed) return;
     setSyncFieldValues((prev) => {
       const next: Record<string, string> = { ...prev };
+      let changed = false;
       for (const field of syncFields) {
+        if (syncFieldDirtyRef.current[field.id]) continue;
         if (next[field.id] === undefined) {
           next[field.id] = feed.syncFields?.[field.id] ?? field.default ?? "";
+          changed = true;
         }
       }
-      return next;
+      return changed ? next : prev;
     });
   }, [syncFields, feed]);
+
+  // 同一打开会话内 feed prop 更新：只合并用户尚未改过的 syncFields；已 dirty 的字段保留输入值，
+  // 最新 syncFields 没有值（undefined）时沿用当前值（初始化时已取当前值或声明缺省）。
+  useEffect(() => {
+    if (!feed || sessionFeedIdRef.current !== feed.id) return;
+    setSyncFieldValues((prev) => {
+      let changed = false;
+      const next: Record<string, string> = { ...prev };
+      for (const field of syncFields) {
+        if (syncFieldDirtyRef.current[field.id]) continue;
+        const latest = feed.syncFields?.[field.id];
+        if (latest !== undefined && next[field.id] !== latest) {
+          next[field.id] = latest;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [feed, syncFields]);
 
   // 没保存过就以一览里的生效结果为准（保存后由 PATCH 的回显覆盖它）
   const shownEffective =
@@ -175,8 +208,10 @@ export function EditFeedDialog({
   // 同步源额外字段控件：类型由插件声明决定，宿主只透传原始文本（不解析 / 不执行内容）。
   const renderSyncFieldControl = (field: SyncFeedField, disabled: boolean) => {
     const value = syncFieldValues[field.id] ?? "";
-    const setValue = (next: string) =>
+    const setValue = (next: string) => {
+      syncFieldDirtyRef.current[field.id] = true;
       setSyncFieldValues((prev) => ({ ...prev, [field.id]: next }));
+    };
     const inputId = `sync-field-${field.id}`;
     if (field.type === "textarea") {
       return (

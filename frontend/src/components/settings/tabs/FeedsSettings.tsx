@@ -6,6 +6,7 @@ import { Button } from "@heroui/react";
 import { useFeeds } from "@/hooks/useFeeds";
 import { deleteFeeds, refreshAllFeeds, ApiError } from "@/api";
 import { cn } from "@/lib/utils";
+import { preflightEditFeed } from "@/lib/sync-source-metadata";
 import {
   formatDate,
   formatDateTime,
@@ -36,6 +37,16 @@ export function FeedsSettings() {
   /** 按名称 / URL 搜索订阅源（与自定义筛选叠加，不区分大小写） */
   const [searchQuery, setSearchQuery] = useState("");
   const [editingFeed, setEditingFeed] = useState<Feed | null>(null);
+
+  // 弹层显示对象取 feeds 查询里的最新版本：预检 / 晚到 refetch 后缓存更新，prop 跟着刷新
+  const editingFeedLatest = editingFeed
+    ? feeds.find((item) => item.id === editingFeed.id) ?? editingFeed
+    : null;
+
+  const handleOpenEdit = (feed: Feed) => {
+    // 插件托管订阅先跑轻量元数据同步（最多等 1.5s，超时/失败静默继续）；本地 RSS 不发请求
+    void preflightEditFeed(feed, queryClient).then(() => setEditingFeed(feed));
+  };
 
   const sortedFeeds = useMemo(() => {
     return [...feeds].sort((a, b) => {
@@ -429,7 +440,7 @@ export function FeedsSettings() {
                       <td className="px-3 py-2">
                         <button
                           type="button"
-                          onClick={() => setEditingFeed(feed)}
+                          onClick={() => handleOpenEdit(feed)}
                           className={cn(
                             "flex size-7 items-center justify-center rounded transition-colors",
                             "text-muted-foreground hover:bg-secondary hover:text-foreground",
@@ -461,8 +472,8 @@ export function FeedsSettings() {
       )}
 
       <EditFeedDialog
-        feed={editingFeed}
-        open={editingFeed !== null}
+        feed={editingFeedLatest}
+        open={editingFeedLatest !== null}
         onOpenChange={(open) => !open && setEditingFeed(null)}
       />
     </div>

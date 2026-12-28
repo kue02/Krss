@@ -1,27 +1,36 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook, act, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { renderHook, act, waitFor, cleanup } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useFeedMenuActions } from "./useFeedMenuActions";
 import type { Feed, Folder } from "@/types/api";
 
-const { deleteFeed, moveFeedToFolder, showToast, updateFeedType, ApiError } =
-  vi.hoisted(() => {
-    class ApiError extends Error {
-      status: number;
-      constructor(message: string, status: number) {
-        super(message);
-        this.status = status;
-      }
+const {
+  deleteFeed,
+  moveFeedToFolder,
+  showToast,
+  updateFeedType,
+  ApiError,
+  openForFeed,
+  triggerSyncSourceFeedsSync,
+} = vi.hoisted(() => {
+  class ApiError extends Error {
+    status: number;
+    constructor(message: string, status: number) {
+      super(message);
+      this.status = status;
     }
-    return {
-      deleteFeed: vi.fn().mockResolvedValue(undefined),
-      moveFeedToFolder: vi.fn().mockResolvedValue({}),
-      showToast: vi.fn(),
-      updateFeedType: vi.fn(),
-      ApiError,
-    };
-  });
+  }
+  return {
+    deleteFeed: vi.fn().mockResolvedValue(undefined),
+    moveFeedToFolder: vi.fn().mockResolvedValue({}),
+    showToast: vi.fn(),
+    updateFeedType: vi.fn(),
+    openForFeed: vi.fn(),
+    triggerSyncSourceFeedsSync: vi.fn(),
+    ApiError,
+  };
+});
 
 vi.mock("@/hooks/useFeeds", () => ({
   useFeeds: () => ({ data: allFeeds }),
@@ -40,10 +49,17 @@ vi.mock("@/api", () => ({
   isRefreshInProgress: () => false,
 }));
 
+vi.mock("@/plugins/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/plugins/api")>();
+  return { ...actual, triggerSyncSourceFeedsSync };
+});
+
 vi.mock("@/stores/toast-store", () => ({ showToast }));
 
 vi.mock("@/stores/editing-feed-store", () => ({
-  useEditingFeedStore: () => ({ openForFeed: vi.fn() }),
+  useEditingFeedStore: (
+    selector: (state: { openForFeed: typeof openForFeed }) => typeof openForFeed,
+  ) => selector({ openForFeed }),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -103,7 +119,14 @@ describe("useFeedMenuActions", () => {
     vi.clearAllMocks();
     allFeeds = [pluginFeed, localFeed];
     allFolders = [articleFolder, pictureFolder];
+    triggerSyncSourceFeedsSync.mockResolvedValue({
+      synced: true,
+      lastFeedsSyncAt: "",
+      reason: "",
+    });
   });
+
+  afterEach(() => cleanup());
 
   it("删除托管订阅：调用删除接口，成功不弹错误提示", async () => {
     const { result } = setupWrapper();
@@ -164,5 +187,75 @@ describe("useFeedMenuActions", () => {
     });
 
     expect(moveFeedToFolder).not.toHaveBeenCalled();
+  });
+
+  it("plugin 源：打开编辑前先触发轻量同步，完成后再打开弹层", async () => {
+    const { result } = setupWrapper();
+
+    await act(async () => {
+      await result.current.onEdit("p1");
+    });
+
+    expect(triggerSyncSourceFeedsSync).toHaveBeenCalledTimes(1);
+    expect(openForFeed).toHaveBeenCalledWith(pluginFeed);
+  });
+
+  it("本地 RSS：编辑入口不发轻量同步请求，直接打开弹层", async () => {
+    const { result } = setupWrapper();
+
+    await act(async () => {
+      await result.current.onEdit("l1");
+    });
+
+    expect(triggerSyncSourceFeedsSync).not.toHaveBeenCalled();
+    expect(openForFeed).toHaveBeenCalledWith(localFeed);
+  });
+
+  it("plugin 源：轻量同步迟迟不回，预检超时后仍打开弹层（不 abort、不阻塞）", async () => {
+    vi.useFakeTimers();
+    let unmount: (() => void) | undefined;
+    try {
+      let resolveSync: (() => void) | undefined;
+      triggerSyncSourceFeedsSync.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveSync = () => resolve({
+              synced: true,
+              lastFeedsSyncAt: "",
+              reason: "",
+            });
+          }),
+      );
+      const hook = setupWrapper();
+      unmount = hook.unmount;
+
+      await act(async () => {
+        hook.result.current?.onEdit("p1");
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_500);
+      });
+
+      expect(openForFeed).toHaveBeenCalledWith(pluginFeed);
+      // 在途请求晚到，settled 后补刷新；不阻塞弹层
+      resolveSync?.();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    } finally {
+      unmount?.();
+      vi.useRealTimers();
+    }
+  });
+
+  it("plugin 源：轻量同步失败静默，仍打开弹层", async () => {
+    triggerSyncSourceFeedsSync.mockRejectedValueOnce(new Error("network"));
+    const { result } = setupWrapper();
+
+    await act(async () => {
+      await result.current.onEdit("p1");
+    });
+
+    expect(openForFeed).toHaveBeenCalledWith(pluginFeed);
   });
 });

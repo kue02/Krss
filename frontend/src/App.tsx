@@ -59,6 +59,7 @@ import { UpdateDetailsDialog } from "@/components/update-details-dialog";
 import { Toaster } from "@/components/ui/toaster";
 import { RefreshReportDialog } from "@/components/refresh/RefreshReportDialog";
 import { useRefreshReportWatcher } from "@/hooks/useRefreshReportWatcher";
+import { useSyncSourceMetadataWatcher } from "@/hooks/useSyncSourceMetadataWatcher";
 import { FilterEditorDialog } from "@/components/automation/FilterEditorDialog";
 import { FilterEntrySelectionBar } from "@/components/automation/FilterEntrySelectionBar";
 import { useFilterEntrySelectionStore } from "@/stores/filter-entry-selection-store";
@@ -307,6 +308,8 @@ function AuthenticatedApp() {
 
   // Poll refresh status and auto-invalidate entries when scheduled refresh completes
   useRefreshStatus();
+  // 页面回前台（focus / visibilitychange）时补一次轻量元数据同步（30s 节流、失败静默）
+  useSyncSourceMetadataWatcher();
 
   // ── 全局快捷键：? 快捷键帮助，r 刷新订阅 ──────────────────────────────
   const isShortcutsOpen = useShortcutsHelpOpen();
@@ -1992,6 +1995,11 @@ function App() {
   // 这条约束不变；2026-09-20 移动端设置滑不动也是同一处布局问题）。开关走 store。
   const editingFeed = useEditingFeedStore((state) => state.feed);
   const closeEditingFeed = useEditingFeedStore((state) => state.close);
+  // 弹层显示对象取 feeds 查询里的最新版本：预检 / 晚到 refetch 后缓存更新，prop 跟着刷新
+  const { data: feedsForDialog = [] } = useFeeds();
+  const editingFeedLatest = editingFeed
+    ? feedsForDialog.find((item) => item.id === editingFeed.id) ?? editingFeed
+    : null;
 
   return (
     <div className="app-shell">
@@ -2027,8 +2035,8 @@ function App() {
               onOpenChange={setOpmlImportOpen}
             />
             <EditFeedDialog
-              feed={editingFeed}
-              open={editingFeed !== null}
+              feed={editingFeedLatest}
+              open={editingFeedLatest !== null}
               onOpenChange={(open) => {
                 if (!open) closeEditingFeed();
               }}

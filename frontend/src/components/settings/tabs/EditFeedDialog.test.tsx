@@ -507,6 +507,73 @@ describe("EditFeedDialog", () => {
     });
   });
 
+  it("已修改的 syncFields 字段不被后台最新值覆盖；未改字段更新为最新，保存提交当前值", async () => {
+    mockPluginCatalog.mockReturnValue([pluginFixture()]);
+    const { rerender } = render(
+      <EditFeedDialog
+        feed={buildPluginFeed()}
+        open
+        onOpenChange={mockOnOpenChange}
+      />,
+    );
+
+    // 用户先改备注
+    fireEvent.change(screen.getByLabelText("备注"), {
+      target: { value: "用户改的备注" },
+    });
+
+    // 后台 refetch 带回最新 syncFields：备注远端也变了，但用户已改过必须保留；token 未改跟随最新
+    rerender(
+      <EditFeedDialog
+        feed={buildPluginFeed({
+          syncFields: { category: "tech", note: "远端新备注", token: "new-secret" },
+        })}
+        open
+        onOpenChange={mockOnOpenChange}
+      />,
+    );
+
+    expect(screen.getByLabelText("备注")).toHaveProperty("value", "用户改的备注");
+    expect(screen.getByLabelText("Token")).toHaveProperty("value", "new-secret");
+
+    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
+    await waitFor(() => {
+      expect(mockMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          syncFields: { category: "tech", note: "用户改的备注", token: "new-secret" },
+        }),
+      );
+    });
+  });
+
+  it("同一打开会话内 feed prop 更新不复位标题等其它输入", () => {
+    mockPluginCatalog.mockReturnValue([pluginFixture()]);
+    const { rerender } = render(
+      <EditFeedDialog
+        feed={buildPluginFeed()}
+        open
+        onOpenChange={mockOnOpenChange}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("feeds.feed_title"), {
+      target: { value: "用户改的标题" },
+    });
+
+    rerender(
+      <EditFeedDialog
+        feed={buildPluginFeed({ title: "远端标题" })}
+        open
+        onOpenChange={mockOnOpenChange}
+      />,
+    );
+
+    expect(screen.getByLabelText("feeds.feed_title")).toHaveProperty(
+      "value",
+      "用户改的标题",
+    );
+  });
+
   it("plugin 源：URL 可解锁编辑，新地址随 PUT 一起提交", async () => {
     mockPluginCatalog.mockReturnValue([pluginFixture()]);
     render(

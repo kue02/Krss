@@ -8,20 +8,25 @@ const queryState = vi.hoisted(() => ({
   refetch: vi.fn(),
 }));
 
-const { deleteFeeds, refreshAllFeeds, ApiError } = vi.hoisted(() => {
-  class ApiError extends Error {
-    status: number;
-    constructor(status: number, message: string) {
-      super(message);
-      this.status = status;
+const { deleteFeeds, refreshAllFeeds, ApiError, triggerSyncSourceFeedsSync } =
+  vi.hoisted(() => {
+    class ApiError extends Error {
+      status: number;
+      constructor(status: number, message: string) {
+        super(message);
+        this.status = status;
+      }
     }
-  }
-  return {
-    deleteFeeds: vi.fn().mockResolvedValue(undefined),
-    refreshAllFeeds: vi.fn().mockResolvedValue(undefined),
-    ApiError,
-  };
-});
+    return {
+      deleteFeeds: vi.fn().mockResolvedValue(undefined),
+      refreshAllFeeds: vi.fn().mockResolvedValue(undefined),
+      triggerSyncSourceFeedsSync: vi.fn(),
+      ApiError,
+    };
+  });
+
+// 记录弹层收到的 feed prop（真实 EditFeedDialog 在这里桩掉）
+const dialogFeed = vi.hoisted(() => ({ feed: null as Feed | null }));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -72,10 +77,18 @@ vi.mock("@/api", () => ({
   ApiError,
 }));
 
+vi.mock("@/plugins/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/plugins/api")>();
+  return { ...actual, triggerSyncSourceFeedsSync };
+});
+
 vi.mock("@/lib/server-url", () => ({ apiUrl: () => "" }));
 
 vi.mock("@/components/settings/tabs/EditFeedDialog", () => ({
-  EditFeedDialog: () => null,
+  EditFeedDialog: (props: { feed: Feed | null }) => {
+    dialogFeed.feed = props.feed;
+    return null;
+  },
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => {
@@ -135,6 +148,13 @@ describe("FeedsSettings 订阅源设置", () => {
     queryState.refetch.mockReset();
     deleteFeeds.mockClear();
     refreshAllFeeds.mockClear();
+    triggerSyncSourceFeedsSync.mockReset();
+    triggerSyncSourceFeedsSync.mockResolvedValue({
+      synced: true,
+      lastFeedsSyncAt: "",
+      reason: "",
+    });
+    dialogFeed.feed = null;
   });
   afterEach(cleanup);
 
@@ -332,5 +352,58 @@ describe("FeedsSettings 订阅源设置", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "全部更新" }));
     await waitFor(() => expect(refreshAllFeeds).toHaveBeenCalledTimes(1));
+  });
+
+  it("plugin 订阅：点编辑先触发轻量同步，完成后把最新订阅传给弹层", async () => {
+    queryState.feeds = [
+      makeFeed({ id: "f1", title: "AI News", url: "https://ai-news.example.com/rss" }),
+      makeFeed({
+        id: "f4",
+        title: "Miniflux 订阅",
+        url: "https://reader.example.com/feed.xml",
+        sourceType: "plugin",
+        syncSource: { pluginId: "miniflux", label: "Miniflux" },
+      }),
+    ];
+    render(<FeedsSettings />);
+
+    const table = screen.getByRole("table");
+    const rows = within(table).getAllByRole("row").slice(1);
+    const managedRow = rows.find((row) => row.textContent?.includes("Miniflux 订阅"))!;
+    fireEvent.click(within(managedRow).getAllByRole("button")[1]!);
+
+    await waitFor(() => expect(triggerSyncSourceFeedsSync).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(dialogFeed.feed?.id).toBe("f4"));
+  });
+
+  it("本地订阅：点编辑不触发轻量同步，直接把订阅传给弹层", async () => {
+    render(<FeedsSettings />);
+
+    const table = screen.getByRole("table");
+    const firstRow = within(table).getAllByRole("row")[1]!;
+    fireEvent.click(within(firstRow).getAllByRole("button")[1]!);
+
+    expect(triggerSyncSourceFeedsSync).not.toHaveBeenCalled();
+    await waitFor(() => expect(dialogFeed.feed?.id).toBe("f1"));
+  });
+
+  it("plugin 订阅：轻量同步失败静默，仍打开弹层", async () => {
+    triggerSyncSourceFeedsSync.mockRejectedValueOnce(new Error("network"));
+    queryState.feeds = [
+      makeFeed({
+        id: "f4",
+        title: "Miniflux 订阅",
+        url: "https://reader.example.com/feed.xml",
+        sourceType: "plugin",
+        syncSource: { pluginId: "miniflux", label: "Miniflux" },
+      }),
+    ];
+    render(<FeedsSettings />);
+
+    const table = screen.getByRole("table");
+    const row = within(table).getAllByRole("row")[1]!;
+    fireEvent.click(within(row).getAllByRole("button")[1]!);
+
+    await waitFor(() => expect(dialogFeed.feed?.id).toBe("f4"));
   });
 });
