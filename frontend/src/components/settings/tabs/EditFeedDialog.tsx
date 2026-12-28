@@ -1,25 +1,22 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Dialog,
   DialogContent,
-  DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useUpdateFeed, useUpdateFeedAI } from "@/hooks/useFeeds";
 import { copyToClipboard } from "@/stores/toast-store";
 import { useUpdateFeedProxy, useProxySources } from "@/hooks/useProxySources";
 import { TriStateControl } from "@/components/ui/tri-state-control";
-import { Switch } from "@/components/ui/switch";
+import { HeroSwitch } from "@/components/ui/hero-switch";
+import { FeedAvatar } from "@/components/ui/feed-avatar";
 import { ProxyEffectiveLine } from "@/components/settings/ProxyEffectiveLine";
-import {
-  GroupLabel,
-  SettingRow,
-} from "@/components/settings/settings-primitives";
 import { MCPSubscriptionWizard } from "@/components/settings/tabs/MCPSubscriptionWizard";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { cn } from "@/lib/utils";
-import { Copy, Pencil, X } from "lucide-react";
+import { BookOpen, Copy, Globe, Pencil, Settings, Sparkles, X } from "lucide-react";
 import type { Feed, ProxyEffective, ProxyMode } from "@/types/api";
 import {
   ApiError,
@@ -45,6 +42,59 @@ function isValidFeedUrl(value: string): boolean {
   }
 }
 
+/** 左栏/移动端身份块里的域名：优先 siteUrl，取不到再退回订阅地址，去掉 www. 前缀。 */
+function feedDomain(feed: Feed | null): string | null {
+  if (!feed) return null;
+  for (const raw of [feed.siteUrl, feed.url]) {
+    if (!raw) continue;
+    try {
+      const host = new URL(raw).hostname.replace(/^www\./i, "");
+      if (host) return host;
+    } catch {
+      // 非法地址忽略，继续尝试下一个来源
+    }
+  }
+  return null;
+}
+
+type EditSection = "general" | "ai" | "reading" | "network";
+
+const SECTION_ORDER: EditSection[] = ["general", "ai", "reading", "network"];
+
+const SECTION_ICONS: Record<EditSection, typeof Settings> = {
+  general: Settings,
+  ai: Sparkles,
+  reading: BookOpen,
+  network: Globe,
+};
+
+const SECTION_LABEL_KEYS: Record<EditSection, string> = {
+  general: "feeds.edit_section_general",
+  ai: "feeds.edit_section_ai",
+  reading: "feeds.edit_section_reading",
+  network: "feeds.edit_section_network",
+};
+
+/** 卡片容器（纸白底 + 发丝边 + 14px 圆角 + 柔影），对齐设计稿 docs/design/edit-feed。 */
+const cardClass =
+  "rounded-[14px] border border-border/60 bg-card shadow-nf-sm max-md:rounded-[13px]";
+
+/** 设置行：左标签右控件，行高 ≥ 52px，行间发丝线由父级 divide-y 提供。 */
+const rowClass =
+  "flex min-h-[52px] items-center justify-between gap-4 py-2.5 max-md:min-h-[50px] max-md:gap-3";
+
+const rowLabelClass = "text-[13.5px] font-medium text-foreground";
+
+const fieldLabelClass =
+  "text-[12.5px] font-semibold tracking-[0.005em] text-foreground/85";
+
+const fieldClass =
+  "h-10 w-full rounded-[10px] border border-border bg-card px-3 text-[13.5px] text-foreground " +
+  "outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground/60 " +
+  "focus:border-foreground/25 focus:ring-[3px] focus:ring-foreground/10";
+
+const hintClass = "text-xs leading-relaxed text-muted-foreground";
+
 interface EditFeedDialogProps {
   feed: Feed | null;
   open: boolean;
@@ -57,6 +107,8 @@ export function EditFeedDialog({
   onOpenChange,
 }: EditFeedDialogProps) {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
+  const [section, setSection] = useState<EditSection>("general");
   const [title, setTitle] = useState("");
   const [summaryPromptReminder, setSummaryPromptReminder] = useState("");
   const [url, setUrl] = useState("");
@@ -93,7 +145,7 @@ export function EditFeedDialog({
 
   useEffect(() => {
     if (feed) {
-      /* eslint-disable react-hooks/set-state-in-effect */
+      setSection("general");
       setTitle(feed.title);
       setSummaryPromptReminder(feed.summaryPromptReminder ?? "");
       setUrl(feed.url);
@@ -107,7 +159,6 @@ export function EditFeedDialog({
       setEffective(null);
       setError(null);
       setMergePreview(null);
-      /* eslint-enable react-hooks/set-state-in-effect */
     }
   }, [feed]);
 
@@ -121,9 +172,13 @@ export function EditFeedDialog({
   // 原先这里直接 `!title.trim()` 拦死，清空后保存按钮点不动。
   const isResetToDefault = open && title.trim() === "";
 
+  const displayTitle = title.trim() || feed?.title || "";
+  const domain = feedDomain(feed);
+  const isConflict = Boolean(mergePreview?.target);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!feed || reminderTooLong || submitting) return;
+    if (!feed || reminderTooLong || submitting || isConflict) return;
 
     setError(null);
     const trimmedUrl = url.trim();
@@ -243,348 +298,592 @@ export function EditFeedDialog({
     setMergePreview(null);
     setError(null);
     setUrl(feed?.url ?? "");
+    setUrlEditing(false);
   };
 
   const handleClose = () => {
     onOpenChange(false);
   };
 
-  return (
-    <>
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg p-0">
-        <DialogHeader className="p-4">
-          <DialogTitle>{t("feeds.edit_feed")}</DialogTitle>
-        </DialogHeader>
-        {mergePreview?.target ? (
-          <div className="space-y-4 px-4 pb-4">
-            <div className="space-y-1">
-              <h3 className="text-sm font-medium text-foreground">
-                {t("feeds.url_conflict_title")}
-              </h3>
-              <p className="text-sm text-muted-foreground">
-                {t("feeds.url_conflict_body", {
-                  target: mergePreview.target.title,
-                  targetCount: mergePreview.target.entries,
-                  source: mergePreview.source.title,
-                  sourceCount: mergePreview.source.entries,
-                })}
-              </p>
-            </div>
-            {error && (
-              <div className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-                {error}
-              </div>
-            )}
-            <div className="flex justify-end gap-2 border-t border-border pt-4">
-              <button
-                type="button"
-                onClick={handleCancelMerge}
-                className={cn(
-                  "rounded-[var(--radius)] px-4 py-2 text-sm font-medium transition-colors",
-                  "border border-border bg-background hover:bg-secondary",
-                )}
-              >
-                {t("actions.cancel")}
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmMerge}
-                disabled={isMerging}
-                className={cn(
-                  "rounded-[var(--radius)] px-4 py-2 text-sm font-medium transition-colors",
-                  "bg-primary text-primary-foreground hover:bg-primary/90",
-                  "disabled:cursor-not-allowed disabled:opacity-50",
-                )}
-              >
-                {isMerging ? t("settings.saving") : t("feeds.url_merge_confirm")}
-              </button>
-            </div>
-          </div>
-        ) : (
-        <form onSubmit={handleSubmit} className="space-y-4 px-4 pb-4">
-          <div className="space-y-2">
-            <label
-              htmlFor="feed-title-input"
-              className="text-sm font-medium text-foreground"
-            >
-              {t("feeds.feed_title")}
-            </label>
-            <input
-              id="feed-title-input"
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={feed?.title}
-              className={cn(
-                "w-full rounded-field border border-border bg-background px-3 py-2 text-sm",
-                "focus:outline-none focus:ring-2 focus:ring-primary/50",
-                "placeholder:text-muted-foreground",
-              )}
-              autoFocus
-            />
-            {/* 52-3：清空名称 = 存成默认名称（后端重抓取该源的 feed 标题） */}
-            {isResetToDefault && (
-              <p className="text-xs text-muted-foreground">
-                {t("feeds.title_reset_hint")}
-              </p>
-            )}
-          </div>
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="feed-url-input"
-                className="text-sm font-medium text-foreground"
-              >
-                {t("feeds.feed_url")}
-              </label>
-            </div>
-            {/* 52-3：URL 可复制；点「修改」后才可编辑（长地址用单行输入框，聚焦后左右滚动查看） */}
-            <div className="flex items-center gap-2">
-              <input
-                id="feed-url-input"
-                type="text"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                readOnly={!urlEditing}
-                title={url}
-                placeholder={feed?.url}
-                spellCheck={false}
-                autoComplete="off"
-                autoCapitalize="off"
-                autoCorrect="off"
-                className={cn(
-                  "min-w-0 flex-1 rounded-field border border-border px-3 py-2 text-sm",
-                  "whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-primary/50",
-                  "placeholder:text-muted-foreground",
-                  urlEditing
-                    ? "bg-background"
-                    : "cursor-default bg-secondary/50 text-muted-foreground",
-                )}
-              />
-              {url.trim() && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void copyToClipboard(
-                      url.trim(),
-                      t("actions.copied_feed_url"),
-                      t("actions.copy_failed"),
-                    )
-                  }
-                  title={t("actions.copy_feed_url")}
-                  className={cn(
-                    "flex size-9 shrink-0 items-center justify-center rounded-[var(--radius)]",
-                    "border border-border bg-background text-muted-foreground",
-                    "transition-colors hover:bg-secondary hover:text-foreground",
-                  )}
-                >
-                  <Copy className="size-4" />
-                </button>
-              )}
-              {/* 「修改」与「复制」并排、同款方形图标按钮：点它切换地址可编辑 */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (urlEditing) {
-                    // 退出编辑：把输入框复位回已保存的地址
-                    setUrl(feed?.url ?? "");
-                    setUrlEditing(false);
-                  } else {
-                    setUrlEditing(true);
-                  }
-                }}
-                title={urlEditing ? t("feeds.url_edit_cancel") : t("feeds.url_edit")}
-                aria-label={urlEditing ? t("feeds.url_edit_cancel") : t("feeds.url_edit")}
-                className={cn(
-                  "flex size-9 shrink-0 items-center justify-center rounded-[var(--radius)]",
-                  "border border-border bg-background text-muted-foreground",
-                  "transition-colors hover:bg-secondary hover:text-foreground",
-                )}
-              >
-                {urlEditing ? <X className="size-4" /> : <Pencil className="size-4" />}
-              </button>
-            </div>
-            {urlEditing && (
-              <p className="text-xs text-muted-foreground">
-                {t("feeds.url_change_hint")}
-              </p>
-            )}
-          </div>
-          {/* 16-14：MCP 订阅的取数配置入口（连接/工具 + 编辑按钮，进向导编辑模式） */}
-          {isMCPFeed && (
-            <div className="space-y-2 rounded-field border border-border px-3 py-2">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-sm text-foreground">
-                  {t("feeds.mcp_config_title")}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setMcpWizardOpen(true)}
-                  className={cn(
-                    "rounded-[var(--radius)] px-3 py-1.5 text-xs font-medium transition-colors",
-                    "border border-border bg-background hover:bg-secondary",
-                  )}
-                >
-                  {t("feeds.mcp_config_edit")}
-                </button>
-              </div>
-              <div className="truncate text-xs text-muted-foreground">
-                {feed?.mcpConfig
-                  ? t("feeds.mcp_config_summary", {
-                      target:
-                        feed.mcpConfig.kind === "tool"
-                          ? (feed.mcpConfig.toolName ?? "")
-                          : (feed.mcpConfig.resourceUri ?? ""),
-                    })
-                  : null}
-              </div>
-            </div>
-          )}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-4">
-              <label
-                htmlFor="feed-summary-prompt-reminder"
-                className="text-sm font-medium text-foreground"
-              >
-                {t("feeds.summary_prompt_reminder")}
-              </label>
-              <span
-                className={cn(
-                  "text-xs",
-                  reminderTooLong
-                    ? "text-destructive"
-                    : "text-muted-foreground",
-                )}
-              >
-                {t("feeds.summary_prompt_reminder_count", {
-                  count: reminderLength,
-                  max: SUMMARY_PROMPT_REMINDER_MAX_LENGTH,
-                })}
-              </span>
-            </div>
-            <textarea
-              id="feed-summary-prompt-reminder"
-              value={summaryPromptReminder}
-              onChange={(e) => setSummaryPromptReminder(e.target.value)}
-              rows={6}
-              className={cn(
-                "min-h-28 w-full resize-y rounded-field border border-border bg-background px-3 py-2 text-sm",
-                "focus:outline-none focus:ring-2 focus:ring-primary/50",
-                "placeholder:text-muted-foreground",
-              )}
-            />
-            {reminderTooLong && (
-              <p className="text-xs text-destructive">
-                {t("feeds.summary_prompt_reminder_too_long", {
-                  max: SUMMARY_PROMPT_REMINDER_MAX_LENGTH,
-                })}
-              </p>
-            )}
-          </div>
-          {error && (
-            <div className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-              {error}
-            </div>
-          )}
-          {/* 订阅级 AI / 代理覆盖：单独成一块，不要和底部按钮挤在一行 */}
-          <div className="border-t border-border/60 pt-1">
-            <GroupLabel>{t("feeds.overrides_group")}</GroupLabel>
-            <div className="divide-y divide-border/50">
-              <SettingRow label={t("feeds.auto_translate")}>
-                <TriStateControl
-                  value={autoTranslate}
-                  onChange={(v) => setAutoTranslate(v === "smart" ? null : v)}
-                />
-              </SettingRow>
-              <SettingRow label={t("feeds.auto_summary")}>
-                <TriStateControl
-                  value={autoSummary}
-                  onChange={(v) => setAutoSummary(v === "smart" ? null : v)}
-                />
-              </SettingRow>
-              {/* 自动质量打分：跟随全局类型范围 / 开 / 关 */}
-              <SettingRow label={t("feeds.quality_auto_score")}>
-                <TriStateControl
-                  value={qualityAutoScore}
-                  onChange={(v) => setQualityAutoScore(v === "smart" ? null : v)}
-                />
-              </SettingRow>
-              {/* 正文打开方式：阅读模式（提取正文）/ 原文 */}
-              <SettingRow label={t("feeds.reader_mode")}>
-                <TriStateControl
-                  value={readerMode}
-                  onChange={(v) => setReaderMode(v === "smart" ? null : v)}
-                  onLabel={t("feeds.reader_mode_on")}
-                  offLabel={t("feeds.reader_mode_off")}
-                />
-              </SettingRow>
-              {/* R18 内容：开启后该订阅的条目在列表/预览里整卡模糊，点开详情才清晰 */}
-              <SettingRow
-                label={t("feeds.r18_content")}
-                hint={t("feeds.r18_content_description")}
-              >
-                <Switch checked={r18} onCheckedChange={setR18} />
-              </SettingRow>
-              {/* 代理（14 批）：跟随上级（文件夹链 → 全局）/ 走代理 / 直连；下面直接显示这一条实际会怎么走 */}
-              <SettingRow label={t("proxy.override_label")}>
-                <TriStateControl
-                  value={proxyMode === "inherit" ? null : proxyMode === "proxy"}
-                  onChange={(next) =>
-                    setProxyMode(
-                      next === null ? "inherit" : next ? "proxy" : "direct",
-                    )
-                  }
-                  inheritLabel={t("proxy.follow_parent")}
-                  onLabel={t("proxy.use_proxy")}
-                  offLabel={t("proxy.direct")}
-                />
-              </SettingRow>
-            </div>
-            <div className="flex justify-end px-1 pb-1 pt-1">
-              <ProxyEffectiveLine effective={shownEffective} />
-            </div>
-          </div>
+  const errorBanner = error ? (
+    <div
+      role="alert"
+      className="rounded-[10px] border border-destructive/25 bg-destructive/10 px-3 py-2 text-[12.5px] leading-normal text-destructive"
+    >
+      {error}
+    </div>
+  ) : null;
 
-          {/* 底部按钮区：对齐 Nextflux 的 Modal.Footer（border-t + p-4） */}
-          <div className="flex justify-end gap-2 border-t border-border pt-4">
+  // 常规分区
+  const generalPane = (
+    <div className="flex flex-col gap-3 md:gap-3.5">
+      <section className={cn(cardClass, "p-3.5 md:p-4")}>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="feed-title-input" className={fieldLabelClass}>
+            {t("feeds.feed_title")}
+          </label>
+          <input
+            id="feed-title-input"
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder={feed?.title}
+            className={fieldClass}
+            autoFocus
+          />
+          {/* 52-3：清空名称 = 存成默认名称（后端重抓取该源的 feed 标题） */}
+          {isResetToDefault && (
+            <p className={hintClass}>{t("feeds.title_reset_hint")}</p>
+          )}
+        </div>
+        <div className="mt-3.5 flex flex-col gap-1.5">
+          <label htmlFor="feed-url-input" className={fieldLabelClass}>
+            {t("feeds.feed_url")}
+          </label>
+          {/* 52-3：URL 可复制；点「修改」后才可编辑（长地址用单行输入框，聚焦后左右滚动查看） */}
+          <div
+            className={cn(
+              "flex h-10 items-stretch overflow-hidden rounded-[10px] border border-border bg-card",
+              "transition-[border-color,box-shadow] focus-within:border-foreground/25 focus-within:ring-[3px] focus-within:ring-foreground/10",
+            )}
+          >
+            <input
+              id="feed-url-input"
+              type="text"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              readOnly={!urlEditing}
+              title={url}
+              placeholder={feed?.url}
+              spellCheck={false}
+              autoComplete="off"
+              autoCapitalize="off"
+              autoCorrect="off"
+              className={cn(
+                "min-w-0 flex-1 border-0 bg-transparent px-3 text-[13.5px] whitespace-nowrap outline-none",
+                "placeholder:text-muted-foreground/60",
+                urlEditing
+                  ? "text-foreground"
+                  : "cursor-default text-foreground/80",
+              )}
+            />
+            {url.trim() && (
+              <button
+                type="button"
+                onClick={() =>
+                  void copyToClipboard(
+                    url.trim(),
+                    t("actions.copied_feed_url"),
+                    t("actions.copy_failed"),
+                  )
+                }
+                title={t("actions.copy_feed_url")}
+                aria-label={t("actions.copy_feed_url")}
+                className={cn(
+                  "flex shrink-0 items-center gap-1.5 border-l border-border/60 px-3 text-[13px] font-medium text-foreground/80",
+                  "transition-colors hover:bg-secondary/60 max-md:w-[38px] max-md:justify-center max-md:px-0",
+                )}
+              >
+                <Copy className="size-4" aria-hidden="true" />
+                {!isMobile && <span>{t("actions.copy")}</span>}
+              </button>
+            )}
+            {/* 「修改」与「复制」并排：点它切换地址可编辑 */}
             <button
               type="button"
-              onClick={handleClose}
+              onClick={() => {
+                if (urlEditing) {
+                  // 退出编辑：把输入框复位回已保存的地址
+                  setUrl(feed?.url ?? "");
+                  setUrlEditing(false);
+                } else {
+                  setUrlEditing(true);
+                }
+              }}
+              title={urlEditing ? t("feeds.url_edit_cancel") : t("feeds.url_edit")}
+              aria-label={
+                urlEditing ? t("feeds.url_edit_cancel") : t("feeds.url_edit")
+              }
               className={cn(
-                "rounded-[var(--radius)] px-4 py-2 text-sm font-medium transition-colors",
-                "border border-border bg-background hover:bg-secondary",
+                "flex w-10 shrink-0 items-center justify-center border-l border-border/60 text-muted-foreground",
+                "transition-colors hover:bg-secondary/60 hover:text-foreground max-md:w-[38px]",
               )}
             >
-              {t("actions.cancel")}
-            </button>
-            <button
-              type="submit"
-              disabled={reminderTooLong || submitting}
-              className={cn(
-                "rounded-[var(--radius)] px-4 py-2 text-sm font-medium transition-colors",
-                "bg-primary text-primary-foreground hover:bg-primary/90",
-                "disabled:cursor-not-allowed disabled:opacity-50",
+              {urlEditing ? (
+                <X className="size-4" aria-hidden="true" />
+              ) : (
+                <Pencil className="size-4" aria-hidden="true" />
               )}
-            >
-              {submitting ? t("settings.saving") : t("actions.save")}
             </button>
           </div>
-        </form>
+          {urlEditing && (
+            <p className={hintClass}>{t("feeds.url_change_hint")}</p>
+          )}
+        </div>
+      </section>
+      {/* 16-14：MCP 订阅的取数配置入口（连接/工具 + 编辑按钮，进向导编辑模式） */}
+      {isMCPFeed && (
+        <section className={cn(cardClass, "px-3.5 py-3 md:px-4")}>
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className={rowLabelClass}>{t("feeds.mcp_config_title")}</div>
+              {feed?.mcpConfig && (
+                <div className="mt-1 truncate text-xs text-muted-foreground">
+                  {t("feeds.mcp_config_summary", {
+                    target:
+                      feed.mcpConfig.kind === "tool"
+                        ? (feed.mcpConfig.toolName ?? "")
+                        : (feed.mcpConfig.resourceUri ?? ""),
+                  })}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setMcpWizardOpen(true)}
+              className={cn(
+                "h-[30px] shrink-0 rounded-lg border border-border bg-card px-3 text-[12.5px] font-medium text-foreground",
+                "transition-colors hover:bg-secondary/60",
+              )}
+            >
+              {t("feeds.mcp_config_edit")}
+            </button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+
+  // AI 分区
+  const aiPane = (
+    <div className="flex flex-col gap-3 md:gap-3.5">
+      <section className={cn(cardClass, "px-3.5 pb-1.5 pt-2 md:px-4")}>
+        <div className="pb-2 pt-0.5 text-xs font-semibold tracking-[0.03em] text-muted-foreground">
+          {t("feeds.overrides_group")}
+        </div>
+        <div className="divide-y divide-border/50">
+          <div className={rowClass}>
+            <span className={rowLabelClass}>{t("feeds.auto_translate")}</span>
+            <TriStateControl
+              value={autoTranslate}
+              onChange={(v) => setAutoTranslate(v === "smart" ? null : v)}
+            />
+          </div>
+          <div className={rowClass}>
+            <span className={rowLabelClass}>{t("feeds.auto_summary")}</span>
+            <TriStateControl
+              value={autoSummary}
+              onChange={(v) => setAutoSummary(v === "smart" ? null : v)}
+            />
+          </div>
+          {/* 自动质量打分：跟随全局类型范围 / 开 / 关 */}
+          <div className={rowClass}>
+            <span className={rowLabelClass}>{t("feeds.quality_auto_score")}</span>
+            <TriStateControl
+              value={qualityAutoScore}
+              onChange={(v) => setQualityAutoScore(v === "smart" ? null : v)}
+            />
+          </div>
+        </div>
+      </section>
+      <section className={cn(cardClass, "p-3.5 md:p-4")}>
+        <div className="flex items-center justify-between gap-3 pb-2">
+          <label
+            htmlFor="feed-summary-prompt-reminder"
+            className="text-xs font-semibold tracking-[0.03em] text-muted-foreground"
+          >
+            {t("feeds.summary_prompt_reminder")}
+          </label>
+          <span
+            className={cn(
+              "text-xs tabular-nums",
+              reminderTooLong ? "text-destructive" : "text-muted-foreground",
+            )}
+          >
+            {t("feeds.summary_prompt_reminder_count", {
+              count: reminderLength,
+              max: SUMMARY_PROMPT_REMINDER_MAX_LENGTH,
+            })}
+          </span>
+        </div>
+        <textarea
+          id="feed-summary-prompt-reminder"
+          value={summaryPromptReminder}
+          onChange={(e) => setSummaryPromptReminder(e.target.value)}
+          rows={6}
+          className={cn(
+            fieldClass,
+            "h-auto min-h-[126px] resize-y py-2.5 leading-[1.65]",
+          )}
+        />
+        {reminderTooLong && (
+          <p className="mt-1.5 text-xs text-destructive">
+            {t("feeds.summary_prompt_reminder_too_long", {
+              max: SUMMARY_PROMPT_REMINDER_MAX_LENGTH,
+            })}
+          </p>
         )}
-      </DialogContent>
-    </Dialog>
-    {isMCPFeed && (
-      <MCPSubscriptionWizard
-        open={mcpWizardOpen}
-        onOpenChange={setMcpWizardOpen}
-        servers={[]}
-        editFeed={feed}
-        onCreated={() => {
-          void queryClient.invalidateQueries({ queryKey: ["feeds"] });
-        }}
-      />
-    )}
+      </section>
+    </div>
+  );
+
+  // 阅读分区
+  const readingPane = (
+    <div className="flex flex-col gap-3 md:gap-3.5">
+      <section className={cn(cardClass, "divide-y divide-border/50 px-3.5 py-1 md:px-4")}>
+        {/* 正文打开方式：阅读模式（提取正文）/ 原文 */}
+        <div className={rowClass}>
+          <span className={rowLabelClass}>{t("feeds.reader_mode")}</span>
+          <TriStateControl
+            value={readerMode}
+            onChange={(v) => setReaderMode(v === "smart" ? null : v)}
+            onLabel={t("feeds.reader_mode_on")}
+            offLabel={t("feeds.reader_mode_off")}
+          />
+        </div>
+        {/* R18 内容：开启后该订阅的条目在列表/预览里整卡模糊，点开详情才清晰 */}
+        <div className={rowClass}>
+          <div className="min-w-0">
+            <div className={rowLabelClass}>{t("feeds.r18_content")}</div>
+            <div className="mt-0.5 max-w-[360px] text-xs leading-relaxed text-muted-foreground max-md:max-w-none">
+              {t("feeds.r18_content_description")}
+            </div>
+          </div>
+          <HeroSwitch
+            isSelected={r18}
+            onChange={setR18}
+            aria-label={t("feeds.r18_content")}
+          />
+        </div>
+      </section>
+    </div>
+  );
+
+  // 网络分区
+  const networkPane = (
+    <div className="flex flex-col gap-3 md:gap-3.5">
+      <section className={cn(cardClass, "px-3.5 pb-3 pt-1 md:px-4")}>
+        {/* 代理（14 批）：跟随上级（文件夹链 → 全局）/ 走代理 / 直连 */}
+        <div className={rowClass}>
+          <span className={rowLabelClass}>{t("proxy.override_label")}</span>
+          <TriStateControl
+            value={proxyMode === "inherit" ? null : proxyMode === "proxy"}
+            onChange={(next) =>
+              setProxyMode(
+                next === null ? "inherit" : next ? "proxy" : "direct",
+              )
+            }
+            inheritLabel={t("proxy.follow_parent")}
+            onLabel={t("proxy.use_proxy")}
+            offLabel={t("proxy.direct")}
+          />
+        </div>
+        {/* 下面直接显示这一条实际会怎么走 */}
+        {shownEffective && (
+          <div className="flex justify-end border-t border-border/50 pt-2.5">
+            <ProxyEffectiveLine effective={shownEffective} />
+          </div>
+        )}
+      </section>
+    </div>
+  );
+
+  // 撞车确认卡（不再嵌一层弹窗）
+  const conflictPane = mergePreview?.target ? (
+    <div className={cn(cardClass, "p-[18px]")}>
+      <h3 className="text-[15px] font-semibold text-foreground">
+        {t("feeds.url_conflict_title")}
+      </h3>
+      <p className="mt-2 text-[13px] leading-[1.65] text-muted-foreground">
+        {t("feeds.url_conflict_body", {
+          target: mergePreview.target.title,
+          targetCount: mergePreview.target.entries,
+          source: mergePreview.source.title,
+          sourceCount: mergePreview.source.entries,
+        })}
+      </p>
+    </div>
+  ) : null;
+
+  const paneContent: ReactNode = isConflict
+    ? conflictPane
+    : section === "general"
+      ? generalPane
+      : section === "ai"
+        ? aiPane
+        : section === "reading"
+          ? readingPane
+          : networkPane;
+
+  const sectionLabel = t(SECTION_LABEL_KEYS[section]);
+
+  const closeButton = (className?: string) => (
+    <button
+      type="button"
+      onClick={handleClose}
+      aria-label={t("entry.close")}
+      title={t("entry.close")}
+      className={cn(
+        "flex shrink-0 items-center justify-center text-muted-foreground transition-colors hover:bg-item-hover hover:text-foreground",
+        className,
+      )}
+    >
+      <X className="size-[17px]" aria-hidden="true" />
+    </button>
+  );
+
+  // 底部操作条：冲突态换成「取消 / 确认合并」，其余为「取消 / 保存」
+  const footerButtons = isMobile ? (
+    isConflict ? (
+      <>
+        <button
+          type="button"
+          onClick={handleCancelMerge}
+          className="h-[42px] w-[92px] shrink-0 rounded-[9px] border border-border bg-card text-sm font-medium text-foreground transition-colors hover:bg-secondary/60"
+        >
+          {t("actions.cancel")}
+        </button>
+        <button
+          type="button"
+          onClick={handleConfirmMerge}
+          disabled={isMerging}
+          className="h-[42px] flex-1 rounded-[9px] bg-primary text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {isMerging ? t("settings.saving") : t("feeds.url_merge_confirm")}
+        </button>
+      </>
+    ) : (
+      <>
+        <button
+          type="button"
+          onClick={handleClose}
+          className="h-[42px] w-[92px] shrink-0 rounded-[9px] border border-border bg-card text-sm font-medium text-foreground transition-colors hover:bg-secondary/60"
+        >
+          {t("actions.cancel")}
+        </button>
+        <button
+          type="submit"
+          disabled={reminderTooLong || submitting}
+          className="h-[42px] flex-1 rounded-[9px] bg-primary text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {submitting ? t("settings.saving") : t("actions.save")}
+        </button>
+      </>
+    )
+  ) : isConflict ? (
+    <>
+      <button
+        type="button"
+        onClick={handleCancelMerge}
+        className="h-9 rounded-[9px] border border-border bg-card px-4 text-[13.5px] font-medium text-foreground transition-colors hover:bg-secondary/60"
+      >
+        {t("actions.cancel")}
+      </button>
+      <button
+        type="button"
+        onClick={handleConfirmMerge}
+        disabled={isMerging}
+        className="h-9 rounded-[9px] bg-primary px-4 text-[13.5px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {isMerging ? t("settings.saving") : t("feeds.url_merge_confirm")}
+      </button>
+    </>
+  ) : (
+    <>
+      <button
+        type="button"
+        onClick={handleClose}
+        className="h-9 rounded-[9px] border border-border bg-card px-4 text-[13.5px] font-medium text-foreground transition-colors hover:bg-secondary/60"
+      >
+        {t("actions.cancel")}
+      </button>
+      <button
+        type="submit"
+        disabled={reminderTooLong || submitting}
+        className="h-9 rounded-[9px] bg-primary px-4 text-[13.5px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {submitting ? t("settings.saving") : t("actions.save")}
+      </button>
+    </>
+  );
+
+  const identityBlock = (
+    <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex size-[38px] shrink-0 items-center justify-center rounded-[11px] border border-border/60 bg-card text-muted-foreground shadow-nf-sm">
+        <FeedAvatar iconPath={feed?.iconPath} size={20} />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[17px] font-semibold leading-[1.28] tracking-[-0.01em] text-foreground">
+          {displayTitle}
+        </div>
+        {domain && (
+          <div className="mt-0.5 truncate text-[11.5px] leading-[1.3] text-muted-foreground">
+            {domain}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  const railIdentityBlock = (
+    <div className="flex flex-col gap-2.5 px-2 pb-4">
+      <div className="flex size-[38px] items-center justify-center rounded-[11px] border border-border/60 bg-card text-muted-foreground shadow-nf-sm">
+        <FeedAvatar iconPath={feed?.iconPath} size={20} />
+      </div>
+      <div className="min-w-0">
+        <div className="line-clamp-2 break-words text-[17px] font-semibold leading-[1.28] tracking-[-0.01em] text-foreground">
+          {displayTitle}
+        </div>
+        {domain && (
+          <div className="mt-[3px] truncate text-[11.5px] leading-[1.3] text-muted-foreground">
+            {domain}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  const mobileContent = (
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col bg-background safe-area-inset">
+      <div className="flex shrink-0 items-center justify-between pb-1.5 pl-4 pr-3 pt-3.5">
+        <DialogTitle className="text-xs font-medium tracking-[0.02em] text-muted-foreground">
+          {t("feeds.edit_feed")}
+        </DialogTitle>
+        {closeButton("size-8 rounded-lg")}
+      </div>
+      <div className="shrink-0 px-4 pb-3.5 pt-0.5">{identityBlock}</div>
+      <nav
+        role="tablist"
+        aria-label={t("feeds.edit_sections_label")}
+        className="mx-3.5 mb-3 flex shrink-0 gap-0.5 rounded-[11px] bg-secondary/60 p-[3px]"
+      >
+        {SECTION_ORDER.map((id) => {
+          const Icon = SECTION_ICONS[id];
+          const active = section === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              disabled={isConflict}
+              onClick={() => setSection(id)}
+              className={cn(
+                "flex h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-[13px] transition-colors",
+                "disabled:cursor-not-allowed disabled:opacity-60",
+                active
+                  ? "bg-card font-semibold text-foreground shadow-nf-sm ring-1 ring-border/40"
+                  : "text-muted-foreground",
+              )}
+            >
+              <Icon className="size-[14px]" aria-hidden="true" strokeWidth={1.7} />
+              <span>{t(SECTION_LABEL_KEYS[id])}</span>
+            </button>
+          );
+        })}
+      </nav>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3.5 pb-[18px]">
+        {errorBanner}
+        {paneContent}
+      </div>
+      <div className="flex shrink-0 items-center gap-2 border-t border-border/60 bg-card px-3.5 py-2.5">
+        {footerButtons}
+      </div>
+    </div>
+  );
+
+  const desktopContent = (
+    <div className="flex h-full min-h-0 w-full flex-1">
+      <aside className="flex w-[200px] shrink-0 flex-col border-r border-border/60 bg-secondary/40 px-2.5 pb-3 pt-3.5">
+        <DialogTitle className="px-2 pb-3 pt-1 text-[12.5px] font-medium tracking-[0.02em] text-muted-foreground">
+          {t("feeds.edit_feed")}
+        </DialogTitle>
+        {railIdentityBlock}
+        <nav
+          aria-label={t("feeds.edit_sections_label")}
+          className="flex flex-col gap-0.5"
+        >
+          {SECTION_ORDER.map((id) => {
+            const Icon = SECTION_ICONS[id];
+            const active = section === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-current={active ? "true" : undefined}
+                disabled={isConflict}
+                onClick={() => setSection(id)}
+                className={cn(
+                  "flex h-8 w-full items-center gap-[9px] rounded-lg px-2.5 text-left text-[13.5px] transition-colors",
+                  "disabled:cursor-not-allowed disabled:opacity-60",
+                  active
+                    ? "bg-item-active font-semibold text-foreground"
+                    : "text-muted-foreground hover:bg-item-hover hover:text-foreground",
+                )}
+              >
+                <Icon
+                  className="size-[15px] shrink-0"
+                  aria-hidden="true"
+                  strokeWidth={1.7}
+                />
+                <span className="truncate">{t(SECTION_LABEL_KEYS[id])}</span>
+              </button>
+            );
+          })}
+        </nav>
+        <div className="flex-1" />
+      </aside>
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center justify-between border-b border-border/60 bg-background pl-[22px] pr-3.5">
+          <h2 className="text-[15.5px] font-semibold tracking-[-0.005em] text-foreground">
+            {sectionLabel}
+          </h2>
+          {closeButton("size-8 rounded-lg")}
+        </header>
+        <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 pb-[22px] pt-[18px]">
+          {errorBanner}
+          {paneContent}
+        </div>
+        <footer className="flex min-h-[60px] shrink-0 items-center justify-end gap-2 border-t border-border/60 bg-background px-5 py-3">
+          {footerButtons}
+        </footer>
+      </section>
+    </div>
+  );
+
+  return (
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent
+          className={cn(
+            "p-0 gap-0 overflow-hidden",
+            isMobile
+              ? "!inset-0 !translate-x-0 !translate-y-0 h-dvh w-full max-w-none max-h-none rounded-none border-0 bg-background shadow-none"
+              : "w-[800px] max-w-[calc(100vw-32px)] h-[680px] max-h-[calc(100dvh-40px)] rounded-3xl border border-border/70 bg-background shadow-nf-md",
+          )}
+        >
+          {isMobile ? (
+            <form onSubmit={handleSubmit} className="flex h-full min-h-0 flex-col">
+              {mobileContent}
+            </form>
+          ) : (
+            <form onSubmit={handleSubmit} className="flex h-full min-h-0">
+              {desktopContent}
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+      {isMCPFeed && (
+        <MCPSubscriptionWizard
+          open={mcpWizardOpen}
+          onOpenChange={setMcpWizardOpen}
+          servers={[]}
+          editFeed={feed}
+          onCreated={() => {
+            void queryClient.invalidateQueries({ queryKey: ["feeds"] });
+          }}
+        />
+      )}
     </>
   );
 }
