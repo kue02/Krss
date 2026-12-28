@@ -161,6 +161,7 @@
 - 删除远端返回 404 / `alreadyGone` 视为成功；本地无映射时直接清本地。
 - 文件夹嵌套约束由插件 manifest `sync.allowNestedFolders` 声明：`false` 时托管订阅只能放顶层文件夹，宿主按插件名生成拒绝文案，不写死具体同步源。
 - 本地展示设置（阅读模式、翻译/摘要、R18、代理等）不进入上述 op，只改本地。
+- **OPML 导入**：自动新增策略开启时，OPML 里每条订阅同样先走插件创建分支（落为 `plugin` 托管订阅，不抓取、不重复抓取）；目标文件夹被插件声明为不允许嵌套时，该条被拒绝。单条远端创建失败按现有 OPML 导入行为中止整批并回显错误，不静默回退成本地 RSS。
 
 ## 3. 持久化（迁移 81）
 
@@ -170,6 +171,7 @@
 | `plugin_sync_feeds` | 远端 feed key ↔ 本地 feed 映射；`feed_id` 全局唯一（一个本地订阅只能归属一个同步源），`ON DELETE CASCADE`。 |
 | `plugin_sync_entries` | 远端 entry key ↔ 本地 entry 映射；与发布者插件绑定，不靠 URL 认条目；`ON DELETE CASCADE`。 |
 | `plugin_sync_outbox` | 待回写状态变更队列（`plugin_id, entry_id, kind, action, created_at, updated_at, attempts, last_error`），主键 `(plugin_id, entry_id, kind)`；`kind ∈ status|star`（迁移 83 新增，旧行按 action 归入对应 kind）。 |
+| `feeds.sync_fields` | 托管订阅的额外编辑字段（迁移 84，`TEXT` JSON，`map[string]string`）；远端拉取对账时以远端返回的非 nil `fields` 整体覆盖，`nil` 保留本地既有值。宿主只存原始键值对，不解释字段语义。 |
 
 ### 插件清单与 Provider 展示字段
 
