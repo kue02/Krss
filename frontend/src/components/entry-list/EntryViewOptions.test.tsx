@@ -43,6 +43,7 @@ const state = vi.hoisted(() => ({
   experimentalFeaturesEnabled: false,
   experimentalPictureHover: false,
   experimentalArticleRows: false,
+  language: "zh",
 }));
 
 const actions = vi.hoisted(() => ({
@@ -127,6 +128,7 @@ const setUISetting = vi.hoisted(() =>
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string) => key,
+    i18n: { language: state.language },
   }),
 }));
 
@@ -212,6 +214,7 @@ function resetState() {
   state.experimentalPictureHover = false;
   state.experimentalArticleRows = false;
   readDecision.byView = {};
+  state.language = "zh";
 }
 
 describe("EntryViewOptions · 布局档位", () => {
@@ -769,11 +772,42 @@ describe("EntryViewOptions · 宿主重挂保持与边界", () => {
     ).toBeTruthy();
     expect(within(dialog).queryByRole("radio")).toBeNull();
   });
+});
 
 describe("EntryViewOptions · 视图标签与按视图设置", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetState();
+  });
+
+  it("英文 locale 下 7 个视图标签改为两行网格，避免 300px 面板内横向溢出", () => {
+    state.language = "en";
+    renderOptions({
+      view: "article",
+      current: "list",
+      order: ["list", "inoreader"],
+    });
+    const dialog = openPanel();
+    const tablist = within(dialog).getByRole("tablist", {
+      name: "entry.view_options_switch_view",
+    });
+    expect(tablist.className).toContain("grid-cols-12");
+    expect(tablist.className).not.toContain("[&>button]:flex-1");
+    expect(within(tablist).getAllByRole("tab")).toHaveLength(7);
+  });
+
+  it("中文 locale 下 7 个视图标签保持单行等分", () => {
+    renderOptions({
+      view: "article",
+      current: "list",
+      order: ["list", "inoreader"],
+    });
+    const dialog = openPanel();
+    const tablist = within(dialog).getByRole("tablist", {
+      name: "entry.view_options_switch_view",
+    });
+    expect(tablist.className).not.toContain("grid-cols-12");
+    expect(tablist.className).toContain("[&>button]:flex-1");
   });
 
   it("顶部提供 7 个视图标签；切换标签显示对应视图的布局与设置，面板不关闭也不换 DOM", () => {
@@ -1096,5 +1130,4 @@ describe("EntryViewOptions · 视图标签与按视图设置", () => {
     );
     expect(within(dialog).queryByText("appearance_view.video_columns")).toBeNull();
   });
-});
 });

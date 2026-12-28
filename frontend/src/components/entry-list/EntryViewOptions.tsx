@@ -544,7 +544,10 @@ function EntryViewOptionsPanelContent({
   order,
   anchor,
 }: EntryViewOptionsPanelContentProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  // 英文标签明显更长：7 个视图标签改为 3+4 两行网格（上排 3 个较宽放下 Recommended，
+  // 下排 4 个放较短的 Notifications / Social / Videos / Podcasts），避免 300px 面板内横向溢出。
+  const twoRowViewTabs = Boolean(i18n?.language?.startsWith("en"));
   const actions = useUISettingActions();
   const panelRef = useRef<HTMLDivElement>(null);
   const closePanel = useEntryViewOptionsStore((state) => state.closePanel);
@@ -769,7 +772,12 @@ function EntryViewOptionsPanelContent({
           onValueChange={(next) => setActiveView(next as ListViewType)}
           fullWidth
           ariaLabel={t("entry.view_options_switch_view")}
-          className="h-10 w-full gap-0.5 rounded-xl p-1 [&>button]:h-8 [&>button]:min-w-0 [&>button]:flex-1 [&>button]:gap-0 [&>button]:px-0 [&>button]:text-[11.5px] [&>button]:font-medium"
+          className={cn(
+            "w-full gap-0.5 rounded-xl p-1 [&>button]:h-8 [&>button]:min-w-0 [&>button]:gap-0 [&>button]:font-medium",
+            twoRowViewTabs
+              ? "grid h-auto grid-cols-12 [&>button]:col-span-4 [&>button:nth-child(n+4)]:col-span-3 [&>button]:flex-none [&>button]:px-0.5 [&>button]:text-[10px]"
+              : "h-10 [&>button]:flex-1 [&>button]:px-0 [&>button]:text-[11.5px]",
+          )}
           options={VIEW_TAB_ORDER.map((tab) => ({
             value: tab,
             label: t(`appearance_view.view_tab_${tab}`),
@@ -880,11 +888,12 @@ function EntryViewOptionsPanelContent({
         <PanelSection title={t("entry.view_options_view_settings")}>
           {activeView === "recommended" && (
             <PanelRow
+              stacked
               label={t("appearance_view.recommend_media_layout")}
               hint={t("appearance_view.recommend_media_layout_hint")}
             >
               <SegmentedControl
-                className={PANEL_SEGMENT_CLASS}
+                className={PANEL_WRAP_SEGMENT_CLASS}
                 value={recommendMediaInlineHeader ? "right" : "default"}
                 ariaLabel={t("appearance_view.recommend_media_layout")}
                 onValueChange={(value) =>
@@ -915,9 +924,9 @@ function EntryViewOptionsPanelContent({
               </PanelRow>
               {articleLayout === "list" && (
                 <>
-                  <PanelRow label={t("appearance_reading.card_image")}>
+                  <PanelRow stacked label={t("appearance_reading.card_image")}>
                     <SegmentedControl
-                      className={PANEL_SEGMENT_CLASS}
+                      className={PANEL_WRAP_SEGMENT_CLASS}
                       value={cardImageSize}
                       ariaLabel={t("appearance_reading.card_image")}
                       onValueChange={(value) =>
@@ -939,9 +948,9 @@ function EntryViewOptionsPanelContent({
                       ]}
                     />
                   </PanelRow>
-                  <PanelRow label={t("appearance_reading.preview_lines")}>
+                  <PanelRow stacked label={t("appearance_reading.preview_lines")}>
                     <SegmentedControl
-                      className={PANEL_SEGMENT_CLASS}
+                      className={PANEL_WRAP_SEGMENT_CLASS}
                       value={String(cardPreviewLines)}
                       ariaLabel={t("appearance_reading.preview_lines")}
                       onValueChange={(value) =>
@@ -959,9 +968,9 @@ function EntryViewOptionsPanelContent({
               )}
               {articleLayout === "inoreader" && (
                 <>
-                  <PanelRow label={t("appearance_view.article_list_row_height")}>
+                  <PanelRow stacked label={t("appearance_view.article_list_row_height")}>
                     <SegmentedControl
-                      className={PANEL_SEGMENT_CLASS}
+                      className={PANEL_WRAP_SEGMENT_CLASS}
                       value={articleListRowHeight}
                       ariaLabel={t("appearance_view.article_list_row_height")}
                       onValueChange={(value) =>
@@ -986,11 +995,12 @@ function EntryViewOptionsPanelContent({
                     />
                   </PanelRow>
                   <PanelRow
+                    stacked
                     label={t("appearance_view.article_pane_frame")}
                     hint={t("appearance_view.article_pane_frame_hint")}
                   >
                     <SegmentedControl
-                      className={PANEL_SEGMENT_CLASS}
+                      className={PANEL_WRAP_SEGMENT_CLASS}
                       value={articlePaneFrame}
                       ariaLabel={t("appearance_view.article_pane_frame")}
                       onValueChange={(value) =>
@@ -1020,11 +1030,12 @@ function EntryViewOptionsPanelContent({
                     />
                   </PanelRow>
                   <PanelRow
+                    stacked
                     label={t("appearance_view.article_quick_actions")}
                     hint={t("appearance_view.article_quick_actions_hint")}
                   >
                     <SegmentedControl
-                      className={PANEL_SEGMENT_CLASS}
+                      className={PANEL_WRAP_SEGMENT_CLASS}
                       value={articleQuickActionMode}
                       ariaLabel={t("appearance_view.article_quick_actions")}
                       onValueChange={(value) =>
@@ -1068,11 +1079,12 @@ function EntryViewOptionsPanelContent({
                 />
               </PanelRow>
               <PanelRow
+                stacked
                 label={t("appearance_view.notification_body")}
                 hint={t("appearance_view.notification_body_hint")}
               >
                 <SegmentedControl
-                  className={PANEL_SEGMENT_CLASS}
+                  className={PANEL_WRAP_SEGMENT_CLASS}
                   value={notificationBodyOnHover ? "hover" : "inline"}
                   ariaLabel={t("appearance_view.notification_body")}
                   onValueChange={(value) =>
@@ -1091,11 +1103,12 @@ function EntryViewOptionsPanelContent({
                 />
               </PanelRow>
               <PanelRow
+                stacked
                 label={t("appearance_view.timeline_granularity")}
                 hint={t("appearance_view.timeline_granularity_hint")}
               >
                 <SegmentedControl
-                  className={PANEL_SEGMENT_CLASS}
+                  className={PANEL_WRAP_SEGMENT_CLASS}
                   value={timelineGranularityByView?.["notification"] ?? "hour"}
                   ariaLabel={t("appearance_view.timeline_granularity")}
                   onValueChange={(value) =>
@@ -1125,11 +1138,12 @@ function EntryViewOptionsPanelContent({
                 />
               </PanelRow>
               <PanelRow
+                stacked
                 label={t("appearance_view.timeline_time_basis")}
                 hint={t("appearance_view.timeline_time_basis_hint")}
               >
                 <SegmentedControl
-                  className={PANEL_SEGMENT_CLASS}
+                  className={PANEL_WRAP_SEGMENT_CLASS}
                   value={timelineTimeBasisByView?.["notification"] ?? "published"}
                   ariaLabel={t("appearance_view.timeline_time_basis")}
                   onValueChange={(value) =>
@@ -1171,9 +1185,9 @@ function EntryViewOptionsPanelContent({
               )}
               {resolvedPictureLayout === "hover" && (
                 <>
-                  <PanelRow label={t("appearance_view.hover_row_height")}>
+                  <PanelRow stacked label={t("appearance_view.hover_row_height")}>
                     <SegmentedControl
-                      className={PANEL_SEGMENT_CLASS}
+                      className={PANEL_WRAP_SEGMENT_CLASS}
                       value={hoverRowHeight}
                       ariaLabel={t("appearance_view.hover_row_height")}
                       onValueChange={(value) =>
@@ -1195,9 +1209,9 @@ function EntryViewOptionsPanelContent({
                       ]}
                     />
                   </PanelRow>
-                  <PanelRow label={t("appearance_view.hover_image_size")}>
+                  <PanelRow stacked label={t("appearance_view.hover_image_size")}>
                     <SegmentedControl
-                      className={PANEL_SEGMENT_CLASS}
+                      className={PANEL_WRAP_SEGMENT_CLASS}
                       value={hoverImageSize}
                       ariaLabel={t("appearance_view.hover_image_size")}
                       onValueChange={(value) =>
@@ -1275,11 +1289,12 @@ function EntryViewOptionsPanelContent({
 
           {activeView === "video" && videoLayout !== "list" && (
             <PanelRow
+              stacked
               label={t("appearance_view.video_columns")}
               hint={t("appearance_view.video_columns_hint")}
             >
               <SegmentedControl
-                className={PANEL_SEGMENT_CLASS}
+                className={PANEL_WRAP_SEGMENT_CLASS}
                 value={String(videoColumns)}
                 ariaLabel={t("appearance_view.video_columns")}
                 onValueChange={(value) =>

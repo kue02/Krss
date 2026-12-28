@@ -124,6 +124,9 @@ export function VideoDetail({
   const autoSummary = entry?.autoSummary
     ? true
     : (feed?.autoSummary ?? aiSettings?.autoSummary ?? false);
+  // 邻页（pageActive=false）只预热内容，不触发 AI 自动翻译 / 摘要；成为当前页后再补跑。
+  const autoTranslateActive = pageActive && autoTranslate;
+  const autoSummaryActive = pageActive && autoSummary;
   const {
     isReadableLoading,
     readableContent,
@@ -146,7 +149,7 @@ export function VideoDetail({
     entry,
     isReadableActive,
     readableContent,
-    autoTranslate,
+    autoTranslate: autoTranslateActive,
     targetLanguage,
   });
   const {
@@ -159,7 +162,7 @@ export function VideoDetail({
     entry,
     isReadableActive,
     readableContent,
-    autoSummary,
+    autoSummary: autoSummaryActive,
     targetLanguage,
     translatedContent: combinedTranslatedContent,
     translatedTitle: displayTitle,
@@ -278,9 +281,10 @@ export function VideoDetail({
   }
   const resumeAt = resumeAtRef.current.value;
 
-  // 注册当前视频会话到全局播放器 store：挂载/换条目时 attachDetail，卸载时 detachDetail。
+  // 注册当前视频会话到全局播放器 store：仅当前激活页 attachDetail，离开或卸载时 detachDetail。
+  // 邻页（pageActive=false）不能改全局会话，否则会顶替当前页导致小窗/续播/上报失效。
   useEffect(() => {
-    if (!entry) return;
+    if (!pageActive || !entry) return undefined;
     const referer = isBilibili ? "https://www.bilibili.com/" : undefined;
     const directProxiedSrc =
       isDirect && directSrc ? getProxiedVideoUrl(directSrc, entry.url) : undefined;
@@ -297,18 +301,18 @@ export function VideoDetail({
       useVideoPlayerStore.getState().detachDetail();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entry?.id, videoKind]);
+  }, [entry?.id, videoKind, pageActive]);
 
   // 冷启时 feeds 晚于条目到达（或订阅标题 / 图标更新）：把订阅信息补写进当前会话，
   // 小窗控制条不需要重新打开详情就能显示正确的订阅源名称与图标。
   const feedTitleForSession = feed?.title?.trim() || "";
   const feedIconPathForSession = feed?.iconPath;
   useEffect(() => {
-    if (!entry?.id) return;
+    if (!pageActive || !entry?.id) return;
     useVideoPlayerStore
       .getState()
       .setFeedMeta(feedTitleForSession, feedIconPathForSession, entry.id);
-  }, [entry?.id, feedTitleForSession, feedIconPathForSession]);
+  }, [entry?.id, feedTitleForSession, feedIconPathForSession, pageActive]);
 
   const description = useMemo(() => {
     const raw = combinedTranslatedContent || baseContent || entry?.content || "";
@@ -475,7 +479,7 @@ export function VideoDetail({
                 wideLabel={t("video.wide")}
                 exitWideLabel={t("video.exit_wide")}
                 startTime={resumeAt}
-                autoPlay={resumeAt > 0}
+                autoPlay={pageActive && resumeAt > 0}
                 onTimeUpdate={(event) =>
                   useVideoPlayerStore
                     .getState()
@@ -517,7 +521,7 @@ export function VideoDetail({
                 wide={isWide}
                 onToggleWide={() => setIsWide((value) => !value)}
                 startTime={resumeAt}
-                autoPlay={resumeAt > 0}
+                autoPlay={pageActive && resumeAt > 0}
                 onTimeUpdate={(event) =>
                   useVideoPlayerStore
                     .getState()

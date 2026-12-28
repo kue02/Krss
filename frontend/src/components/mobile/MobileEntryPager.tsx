@@ -30,7 +30,7 @@ export interface MobileEntryPagerPageState {
   arrivedBySwitch: boolean;
 }
 
-interface MobileEntryPagerProps {
+export interface MobileEntryPagerProps {
   entryId: string;
   renderEntry: (id: string, state: MobileEntryPagerPageState) => ReactNode;
   /**
@@ -173,9 +173,10 @@ function findBlockingOverlay(): Element | null {
  * 保留各自滚动位置。邻页 `inert`、`aria-hidden`、`pointer-events-none`，由
  * `pageActive=false` 门控全部自动副作用。
  *
- * 手势按起手 localX 分区：左 15% 右滑跟手拖动返回（1:1 右移露出下层列表、可取消回弹，
- * 过约 1/3 屏宽或短轻扫松手才提交；左滑忽略）；右 85% 做左右切篇
- * （左滑上一篇、右滑下一篇，保留距离/轻扫灵敏度）。
+ * 手势按起手 localX 分区：仅传入 onBack 的文章正文启用左 15% 跟手返回区
+ * （1:1 右移露出下层列表、可取消回弹，过约 1/3 屏宽或短轻扫松手才提交；左滑忽略），
+ * 右侧 85% 做左右切篇（左滑上一篇、右滑下一篇，保留距离/轻扫灵敏度）；
+ * 未传 onBack 的其他视图正文不启用返回区，整屏都归滑动切篇。
  */
 export function MobileEntryPager({
   entryId,

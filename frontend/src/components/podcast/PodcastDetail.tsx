@@ -111,6 +111,9 @@ export function PodcastDetail({
   const autoSummary = entry?.autoSummary
     ? true
     : (feed?.autoSummary ?? aiSettings?.autoSummary ?? false);
+  // 邻页（pageActive=false）只预热内容，不触发 AI 自动翻译 / 摘要；成为当前页后再补跑。
+  const autoTranslateActive = pageActive && autoTranslate;
+  const autoSummaryActive = pageActive && autoSummary;
   const {
     isReadableLoading,
     readableContent,
@@ -128,7 +131,7 @@ export function PodcastDetail({
     entry,
     isReadableActive,
     readableContent,
-    autoSummary,
+    autoSummary: autoSummaryActive,
     targetLanguage,
   });
   const {
@@ -143,7 +146,7 @@ export function PodcastDetail({
     entry,
     isReadableActive,
     readableContent,
-    autoTranslate,
+    autoTranslate: autoTranslateActive,
     targetLanguage,
   });
 

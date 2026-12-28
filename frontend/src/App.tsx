@@ -42,6 +42,7 @@ import { PodcastList, PodcastDetail, MiniPodcastPlayer } from "@/components/podc
 import { RecommendedDetail } from "@/components/recommend/RecommendedDetail";
 import { MobileTabBar } from "@/components/mobile/MobileTabBar";
 import { MobileEntryPager } from "@/components/mobile/MobileEntryPager";
+import { getMobileEntryPagerBackProps } from "@/components/mobile/mobile-entry-pager-back";
 import { applyMobileSwipeBackVisual } from "@/components/mobile/mobile-swipe-back-visual";
 import {
   applyMobileTabTap,
@@ -922,12 +923,11 @@ function AuthenticatedApp() {
       <MobileEntryPager
         entryId={retainedDetailEntryId}
         active={mobileView === "detail"}
-        onBack={contentType === "article" ? handleMobileSwipeBack : undefined}
-        onBackDragOffset={
-          contentType === "article"
-            ? handleMobileSwipeBackDragOffset
-            : undefined
-        }
+        {...getMobileEntryPagerBackProps(
+          contentType,
+          handleMobileSwipeBack,
+          handleMobileSwipeBackDragOffset,
+        )}
         renderEntry={(id, { pageActive, arrivedBySwitch }) => (
           <Suspense fallback={<EntryContentFallback />}>
             <LazyEntryContent

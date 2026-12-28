@@ -44,7 +44,8 @@ const SNAP_BACK_MS = 220;
  *
  * 直接读当前列表的 react-query 缓存，不另发请求；按包含当前条目的最长一份
  * `["entries", …]` 列表计算前后项；切换沿用 `selectEntry`，与列表打开同一条路径。
- * 起手位置须在屏幕右侧 85% 区（与 pager 的切篇区同口径）；左侧 15% 区只归返回手势。
+ * 起手分区与 pager 一致：文章正文保留左 15% 跟手返回区，只从右侧 85% 区起手；
+ * 其他视图正文不启用跟手返回，整屏都可起手页边预览。
  */
 export function MobileEntryEdgePeek({
   entryId,
