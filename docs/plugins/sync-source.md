@@ -8,7 +8,7 @@
 ## 1. 角色与信任边界
 
 - 同步源插件必须是已安装、**已启用**且用户显式授权了 `sync.source` 权限、并在注册表注册了 `sync.source` 能力的插件。
-- 同步源当前选中的插件记录在设置 `plugin.provider.sync.source`（值为 `ProviderRef` JSON：`{"kind":"sync.source","pluginId":"<id>","id":"<providerId>"}`）。
+- 同步源当前选中的插件记录在设置 `plugin.provider.sync.source`（值为 `ProviderRef` JSON：`{"kind":"sync.source","pluginId":"<id>","id":"<providerId>"}`）。当可用 `sync.source` Provider 只有一个时，无需用户显式选择，ProviderService 自动将其视为当前生效同步源；多个同步源插件时由用户在插件卡片内部的「当前同步源」选择器切换。
 - 插件由用户主动安装并授权；同步源能力调用走宿主的插件能力派发通道（`InvokeCapability`），不直接暴露给其他插件。
 - 同步源创建的本地订阅 `source_type = "plugin"`（`model.FeedSourcePlugin`），由宿主保护为只读：本地不能删除/批量删除/改 URL，文件夹子树内含有插件源订阅时整棵拒绝删除；仅同步源对账可以创建、更新与删除这些订阅。标题、文件夹、阅读模式等本地展示设置仍可修改。
 
@@ -21,8 +21,14 @@
 宿主入参：
 
 ```json
-{ "op": "pull", "cursor": "<上次持久化的游标，首轮为空>" }
+{
+  "op": "pull",
+  "cursor": "<上次持久化的游标，首轮为空>",
+  "iconHashes": { "remote-feed-id": "<宿主已落盘图标内容 hash>" }
+}
 ```
+
+`iconHashes` 可选：key = `feeds[].key`，value = 宿主当前 `feeds.icon_path` 中仍存在的远端图标内容哈希（`remote-<hash>.<ext>` 文件名里的 16 位 hex），宿主没有/已清掉时缺省或为空。插件据此跳过未变化的图标拉取与传输。
 
 插件出参：
 
@@ -34,7 +40,8 @@
     "done": true,
     "replaceFeeds": false,
     "feeds": [
-      { "key": "remote-feed-id", "url": "https://example.com/feed.xml", "siteUrl": "", "title": "Title", "description": "", "type": "article", "folder": "Tech", "iconUrl": "" }
+      { "key": "remote-feed-id", "url": "https://example.com/feed.xml", "siteUrl": "", "title": "Title", "description": "", "type": "article", "folder": "Tech", "iconUrl": "",
+        "iconHash": "0123456789abcdef", "iconMimeType": "image/x-icon", "iconData": "<原始图片字节的 base64>" }
     ],
     "entries": [
       { "key": "remote-entry-id", "feedKey": "remote-feed-id", "url": "https://example.com/post", "title": "Post", "author": "", "content": "", "publishedAt": "2026-12-28T00:00:00Z", "thumbnailUrl": "", "enclosureUrl": "", "enclosureType": "", "read": false, "starred": false }
@@ -52,6 +59,7 @@
   - 未映射但同 URL 已有本地订阅：若其 `source_type` 为 `rss` 或空，则接管为 `plugin`（保留条目与本地设置）并写映射；若已被其它同步源映射或 `source_type` 为非 RSS（如 `mcp`）则冲突跳过并记 warning。
   - 新订阅：创建为 `source_type=plugin`；`folder` 非空时按名复用或新建根级 `article` 文件夹。
   - 本轮未出现、但此前映射到本插件的订阅：删除本地订阅并清映射（条目随外键级联清理）。
+- **远端图标**：`feeds[]` 可选携带 `iconHash`（图标内容 sha256 前 8 字节 hex）、`iconMimeType`、`iconData`（原始图片字节的标准 base64，不带 `data:` 前缀）。宿主校验 MIME 以 `image/` 开头、实际图片格式（非图片拒绝）与大小（解码后 ≤2MiB），落盘 `remote-<hash>.<ext>` 并写 `feeds.icon_path`；文件名含内容哈希，同一张图幂等。`iconData` 为空但 `iconHash` 非空表示宿主已持有该哈希（插件无需重复传）；`iconHash` 为空表示远端当前无图标，宿主清理旧的远端图标并回落 favicon 异步抓取。图标无效/获取失败只记 warning，不阻断订阅与条目同步；远端图标存在时通用 favicon/插件头像回填不会覆盖它。插件应缓存图标版本/哈希，避免每轮重复拉取并放大 sync 载荷。
 - **条目入库**：`entry.feedKey` 必须命中本轮之前/当时已建立的订阅映射，否则跳过并记 warning。条目映射按 `(pluginId, remoteEntryKey)` 稳定关联；无映射时按 `(feed_id, hash=sha256(remote key))` 或同 URL 收养已有本地条目；命中 `entry_tombstones` 的条目不回流、不建映射。条目走与 RSS 相同的 `itemToEntry` 构造、入库前 `enrich`/`classify` 流水线、入库后过滤规则与质量/阅读判定后处理（规则只作用于本次真正新增的条目）。
 - **远端状态应用**：`read`/`starred` 在入库后应用，但若该本地条目存在 pending outbox（用户有尚未回写成功的本地意图），跳过应用、不回显、不清 outbox。
 - 远端缺失 `key` / `url` 的条目、缺 `url`/`key` 的订阅、重复 key 等只跳过并记入 `lastWarning`，不拖垮整轮；单轮 warning 最多保留 50 条。
@@ -95,6 +103,12 @@
 | `plugin_sync_feeds` | 远端 feed key ↔ 本地 feed 映射；`feed_id` 全局唯一（一个本地订阅只能归属一个同步源），`ON DELETE CASCADE`。 |
 | `plugin_sync_entries` | 远端 entry key ↔ 本地 entry 映射；与发布者插件绑定，不靠 URL 认条目；`ON DELETE CASCADE`。 |
 | `plugin_sync_outbox` | 待回写状态变更队列（`plugin_id, entry_id, kind, action, created_at, updated_at, attempts, last_error`），主键 `(plugin_id, entry_id, kind)`；`kind ∈ status|star`（迁移 83 新增，旧行按 action 归入对应 kind）。 |
+
+### 插件清单与 Provider 展示字段
+
+- 外部插件 `plugin.json` 支持可选 `"icon": "<图标名>"`，必须命中 SDK 图标白名单（`plugin.IsIconName` / 前端 `PLUGIN_ICONS`），未知图标名在扫描/上传时拒绝；`miniflux` 为内置白名单图标。插件清单 `GET /api/plugins` 返回 `icon` 与 `permissions`（停用壳也保留）。
+- `GET /api/plugins/providers` 的每个 Provider 额外返回 `icon`（取自所属插件 manifest 图标名），供插件卡片内部同步源区、Provider 选项等通用渲染，不写死具体插件。
+- `GET /api/feeds` 为 `sourceType=plugin` 的订阅附加 `syncSource: { pluginId, label, icon }`（由同步源映射 + 插件/Provider 元信息动态解析），供设置订阅表与侧栏在 Feed 图标右下角绘制同步源角标。
 
 ## 4. HTTP API（登录态 `/api`）
 
