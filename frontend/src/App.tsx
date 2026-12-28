@@ -59,6 +59,7 @@ import { UpdateDetailsDialog } from "@/components/update-details-dialog";
 import { Toaster } from "@/components/ui/toaster";
 import { RefreshReportDialog } from "@/components/refresh/RefreshReportDialog";
 import { useRefreshReportWatcher } from "@/hooks/useRefreshReportWatcher";
+import { useSyncSourceMetadataWatcher } from "@/hooks/useSyncSourceMetadataWatcher";
 import { FilterEditorDialog } from "@/components/automation/FilterEditorDialog";
 import { ShareLinkDialog } from "@/components/share/ShareLinkDialog";
 import { FilterEntrySelectionBar } from "@/components/automation/FilterEntrySelectionBar";
@@ -68,6 +69,7 @@ import { FavoritesList } from "@/components/favorites/FavoritesList";
 import { FavoritesDetail } from "@/components/favorites/FavoritesDetail";
 import { FavoritesSourcesDialog } from "@/components/favorites/FavoritesSourcesDialog";
 import { PluginActionDialog } from "@/plugins/PluginSlot";
+import { ConvertToLocalDialogHost } from "@/plugins/ConvertToLocalDialog";
 import { AreaHostDialog } from "@/plugins/AreaHost";
 import { EntryViewOptionsPanel } from "@/components/entry-list/EntryViewOptions";
 import { PluginViewOutlet } from "@/plugins/PluginViewPane";
@@ -307,6 +309,8 @@ function AuthenticatedApp() {
 
   // Poll refresh status and auto-invalidate entries when scheduled refresh completes
   useRefreshStatus();
+  // 页面回前台（focus / visibilitychange）时补一次轻量元数据同步（30s 节流、失败静默）
+  useSyncSourceMetadataWatcher();
 
   // ── 全局快捷键：? 快捷键帮助，r 刷新订阅 ──────────────────────────────
   const isShortcutsOpen = useShortcutsHelpOpen();
@@ -2021,6 +2025,11 @@ function App() {
   // 这条约束不变；2026-09-20 移动端设置滑不动也是同一处布局问题）。开关走 store。
   const editingFeed = useEditingFeedStore((state) => state.feed);
   const closeEditingFeed = useEditingFeedStore((state) => state.close);
+  // 弹层显示对象取 feeds 查询里的最新版本：预检 / 晚到 refetch 后缓存更新，prop 跟着刷新
+  const { data: feedsForDialog = [] } = useFeeds();
+  const editingFeedLatest = editingFeed
+    ? feedsForDialog.find((item) => item.id === editingFeed.id) ?? editingFeed
+    : null;
 
   return (
     <div className="app-shell">
@@ -2038,6 +2047,8 @@ function App() {
             {/* 插件动作的弹窗（参数表单 / 确认）：同样必须在顶层 ——
                 右键菜单一点就卸载，挂在菜单项里的弹窗会跟着消失 */}
             <PluginActionDialog />
+            {/* 宿主原生「转换为订阅」确认框：订阅右键一点就卸载，弹窗必须挂在顶层 */}
+            <ConvertToLocalDialogHost />
             {/* 统一贡献（areas）的模态框层：与 PluginActionDialog 同理必须挂顶层 ——
                 右键菜单 / 行内动作一点就卸载，挂点里的弹窗会跟着消失 */}
             <AreaHostDialog />
@@ -2056,8 +2067,8 @@ function App() {
               onOpenChange={setOpmlImportOpen}
             />
             <EditFeedDialog
-              feed={editingFeed}
-              open={editingFeed !== null}
+              feed={editingFeedLatest}
+              open={editingFeedLatest !== null}
               onOpenChange={(open) => {
                 if (!open) closeEditingFeed();
               }}

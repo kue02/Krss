@@ -41,6 +41,7 @@ func NewRouter(
 	authService service.AuthService,
 	staticDir string,
 	enableSwagger bool,
+	syncSourceHandler *handler.SyncSourceHandler,
 ) *echo.Echo {
 	e := echo.New()
 	e.HideBanner = true
@@ -96,6 +97,10 @@ func NewRouter(
 	siteCredentialHandler.RegisterRoutes(api)
 	favoriteHandler.RegisterRoutes(api)
 	shareHandler.RegisterRoutes(api)
+	// 同步源（sync.source）：状态查询 + 立即同步（插件化 Miniflux 地基）
+	if syncSourceHandler != nil {
+		syncSourceHandler.RegisterRoutes(api)
+	}
 
 	// MCP 出向端点 /mcp：**不走 JWT** —— 它用长期 token（MCP 客户端只会带这个）
 	mcpEndpointHandler.RegisterRoutes(e)
