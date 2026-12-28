@@ -1127,7 +1127,9 @@ func (s *syncSourceService) flushOutboxNow(ctx context.Context, pluginID string)
 			return nil
 		}
 		changes := make([]plugin.SyncChange, 0, len(items))
-		byKey := make(map[string]repository.PluginSyncOutboxItem, len(items))
+		// 同一远端 EntryKey 可能对应两条 change（status + star），归类必须用 (EntryKey, Action) 复合键，
+		// 不能只用 EntryKey，否则 Accepted/Failed/未回报会互相串维度。
+		byKey := make(map[outboxPushKey]repository.PluginSyncOutboxItem, len(items))
 		for _, item := range items {
 			if strings.TrimSpace(item.RemoteEntryKey) == "" {
 				// 映射已不存在的悬挂行：直接清理。
@@ -1135,7 +1137,7 @@ func (s *syncSourceService) flushOutboxNow(ctx context.Context, pluginID string)
 				continue
 			}
 			changes = append(changes, plugin.SyncChange{EntryKey: item.RemoteEntryKey, Action: item.Action})
-			byKey[item.RemoteEntryKey] = item
+			byKey[outboxPushKey{entryKey: item.RemoteEntryKey, action: item.Action}] = item
 		}
 		if len(changes) == 0 {
 			continue
@@ -1149,8 +1151,8 @@ func (s *syncSourceService) flushOutboxNow(ctx context.Context, pluginID string)
 		cancel()
 		if err != nil {
 			for _, ch := range changes {
-				item := byKey[ch.EntryKey]
-				_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, ch.Action, err.Error())
+				item := byKey[outboxPushKey{entryKey: ch.EntryKey, action: ch.Action}]
+				_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, ch.Action, item.Kind, err.Error())
 			}
 			return fmt.Errorf("同步源 push 调用失败: %w", err)
 		}
@@ -1158,28 +1160,29 @@ func (s *syncSourceService) flushOutboxNow(ctx context.Context, pluginID string)
 		if len(result.Payload) > 0 {
 			if err := json.Unmarshal(result.Payload, &resp); err != nil {
 				for _, ch := range changes {
-					item := byKey[ch.EntryKey]
-					_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, ch.Action, "push 响应解析失败")
+					item := byKey[outboxPushKey{entryKey: ch.EntryKey, action: ch.Action}]
+					_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, ch.Action, item.Kind, "push 响应解析失败")
 				}
 				return fmt.Errorf("同步源 push 响应解析失败: %w", err)
 			}
 		}
 		if resp.Push == nil {
 			for _, ch := range changes {
-				item := byKey[ch.EntryKey]
-				_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, ch.Action, "push 响应缺少 push 字段")
+				item := byKey[outboxPushKey{entryKey: ch.EntryKey, action: ch.Action}]
+				_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, ch.Action, item.Kind, "push 响应缺少 push 字段")
 			}
 			return errors.New("同步源 push 响应缺少 push 字段")
 		}
-		handled := make(map[string]bool, len(changes))
+		handled := make(map[outboxPushKey]bool, len(changes))
 		deleted := 0
 		for _, accepted := range resp.Push.Accepted {
-			item, ok := byKey[accepted.EntryKey]
+			key := outboxPushKey{entryKey: accepted.EntryKey, action: accepted.Action}
+			item, ok := byKey[key]
 			if !ok {
 				continue
 			}
-			handled[accepted.EntryKey] = true
-			ok, err := s.deps.Sync.MarkOutboxAccepted(ctx, pluginID, item.EntryID, accepted.Action)
+			handled[key] = true
+			ok, err := s.deps.Sync.MarkOutboxAccepted(ctx, pluginID, item.EntryID, accepted.Action, item.Kind)
 			if err != nil {
 				return err
 			}
@@ -1188,25 +1191,27 @@ func (s *syncSourceService) flushOutboxNow(ctx context.Context, pluginID string)
 			}
 		}
 		for _, failed := range resp.Push.Failed {
-			item, ok := byKey[failed.EntryKey]
+			key := outboxPushKey{entryKey: failed.EntryKey, action: failed.Action}
+			item, ok := byKey[key]
 			if !ok {
 				continue
 			}
-			handled[failed.EntryKey] = true
+			handled[key] = true
 			errMsg := strings.TrimSpace(failed.Error)
 			if errMsg == "" {
 				errMsg = "插件回报失败"
 			}
-			if err := s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, failed.Action, errMsg); err != nil {
+			if err := s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, failed.Action, item.Kind, errMsg); err != nil {
 				return err
 			}
 		}
 		for _, ch := range changes {
-			if handled[ch.EntryKey] {
+			key := outboxPushKey{entryKey: ch.EntryKey, action: ch.Action}
+			if handled[key] {
 				continue
 			}
-			item := byKey[ch.EntryKey]
-			_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, ch.Action, "插件未回报该条结果")
+			item := byKey[key]
+			_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, ch.Action, item.Kind, "插件未回报该条结果")
 		}
 		if deleted == 0 {
 			// 这一批没有成功删除任何行：停手，等下次触发重试，避免空转。
@@ -1214,4 +1219,10 @@ func (s *syncSourceService) flushOutboxNow(ctx context.Context, pluginID string)
 		}
 	}
 	return nil
+}
+
+// outboxPushKey push 归类复合键：同一远端 EntryKey 的 status / star 两条 change 必须独立归类。
+type outboxPushKey struct {
+	entryKey string
+	action   string
 }

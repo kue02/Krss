@@ -568,54 +568,64 @@ func TestSyncSource_Outbox_UserActionsDedupeLatestPartialAcceptFailure(t *testin
 
 	entrySvc := service.NewEntryService(env.entries, env.feeds, env.folders, nil).WithSyncSourceOutbox(env.svc)
 
-	// 同一用户连续改状态：入队去重，以最新动作为准。
+	// 同一维度连续改状态：入队去重，以最新动作为准（status 内 last-wins）。
 	require.NoError(t, entrySvc.MarkAsRead(ctx, link1.EntryID, true))
 	require.NoError(t, entrySvc.MarkAsRead(ctx, link1.EntryID, false))
 	items, err := env.syncRepo.ListOutbox(ctx, syncTestPluginID, 10)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	require.Equal(t, plugin.SyncActionUnread, items[0].Action)
+	require.Equal(t, repository.OutboxKindStatus, items[0].Kind)
 
-	// 批量 + 星标 latest wins。
+	// 批量已读 + 星标：两个维度独立排队，互不覆盖（e2 同时有 status/read 与 star/star）。
 	require.NoError(t, entrySvc.MarkManyAsRead(ctx, []int64{link1.EntryID, link2.EntryID}, true))
 	require.NoError(t, entrySvc.MarkAsStarred(ctx, link2.EntryID, true))
 	items, err = env.syncRepo.ListOutbox(ctx, syncTestPluginID, 10)
 	require.NoError(t, err)
-	require.Len(t, items, 2)
-	byEntry := map[string]string{}
+	require.Len(t, items, 3)
+	byKey := map[syncOutboxKey]repository.PluginSyncOutboxItem{}
 	for _, it := range items {
-		byEntry[it.RemoteEntryKey] = it.Action
+		byKey[syncOutboxKey{key: it.RemoteEntryKey, action: it.Action}] = it
 	}
-	require.Equal(t, plugin.SyncActionRead, byEntry["e1"])
-	require.Equal(t, plugin.SyncActionStar, byEntry["e2"], "最新星标覆盖批量已读")
+	require.Equal(t, repository.OutboxKindStatus, byKey[syncOutboxKey{"e1", plugin.SyncActionRead}].Kind)
+	require.Equal(t, repository.OutboxKindStatus, byKey[syncOutboxKey{"e2", plugin.SyncActionRead}].Kind)
+	require.Equal(t, repository.OutboxKindStar, byKey[syncOutboxKey{"e2", plugin.SyncActionStar}].Kind)
 
-	// 全部已读：按筛选口径批量入队（仅映射且未读的条目）。
+	// 全部已读：按筛选口径批量入队 read，只更新 status 维度，不覆盖 e2 的 star 行。
 	require.NoError(t, env.entries.UpdateReadStatus(ctx, link1.EntryID, false))
 	require.NoError(t, env.entries.UpdateReadStatus(ctx, link2.EntryID, false))
 	feedID := feed.ID
 	require.NoError(t, entrySvc.MarkAllAsRead(ctx, &feedID, nil, nil))
 	items, err = env.syncRepo.ListOutbox(ctx, syncTestPluginID, 10)
 	require.NoError(t, err)
-	require.Len(t, items, 2)
+	require.Len(t, items, 3)
+	byKey = map[syncOutboxKey]repository.PluginSyncOutboxItem{}
 	for _, it := range items {
-		require.Equal(t, plugin.SyncActionRead, it.Action)
+		byKey[syncOutboxKey{key: it.RemoteEntryKey, action: it.Action}] = it
 	}
+	require.Equal(t, plugin.SyncActionRead, byKey[syncOutboxKey{"e1", plugin.SyncActionRead}].Action)
+	require.Equal(t, plugin.SyncActionRead, byKey[syncOutboxKey{"e2", plugin.SyncActionRead}].Action)
+	require.Equal(t, repository.OutboxKindStar, byKey[syncOutboxKey{"e2", plugin.SyncActionStar}].Kind)
 
-	// push 部分接受：e1 accepted，e2 failed -> e1 删除，e2 保留并记录失败。
-	// 第一轮带走两条；因有成功删除，本批会再拉剩余 e2 推一轮（仍失败则停手）。
+	// push 部分接受：e1 read 与 e2 star 接受删除；e2 read 失败保留并记录失败。
+	// 第一轮带走三条；因有成功删除，本批会再拉剩余 e2 read 推一轮（仍失败则停手）。
 	pushRound := 0
 	env.plugin.setHandler(func(_ context.Context, req plugin.SyncRequest) (plugin.SyncResponse, error) {
 		require.Equal(t, plugin.SyncOpPush, req.Op)
 		pushRound++
 		if pushRound == 1 {
-			require.Len(t, req.Changes, 2)
+			require.Len(t, req.Changes, 3)
 			return plugin.SyncResponse{Op: plugin.SyncOpPush, Push: &plugin.SyncPushResult{
-				Accepted: []plugin.SyncChange{{EntryKey: "e1", Action: plugin.SyncActionRead}},
-				Failed:   []plugin.SyncPushFailure{{EntryKey: "e2", Action: plugin.SyncActionRead, Error: "nope", Retryable: false}},
+				Accepted: []plugin.SyncChange{
+					{EntryKey: "e1", Action: plugin.SyncActionRead},
+					{EntryKey: "e2", Action: plugin.SyncActionStar},
+				},
+				Failed: []plugin.SyncPushFailure{{EntryKey: "e2", Action: plugin.SyncActionRead, Error: "nope", Retryable: false}},
 			}}, nil
 		}
 		require.Len(t, req.Changes, 1)
 		require.Equal(t, "e2", req.Changes[0].EntryKey)
+		require.Equal(t, plugin.SyncActionRead, req.Changes[0].Action)
 		return plugin.SyncResponse{Op: plugin.SyncOpPush, Push: &plugin.SyncPushResult{
 			Failed: []plugin.SyncPushFailure{{EntryKey: "e2", Action: plugin.SyncActionRead, Error: "again", Retryable: false}},
 		}}, nil
@@ -625,6 +635,7 @@ func TestSyncSource_Outbox_UserActionsDedupeLatestPartialAcceptFailure(t *testin
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	require.Equal(t, "e2", items[0].RemoteEntryKey)
+	require.Equal(t, plugin.SyncActionRead, items[0].Action)
 	require.Equal(t, "again", items[0].LastError)
 	require.Equal(t, 2, items[0].Attempts)
 
@@ -650,6 +661,12 @@ func TestSyncSource_Outbox_UserActionsDedupeLatestPartialAcceptFailure(t *testin
 	items, err = env.syncRepo.ListOutbox(ctx, syncTestPluginID, 10)
 	require.NoError(t, err)
 	require.Empty(t, items)
+}
+
+// syncOutboxKey outbox 测试里的 (远端 key, action) 复合键。
+type syncOutboxKey struct {
+	key    string
+	action string
 }
 
 func TestSyncSource_ManagedFeedProtection(t *testing.T) {
