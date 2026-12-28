@@ -53,10 +53,7 @@
     "empty": "暂无推荐",
     "hint_learning": "阅读画像未配置，正在根据阅读记录自动学习（先按基础排序）",
     "hint_judging": "正在按画像判定，稍后出现",
-    "hint_ranked": "按你的阅读画像 + 阅读反馈排序 · 已判定 {{decided}} / {{total}}",
-    "media_inline_toggle_off": "预览：播客/视频订阅栏放右侧",
-    "media_inline_toggle_on": "恢复：播客/视频默认排版",
-    "media_inline_toggle_hint": "切换播客/视频卡片排版预览：把订阅栏和一句话摘要移到图片右侧"
+    "hint_ranked": "按你的阅读画像 + 阅读反馈排序 · 已判定 {{decided}} / {{total}}"
   },
   "video": {
     "select_video": "选择一个视频开始观看",
@@ -1611,6 +1608,10 @@
     "mark_read_action_hint": "右键菜单始终提供另一个动作。全部视图通用",
     "fetch_readable": "缺全文时自动抓取",
     "expand_long": "长贴自动展开",
+    "recommend_media_layout": "播客 / 视频卡片",
+    "recommend_media_layout_hint": "推荐视图混排里播客和视频卡片的头部排布。默认：头像左列，订阅栏与一句话摘要在封面 / 缩略图上方；订阅栏在右：头像、订阅栏与一句话摘要全部移到封面 / 缩略图右侧",
+    "recommend_media_layout_default": "默认",
+    "recommend_media_layout_right": "订阅栏在右",
     "read_decision": "已读判定",
     "read_decision_hint": "手动标记已读：不自动标，只在手动点已读时生效；点开才标已读（默认）：打开条目时标；滚出顶部：条目滚出列表顶部后标；看到即已读：条目进入视口即标",
     "read_decision_hint_media": "手动标记已读：不自动标；点开才标已读：打开详情时标；滚出顶部：条目滚出列表顶部后标；看到即已读：条目进入视口即标；播完自动标已读（默认）：播放结束后标",

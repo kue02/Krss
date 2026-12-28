@@ -253,6 +253,12 @@ interface UISettings {
   videoColumns: VideoColumns;
   /** 视频视图布局形态：grid（多列缩略图墙） / list（横向列表，每行一个）。 */
   videoLayout: VideoLayout;
+  /**
+   * 推荐视图混排里的播客 / 视频卡片头部排布：
+   *  - false（默认）：头像左列 + 订阅栏与一句话摘要在内容列上方（图左文右，标题在摘要下）；
+   *  - true：头像 + 订阅栏 + 一句话摘要全部移到封面/缩略图右侧，整卡变成图左、右侧全部文字。
+   */
+  recommendMediaInlineHeader: boolean;
   /** @deprecated 旧键，仅用于迁移读取（视频默认「播完自动标已读」） */
   videoMarkReadOnFinish: boolean;
   /** @deprecated 旧键，仅用于迁移读取（播客默认「播完自动标已读」） */
@@ -632,6 +638,7 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "pictureMultiStack",
   "videoColumns",
   "videoLayout",
+  "recommendMediaInlineHeader",
   "hoverRowHeight",
   "articleListRowHeight",
   "articleQuickActionMode",
@@ -1022,6 +1029,8 @@ export const defaultUISettings: UISettings = {
   videoColumns: "auto",
   // 视频视图布局：默认网格（原版观感），可切「横向列表（每行一个）」。
   videoLayout: "grid",
+  // 推荐视图播客/视频卡片头部排布：默认 false = 头像左列 + 顶行在内容列上方（不放在图片右侧）
+  recommendMediaInlineHeader: false,
   // 视频 / 播客：默认「播完再标已读」（用户 2026-12-23 要求，置为默认）
   videoMarkReadOnFinish: true,
   podcastMarkReadOnFinish: true,
