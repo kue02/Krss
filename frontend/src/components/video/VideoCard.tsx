@@ -63,6 +63,8 @@ interface VideoCardProps {
    * 右列顶行订阅名 + 日期，缩略图与文字全部排在头像右侧）。原生视频视图不传，保持原卡片形态。
    */
   avatarAside?: boolean;
+  /** 预览开关：推荐视图里把头像 + 订阅栏 + 一句话摘要移到缩略图右侧（图左文右整行） */
+  mediaInlineHeader?: boolean;
   /** 推荐视图头像未读数（「未读数」未读样式用） */
   feedUnreadCount?: number;
 }
@@ -90,6 +92,7 @@ export const VideoCard = memo(function VideoCard({
   layout = "grid",
   showContentTypeBadge = false,
   avatarAside = false,
+  mediaInlineHeader = false,
   feedUnreadCount,
 }: VideoCardProps) {
   const { t } = useTranslation();
@@ -326,6 +329,12 @@ export const VideoCard = memo(function VideoCard({
             onSelectFeedFromEntry={onSelectFeedFromEntry}
             timeLabel={publishedAt}
             showContentTypeBadge={showContentTypeBadge}
+            inlineHeader={mediaInlineHeader}
+            mediaSlot={
+              mediaInlineHeader ? (
+                <R18Blur active={r18}>{thumbnail}</R18Blur>
+              ) : undefined
+            }
             rootProps={{
               ...longPress.touchHandlers,
               "data-entry-card": "",
@@ -338,14 +347,20 @@ export const VideoCard = memo(function VideoCard({
               onMouseLeave: handleLeave,
             }}
           >
-            <R18Blur active={r18}>
-              <div className="mt-1.5 flex items-start gap-3">
-                {thumbnail}
-                <div className="flex min-w-0 flex-1 flex-col gap-1 justify-center">
-                  {titleRow}
-                </div>
+            {mediaInlineHeader ? (
+              <div className="mt-1.5 min-w-0">
+                <R18Blur active={r18}>{titleRow}</R18Blur>
               </div>
-            </R18Blur>
+            ) : (
+              <R18Blur active={r18}>
+                <div className="mt-1.5 flex items-start gap-3">
+                  {thumbnail}
+                  <div className="flex min-w-0 flex-1 flex-col gap-1 justify-center">
+                    {titleRow}
+                  </div>
+                </div>
+              </R18Blur>
+            )}
           </RecommendAvatarCard>
         </ContextMenuTrigger>
         <EntryContextMenuContent

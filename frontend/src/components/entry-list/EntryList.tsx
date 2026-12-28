@@ -123,7 +123,7 @@ import { normalizeVideoLayout } from "@/lib/video-grid-layout";
 import { getEntryImages } from "@/lib/extract-images";
 import type { LightboxGalleryItem } from "@/stores/lightbox-store";
 import { MobileEntryActions } from "@/components/mobile/MobileEntryActions";
-import { ArrowUp, Check, Inbox } from "lucide-react";
+import { ArrowUp, Check, Columns2, Inbox } from "lucide-react";
 import type {
   Entry,
   Feed,
@@ -135,6 +135,8 @@ import type {
 
 /** 刚点刷新时后端可能还没开始跑，这段宽限期内先别宣布「刷完了」（毫秒） */
 const REFRESH_START_GRACE_MS = 1500;
+/** 推荐视图：播客/视频「订阅栏在图片右侧」排版预览开关的持久化 key */
+const RECOMMEND_MEDIA_INLINE_KEY = "krss:recommend-media-inline-preview";
 /** 兜底：再久也不让按钮一直转（毫秒） */
 const REFRESH_MAX_WAIT_MS = 180_000;
 
@@ -296,6 +298,26 @@ export function EntryList({
   // 「已静音」是独立的回看视图，不叠加「只看未读」——否则规则静音前已读的条目就回看不到了
   const effectiveUnreadOnly = mutedOnly ? false : unreadOnly;
   const isRecommendedView = contentType === "recommended";
+  /** 推荐视图排版预览开关：播客/视频卡把头像 + 订阅栏 + 一句话摘要移到图片右侧 */
+  const [recommendMediaInlinePreview, setRecommendMediaInlinePreview] =
+    useState<boolean>(() => {
+      try {
+        return localStorage.getItem(RECOMMEND_MEDIA_INLINE_KEY) === "1";
+      } catch {
+        return false;
+      }
+    });
+  const toggleRecommendMediaInlinePreview = useCallback(() => {
+    setRecommendMediaInlinePreview((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(RECOMMEND_MEDIA_INLINE_KEY, next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }, []);
 
   const containerRef = useRef<HTMLDivElement>(null);
   /** 「向下」合列模式下接在「被点那一行」后面的正文块（点条目后要滚到它） */
@@ -2092,6 +2114,7 @@ export function EntryList({
           pictureMultiStack={recommendPictureMultiStack}
           pictureGallery={recommendPictureGallery}
           videoLayout={recommendVideoLayout}
+          mediaInlineHeader={recommendMediaInlinePreview}
           autoTranslate={autoTranslate}
           targetLanguage={targetLanguage}
           fetchReadable={fetchReadableEnabled}
@@ -2291,6 +2314,30 @@ export function EntryList({
           <span>{firstVisibleIndex}</span>
           <span className="text-[0.6875rem] opacity-50">/{totalCount}</span>
           <ArrowUp className="size-3 opacity-60" strokeWidth={3} />
+        </button>
+      )}
+
+      {/* 推荐视图预览开关：播客/视频卡「图左、订阅栏+摘要在右」排版切换 */}
+      {isRecommendedView && isActive && (
+        <button
+          type="button"
+          data-testid="recommend-media-layout-toggle"
+          aria-pressed={recommendMediaInlinePreview}
+          onClick={toggleRecommendMediaInlinePreview}
+          title={t("recommended.media_inline_toggle_hint")}
+          className={cn(
+            "fixed right-3 top-14 z-50 flex cursor-pointer select-none items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium shadow-nf backdrop-blur-2xl transition-colors sm:right-4 sm:top-16",
+            recommendMediaInlinePreview
+              ? "border-primary/50 bg-primary/15 text-primary"
+              : "border-border bg-overlay/85 text-foreground hover:bg-item-hover",
+          )}
+        >
+          <Columns2 className="size-3.5 shrink-0" />
+          {t(
+            recommendMediaInlinePreview
+              ? "recommended.media_inline_toggle_on"
+              : "recommended.media_inline_toggle_off",
+          )}
         </button>
       )}
 

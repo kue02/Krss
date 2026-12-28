@@ -26,6 +26,8 @@ interface RecommendEntryCardProps {
   /** 推荐流已加载的图片条目画廊（与图片视图同一个灯箱，支持跨条目左右切图）。 */
   pictureGallery?: LightboxGalleryItem[];
   videoLayout?: "grid" | "list";
+  /** 预览开关：播客 / 视频把头像 + 订阅栏 + 一句话摘要移到图片右侧 */
+  mediaInlineHeader?: boolean;
   autoTranslate?: boolean;
   targetLanguage?: string;
   fetchReadable?: boolean;
@@ -64,6 +66,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
   pictureMultiStack = true,
   pictureGallery,
   videoLayout = "grid",
+  mediaInlineHeader = false,
   autoTranslate = false,
   targetLanguage = "zh-CN",
   fetchReadable = false,
@@ -127,6 +130,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
           layout={videoLayout}
           showContentTypeBadge
           avatarAside
+          mediaInlineHeader={mediaInlineHeader}
         />
       );
     case "notification":
@@ -158,6 +162,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
           onMarkAboveEntry={onMarkAboveEntry}
           onLongPress={onLongPress}
           avatarAside
+          mediaInlineHeader={mediaInlineHeader}
           showContentTypeBadge
         />
       );

@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import type { ReactNode } from "react";
 import { Star } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { MarqueeText } from "@/components/ui/marquee-text";
@@ -43,6 +44,8 @@ interface RecommendSourceRowProps {
   showContentTypeBadge?: boolean;
   /** 是否显示画像 / 推荐理由 chips（随条目 `reasons` 下发；没有理由时不渲染） */
   showReasonChips?: boolean;
+  /** 顶行最左侧的引导元素（仅「顶行放进图片右侧」预览模式用来放 20px 订阅头像） */
+  leading?: ReactNode;
   onSelectFeedFromEntry?: (feedId: string) => void;
 }
 
@@ -54,6 +57,7 @@ export function RecommendSourceRow({
   timeDataAttr = "data-entry-time",
   showContentTypeBadge = true,
   showReasonChips = true,
+  leading,
   onSelectFeedFromEntry,
 }: RecommendSourceRowProps) {
   const { t } = useTranslation();
@@ -78,6 +82,7 @@ export function RecommendSourceRow({
         data-entry-source-main=""
         className="flex min-h-5 min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1"
       >
+        {leading && <span className="shrink-0 self-start">{leading}</span>}
         <MarqueeText
           text={displayFeedName}
           {...sourceProps}

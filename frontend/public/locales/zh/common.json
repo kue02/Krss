@@ -53,7 +53,10 @@
     "empty": "暂无推荐",
     "hint_learning": "阅读画像未配置，正在根据阅读记录自动学习（先按基础排序）",
     "hint_judging": "正在按画像判定，稍后出现",
-    "hint_ranked": "按你的阅读画像 + 阅读反馈排序 · 已判定 {{decided}} / {{total}}"
+    "hint_ranked": "按你的阅读画像 + 阅读反馈排序 · 已判定 {{decided}} / {{total}}",
+    "media_inline_toggle_off": "预览：播客/视频订阅栏放右侧",
+    "media_inline_toggle_on": "恢复：播客/视频默认排版",
+    "media_inline_toggle_hint": "切换播客/视频卡片排版预览：把订阅栏和一句话摘要移到图片右侧"
   },
   "video": {
     "select_video": "选择一个视频开始观看",

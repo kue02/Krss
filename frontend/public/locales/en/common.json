@@ -53,7 +53,10 @@
     "empty": "No recommendations",
     "hint_learning": "Reading profile not configured yet — learning from your reading history (basic ranking for now)",
     "hint_judging": "Judging with your profile — recommendations appear shortly",
-    "hint_ranked": "Ranked by your reading profile and feedback · {{decided}} / {{total}} judged"
+    "hint_ranked": "Ranked by your reading profile and feedback · {{decided}} / {{total}} judged",
+    "media_inline_toggle_off": "Preview: podcast/video header on right",
+    "media_inline_toggle_on": "Restore: podcast/video default layout",
+    "media_inline_toggle_hint": "Toggle podcast/video card layout preview: move the source row and brief to the right of the cover"
   },
   "video": {
     "select_video": "Select a video to start watching",

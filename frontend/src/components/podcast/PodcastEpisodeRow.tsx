@@ -57,6 +57,8 @@ interface PodcastEpisodeRowProps {
    * 原生播客视图不传，保持原卡片形态。
    */
   avatarAside?: boolean;
+  /** 预览开关：推荐视图里把头像 + 订阅栏 + 一句话摘要移到封面右侧（图左文右整行） */
+  mediaInlineHeader?: boolean;
   /** 推荐视图头像未读数（「未读数」未读样式用） */
   feedUnreadCount?: number;
 }
@@ -90,6 +92,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
   preview = false,
   showContentTypeBadge = false,
   avatarAside = false,
+  mediaInlineHeader = false,
   feedUnreadCount,
 }: PodcastEpisodeRowProps) {
   const { t } = useTranslation();
@@ -380,6 +383,34 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
     // 推荐视图混排：头像左列外壳。顶行 = 订阅名 + 视图标签 + 理由 + 反馈 + 相对时间（贴右）；
     // 顶行下方先是一句话摘要（在标题上面），再往后内容列 = 左封面 64px + 右列（标题 / 时长·字幕徽章 / 简介 / 进度）；
     // 队列 + 播放钮原样收进内容列最右竖排按钮列。
+    // mediaInlineHeader 预览：头像 + 顶行 + 一句话摘要都收进封面右侧，整张卡变成「图左、右侧全部文字」。
+    const asideBody = (
+      <div className="flex min-w-0 flex-1 items-start gap-2">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <h3 className="line-clamp-2 min-w-0 text-[14.5px] font-semibold leading-snug text-foreground transition-colors group-hover:text-primary sm:text-[15px]">
+            {title}
+          </h3>
+          {(durationLabel || entry.hasTranscript) && (
+            <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+              {durationLabel && (
+                <span className="shrink-0 tabular-nums">{durationLabel}</span>
+              )}
+              {durationLabel && entry.hasTranscript && (
+                <span aria-hidden="true">·</span>
+              )}
+              {transcriptBadge}
+            </div>
+          )}
+          {description && (
+            <p className="mt-1.5 line-clamp-1 text-[13px] leading-relaxed text-muted-foreground/85">
+              {description}
+            </p>
+          )}
+          {progressNode}
+        </div>
+        {actionButtons}
+      </div>
+    );
     const asideCard = (
       <RecommendAvatarCard
         entry={entry}
@@ -390,6 +421,12 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
         onSelectFeedFromEntry={onSelectFeedFromEntry}
         timeLabel={relativeTime || null}
         showContentTypeBadge={showContentTypeBadge}
+        inlineHeader={mediaInlineHeader}
+        mediaSlot={
+          mediaInlineHeader ? (
+            <R18Blur active={r18}>{coverNode}</R18Blur>
+          ) : undefined
+        }
         rootProps={{
           ...longPress.touchHandlers,
           "data-entry-card": "",
@@ -399,36 +436,18 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
           onClick: handleOpen,
         }}
       >
-        <R18Blur active={r18}>
-          <div className="mt-1.5 flex gap-2.5">
-            {coverNode}
-            <div className="flex min-w-0 flex-1 items-start gap-2">
-              <div className="flex min-w-0 flex-1 flex-col">
-                <h3 className="line-clamp-2 min-w-0 text-[14.5px] font-semibold leading-snug text-foreground transition-colors group-hover:text-primary sm:text-[15px]">
-                  {title}
-                </h3>
-                {(durationLabel || entry.hasTranscript) && (
-                  <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                    {durationLabel && (
-                      <span className="shrink-0 tabular-nums">{durationLabel}</span>
-                    )}
-                    {durationLabel && entry.hasTranscript && (
-                      <span aria-hidden="true">·</span>
-                    )}
-                    {transcriptBadge}
-                  </div>
-                )}
-                {description && (
-                  <p className="mt-1.5 line-clamp-1 text-[13px] leading-relaxed text-muted-foreground/85">
-                    {description}
-                  </p>
-                )}
-                {progressNode}
-              </div>
-              {actionButtons}
-            </div>
+        {mediaInlineHeader ? (
+          <div className="mt-1.5 min-w-0">
+            <R18Blur active={r18}>{asideBody}</R18Blur>
           </div>
-        </R18Blur>
+        ) : (
+          <R18Blur active={r18}>
+            <div className="mt-1.5 flex gap-2.5">
+              {coverNode}
+              {asideBody}
+            </div>
+          </R18Blur>
+        )}
       </RecommendAvatarCard>
     );
     return contextMenuMount(asideCard);

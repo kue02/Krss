@@ -75,6 +75,10 @@ interface RecommendAvatarCardProps
   showReasonChips?: boolean;
   /** 顶行下方是否展示「一句话摘要」；默认展示。播客 / 视频卡改为放进左图右文的内容列里，传 false */
   showBrief?: boolean;
+  /** 预览模式（播客 / 视频）：把头像 + 统一顶行 + 一句话摘要放进图片右侧的内容列，不再单开左侧头像列 */
+  inlineHeader?: boolean;
+  /** `inlineHeader` 模式下的左侧图片节点（缩略图 / 封面） */
+  mediaSlot?: ReactNode;
   rootProps?: RecommendAvatarCardRootProps;
   children: ReactNode;
 }
@@ -96,6 +100,8 @@ export const RecommendAvatarCard = memo(
         showContentTypeBadge = true,
         showReasonChips = true,
         showBrief = true,
+        inlineHeader = false,
+        mediaSlot,
         rootProps,
         children,
         ...rest
@@ -107,6 +113,37 @@ export const RecommendAvatarCard = memo(
   const { sourceProps } = useEntrySourceJump(feed, onSelectFeedFromEntry);
   const iconPath = feed?.iconPath;
   const showIcon = Boolean(iconPath) && !iconError;
+
+  const avatarNode = (
+    <UnreadIndicator unread={isUnread} count={feedUnreadCount}>
+      {showIcon ? (
+        <img
+          src={apiUrl(`/icons/${iconPath}`)}
+          alt=""
+          width={RECOMMEND_AVATAR_ICON_SIZE}
+          height={RECOMMEND_AVATAR_ICON_SIZE}
+          loading="lazy"
+          decoding="async"
+          {...sourceProps}
+          className={cn(
+            "size-5 shrink-0 rounded-[var(--ui-icon-radius,3px)] object-contain",
+            sourceProps?.className,
+          )}
+          onError={() => setIconError(true)}
+        />
+      ) : (
+        <span
+          {...sourceProps}
+          className={cn(
+            "flex size-5 shrink-0 items-center justify-center",
+            sourceProps?.className,
+          )}
+        >
+          <FeedIcon className="size-5 text-muted-foreground/50" />
+        </span>
+      )}
+    </UnreadIndicator>
+  );
   const { className: rootClassName, ...rootRest } = rootProps ?? {};
 
   // 与 EntryListItem（avatarAside 文章卡）同一套外壳状态类：选中 / 悬停 / 中性（不可悬停）
@@ -136,54 +173,60 @@ export const RecommendAvatarCard = memo(
     >
       <Ripple hoverOpacity={0} pressedOpacity={0.05} duration={100} />
 
-      {/* 左列：20px 订阅图标（未读标记压在其上；点图标跳订阅） */}
-      <div data-entry-avatar-col="" className="shrink-0">
-        <UnreadIndicator unread={isUnread} count={feedUnreadCount}>
-          {showIcon ? (
-            <img
-              src={apiUrl(`/icons/${iconPath}`)}
-              alt=""
-              width={RECOMMEND_AVATAR_ICON_SIZE}
-              height={RECOMMEND_AVATAR_ICON_SIZE}
-              loading="lazy"
-              decoding="async"
-              {...sourceProps}
-              className={cn(
-                "size-5 shrink-0 rounded-[var(--ui-icon-radius,3px)] object-contain",
-                sourceProps?.className,
+      {inlineHeader ? (
+        /* 预览模式：头像 + 顶行 + 一句话摘要都放进图片右侧的内容列 */
+        <div data-entry-content-col="" className="min-w-0 flex-1">
+          <div
+            data-testid="recommend-media-inline-row"
+            className="flex items-start gap-3"
+          >
+            {mediaSlot}
+            <div data-entry-media-inline-body="" className="min-w-0 flex-1">
+              <RecommendSourceRow
+                entry={entry}
+                feed={feed}
+                isUnread={isUnread}
+                timeLabel={timeLabel}
+                timeDataAttr={timeDataAttr}
+                showContentTypeBadge={showContentTypeBadge}
+                showReasonChips={showReasonChips}
+                leading={avatarNode}
+                onSelectFeedFromEntry={onSelectFeedFromEntry}
+              />
+              {showBrief && (
+                <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
               )}
-              onError={() => setIconError(true)}
-            />
-          ) : (
-            <span
-              {...sourceProps}
-              className={cn(
-                "flex size-5 shrink-0 items-center justify-center",
-                sourceProps?.className,
-              )}
-            >
-              <FeedIcon className="size-5 text-muted-foreground/50" />
-            </span>
-          )}
-        </UnreadIndicator>
-      </div>
+              {children}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* 左列：20px 订阅图标（未读标记压在其上；点图标跳订阅） */}
+          <div data-entry-avatar-col="" className="shrink-0">
+            {avatarNode}
+          </div>
 
-      {/* 右列：统一顶行（订阅名 → 视图标签 → 理由 + 反馈 → 时间贴右）
-          + 一句话摘要（放在订阅名这一行下面，而不是标题下面）+ 各类型内容 */}
-      <div data-entry-content-col="" className="ml-2 min-w-0 flex-1">
-        <RecommendSourceRow
-          entry={entry}
-          feed={feed}
-          isUnread={isUnread}
-          timeLabel={timeLabel}
-          timeDataAttr={timeDataAttr}
-          showContentTypeBadge={showContentTypeBadge}
-          showReasonChips={showReasonChips}
-          onSelectFeedFromEntry={onSelectFeedFromEntry}
-        />
-        {showBrief && <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />}
-        {children}
-      </div>
+          {/* 右列：统一顶行（订阅名 → 视图标签 → 理由 + 反馈 → 时间贴右）
+              + 一句话摘要（放在订阅名这一行下面，而不是标题下面）+ 各类型内容 */}
+          <div data-entry-content-col="" className="ml-2 min-w-0 flex-1">
+            <RecommendSourceRow
+              entry={entry}
+              feed={feed}
+              isUnread={isUnread}
+              timeLabel={timeLabel}
+              timeDataAttr={timeDataAttr}
+              showContentTypeBadge={showContentTypeBadge}
+              showReasonChips={showReasonChips}
+              onSelectFeedFromEntry={onSelectFeedFromEntry}
+            />
+            {showBrief && (
+              <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
+            )}
+            {children}
+          </div>
+        </>
+      )}
     </div>
   );
     },
