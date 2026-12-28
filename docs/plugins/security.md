@@ -117,7 +117,8 @@
 - **声明 ≠ 授权**：manifest `publicRoutes` 只是申请；必须插件已启用且用户已授予 `public:http`，宿主才把匹配的匿名请求转给插件。未授权 403、插件停用 404；停用/崩溃后仍保留壳 manifest 参与前缀匹配，公开路径不会跌进 SPA 返回 200。
 - **只读面**：仅放行 `GET` / `HEAD`（其它方法 405）；不携带登录态，也不向插件转发 Cookie / Authorization / X-Forwarded-*，只透传 `Accept` / `Accept-Language` / `User-Agent` / `If-None-Match` / `If-Modified-Since`。
 - **宿主统一收口**：最长前缀匹配（按路径段边界，`/shares` 不命中 `/share`）；拒绝 `//`、`.`、`..`、NUL、反斜杠路径；固定覆盖 CSP（`default-src 'none'; style-src 'unsafe-inline'; img-src data:; ...`）、`nosniff`、`no-referrer`、`X-Robots-Tag: noindex, nofollow`、`Cache-Control: no-store`；不透传插件 Set-Cookie 等白名单外响应头。
-- **资源上限**：单请求超时 10s；响应体上限 4 MiB；令牌桶按「插件 id + RemoteAddr」60 次/分钟、突发 20（不信任 X-Forwarded-For），超限 429 + `Retry-After`。
+- **资源上限**：单请求超时 10s；响应体上限 4 MiB；令牌桶按「插件 id + RemoteAddr」60 次/分钟、突发 20（不信任 X-Forwarded-For），超限 429 + `Retry-After`；经反向代理部署时所有匿名访客共享按代理地址计的一个桶。
+- **公开链接基地址**：`baseUrl` 由宿主按 `X-Forwarded-Proto` / `X-Forwarded-Host`（仅语法校验）回退 `Host` 拼出，用于 Atom 自链接等；直连部署不要信任客户端传入的转发头，反向代理必须回写并剥离客户端伪造值。单个尾斜杠（`<prefix>/<path>/`）允许透传，双斜杠仍拒绝。
 - **前缀冲突**：保留顶层段（`api` / `swagger` / `mcp` / `health` / `ws` / `pprof` / `icons` / `fonts` / `static` / `assets`）禁止声明；多插件前缀相等或互为嵌套时在安装校验与注册表注册两处直接拒绝，避免路由劫持 / 归属歧义。
 - **插件侧责任**：公开 HTML 必须自行转义所有用户/订阅数据、不把 token 或设置写进页面；建议按 `Cache-Control: no-store` 语义处理撤销 / 过期（过期 410、撤销 / 目标缺失 404）。
 
