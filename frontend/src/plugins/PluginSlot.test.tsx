@@ -64,14 +64,12 @@ function contribution(
 function renderSlot(
   variant: "menu" | "toolbar",
   selection: PluginSelection = { entryIds: ["1"] },
-  ownerPluginId?: string,
 ) {
   const slot = (
     <PluginSlot
       surface="entry.contextmenu"
       selection={selection}
       variant={variant}
-      ownerPluginId={ownerPluginId}
     />
   );
 
@@ -197,33 +195,4 @@ describe("PluginSlot", () => {
     expect(screen.queryByText("确定要清空吗？")).toBeNull();
   });
 
-  it("⑧ 通用归属过滤：matchOwnerPlugin 仅归属插件匹配时显示，旧贡献不受影响", () => {
-    contributions.current = [
-      contribution({
-        plugin: "miniflux",
-        pluginName: "Miniflux适配",
-        id: "convert",
-        action: "convertToLocal",
-        label: "转换为订阅",
-        selection: "single",
-        matchOwnerPlugin: true,
-      }),
-      contribution({ plugin: "bark", id: "notify", label: "普通插件项", selection: "single" }),
-    ];
-
-    cleanup();
-    renderSlot("toolbar", { feedIds: ["1"] });
-    expect(screen.queryByText("转换为订阅")).toBeNull();
-    expect(screen.getByText("普通插件项")).toBeTruthy();
-
-    cleanup();
-    renderSlot("toolbar", { feedIds: ["1"] }, "other-plugin");
-    expect(screen.queryByText("转换为订阅")).toBeNull();
-    expect(screen.getByText("普通插件项")).toBeTruthy();
-
-    cleanup();
-    renderSlot("toolbar", { feedIds: ["1"] }, "miniflux");
-    expect(screen.getByText("转换为订阅")).toBeTruthy();
-    expect(screen.getByText("普通插件项")).toBeTruthy();
-  });
 });

@@ -7,15 +7,20 @@ const mocks = vi.hoisted(() => ({
   fetchProviders: vi.fn(),
   selectProvider: vi.fn(),
   fetchSyncSourceStatus: vi.fn(),
+  fetchSyncSourceManagedCounts: vi.fn(),
+  convertAllSyncSourceFeedsToLocal: vi.fn(),
   showToast: vi.fn(),
+  invalidateQueries: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, params?: Record<string, string>) =>
-      params && typeof params.plugin === "string"
-        ? `${key}:${params.plugin}`
-        : key,
+    t: (key: string, params?: Record<string, string | number>) => {
+      if (!params) return key;
+      if (typeof params.plugin === "string") return `${key}:${params.plugin}`;
+      if (typeof params.count === "number") return `${key}:${params.count}`;
+      return key;
+    },
     i18n: { language: "zh" },
   }),
 }));
@@ -25,6 +30,13 @@ vi.mock("./api", async (importOriginal) => ({
   fetchProviders: mocks.fetchProviders,
   selectProvider: mocks.selectProvider,
   fetchSyncSourceStatus: mocks.fetchSyncSourceStatus,
+  fetchSyncSourceManagedCounts: mocks.fetchSyncSourceManagedCounts,
+  convertAllSyncSourceFeedsToLocal: mocks.convertAllSyncSourceFeedsToLocal,
+}));
+vi.mock("@/lib/queryClient", () => ({
+  queryClient: {
+    invalidateQueries: mocks.invalidateQueries,
+  },
 }));
 
 function plugin(over: Partial<PluginMeta> = {}): PluginMeta {
@@ -79,6 +91,13 @@ beforeEach(() => {
   mocks.fetchProviders.mockResolvedValue([]);
   mocks.selectProvider.mockResolvedValue(undefined);
   mocks.fetchSyncSourceStatus.mockResolvedValue({ ...activeStatus });
+  mocks.fetchSyncSourceManagedCounts.mockResolvedValue({});
+  mocks.convertAllSyncSourceFeedsToLocal.mockResolvedValue({
+    pluginId: "miniflux",
+    converted: 0,
+    feedIds: [],
+  });
+  mocks.invalidateQueries.mockResolvedValue(undefined);
 });
 
 describe("SyncSourcePluginSection", () => {
@@ -183,5 +202,155 @@ describe("SyncSourcePluginSection", () => {
 
     await waitFor(() => expect(mocks.fetchProviders).toHaveBeenCalled());
     expect(screen.getByText("plugins.sync_manage_hint")).toBeTruthy();
+  });
+
+  it("插件卡片全部转换按钮：通用同步源卡片显示托管数量（FreshRSS 无 Miniflux 特判），N=0 不显示", async () => {
+    mocks.fetchSyncSourceManagedCounts.mockResolvedValue({ freshrss: 68 });
+    mocks.fetchProviders.mockResolvedValue([
+      provider({ pluginId: "freshrss", id: "default", label: "FreshRSS", selected: true }),
+    ]);
+    mocks.fetchSyncSourceStatus.mockResolvedValue({
+      ...activeStatus,
+      pluginId: "freshrss",
+      label: "FreshRSS",
+    });
+    const { unmount } = render(
+      <SyncSourcePluginSection
+        plugin={plugin({ id: "freshrss", name: "FreshRSS" })}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByText("plugins.convert_all_to_local:68")).toBeTruthy(),
+    );
+    expect(document.querySelector('[data-slot="sync-convert-all"]')).toBeTruthy();
+    // 状态面板统计也显示托管数量 68
+    await waitFor(() =>
+      expect(screen.getByText("plugins.sync_managed_feeds")).toBeTruthy(),
+    );
+    expect(screen.getByText("plugins.sync_managed_feeds_count:68")).toBeTruthy();
+    unmount();
+
+    // 没有托管订阅（counts 缺省或 0）：不渲染按钮与统计行。
+    mocks.fetchSyncSourceManagedCounts.mockResolvedValue({});
+    render(
+      <SyncSourcePluginSection
+        plugin={plugin({ id: "freshrss", name: "FreshRSS" })}
+      />,
+    );
+    await waitFor(() => expect(mocks.fetchSyncSourceManagedCounts).toHaveBeenCalled());
+    expect(screen.queryByText(/plugins\.convert_all_to_local/)).toBeNull();
+    expect(document.querySelector('[data-slot="sync-convert-all"]')).toBeNull();
+    expect(screen.queryByText("plugins.sync_managed_feeds")).toBeNull();
+  });
+
+  it("全部转换确认框：取消不发请求、不刷新；确认后调用宿主批量接口并刷新到新的托管数量", async () => {
+    mocks.fetchSyncSourceManagedCounts
+      .mockResolvedValueOnce({ freshrss: 68 })
+      .mockResolvedValueOnce({ freshrss: 18 });
+    mocks.convertAllSyncSourceFeedsToLocal.mockResolvedValue({
+      pluginId: "freshrss",
+      converted: 50,
+      feedIds: ["1", "2"],
+    });
+    render(
+      <SyncSourcePluginSection
+        plugin={plugin({ id: "freshrss", name: "FreshRSS" })}
+      />,
+    );
+
+    const button = await screen.findByText("plugins.convert_all_to_local:68");
+    fireEvent.click(button);
+
+    // 确认框显示批量标题、数量与通用说明（不出现任何具体插件名硬编码）
+    expect(screen.getByText("plugins.convert_to_local_batch_title")).toBeTruthy();
+    expect(screen.getByText("plugins.convert_to_local_batch_desc:FreshRSS")).toBeTruthy();
+    expect(screen.getByText("plugins.convert_to_local_bullet_remote")).toBeTruthy();
+    expect(screen.getByText("plugins.convert_to_local_bullet_keep")).toBeTruthy();
+    expect(screen.getByText("plugins.convert_to_local_bullet_fields")).toBeTruthy();
+    expect(screen.getByText("plugins.convert_to_local_bullet_after")).toBeTruthy();
+
+    // 取消：不调用批量接口，确认框关闭，按钮仍是 68。
+    fireEvent.click(screen.getByText("actions.cancel"));
+    await waitFor(() =>
+      expect(screen.queryByText("plugins.convert_to_local_batch_title")).toBeNull(),
+    );
+    expect(mocks.convertAllSyncSourceFeedsToLocal).not.toHaveBeenCalled();
+    expect(screen.getByText("plugins.convert_all_to_local:68")).toBeTruthy();
+
+    // 再次打开并确认：调用批量接口，toast 成功，缓存失效，数量刷新为 18（部分转换/并发变化）。
+    fireEvent.click(screen.getByText("plugins.convert_all_to_local:68"));
+    fireEvent.click(screen.getByText("plugins.convert_to_local_confirm"));
+    await waitFor(() =>
+      expect(mocks.convertAllSyncSourceFeedsToLocal).toHaveBeenCalledWith("freshrss"),
+    );
+    expect(mocks.showToast).toHaveBeenCalledWith(
+      "plugins.convert_all_to_local_success:50",
+    );
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["feeds"] });
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["entries"] });
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["entries", "count"],
+    });
+    await waitFor(() =>
+      expect(screen.getByText("plugins.convert_all_to_local:18")).toBeTruthy(),
+    );
+    expect(screen.queryByText("plugins.convert_to_local_batch_title")).toBeNull();
+  });
+
+  it("全部转换失败：弹窗保留并明确显示错误与 toast，不丢订阅、不刷新数量", async () => {
+    mocks.fetchSyncSourceManagedCounts.mockResolvedValue({ freshrss: 2 });
+    mocks.convertAllSyncSourceFeedsToLocal.mockRejectedValue(
+      new Error("批量转换失败：数据库忙"),
+    );
+    render(
+      <SyncSourcePluginSection
+        plugin={plugin({ id: "freshrss", name: "FreshRSS" })}
+      />,
+    );
+
+    fireEvent.click(await screen.findByText("plugins.convert_all_to_local:2"));
+    fireEvent.click(screen.getByText("plugins.convert_to_local_confirm"));
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe("批量转换失败：数据库忙"),
+    );
+    expect(mocks.showToast).toHaveBeenCalledWith("批量转换失败：数据库忙");
+    // 弹窗仍在、按钮与数量不变（刷新未执行，仅初次加载调用过 counts 一次）
+    expect(screen.getByText("plugins.convert_to_local_batch_title")).toBeTruthy();
+    expect(screen.getByText("plugins.convert_all_to_local:2")).toBeTruthy();
+    expect(mocks.fetchSyncSourceManagedCounts).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateQueries).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText("actions.cancel"));
+    await waitFor(() =>
+      expect(screen.queryByText("plugins.convert_to_local_batch_title")).toBeNull(),
+    );
+  });
+
+  it("重复点击的幂等兜底：后端返回转换 0 个时提示没有可转换订阅并刷新隐藏按钮", async () => {
+    mocks.fetchSyncSourceManagedCounts
+      .mockResolvedValueOnce({ freshrss: 5 })
+      .mockResolvedValueOnce({});
+    mocks.convertAllSyncSourceFeedsToLocal.mockResolvedValue({
+      pluginId: "freshrss",
+      converted: 0,
+      feedIds: [],
+    });
+    render(
+      <SyncSourcePluginSection
+        plugin={plugin({ id: "freshrss", name: "FreshRSS" })}
+      />,
+    );
+
+    fireEvent.click(await screen.findByText("plugins.convert_all_to_local:5"));
+    fireEvent.click(screen.getByText("plugins.convert_to_local_confirm"));
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith(
+        "plugins.convert_all_to_local_none",
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("plugins.convert_all_to_local:5")).toBeNull(),
+    );
   });
 });

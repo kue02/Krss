@@ -32,6 +32,8 @@ const mocks = vi.hoisted(() => ({
   fetchProviders: vi.fn(),
   selectProvider: vi.fn(),
   fetchSyncSourceStatus: vi.fn(),
+  fetchSyncSourceManagedCounts: vi.fn(() => Promise.resolve({})),
+  convertAllSyncSourceFeedsToLocal: vi.fn(),
   // 贡献项按 surface 过滤：默认空，单条用例可改
   useContributions: vi.fn((_surface: string): unknown[] => []),
   // 插件字典（`GET /api/plugins/areas` 的 `i18n`）：pluginId → lang → key → 文案
@@ -76,6 +78,8 @@ vi.mock("@/plugins/api", () => ({
   fetchProviders: mocks.fetchProviders,
   selectProvider: mocks.selectProvider,
   fetchSyncSourceStatus: mocks.fetchSyncSourceStatus,
+  fetchSyncSourceManagedCounts: mocks.fetchSyncSourceManagedCounts,
+  convertAllSyncSourceFeedsToLocal: mocks.convertAllSyncSourceFeedsToLocal,
 }));
 
 /**

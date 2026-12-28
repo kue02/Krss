@@ -67,6 +67,7 @@ import { FavoritesList } from "@/components/favorites/FavoritesList";
 import { FavoritesDetail } from "@/components/favorites/FavoritesDetail";
 import { FavoritesSourcesDialog } from "@/components/favorites/FavoritesSourcesDialog";
 import { PluginActionDialog } from "@/plugins/PluginSlot";
+import { ConvertToLocalDialogHost } from "@/plugins/ConvertToLocalDialog";
 import { AreaHostDialog } from "@/plugins/AreaHost";
 import { EntryViewOptionsPanel } from "@/components/entry-list/EntryViewOptions";
 import { PluginViewOutlet } from "@/plugins/PluginViewPane";
@@ -2006,6 +2007,8 @@ function App() {
             {/* 插件动作的弹窗（参数表单 / 确认）：同样必须在顶层 ——
                 右键菜单一点就卸载，挂在菜单项里的弹窗会跟着消失 */}
             <PluginActionDialog />
+            {/* 宿主原生「转换为订阅」确认框：订阅右键一点就卸载，弹窗必须挂在顶层 */}
+            <ConvertToLocalDialogHost />
             {/* 统一贡献（areas）的模态框层：与 PluginActionDialog 同理必须挂顶层 ——
                 右键菜单 / 行内动作一点就卸载，挂点里的弹窗会跟着消失 */}
             <AreaHostDialog />

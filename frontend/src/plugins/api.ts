@@ -685,6 +685,43 @@ export function triggerSyncSourceSync(): Promise<{ started: boolean }> {
   }).then((data) => ({ started: Boolean(data?.started) }));
 }
 
+// ---- 宿主原生同步源订阅转换（单条 / 按插件批量 / 托管计数） ----
+
+/** `GET /api/sync-source/managed-counts`：各同步源插件当前托管的订阅数量。 */
+export function fetchSyncSourceManagedCounts(): Promise<Record<string, number>> {
+  return request<{ counts?: Record<string, number> | null }>(
+    "/api/sync-source/managed-counts",
+  ).then((data) => data?.counts ?? {});
+}
+
+/** 宿主原生单条转换：把一条同步源托管订阅脱离为本地 RSS（仅本地事务，不改远端）。 */
+export function convertFeedToLocal(feedId: string): Promise<void> {
+  return request<void>(
+    `/api/sync-source/feeds/${encodeURIComponent(feedId)}/convert-to-local`,
+    { method: "POST" },
+  );
+}
+
+export interface ConvertAllToLocalResult {
+  pluginId: string;
+  converted: number;
+  feedIds: string[];
+}
+
+/** 宿主原生批量转换：一次事务把某同步源插件托管的全部订阅脱离为本地 RSS。 */
+export function convertAllSyncSourceFeedsToLocal(
+  pluginId: string,
+): Promise<ConvertAllToLocalResult> {
+  return request<ConvertAllToLocalResult>(
+    `/api/sync-source/plugins/${encodeURIComponent(pluginId)}/convert-all-to-local`,
+    { method: "POST" },
+  ).then((data) => ({
+    pluginId: data?.pluginId ?? pluginId,
+    converted: Number(data?.converted ?? 0),
+    feedIds: Array.isArray(data?.feedIds) ? data.feedIds : [],
+  }));
+}
+
 // ---- 插件网络自定义主机（总计划 §2.5） ----
 
 /** `GET /api/plugins/:id/net/hosts` 的回包：声明主机 + 用户显式授权的精确 origin。 */

@@ -2,11 +2,19 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@heroui/react";
 import { showToast } from "@/stores/toast-store";
-import { fetchProviders, fetchSyncSourceStatus, selectProvider } from "./api";
+import {
+  convertAllSyncSourceFeedsToLocal,
+  fetchProviders,
+  fetchSyncSourceManagedCounts,
+  fetchSyncSourceStatus,
+  selectProvider,
+} from "./api";
 import type { PluginMeta, PluginProvider } from "./types";
 import { PluginIcon } from "./icons";
 import { Select } from "@/components/ui/select";
+import { ConvertToLocalConfirmDialog } from "./ConvertToLocalDialog";
 import { SyncSourceStatusPanel } from "./SyncSourceStatusPanel";
+import { queryClient } from "@/lib/queryClient";
 
 /** Provider kind 约定值（总计划 §2.1）。 */
 export const SYNC_SOURCE_KIND = "sync.source";
@@ -37,6 +45,10 @@ export function SyncSourcePluginSection({
   const [statusPluginId, setStatusPluginId] = useState("");
   const [statusConfigured, setStatusConfigured] = useState(false);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [managedCounts, setManagedCounts] = useState<Record<string, number>>({});
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchCount, setBatchCount] = useState(0);
+  const [statusRevision, setStatusRevision] = useState(0);
 
   const myProviders = useMemo(
     () => providers.filter((p) => p.pluginId === plugin.id),
@@ -46,13 +58,15 @@ export function SyncSourcePluginSection({
 
   const refresh = useCallback(async () => {
     try {
-      const [list, status] = await Promise.all([
+      const [list, status, counts] = await Promise.all([
         fetchProviders(kind),
         fetchSyncSourceStatus(),
+        fetchSyncSourceManagedCounts().catch(() => ({})),
       ]);
       setProviders(list);
       setStatusPluginId(status.pluginId);
       setStatusConfigured(status.configured);
+      setManagedCounts(counts);
     } catch {
       // Provider / 状态读不到：选择区按空态兜底；状态面板自身另有失败重试入口
     }
@@ -65,6 +79,30 @@ export function SyncSourcePluginSection({
   const isActive = statusConfigured && statusPluginId === plugin.id;
   const belongsToThis = statusPluginId === plugin.id;
   const activeProvider = myProviders.find((p) => p.selected);
+  const managedCount = managedCounts[plugin.id] ?? 0;
+
+  const openBatchDialog = () => {
+    setBatchCount(managedCount);
+    setBatchOpen(true);
+  };
+
+  const convertAllToLocal = async () => {
+    const result = await convertAllSyncSourceFeedsToLocal(plugin.id);
+    showToast(
+      result.converted > 0
+        ? t("plugins.convert_all_to_local_success", { count: result.converted })
+        : t("plugins.convert_all_to_local_none"),
+    );
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["feeds"] }),
+      queryClient.invalidateQueries({ queryKey: ["entries"] }),
+      queryClient.invalidateQueries({ queryKey: ["entries", "count"] }),
+      queryClient.invalidateQueries({ queryKey: ["unreadCounts"] }),
+      queryClient.invalidateQueries({ queryKey: ["refreshStatus"] }),
+    ]);
+    setStatusRevision((n) => n + 1);
+    await refresh();
+  };
 
   const choose = async (provider: PluginProvider) => {
     if (savingId) return;
@@ -115,6 +153,8 @@ export function SyncSourcePluginSection({
           name={plugin.name}
           active={isActive}
           pluginEnabled={plugin.enabled}
+          managedCount={managedCount}
+          refreshKey={statusRevision}
         />
       ) : myProviders.length === 0 ? (
         plugin.enabled && (
@@ -161,6 +201,27 @@ export function SyncSourcePluginSection({
           </Button>
         </div>
       )}
+
+      {managedCount > 0 && (
+        <div
+          data-slot="sync-convert-all"
+          className="flex justify-end border-t border-border/40 pt-2.5"
+        >
+          <Button size="sm" variant="outline" onPress={openBatchDialog}>
+            {t("plugins.convert_all_to_local", { count: managedCount })}
+          </Button>
+        </div>
+      )}
+      <ConvertToLocalConfirmDialog
+        isOpen={batchOpen}
+        onOpenChange={(open) => {
+          if (!open) setBatchOpen(false);
+        }}
+        mode="batch"
+        count={batchCount}
+        targetLabel={plugin.name}
+        onConfirm={convertAllToLocal}
+      />
     </div>
   );
 }

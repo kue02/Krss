@@ -36,6 +36,8 @@ export function SyncSourceStatusPanel({
   name,
   active = false,
   pluginEnabled = true,
+  managedCount,
+  refreshKey,
 }: {
   /** 当前同步源插件图标名（可选） */
   icon?: string;
@@ -45,6 +47,10 @@ export function SyncSourceStatusPanel({
   active?: boolean;
   /** 所属插件是否启用；停用时由插件卡片展示暂停说明，不再显示「去启用授权」的通用引导 */
   pluginEnabled?: boolean;
+  /** 当前托管的订阅数量（宿主统计；批量转换后归零） */
+  managedCount?: number;
+  /** 外部触发刷新（例如批量转换完成后让状态/统计立即重读） */
+  refreshKey?: number;
 } = {}) {
   const { t } = useTranslation();
   const [status, setStatus] = useState<SyncSourceStatus | null>(null);
@@ -88,7 +94,7 @@ export function SyncSourceStatusPanel({
   useEffect(() => {
     void refresh();
     return clearTimer;
-  }, [refresh, clearTimer]);
+  }, [refresh, clearTimer, refreshKey]);
 
   // 同步中才挂轮询；结束 / 失败 / 卸载时清掉，不无限请求。
   useEffect(() => {
@@ -192,6 +198,17 @@ export function SyncSourceStatusPanel({
           </span>
         )}
       </div>
+
+      {typeof managedCount === "number" && (
+        <div className="flex justify-between gap-3 text-xs">
+          <span className="text-muted-foreground">
+            {t("plugins.sync_managed_feeds")}
+          </span>
+          <span className="tabular-nums text-foreground">
+            {t("plugins.sync_managed_feeds_count", { count: managedCount })}
+          </span>
+        </div>
+      )}
 
       {blocked ? (
         <div className="space-y-1.5">
