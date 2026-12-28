@@ -592,6 +592,8 @@ export interface QrVerifyDescriptor {
   params?: Record<string, unknown>;
   /** 验证页同源站点（如 https://www.zhihu.com） */
   origin: string;
+  /** 除 origin 外允许验证页调用的同站子域（如 https://captcha.zhihu.com） */
+  allowedOrigins?: string[];
   /** 初始验证页路径（含查询串） */
   entryPath?: string;
   /** 允许代理的路径前缀 */

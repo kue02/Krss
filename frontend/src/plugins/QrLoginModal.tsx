@@ -69,12 +69,16 @@ function parseVerifyDescriptor(raw: unknown): QrVerifyDescriptor | undefined {
   const successTexts = Array.isArray(value.successTexts)
     ? value.successTexts.filter((item): item is string => typeof item === "string")
     : undefined;
+  const allowedOrigins = Array.isArray(value.allowedOrigins)
+    ? value.allowedOrigins.filter((item): item is string => typeof item === "string")
+    : undefined;
   const allowedPathPrefixes = Array.isArray(value.allowedPathPrefixes)
     ? value.allowedPathPrefixes.filter((item): item is string => typeof item === "string")
     : undefined;
   return {
     actionId,
     origin,
+    allowedOrigins,
     resumeActionId:
       typeof value.resumeActionId === "string" && value.resumeActionId.trim()
         ? value.resumeActionId.trim()
