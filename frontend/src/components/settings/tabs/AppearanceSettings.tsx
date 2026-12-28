@@ -443,7 +443,7 @@ export function AppearanceSettings() {
   const mobileSidebarShowViews = useUISettingKey("mobileSidebarShowViews");
   const mobileEntryMenuPlacement = useUISettingKey("mobileEntryMenuPlacement");
   const mobileSwipeActionStyle = useUISettingKey("mobileSwipeActionStyle");
-  const mobileEntrySwipeSwitch = useUISettingKey("mobileEntrySwipeSwitch");
+  const mobileEntrySwipeMode = useUISettingKey("mobileEntrySwipeMode");
   const uiScale = useUISettingKey("uiScale");
   const uiFontFamily = (useUISettingKey("uiFontFamily") as string) ?? "";
   const uiFontFamilyCjk = useUISettingKey("uiFontFamilyCjk") as
@@ -1209,18 +1209,29 @@ export function AppearanceSettings() {
             />
           </SettingRow>
           <SettingRow
-            label={t("appearance_mobile.swipe_switch")}
-            hint={t("appearance_mobile.swipe_switch_hint")}
+            label={t("appearance_mobile.swipe_mode")}
+            hint={t("appearance_mobile.swipe_mode_hint")}
           >
             <SegmentedControl
               className="shrink-0 max-sm:h-12 max-sm:p-0.5 max-sm:[&>button]:h-11 max-sm:[&>button]:px-4"
-              value={mobileEntrySwipeSwitch === false ? "off" : "on"}
+              value={
+                mobileEntrySwipeMode === "vertical" ? "vertical" : "horizontal"
+              }
               onValueChange={(value) =>
-                setUISetting("mobileEntrySwipeSwitch", value === "on")
+                setUISetting(
+                  "mobileEntrySwipeMode",
+                  value === "vertical" ? "vertical" : "horizontal",
+                )
               }
               options={[
-                { value: "off", label: t("appearance_view.off") },
-                { value: "on", label: t("appearance_view.on") },
+                {
+                  value: "horizontal",
+                  label: t("appearance_mobile.swipe_mode_horizontal"),
+                },
+                {
+                  value: "vertical",
+                  label: t("appearance_mobile.swipe_mode_vertical"),
+                },
               ]}
             />
           </SettingRow>

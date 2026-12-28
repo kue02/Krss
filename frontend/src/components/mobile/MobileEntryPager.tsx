@@ -160,7 +160,7 @@ function findBlockingOverlay(): Element | null {
 }
 
 /**
- * 移动端详情页 · 左右滑动切换上下篇（无级跟手）。
+ * 移动端详情页 · 左右 / 上下滑动切换上下篇（无级跟手）。
  *
  * 轨道里按 `[下一篇, 当前篇, 上一篇]`（左→右）并排挂载真实正文页（存在的才挂），
  * 整轨用 `translate3d` 平移：左滑露出右侧的上一篇，右滑露出左侧的下一篇；拖动中直接改
@@ -173,10 +173,13 @@ function findBlockingOverlay(): Element | null {
  * 保留各自滚动位置。邻页 `inert`、`aria-hidden`、`pointer-events-none`，由
  * `pageActive=false` 门控全部自动副作用。
  *
+ * 滑动切篇模式由 `mobileEntrySwipeMode` 决定：默认 `horizontal` 左右滑动切篇
+ * （左滑上一篇、右滑下一篇）；`vertical` 时左右滑动切篇关闭（交给页边预览上下滑动切篇，
+ * 邻页仍需挂载以供 `requestSiblingSwitch` 上下转场）。
+ *
  * 手势按起手 localX 分区：仅传入 onBack 的文章正文启用左 15% 跟手返回区
  * （1:1 右移露出下层列表、可取消回弹，过约 1/3 屏宽或短轻扫松手才提交；左滑忽略），
- * 右侧 85% 做左右切篇（左滑上一篇、右滑下一篇，保留距离/轻扫灵敏度）；
- * 未传 onBack 的其他视图正文不启用返回区，整屏都归滑动切篇。
+ * 右侧 85% 做左右切篇；未传 onBack 的其他视图正文不启用返回区，整屏都归滑动切篇。
  */
 export function MobileEntryPager({
   entryId,
@@ -190,8 +193,9 @@ export function MobileEntryPager({
   const { selectEntry } = useSelection();
   const reduceMotion = useUISettingKey("reduceMotion");
   const articlePushDirection = useUISettingKey("articlePushDirection");
-  const swipeSwitchSetting = useUISettingKey("mobileEntrySwipeSwitch");
-  const swipeSwitchEnabled = swipeSwitchSetting !== false;
+  const swipeModeSetting = useUISettingKey("mobileEntrySwipeMode");
+  // 脏值 / 未设置一律按默认「左右滑动」处理
+  const horizontalSwipeEnabled = swipeModeSetting !== "vertical";
   const backZoneActive = typeof onBack === "function";
   const noMotion = Boolean(reduceMotion) || articlePushDirection === "none";
 
@@ -200,14 +204,14 @@ export function MobileEntryPager({
   const nextId = neighbors?.next?.id;
 
   // 轨道页序（左→右）：下一篇、当前篇、上一篇。左滑露右侧 = previous，右滑露左侧 = next。
+  // 两种滑动手势模式都要挂邻页：横向模式用于左右跟手，纵向模式用于页边预览的上下转场。
   const pages = useMemo(() => {
-    if (!swipeSwitchEnabled) return [entryId];
     const list: string[] = [];
     if (nextId) list.push(nextId);
     list.push(entryId);
     if (previousId) list.push(previousId);
     return list;
-  }, [nextId, entryId, previousId, swipeSwitchEnabled]);
+  }, [nextId, entryId, previousId]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -269,7 +273,6 @@ export function MobileEntryPager({
 
   // 预热相邻篇详情，拖动/滑入时邻页直接有真实内容
   useEffect(() => {
-    if (!swipeSwitchEnabled) return;
     const ids = [previousId, nextId].filter(
       (id): id is string => Boolean(id),
     );
@@ -280,7 +283,7 @@ export function MobileEntryPager({
         staleTime: 60_000,
       });
     }
-  }, [queryClient, previousId, nextId, swipeSwitchEnabled]);
+  }, [queryClient, previousId, nextId]);
 
   // 每次轨道重排（entryId 或邻篇变化）都无过渡归位；同时清掉页级转场内联样式。
   // - 只在 entryId 真正变化时裁剪 arrivedIds：提交后外部 entryId 可能晚于邻篇列表更新，
@@ -621,7 +624,7 @@ export function MobileEntryPager({
           }
           g.mode = "back";
         } else {
-          if (!swipeSwitchEnabled) {
+          if (!horizontalSwipeEnabled) {
             g.mode = "ignore";
             return;
           }
@@ -760,7 +763,7 @@ export function MobileEntryPager({
       root.removeEventListener("touchend", onTouchEnd);
       root.removeEventListener("touchcancel", onTouchCancel);
     };
-  }, [measureWidth, applyOffset, markArrived, swipeSwitchEnabled]);
+  }, [measureWidth, applyOffset, markArrived, horizontalSwipeEnabled]);
 
   /**
    * 页边预览松手切上下篇：方向语义不变（上一篇从顶落下 / 下一篇从底升起），与新横向
@@ -769,7 +772,6 @@ export function MobileEntryPager({
    */
   const requestSiblingSwitch = useCallback(
     (direction: SwipeDirection): boolean => {
-      if (!swipeSwitchEnabled) return false;
       const targetId =
         direction === "next"
           ? latestRef.current.nextId
@@ -856,7 +858,7 @@ export function MobileEntryPager({
       );
       return true;
     },
-    [measureWidth, markArrived, swipeSwitchEnabled],
+    [measureWidth, markArrived],
   );
 
   const controller = useMemo<MobileEntryPagerController>(
