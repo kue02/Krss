@@ -37,6 +37,10 @@ type SyncRequest struct {
 	Op      string       `json:"op"`
 	Cursor  string       `json:"cursor,omitempty"`
 	Changes []SyncChange `json:"changes,omitempty"`
+	// IconHashes 宿主侧已经落盘的订阅图标指纹（key = SyncFeed.Key，value = 图标内容 hash）。
+	// 插件据此判断哪些远端图标宿主已有，避免每轮重复拉取图标数据并放大同步载荷。
+	// 宿主没有/已清掉该订阅的远端图标时 key 缺省或 value 为空，插件应重新携带 IconData。
+	IconHashes map[string]string `json:"iconHashes,omitempty"`
 }
 
 // SyncResponse 一次同步源能力调用的出参。
@@ -57,6 +61,13 @@ type SyncFeed struct {
 	Type        string `json:"type,omitempty"`
 	Folder      string `json:"folder,omitempty"`
 	IconURL     string `json:"iconUrl,omitempty"`
+	// IconHash 是远端图标的内容指纹（宿主按它生成确定性文件名并写 feeds.icon_path）。
+	// 空 = 远端当前没有图标（宿主应清理此前同步的远端图标并回落 favicon 兜底）。
+	// 非空但 IconData 为空 = 宿主已通过 SyncRequest.IconHashes 声明持有同一指纹，插件无需重复携带。
+	IconHash     string `json:"iconHash,omitempty"`
+	IconMimeType string `json:"iconMimeType,omitempty"`
+	// IconData 是图标原始字节的标准 base64（不含 data: 前缀）。仅当宿主未持有 IconHash 时携带。
+	IconData string `json:"iconData,omitempty"`
 }
 
 // SyncEntry 远端的一条条目。Key / FeedKey 是远端稳定 id（映射主键）。

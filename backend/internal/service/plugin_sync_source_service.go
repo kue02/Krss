@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -110,6 +111,8 @@ type SyncSourceDeps struct {
 	Folders   repository.FolderRepository
 	Entries   repository.EntryRepository
 	Refresh   RefreshService
+	// Icons 可选：同步源远端图标落盘（统一走 IconService 存储与校验）。
+	Icons IconService
 }
 
 // SyncSourceOption 可调参数（主要给测试缩短去抖 / 冷却 / 超时）。
@@ -218,22 +221,35 @@ func (s *syncSourceService) resolve(ctx context.Context) syncTarget {
 	}
 	setting, err := s.deps.Settings.Get(ctx, providerSettingKey(SyncSourceProviderKind))
 	if err != nil || setting == nil || strings.TrimSpace(setting.Value) == "" {
-		target.Reason = "未配置同步源"
-		return target
+		// 单同步源无需用户显式选择：ProviderService 在该类目仅有一个可用 Provider 时直接生效。
+		if s.deps.Providers == nil {
+			target.Reason = "未配置同步源"
+			return target
+		}
+		selected, selErr := s.deps.Providers.SelectedProvider(ctx, SyncSourceProviderKind)
+		if selErr != nil || selected == nil {
+			target.Reason = "未配置同步源"
+			return target
+		}
+		target.Configured = true
+		target.PluginID = strings.TrimSpace(selected.PluginID)
+		target.ProviderID = strings.TrimSpace(selected.ID)
+		target.Label = target.PluginID
+	} else {
+		var ref plugin.ProviderRef
+		if err := json.Unmarshal([]byte(setting.Value), &ref); err != nil || strings.TrimSpace(ref.PluginID) == "" || strings.TrimSpace(ref.ID) == "" {
+			target.Reason = "未配置同步源"
+			return target
+		}
+		if strings.TrimSpace(ref.Kind) != SyncSourceProviderKind {
+			target.Reason = "同步源选择类型不匹配"
+			return target
+		}
+		target.Configured = true
+		target.PluginID = strings.TrimSpace(ref.PluginID)
+		target.ProviderID = strings.TrimSpace(ref.ID)
+		target.Label = target.PluginID
 	}
-	var ref plugin.ProviderRef
-	if err := json.Unmarshal([]byte(setting.Value), &ref); err != nil || strings.TrimSpace(ref.PluginID) == "" || strings.TrimSpace(ref.ID) == "" {
-		target.Reason = "未配置同步源"
-		return target
-	}
-	if strings.TrimSpace(ref.Kind) != SyncSourceProviderKind {
-		target.Reason = "同步源选择类型不匹配"
-		return target
-	}
-	target.Configured = true
-	target.PluginID = strings.TrimSpace(ref.PluginID)
-	target.ProviderID = strings.TrimSpace(ref.ID)
-	target.Label = target.PluginID
 	// 走 ProviderService.SelectedProvider 解析当前选择（与 Provider 注册表同一口径）；
 	// 选中项消失/停用时仍保留原因给状态页，便于前端引导用户去插件页处理。
 	if s.deps.Providers != nil {
@@ -479,7 +495,8 @@ func (s *syncSourceService) runSync(ctx context.Context, pluginID string) (SyncR
 		return a
 	}
 
-	nextCursor, pullErr := s.pullLoop(ctx, pluginID, invoker, state.Cursor, warn, acc)
+	iconHashes := s.localRemoteIconHashes(ctx, pluginID)
+	nextCursor, pullErr := s.pullLoop(ctx, pluginID, invoker, state.Cursor, iconHashes, warn, acc)
 	// 已入库的条目无论本轮最终成败都要走完后处理（记录刷新结果、规则、质量、图标）。
 	s.postProcessTouched(ctx, touched, &summary)
 	if pullErr != nil {
@@ -512,12 +529,13 @@ func (s *syncSourceService) pullLoop(
 	pluginID string,
 	invoker capabilityInvoker,
 	startCursor string,
+	iconHashes map[string]string,
 	warn func(string, ...interface{}),
 	acc func(int64) *syncFeedAccum,
 ) (string, error) {
 	cursor := startCursor
 	for round := 0; round < syncSourceMaxPulls; round++ {
-		payload, err := json.Marshal(plugin.SyncRequest{Op: plugin.SyncOpPull, Cursor: cursor})
+		payload, err := json.Marshal(plugin.SyncRequest{Op: plugin.SyncOpPull, Cursor: cursor, IconHashes: iconHashes})
 		if err != nil {
 			return "", err
 		}
@@ -870,6 +888,7 @@ func (s *syncSourceService) reconcileFeeds(ctx context.Context, pluginID string,
 				warn("创建远端订阅 %s 失败: %v", key, cerr)
 				continue
 			}
+			s.applyRemoteIcon(ctx, &created, remote, true, warn)
 			if err := s.deps.Sync.UpsertFeedLink(ctx, pluginID, key, created.ID, now); err != nil {
 				return err
 			}
@@ -949,7 +968,131 @@ func (s *syncSourceService) applyRemoteFeed(ctx context.Context, feed *model.Fee
 		feed.Description = &desc
 	}
 	feed.FolderID = folderID
+	s.applyRemoteIcon(ctx, feed, remote, false, warn)
 	return true, nil
+}
+
+// localRemoteIconHashes 汇总宿主侧当前已落盘的远端图标哈希（key = 远端 feed key），
+// 随 pull 请求下发给插件，避免每轮重复拉取/传输未变化的图标。
+func (s *syncSourceService) localRemoteIconHashes(ctx context.Context, pluginID string) map[string]string {
+	if s.deps.Sync == nil || s.deps.Feeds == nil || s.deps.Icons == nil {
+		return nil
+	}
+	links, err := s.deps.Sync.ListFeedLinks(ctx, pluginID)
+	if err != nil || len(links) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(links))
+	for _, link := range links {
+		feed, gerr := s.deps.Feeds.GetByID(ctx, link.FeedID)
+		if gerr != nil || feed.IconPath == nil || strings.TrimSpace(*feed.IconPath) == "" {
+			continue
+		}
+		if hash := s.deps.Icons.RemoteIconHash(*feed.IconPath); hash != "" {
+			out[link.RemoteFeedKey] = hash
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// applyRemoteIcon 处理同步源随订阅下发的远端图标：校验/落盘/防覆盖/清理回落 favicon。
+// 图标失败只记 warning，绝不阻断订阅与条目同步。
+func (s *syncSourceService) applyRemoteIcon(ctx context.Context, feed *model.Feed, remote plugin.SyncFeed, allowFallback bool, warn func(string, ...interface{})) {
+	key := strings.TrimSpace(remote.Key)
+	remoteHash := strings.ToLower(strings.TrimSpace(remote.IconHash))
+	iconData := strings.TrimSpace(remote.IconData)
+	current := ""
+	if feed.IconPath != nil {
+		current = strings.TrimSpace(*feed.IconPath)
+	}
+
+	if iconData != "" {
+		if s.deps.Icons == nil {
+			return
+		}
+		data, err := base64.StdEncoding.DecodeString(iconData)
+		if err != nil {
+			warn("远端订阅 %s 的图标数据编码无效，已忽略", key)
+			if allowFallback {
+				s.ensureFallbackIcon(ctx, feed)
+			}
+			return
+		}
+		filename, err := s.deps.Icons.SaveRemoteIcon(feed.ID, remoteHash, remote.IconMimeType, data)
+		if err != nil {
+			logger.Warn("同步源远端图标被拒绝", "module", "plugin_sync", "feed_key", key, "error", err.Error())
+			warn("远端订阅 %s 的图标无效或超出限制，已保留原图标/回落 favicon", key)
+			if allowFallback {
+				s.ensureFallbackIcon(ctx, feed)
+			}
+			return
+		}
+		if filename != current {
+			if err := s.setFeedIconPath(ctx, feed, filename); err != nil {
+				warn("更新远端订阅 %s 的图标失败: %v", key, err)
+			}
+		}
+		return
+	}
+
+	if remoteHash != "" {
+		// 插件声明宿主已持有该哈希（未重复携带数据）：本地文件名匹配就保留；不匹配保持原图标等下一轮补发。
+		if remoteIconHashFromName(current) == remoteHash {
+			return
+		}
+		return
+	}
+
+	// 远端当前没有图标（或本轮未取到）：清掉此前同步的远端图标，回落 favicon 兜底。
+	if current != "" && isRemoteIconPath(current) {
+		if err := s.setFeedIconPath(ctx, feed, ""); err != nil {
+			warn("清理远端订阅 %s 的旧图标失败: %v", key, err)
+			return
+		}
+		s.ensureFallbackIcon(ctx, feed)
+		return
+	}
+	if allowFallback {
+		s.ensureFallbackIcon(ctx, feed)
+	}
+}
+
+func (s *syncSourceService) setFeedIconPath(ctx context.Context, feed *model.Feed, path string) error {
+	if feed == nil {
+		return nil
+	}
+	if feed.ID > 0 && s.deps.Feeds != nil {
+		if err := s.deps.Feeds.UpdateIconPath(ctx, feed.ID, path); err != nil {
+			return err
+		}
+	}
+	if path == "" {
+		feed.IconPath = nil
+	} else {
+		p := path
+		feed.IconPath = &p
+	}
+	return nil
+}
+
+func (s *syncSourceService) ensureFallbackIcon(ctx context.Context, feed *model.Feed) {
+	if s.deps.Icons == nil || feed == nil || feed.ID <= 0 {
+		return
+	}
+	if feed.IconPath != nil && strings.TrimSpace(*feed.IconPath) != "" {
+		return
+	}
+	siteURL := ""
+	if feed.SiteURL != nil {
+		siteURL = strings.TrimSpace(*feed.SiteURL)
+	}
+	if siteURL == "" {
+		siteURL = strings.TrimSpace(feed.URL)
+	}
+	s.deps.Icons.EnqueueIconFetch(feed.ID, "", siteURL)
 }
 
 // ensureFolder 按名创建/复用文件夹（空名 → 根目录 nil；文件夹类型 article）。

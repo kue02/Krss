@@ -22,6 +22,9 @@ type Meta struct {
 	Name        string `json:"name"`        // "Bark 推送"
 	Description string `json:"description"` // 一句话说明这个插件干什么
 	Version     string `json:"version"`
+	// Icon 插件卡片/同步源区/Provider 选项使用的图标名（必须在 IconNames 白名单内）。
+	// 外部插件以磁盘 manifest 为准（宿主信任边界），内置插件可直接在 Meta 里声明。
+	Icon string `json:"icon,omitempty"`
 	// SDKVersion 插件构建所用 SDK 的语义版本（plugin.json 的 sdkVersion）。
 	// 缺省 = 声明该字段之前的旧插件，宿主不据此拦截（向后兼容）。
 	SDKVersion string `json:"sdkVersion,omitempty"`

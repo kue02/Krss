@@ -67,6 +67,7 @@ type pluginManifest struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
 	Version      string   `json:"version"`
+	Icon         string   `json:"icon,omitempty"`
 	Transport    string   `json:"transport"`
 	Entrypoint   string   `json:"entrypoint"`
 	Autostart    bool     `json:"autostart"`
@@ -422,6 +423,12 @@ func (h *PluginHost) readManifestLocked(dirName string) (pluginManifest, error) 
 		return pluginManifest{}, fmt.Errorf("插件 %s 的 transport=%q 不支持（v1 只有 http）", manifest.ID, manifest.Transport)
 	}
 	manifest.Network = plugin.NormalizeNetworkConfig(manifest.Network)
+	if icon := strings.TrimSpace(manifest.Icon); icon != "" {
+		manifest.Icon = icon
+		if !plugin.IsIconName(icon) {
+			return pluginManifest{}, fmt.Errorf("插件 %s 的 icon=%q 不在宿主图标白名单内", manifest.ID, icon)
+		}
+	}
 	return manifest, nil
 }
 
@@ -518,8 +525,10 @@ func newShellPlugin(manifest pluginManifest) plugin.Plugin {
 		Name:        name,
 		Description: "外部插件（已停用）——启用后才加载它的能力。",
 		Version:     manifest.Version,
+		Icon:        manifest.Icon,
 		Builtin:     false,
 		Transport:   plugin.TransportHTTP,
+		Permissions: manifest.Permissions,
 		Network:     manifest.Network,
 	}}
 }
@@ -780,6 +789,7 @@ func (h *PluginHost) registerLocked(p *externalPluginProcess) error {
 	remote = plugin.AttachManifest(remote, p.manifest.Contributions, p.manifest.Views, p.manifest.Permissions, p.manifest.Network, p.manifest.CredentialSites, p.manifest.Sections, p.manifest.Settings)
 	remote = plugin.AttachAreaManifest(remote, p.manifest.Areas, p.manifest.I18n)
 	remote = plugin.AttachTitle(remote, p.manifest.Title)
+	remote = plugin.AttachIcon(remote, p.manifest.Icon)
 	h.registry.Unregister(p.id) // 幂等：换一份适配器（旧 client 可能已死）
 	if err := h.registry.Register(remote); err != nil {
 		return fmt.Errorf("注册外部插件失败: %w", err)
@@ -1107,6 +1117,10 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	if manifest.Name == "" || manifest.Version == "" {
 		return "", fmt.Errorf("%w：plugin.json 的 name/version 不能为空", ErrPluginPackageInvalid)
 	}
+	manifest.Icon = strings.TrimSpace(manifest.Icon)
+	if manifest.Icon != "" && !plugin.IsIconName(manifest.Icon) {
+		return "", fmt.Errorf("%w：未知图标名 %q", ErrPluginPackageInvalid, manifest.Icon)
+	}
 	if manifest.Transport == "" {
 		manifest.Transport = plugin.TransportHTTP
 	}
@@ -1240,8 +1254,10 @@ func (p placeholderPlugin) Meta() plugin.Meta {
 		Name:            p.manifest.Name,
 		Description:     "外部插件（未能启动，详见 lastError）",
 		Version:         p.manifest.Version,
+		Icon:            p.manifest.Icon,
 		Builtin:         false,
 		Transport:       plugin.TransportHTTP,
+		Permissions:     p.manifest.Permissions,
 		Network:         p.manifest.Network,
 		CredentialSites: p.manifest.CredentialSites,
 	}

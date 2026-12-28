@@ -472,6 +472,12 @@ func (s *iconServiceStub) ClearAllIcons(ctx context.Context) (int64, error) {
 	return 0, nil
 }
 
+func (s *iconServiceStub) SaveRemoteIcon(feedID int64, hash, mimeType string, data []byte) (string, error) {
+	return "", nil
+}
+
+func (s *iconServiceStub) RemoteIconHash(iconPath string) string { return "" }
+
 // EnqueueIconFetch / Close：17 批异步图标队列新增的接口方法，stub 里无需真抓。
 func (s *iconServiceStub) EnqueueIconFetch(feedID int64, imageURL, siteURL string) {}
 

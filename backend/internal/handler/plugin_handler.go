@@ -124,6 +124,7 @@ type pluginCatalogItem struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Version     string `json:"version"`
+	Icon        string `json:"icon,omitempty"`
 	Builtin     bool   `json:"builtin"`
 	// Transport builtin（编译进二进制）| http（外部进程，即装即用）
 	Transport string                   `json:"transport"`
@@ -146,6 +147,8 @@ type pluginCatalogItem struct {
 	// Settings 原生设置 schema（契约 v2 §3.2）；前端据此走通用 SettingsSchemaForm。
 	// CatalogItem 虽嵌了 Meta 带 Settings，但这个手写投影必须显式带出，否则目录接口丢字段。
 	Settings *plugin.SettingsSchema `json:"settings,omitempty"`
+	// Permissions 声明式权限/能力词（manifest 为准）；前端据此识别 sync.source 等插件能力，不写死插件 id。
+	Permissions []string `json:"permissions,omitempty"`
 }
 
 // toCatalogItems 清单出参（三条路由共用一份映射，别各写一遍）。
@@ -157,6 +160,7 @@ func toCatalogItems(items []plugin.CatalogItem) []pluginCatalogItem {
 			Name:            item.Name,
 			Description:     item.Description,
 			Version:         item.Version,
+			Icon:            item.Icon,
 			Builtin:         item.Builtin,
 			Transport:       item.Transport,
 			Enabled:         item.Enabled,
@@ -168,6 +172,7 @@ func toCatalogItems(items []plugin.CatalogItem) []pluginCatalogItem {
 			CredentialSites: item.CredentialSites,
 			Title:           item.Title,
 			Settings:        item.Settings,
+			Permissions:     item.Permissions,
 		})
 	}
 	return out
