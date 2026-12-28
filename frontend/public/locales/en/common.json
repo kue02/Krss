@@ -1246,6 +1246,7 @@
     "latest_version": "Latest version",
     "commit": "Commit",
     "release_date": "Release date",
+    "version_info": "Version information",
     "check_now": "Check for updates",
     "recheck": "Check again",
     "checking": "Checking…",
