@@ -73,31 +73,57 @@ beforeEach(() => {
   mocks.listFolders.mockResolvedValue([]);
 });
 
-describe("只读分享链接（设置 → 数据控制）", () => {
-  it("空状态：没有链接时显示空文案", async () => {
+/** 打开某一行尾的「⋯」菜单（JSON / Atom / 撤销 收在这里）。 */
+async function openRowMenu() {
+  fireEvent.click(screen.getByLabelText("automation.more_actions"));
+}
+
+describe("只读分享链接（设置 → 插件 · 内置能力卡片）", () => {
+  it("空状态：卡片标题 / 内置徽章 / 说明在，没有链接时显示空文案", async () => {
     mocks.listShareLinks.mockResolvedValue([]);
     render(<ShareLinksSection />);
 
-    expect(await screen.findByText("data_control.share_links_empty")).toBeTruthy();
+    const card = await screen.findByTestId("share-links-builtin");
+    expect(screen.getByText("share_links.title")).toBeTruthy();
+    expect(screen.getByText("plugins.builtin")).toBeTruthy();
+    expect(screen.getByText("share_links.hint")).toBeTruthy();
+    expect(await screen.findByText("share_links.empty")).toBeTruthy();
+    expect(card).toBeTruthy();
   });
 
-  it("加载失败：显示错误文案", async () => {
+  it("加载失败：显示错误文案，点重试重新拉取", async () => {
     mocks.listShareLinks.mockRejectedValue(new Error("boom-share"));
     render(<ShareLinksSection />);
 
     expect(await screen.findByText("boom-share")).toBeTruthy();
+    expect(mocks.listShareLinks).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText("share_links.retry"));
+    await waitFor(() =>
+      expect(mocks.listShareLinks).toHaveBeenCalledTimes(2),
+    );
   });
 
-  it("已有链接：展示目标名、链接地址与 JSON/Atom/打开/撤销操作", async () => {
+  it("已有链接：展示目标名、链接地址；网页复制 / 打开在外面，JSON/Atom/撤销在菜单里", async () => {
     mocks.listShareLinks.mockResolvedValue([link()]);
     render(<ShareLinksSection />);
 
     expect(await screen.findByText("Folder A")).toBeTruthy();
     expect(document.body.textContent).toContain("/share/abc123token");
-    expect(screen.getByLabelText("data_control.share_links_copy_json")).toBeTruthy();
-    expect(screen.getByLabelText("data_control.share_links_copy_atom")).toBeTruthy();
-    expect(screen.getByLabelText("data_control.share_links_open")).toBeTruthy();
-    expect(screen.getByLabelText("data_control.share_links_revoke")).toBeTruthy();
+    // 外露的两个动作：复制网页、打开网页
+    expect(screen.getByLabelText("share_links.copy_web")).toBeTruthy();
+    expect(screen.getByLabelText("share_links.open")).toBeTruthy();
+
+    await openRowMenu();
+    expect(
+      await screen.findByRole("menuitem", { name: "share_links.copy_json" }),
+    ).toBeTruthy();
+    expect(
+      await screen.findByRole("menuitem", { name: "share_links.copy_atom" }),
+    ).toBeTruthy();
+    expect(
+      await screen.findByRole("menuitem", { name: "share_links.revoke" }),
+    ).toBeTruthy();
   });
 
   it("网页关闭的链接不显示打开网页按钮", async () => {
@@ -107,7 +133,7 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     render(<ShareLinksSection />);
 
     await screen.findByText("Folder A");
-    expect(screen.queryByLabelText("data_control.share_links_open")).toBeNull();
+    expect(screen.queryByLabelText("share_links.open")).toBeNull();
   });
 
   it("分组下拉：视图组 7 项，文件夹组含智能文件夹与订阅文件夹", async () => {
@@ -120,9 +146,9 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     ]);
     render(<ShareLinksSection />);
 
-    await screen.findByText("data_control.share_links_empty");
+    await screen.findByText("share_links.empty");
 
-    fireEvent.click(screen.getByLabelText("data_control.share_links_target"));
+    fireEvent.click(screen.getByLabelText("share_links.target"));
 
     // 视图组：文章 / 图片 / 通知 / 社交 / 视频 / 播客 / 推荐
     for (const label of [
@@ -149,10 +175,10 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     mocks.createShareLink.mockResolvedValue(link());
     render(<ShareLinksSection />);
 
-    await screen.findByText("data_control.share_links_empty");
-    fireEvent.click(screen.getByLabelText("data_control.share_links_target"));
+    await screen.findByText("share_links.empty");
+    fireEvent.click(screen.getByLabelText("share_links.target"));
     fireEvent.click(await screen.findByRole("option", { name: /Folder A/ }));
-    fireEvent.click(screen.getByText("data_control.share_links_create"));
+    fireEvent.click(screen.getByText("share_links.create"));
 
     await waitFor(() =>
       expect(mocks.createShareLink).toHaveBeenCalledWith(
@@ -176,10 +202,10 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     );
     render(<ShareLinksSection />);
 
-    await screen.findByText("data_control.share_links_empty");
-    fireEvent.click(screen.getByLabelText("data_control.share_links_target"));
+    await screen.findByText("share_links.empty");
+    fireEvent.click(screen.getByLabelText("share_links.target"));
     fireEvent.click(await screen.findByRole("option", { name: /精选视图/ }));
-    fireEvent.click(screen.getByText("data_control.share_links_create"));
+    fireEvent.click(screen.getByText("share_links.create"));
 
     await waitFor(() =>
       expect(mocks.createShareLink).toHaveBeenCalledWith(
@@ -199,12 +225,12 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     );
     render(<ShareLinksSection />);
 
-    await screen.findByText("data_control.share_links_empty");
-    fireEvent.click(screen.getByLabelText("data_control.share_links_target"));
+    await screen.findByText("share_links.empty");
+    fireEvent.click(screen.getByLabelText("share_links.target"));
     fireEvent.click(
       await screen.findByRole("option", { name: "content_type.article" }),
     );
-    fireEvent.click(screen.getByText("data_control.share_links_create"));
+    fireEvent.click(screen.getByText("share_links.create"));
 
     await waitFor(() =>
       expect(mocks.createShareLink).toHaveBeenCalledWith(
@@ -231,22 +257,22 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     );
     render(<ShareLinksSection />);
 
-    await screen.findByText("data_control.share_links_empty");
+    await screen.findByText("share_links.empty");
 
     // 先选一个文件夹目标，再打开订阅选择器勾选两个订阅 —— 目标被清空
-    fireEvent.click(screen.getByLabelText("data_control.share_links_target"));
+    fireEvent.click(screen.getByLabelText("share_links.target"));
     fireEvent.click(await screen.findByRole("option", { name: /Folder A/ }));
 
-    fireEvent.click(screen.getByLabelText("data_control.share_links_pick_feeds"));
+    fireEvent.click(screen.getByLabelText("share_links.pick_feeds"));
     fireEvent.click(await screen.findByRole("checkbox", { name: "源甲" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "源乙" }));
 
     // 已选 chips 展示两个订阅（弹层复选行与 chip 同名，两者都在）
     expect(screen.getAllByText("源甲").length).toBeGreaterThan(0);
     expect(screen.getAllByText("源乙").length).toBeGreaterThan(0);
-    expect(screen.getByText("data_control.share_links_selected_feeds:2")).toBeTruthy();
+    expect(screen.getByText("share_links.selected_feeds:2")).toBeTruthy();
 
-    fireEvent.click(screen.getByText("data_control.share_links_create"));
+    fireEvent.click(screen.getByText("share_links.create"));
 
     await waitFor(() =>
       expect(mocks.createShareLink).toHaveBeenCalledWith(
@@ -264,25 +290,25 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     mocks.listShareLinks.mockResolvedValue([]);
     render(<ShareLinksSection />);
 
-    await screen.findByText("data_control.share_links_empty");
-    fireEvent.click(screen.getByLabelText("data_control.share_links_pick_feeds"));
+    await screen.findByText("share_links.empty");
+    fireEvent.click(screen.getByLabelText("share_links.pick_feeds"));
     fireEvent.click(await screen.findByRole("checkbox", { name: "源甲" }));
     await waitFor(() =>
       expect(
-        screen.getByText("data_control.share_links_selected_feeds:1"),
+        screen.getByText("share_links.selected_feeds:1"),
       ).toBeTruthy(),
     );
 
     // 移除 chip：摘要回到「选择订阅」，复选行仍留在弹层里
-    fireEvent.click(screen.getByLabelText("data_control.share_links_chip_remove"));
+    fireEvent.click(screen.getByLabelText("share_links.chip_remove"));
     await waitFor(() =>
       expect(
-        screen.queryByText("data_control.share_links_selected_feeds:1"),
+        screen.queryByText("share_links.selected_feeds:1"),
       ).toBeNull(),
     );
 
     const createButton = screen
-      .getByText("data_control.share_links_create")
+      .getByText("share_links.create")
       .closest("button");
     expect(createButton?.disabled).toBe(true);
   });
@@ -295,10 +321,10 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     ]);
     render(<ShareLinksSection />);
 
-    expect(await screen.findByText("data_control.share_links_status_expired")).toBeTruthy();
-    expect(screen.getByText("data_control.share_links_status_target_missing")).toBeTruthy();
-    expect(screen.getByText("data_control.share_links_status_web_off")).toBeTruthy();
-    expect(screen.queryByLabelText("data_control.share_links_open")).toBeNull();
+    expect(await screen.findByText("share_links.status_expired")).toBeTruthy();
+    expect(screen.getByText("share_links.status_target_missing")).toBeTruthy();
+    expect(screen.getByText("share_links.status_web_off")).toBeTruthy();
+    expect(screen.queryByLabelText("share_links.open")).toBeNull();
   });
 
   it("类型标签：视图用本地化名称，订阅按数量显示", async () => {
@@ -321,7 +347,7 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     render(<ShareLinksSection />);
 
     await screen.findByText("content_type.article");
-    expect(screen.getByText("data_control.share_links_target_feeds:2")).toBeTruthy();
+    expect(screen.getByText("share_links.target_feeds:2")).toBeTruthy();
   });
 
   it("有效期与类型：显示永不过期或有效期至，视图类型标出", async () => {
@@ -339,29 +365,38 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     render(<ShareLinksSection />);
 
     await screen.findByText("Folder Never");
-    expect(screen.getByText("data_control.share_links_expires_never")).toBeTruthy();
-    expect(screen.getAllByText("data_control.share_links_target_view").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("share_links.expires_never")).toBeTruthy();
+    expect(screen.getAllByText("share_links.target_view").length).toBeGreaterThanOrEqual(1);
     expect(document.body.textContent).toContain("2027/01/27");
   });
 
-  it("复制 JSON / Atom 时复制对应完整 URL", async () => {
+  it("复制 JSON / Atom 时复制对应完整 URL（菜单内触发）", async () => {
     mocks.listShareLinks.mockResolvedValue([link()]);
     mocks.copyToClipboard.mockResolvedValue(true);
     render(<ShareLinksSection />);
 
     await screen.findByText("Folder A");
-    fireEvent.click(screen.getByLabelText("data_control.share_links_copy_json"));
-    fireEvent.click(screen.getByLabelText("data_control.share_links_copy_atom"));
+
+    await openRowMenu();
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "share_links.copy_json" }),
+    );
+
+    // 菜单选完即收起，重新打开再点 Atom
+    await openRowMenu();
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "share_links.copy_atom" }),
+    );
 
     expect(mocks.copyToClipboard).toHaveBeenCalledWith(
       `${window.location.origin}/share/abc123token/json`,
-      "data_control.share_links_copied",
-      "data_control.share_links_copy_failed",
+      "share_links.copied",
+      "share_links.copy_failed",
     );
     expect(mocks.copyToClipboard).toHaveBeenCalledWith(
       `${window.location.origin}/share/abc123token/feed.xml`,
-      "data_control.share_links_copied",
-      "data_control.share_links_copy_failed",
+      "share_links.copied",
+      "share_links.copy_failed",
     );
   });
 
@@ -369,21 +404,24 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     mocks.listShareLinks.mockResolvedValue([]);
     render(<ShareLinksSection />);
 
-    expect(await screen.findByText("data_control.share_links_no_targets")).toBeTruthy();
+    expect(await screen.findByText("share_links.no_targets")).toBeTruthy();
   });
 
-  it("撤销：弹层确认后调用删除接口", async () => {
+  it("撤销：菜单内触发，弹层确认后调用删除接口", async () => {
     mocks.listShareLinks.mockResolvedValue([link()]);
     render(<ShareLinksSection />);
 
     await screen.findByText("Folder A");
-    fireEvent.click(screen.getByLabelText("data_control.share_links_revoke"));
+    await openRowMenu();
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "share_links.revoke" }),
+    );
 
     expect(
-      await screen.findByText("data_control.share_links_revoke_confirm_title"),
+      await screen.findByText("share_links.revoke_confirm_title"),
     ).toBeTruthy();
 
-    const confirmButtons = screen.getAllByText("data_control.share_links_revoke");
+    const confirmButtons = screen.getAllByText("share_links.revoke");
     const confirmButton = confirmButtons[confirmButtons.length - 1];
     expect(confirmButton).toBeTruthy();
     fireEvent.click(confirmButton as Element);
@@ -400,9 +438,9 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     ]);
     render(<ShareLinksSection />);
 
-    await screen.findByText("data_control.share_links_empty");
+    await screen.findByText("share_links.empty");
     const createButton = screen
-      .getByText("data_control.share_links_create")
+      .getByText("share_links.create")
       .closest("button");
     expect(createButton).toBeTruthy();
     expect(createButton?.disabled).toBe(true);

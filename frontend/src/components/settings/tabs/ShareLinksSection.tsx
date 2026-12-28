@@ -4,9 +4,19 @@ import {
   useMemo,
   useState,
   type ButtonHTMLAttributes,
+  type Key,
+  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertDialog, Button, Chip, Input, Popover } from "@heroui/react";
+import {
+  AlertDialog,
+  Button,
+  Chip,
+  Dropdown,
+  Input,
+  Popover,
+  Skeleton,
+} from "@heroui/react";
 import {
   Atom,
   Check,
@@ -14,11 +24,11 @@ import {
   ExternalLink,
   Link2,
   ListChecks,
+  MoreHorizontal,
   Trash2,
   X,
 } from "lucide-react";
 
-import { SectionCard } from "@/components/settings/settings-primitives";
 import { Select } from "@/components/ui/select";
 import { HeroSwitch } from "@/components/ui/hero-switch";
 import { useFeeds } from "@/hooks/useFeeds";
@@ -47,10 +57,13 @@ import {
 import { contentTypeMeta, recommendedMeta } from "@/lib/content-type-meta";
 
 /**
- * 设置 → 关于与数据里的「只读分享链接」段（issue #26）。
+ * 设置 → 插件里的「只读分享链接」内置能力卡片（issue #26）。
+ *
+ * 形态上与外部插件卡同一套细边框语言：图标 + 名称 + 内置徽章 + 说明，没有启停开关
+ * （公开路由 / 频控 / DB 仍由宿主提供，不注册为外部插件）。
  *
  * 一个分组下拉选视图 / 文件夹（智能文件夹 + 订阅文件夹），或批量选一组订阅；
- * 两类目标互斥。创建、复制 / 打开、撤销都在这一段完成；列表项实时带目标名与
+ * 两类目标互斥。创建、复制 / 打开、撤销都在这张卡片内完成；列表项实时带目标名与
  * 缺失 / 过期 / 网页关闭状态。公开端点不含已读 / 星标 / 静音等个人状态。
  */
 
@@ -122,7 +135,7 @@ export function ShareLinksSection() {
       setViews(filterList.filter((rule) => rule.kind === "view"));
       setFolders(folderList);
     } catch (err) {
-      setLoadError(shareErrorMessage(err, t("data_control.share_links_load_failed")));
+      setLoadError(shareErrorMessage(err, t("share_links.load_failed")));
     }
   }, [t]);
 
@@ -134,7 +147,7 @@ export function ShareLinksSection() {
     () => [
       {
         id: "views",
-        label: t("data_control.share_links_group_views"),
+        label: t("share_links.group_views"),
         options: SHARE_VIEW_KEYS.map((key) => ({
           value: `view:${key}`,
           label: t(viewLabelKey(key) ?? "content_type.article"),
@@ -143,17 +156,17 @@ export function ShareLinksSection() {
       },
       {
         id: "folders",
-        label: t("data_control.share_links_group_folders"),
+        label: t("share_links.group_folders"),
         options: [
           ...views.map((view) => ({
             value: `smart_folder:${view.id}`,
             label: view.name,
-            hint: t("data_control.share_links_kind_smart_folder"),
+            hint: t("share_links.kind_smart_folder"),
           })),
           ...folders.map((folder) => ({
             value: `folder:${folder.id}`,
             label: folder.name,
-            hint: t("data_control.share_links_kind_folder"),
+            hint: t("share_links.kind_folder"),
           })),
         ],
       },
@@ -163,10 +176,10 @@ export function ShareLinksSection() {
 
   const expiryOptions = useMemo(
     () => [
-      { value: "never", label: t("data_control.share_links_expiry_never") },
-      { value: "7d", label: t("data_control.share_links_expiry_7d") },
-      { value: "30d", label: t("data_control.share_links_expiry_30d") },
-      { value: "90d", label: t("data_control.share_links_expiry_90d") },
+      { value: "never", label: t("share_links.expiry_never") },
+      { value: "7d", label: t("share_links.expiry_7d") },
+      { value: "30d", label: t("share_links.expiry_30d") },
+      { value: "90d", label: t("share_links.expiry_90d") },
     ],
     [t],
   );
@@ -214,7 +227,7 @@ export function ShareLinksSection() {
       await load();
     } catch (err) {
       setActionError(
-        shareErrorMessage(err, t("data_control.share_links_create_failed")),
+        shareErrorMessage(err, t("share_links.create_failed")),
       );
     } finally {
       setIsCreating(false);
@@ -231,7 +244,7 @@ export function ShareLinksSection() {
       await load();
     } catch (err) {
       setActionError(
-        shareErrorMessage(err, t("data_control.share_links_revoke_failed")),
+        shareErrorMessage(err, t("share_links.revoke_failed")),
       );
     } finally {
       setRevokingId(null);
@@ -242,27 +255,45 @@ export function ShareLinksSection() {
     views.length === 0 && folders.length === 0 && feeds.length === 0;
 
   return (
-    <SectionCard
-      icon={<Link2 className="size-4" />}
-      title={t("data_control.share_links_title")}
-      description={t("data_control.share_links_hint")}
+    <div
+      data-testid="share-links-builtin"
+      className="rounded-lg border border-border/60"
     >
-      <div className="space-y-3">
-        {loadError && (
-          <div className="break-all rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
-            {loadError}
+      {/* 卡头：与外部插件卡同一套细边框语言；内置能力，不伪造启停开关 */}
+      <div className="flex flex-wrap items-start justify-between gap-3 p-3.5">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <Link2 className="size-4" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <h3 className="text-sm font-medium text-foreground">
+                {t("share_links.title")}
+              </h3>
+              <Chip
+                size="sm"
+                variant="tertiary"
+                className="border border-border text-muted-foreground"
+              >
+                {t("plugins.builtin")}
+              </Chip>
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              {t("share_links.hint")}
+            </p>
           </div>
-        )}
+        </div>
+      </div>
 
+      <div className="space-y-3 px-3.5 pb-3.5">
         {/* 新建：目标（视图 / 文件夹 与 订阅 互斥）+ 有效期 + 网页开关 */}
         <div className="space-y-2.5">
           <Select
-            ariaLabel={t("data_control.share_links_target")}
+            ariaLabel={t("share_links.target")}
             value={targetSelection}
             onChange={handleTargetChange}
             sections={targetSections}
-            placeholder={t("data_control.share_links_target_placeholder")}
-            className="min-w-40"
+            placeholder={t("share_links.target_placeholder")}
           />
 
           <FeedPicker
@@ -271,22 +302,20 @@ export function ShareLinksSection() {
             onValuesChange={handleFeedsChange}
           />
 
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <div className="min-w-40">
-              <Select
-                ariaLabel={t("data_control.share_links_expiry")}
-                value={expiry}
-                onChange={setExpiry}
-                options={expiryOptions}
-                className="min-w-32"
-              />
-            </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <Select
+              ariaLabel={t("share_links.expiry")}
+              value={expiry}
+              onChange={setExpiry}
+              options={expiryOptions}
+              className="min-w-32"
+            />
             <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
               <span className="text-sm text-foreground">
-                {t("data_control.share_links_web_enabled")}
+                {t("share_links.web_enabled")}
               </span>
               <HeroSwitch
-                aria-label={t("data_control.share_links_web_enabled")}
+                aria-label={t("share_links.web_enabled")}
                 isSelected={webEnabled}
                 onChange={(checked: boolean) => setWebEnabled(checked)}
               />
@@ -298,51 +327,72 @@ export function ShareLinksSection() {
               onPress={() => void handleCreate()}
             >
               {isCreating
-                ? t("data_control.share_links_creating")
-                : t("data_control.share_links_create")}
+                ? t("share_links.creating")
+                : t("share_links.create")}
             </Button>
           </div>
 
           {noTargets && (
-            <div className="text-xs text-muted-foreground">
-              {t("data_control.share_links_no_targets")}
-            </div>
+            <p className="text-xs text-muted-foreground">
+              {t("share_links.no_targets")}
+            </p>
           )}
         </div>
 
+        {loadError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          >
+            <span className="break-all">{loadError}</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onPress={() => void load()}
+            >
+              {t("share_links.retry")}
+            </Button>
+          </div>
+        )}
+
         {actionError && (
-          <div className="break-all rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          <div
+            role="alert"
+            className="break-all rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          >
             {actionError}
           </div>
         )}
 
         {/* 已有链接列表 */}
         {links === null && !loadError ? (
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            {t("data_control.share_links_loading")}
+          <div className="space-y-2" aria-label={t("share_links.loading")}>
+            <Skeleton className="h-6 w-full rounded" />
+            <Skeleton className="h-6 w-2/3 rounded" />
+            <Skeleton className="h-6 w-1/2 rounded" />
           </div>
         ) : links === null ? null : links.length === 0 ? (
-          <div className="text-xs text-muted-foreground">
-            {t("data_control.share_links_empty")}
-          </div>
+          <p className="py-1 text-xs text-muted-foreground">
+            {t("share_links.empty")}
+          </p>
         ) : (
           <ul className="divide-y divide-border/50">
             {links.map((link) => {
               const webURL = shareWebURL(link.token);
               const typeLabel = resolveShareTargetTypeLabel(link, t);
               const expiresLabel = link.expired
-                ? t("data_control.share_links_status_expired")
+                ? t("share_links.status_expired")
                 : link.expiresAt
-                  ? t("data_control.share_links_expires_at", {
+                  ? t("share_links.expires_at", {
                       date: formatShareDateTime(link.expiresAt),
                     })
-                  : t("data_control.share_links_expires_never");
+                  : t("share_links.expires_never");
               const statuses = [
                 link.targetMissing
-                  ? t("data_control.share_links_status_target_missing")
+                  ? t("share_links.status_target_missing")
                   : "",
                 !link.webEnabled
-                  ? t("data_control.share_links_status_web_off")
+                  ? t("share_links.status_web_off")
                   : "",
               ].filter(Boolean);
               const canOpenWeb =
@@ -354,19 +404,21 @@ export function ShareLinksSection() {
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <span className="truncate text-sm font-medium">
+                      <span className="truncate text-sm font-medium text-foreground">
                         {resolveShareLinkName(link, t)}
                       </span>
                       <span className="text-[11px] text-muted-foreground">
                         {typeLabel}
                       </span>
                       {statuses.map((status) => (
-                        <span
+                        <Chip
                           key={status}
-                          className="rounded-full bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground"
+                          size="sm"
+                          variant="tertiary"
+                          className="border border-border tabular-nums text-muted-foreground"
                         >
                           {status}
-                        </span>
+                        </Chip>
                       ))}
                     </div>
                     <div
@@ -383,59 +435,52 @@ export function ShareLinksSection() {
                     </code>
                   </div>
 
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-label={t("data_control.share_links_copy_json")}
-                    onPress={() =>
-                      void copyToClipboard(
-                        shareJSONURL(link.token),
-                        t("data_control.share_links_copied"),
-                        t("data_control.share_links_copy_failed"),
-                      )
-                    }
-                  >
-                    <Copy className="size-3.5" />
-                    {t("data_control.share_links_copy_json")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-label={t("data_control.share_links_copy_atom")}
-                    onPress={() =>
-                      void copyToClipboard(
-                        shareAtomURL(link.token),
-                        t("data_control.share_links_copied"),
-                        t("data_control.share_links_copy_failed"),
-                      )
-                    }
-                  >
-                    <Atom className="size-3.5" />
-                    {t("data_control.share_links_copy_atom")}
-                  </Button>
-                  {canOpenWeb && (
+                  <div className="flex shrink-0 items-center gap-1">
+                    {canOpenWeb && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-label={t("share_links.open")}
+                        onPress={() =>
+                          window.open(webURL, "_blank", "noopener,noreferrer")
+                        }
+                      >
+                        <ExternalLink className="size-3.5" />
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="outline"
-                      aria-label={t("data_control.share_links_open")}
+                      aria-label={t("share_links.copy_web")}
                       onPress={() =>
-                        window.open(webURL, "_blank", "noopener,noreferrer")
+                        void copyToClipboard(
+                          webURL,
+                          t("share_links.copied"),
+                          t("share_links.copy_failed"),
+                        )
                       }
                     >
-                      <ExternalLink className="size-3.5" />
-                      {t("data_control.share_links_open")}
+                      <Copy className="size-3.5" />
                     </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    aria-label={t("data_control.share_links_revoke")}
-                    isDisabled={revokingId === link.id}
-                    onPress={() => setConfirmRevokeId(link.id)}
-                  >
-                    <Trash2 className="size-3.5" />
-                    {t("data_control.share_links_revoke")}
-                  </Button>
+                    <LinkRowMenu
+                      revoking={revokingId === link.id}
+                      onCopyJson={() =>
+                        void copyToClipboard(
+                          shareJSONURL(link.token),
+                          t("share_links.copied"),
+                          t("share_links.copy_failed"),
+                        )
+                      }
+                      onCopyAtom={() =>
+                        void copyToClipboard(
+                          shareAtomURL(link.token),
+                          t("share_links.copied"),
+                          t("share_links.copy_failed"),
+                        )
+                      }
+                      onRevoke={() => setConfirmRevokeId(link.id)}
+                    />
+                  </div>
                 </li>
               );
             })}
@@ -454,12 +499,12 @@ export function ShareLinksSection() {
             <AlertDialog.Dialog className="max-w-lg">
               <AlertDialog.Header>
                 <AlertDialog.Heading>
-                  {t("data_control.share_links_revoke_confirm_title")}
+                  {t("share_links.revoke_confirm_title")}
                 </AlertDialog.Heading>
               </AlertDialog.Header>
               <AlertDialog.Body>
                 <div className="text-sm text-muted-foreground">
-                  {t("data_control.share_links_revoke_confirm_body")}
+                  {t("share_links.revoke_confirm_body")}
                 </div>
               </AlertDialog.Body>
               <AlertDialog.Footer>
@@ -476,15 +521,79 @@ export function ShareLinksSection() {
                   isDisabled={revokingId !== null}
                   onPress={() => void handleRevoke()}
                 >
-                  {t("data_control.share_links_revoke")}
+                  {t("share_links.revoke")}
                 </Button>
               </AlertDialog.Footer>
             </AlertDialog.Dialog>
           </AlertDialog.Container>
         </AlertDialog.Backdrop>
       </AlertDialog>
-    </SectionCard>
+    </div>
   );
+}
+
+/** 行尾「⋯」菜单：JSON / Atom 复制与撤销收起来，卡片上只留打开与复制网页。 */
+function LinkRowMenu({
+  revoking,
+  onCopyJson,
+  onCopyAtom,
+  onRevoke,
+}: {
+  revoking: boolean;
+  onCopyJson: () => void;
+  onCopyAtom: () => void;
+  onRevoke: () => void;
+}) {
+  const { t } = useTranslation();
+  const menuLabel = t("automation.more_actions");
+  const handleAction = (key: Key) => {
+    const actionKey = String(key);
+    if (actionKey === "json") onCopyJson();
+    else if (actionKey === "atom") onCopyAtom();
+    else onRevoke();
+  };
+  return (
+    <Dropdown>
+      <Dropdown.Trigger
+        aria-label={menuLabel}
+        className="inline-flex size-8 items-center justify-center rounded-[var(--radius)] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground data-[pressed]:bg-secondary"
+      >
+        <MoreHorizontal className="size-4" />
+      </Dropdown.Trigger>
+      <Dropdown.Popover placement="bottom end">
+        <Dropdown.Menu aria-label={menuLabel} onAction={handleAction}>
+          <Dropdown.Item
+            id="json"
+            textValue={t("share_links.copy_json")}
+          >
+            <Copy className="size-4" />
+            <MenuLabel>{t("share_links.copy_json")}</MenuLabel>
+          </Dropdown.Item>
+          <Dropdown.Item
+            id="atom"
+            textValue={t("share_links.copy_atom")}
+          >
+            <Atom className="size-4" />
+            <MenuLabel>{t("share_links.copy_atom")}</MenuLabel>
+          </Dropdown.Item>
+          <Dropdown.Item
+            id="revoke"
+            textValue={t("share_links.revoke")}
+            variant="danger"
+            isDisabled={revoking}
+          >
+            <Trash2 className="size-4" />
+            <MenuLabel>{t("share_links.revoke")}</MenuLabel>
+          </Dropdown.Item>
+        </Dropdown.Menu>
+      </Dropdown.Popover>
+    </Dropdown>
+  );
+}
+
+/** 菜单文本标签：与下拉项图标对齐。 */
+function MenuLabel({ children }: { children: ReactNode }) {
+  return <span className="text-sm">{children}</span>;
 }
 
 /** 订阅批量选择器：可搜索的复选列表 + 已选 chips（与视图 / 文件夹目标互斥由上层处理）。 */
@@ -516,8 +625,8 @@ function FeedPicker({
 
   const summary =
     values.length > 0
-      ? t("data_control.share_links_selected_feeds", { count: values.length })
-      : t("data_control.share_links_pick_feeds");
+      ? t("share_links.selected_feeds", { count: values.length })
+      : t("share_links.pick_feeds");
 
   return (
     <div className="space-y-2">
@@ -529,14 +638,12 @@ function FeedPicker({
               <button
                 {...(rest as ButtonHTMLAttributes<HTMLButtonElement>)}
                 type="button"
-                aria-label={t("data_control.share_links_pick_feeds")}
-                className={`flex h-11 w-full items-center justify-between gap-3 rounded-xl border border-border bg-background px-3.5 py-2.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-primary ${triggerClassName ?? ""}`}
+                aria-label={t("share_links.pick_feeds")}
+                className={`flex h-9 w-full items-center justify-between gap-3 rounded-lg border border-border bg-background px-3 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-primary ${triggerClassName ?? ""}`}
               >
-                <span className="flex min-w-0 items-center gap-3">
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
-                    <ListChecks className="size-4" />
-                  </span>
-                  <span className="min-w-0 truncate text-sm font-medium text-foreground">
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <ListChecks className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 truncate text-sm text-foreground">
                     {summary}
                   </span>
                 </span>
@@ -565,15 +672,15 @@ function FeedPicker({
                 type="text"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder={t("data_control.share_links_search_feeds")}
-                aria-label={t("data_control.share_links_search_feeds")}
+                placeholder={t("share_links.search_feeds")}
+                aria-label={t("share_links.search_feeds")}
                 className="w-full"
               />
             </div>
             <div className="max-h-[min(50vh,20rem)] overflow-y-auto p-1.5">
               {filtered.length === 0 ? (
                 <div className="px-2.5 py-3 text-xs text-muted-foreground">
-                  {t("data_control.share_links_no_feeds")}
+                  {t("share_links.no_feeds")}
                 </div>
               ) : (
                 <ul className="flex flex-col gap-0.5">
@@ -616,7 +723,7 @@ function FeedPicker({
               <span className="max-w-32 truncate">{feed.title}</span>
               <button
                 type="button"
-                aria-label={t("data_control.share_links_chip_remove")}
+                aria-label={t("share_links.chip_remove")}
                 onClick={() => toggle(feed.id)}
                 className="flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
               >

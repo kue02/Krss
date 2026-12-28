@@ -34,6 +34,12 @@ const mocks = vi.hoisted(() => ({
   fetchSyncSourceStatus: vi.fn(),
   fetchSyncSourceManagedCounts: vi.fn(() => Promise.resolve({})),
   convertAllSyncSourceFeedsToLocal: vi.fn(),
+  // 内置只读分享卡片（ShareLinksSection）走的宿主接口
+  listShareLinks: vi.fn(() => Promise.resolve([])),
+  createShareLink: vi.fn(() => Promise.resolve({})),
+  deleteShareLink: vi.fn(() => Promise.resolve()),
+  listFilters: vi.fn(() => Promise.resolve([])),
+  listFolders: vi.fn(() => Promise.resolve([])),
   // 贡献项按 surface 过滤：默认空，单条用例可改
   useContributions: vi.fn((_surface: string): unknown[] => []),
   // 插件字典（`GET /api/plugins/areas` 的 `i18n`）：pluginId → lang → key → 文案
@@ -91,6 +97,33 @@ vi.mock("@/plugins/useContributions", () => ({
   useContributions: mocks.useContributions,
 }));
 
+/**
+ * 内置分享卡片从 @/api 拉分享链接 / 筛选视图 / 文件夹；这里打桩返回空清单，
+ * 避免测试里搭 QueryClientProvider 或打真实接口。ApiError 保留给授权竞态用例。
+ */
+vi.mock("@/api", () => ({
+  ApiError: class ApiError extends Error {
+    status: number;
+    code?: string;
+    resetAt: string | null;
+    constructor(message: string, status: number, code?: string, resetAt: string | null = null) {
+      super(message);
+      this.status = status;
+      this.code = code;
+      this.resetAt = resetAt;
+    }
+  },
+  listShareLinks: mocks.listShareLinks,
+  createShareLink: mocks.createShareLink,
+  deleteShareLink: mocks.deleteShareLink,
+  listFilters: mocks.listFilters,
+  listFolders: mocks.listFolders,
+}));
+
+vi.mock("@/hooks/useFeeds", () => ({
+  useFeeds: () => ({ data: [] as { id: string; title: string }[] }),
+}));
+
 // 卡片标题的字典来自 useAreas 的模块级小仓（一次拉全语种），这里直接喂数据。
 vi.mock("@/plugins/useAreas", () => ({
   refreshPluginAreas: mocks.refreshPluginAreas,
@@ -122,6 +155,11 @@ function plugin(overrides: Partial<PluginMeta> = {}): PluginMeta {
 }
 
 afterEach(cleanup);
+
+/** 取某张插件卡内的启停开关（已安装页签顶部还有内置分享卡片的网页开关，不能全局取）。 */
+function cardSwitch(id: string) {
+  return within(screen.getByTestId(`plugin-item-${id}`)).getByRole("switch");
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -231,15 +269,33 @@ describe("设置 → 插件（55-8）", () => {
     expect(screen.getByText("plugins.disabled")).toBeTruthy();
     expect(screen.getByText("演示用的内置插件")).toBeTruthy();
 
-    const toggle = screen.getByRole("switch") as HTMLInputElement;
+    const toggle = cardSwitch("demo") as HTMLInputElement;
     expect(toggle.checked).toBe(false);
+  });
+
+  it("已安装页签顶部渲染内置只读分享卡片：空列表也在，发现页不出现", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    render(<PluginsSettings />);
+
+    const card = await screen.findByTestId("share-links-builtin");
+    expect(within(card).getByText("share_links.title")).toBeTruthy();
+    expect(within(card).getByText("plugins.builtin")).toBeTruthy();
+    expect(within(card).getByText("share_links.hint")).toBeTruthy();
+
+    // 位于已安装页签内容最顶部：容器第一个子节点就包住这张卡片
+    const installedContainer = card.closest("div.px-3.py-2");
+    expect(installedContainer?.firstElementChild?.contains(card)).toBe(true);
+
+    // 切到发现页签：内置卡片不出现
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    expect(screen.queryByTestId("share-links-builtin")).toBeNull();
   });
 
   it("勾开关即落库：以 (id, true) 调 PATCH，随后卡片变「已启用」", async () => {
     render(<PluginsSettings />);
     await screen.findByText("Demo 插件");
 
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("demo"));
 
     await waitFor(() =>
       expect(mocks.setPluginEnabled).toHaveBeenCalledWith("demo", true),
@@ -255,7 +311,7 @@ describe("设置 → 插件（55-8）", () => {
     render(<PluginsSettings />);
     await screen.findByText("Demo Ext");
 
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("demo-ext"));
 
     await screen.findByText("plugins.consent_title");
     expect(screen.getAllByText("feeds:read").length).toBeGreaterThan(0);
@@ -277,7 +333,7 @@ describe("设置 → 插件（55-8）", () => {
     render(<PluginsSettings />);
     await screen.findByText("Demo Ext");
 
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("demo-ext"));
     await screen.findByText("plugins.consent_title");
     const grantsFetchesBefore = mocks.fetchPluginGrants.mock.calls.length;
     fireEvent.click(screen.getByText("plugins.consent_confirm"));
@@ -309,7 +365,7 @@ describe("设置 → 插件（55-8）", () => {
     render(<PluginsSettings />);
     await screen.findByText("Demo Ext");
 
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("demo-ext"));
 
     await screen.findByText("plugins.consent_title");
     expect(mocks.setPluginEnabled).toHaveBeenCalledWith("demo-ext", true);
@@ -325,7 +381,7 @@ describe("设置 → 插件（55-8）", () => {
     render(<PluginsSettings />);
     await screen.findByText("Demo Ext");
 
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("demo-ext"));
     await screen.findByText("plugins.consent_title");
     fireEvent.click(screen.getByText("plugins.consent_confirm"));
 
@@ -344,7 +400,7 @@ describe("设置 → 插件（55-8）", () => {
     render(<PluginsSettings />);
     await screen.findByText("Demo Ext");
 
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("demo-ext"));
 
     await waitFor(() => expect(mocks.setPluginEnabled).toHaveBeenCalledWith("demo-ext", true));
     expect(mocks.savePluginGrants).not.toHaveBeenCalled();
@@ -396,7 +452,7 @@ describe("设置 → 插件（55-8）", () => {
 
     fireEvent.click(screen.getByText("plugins.tab_installed"));
     await screen.findByText("Bark 推送");
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("bark"));
     await screen.findByText("plugins.consent_title");
   });
 
@@ -489,10 +545,11 @@ describe("设置 → 插件（55-8）", () => {
 
     render(<PluginsSettings />);
 
-    expect(await screen.findByText("Demo Ext")).toBeTruthy();
-    expect(screen.getByText("plugins.tier_thirdparty")).toBeTruthy();
-    expect(screen.queryByText("plugins.external")).toBeNull();
-    expect(screen.queryByText("plugins.builtin")).toBeNull();
+    const card = await screen.findByTestId("plugin-item-demo-ext");
+    expect(within(card).getByText("Demo Ext")).toBeTruthy();
+    expect(within(card).getByText("plugins.tier_thirdparty")).toBeTruthy();
+    expect(within(card).queryByText("plugins.external")).toBeNull();
+    expect(within(card).queryByText("plugins.builtin")).toBeNull();
   });
 
   it("官方插件安装后仍显示「官方」徽章", async () => {
@@ -541,7 +598,7 @@ describe("设置 → 插件（55-8）", () => {
 
     expect(screen.queryByText("推送地址")).toBeNull();
 
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("demo"));
 
     expect(await screen.findByText("推送地址")).toBeTruthy();
   });
@@ -556,7 +613,7 @@ describe("设置 → 插件（55-8）", () => {
 
     expect(screen.queryByText("推送地址")).toBeNull();
 
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("demo"));
 
     expect(await screen.findByText("推送地址")).toBeTruthy();
     const group = screen.getByTestId("plugin-item-demo");
@@ -624,11 +681,12 @@ describe("设置 → 插件（55-8）", () => {
     ]);
 
     render(<PluginsSettings />);
-    await screen.findByText("Demo 插件");
+    const card = await screen.findByTestId("plugin-item-demo");
 
-    // 卸载收在行尾「⋯」菜单里：内置插件连菜单都不给
-    expect(screen.queryByLabelText("automation.more_actions")).toBeNull();
-    expect(screen.queryByText("plugins.uninstall")).toBeNull();
+    // 卸载收在行尾「⋯」菜单里：内置插件连菜单都不给（断言限定在插件卡内，
+    // 避免与内置分享卡片的行尾菜单混淆）
+    expect(within(card).queryByLabelText("automation.more_actions")).toBeNull();
+    expect(within(card).queryByText("plugins.uninstall")).toBeNull();
   });
 
   it("外部插件：点「卸载」弹二次确认，确认后调 DELETE 一次并用返回清单刷新", async () => {

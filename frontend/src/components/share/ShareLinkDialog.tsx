@@ -26,9 +26,9 @@ import {
 /**
  * 全局「生成只读分享链接」对话框（issue #26）。
  *
- * 由订阅 / 文件夹 / 智能文件夹的右键菜单经 share-link-dialog-store 唤起；
+ * 由文件夹 / 智能文件夹的右键菜单经 share-link-dialog-store 唤起；
  * 预设范围（目标类型 / id / key / 订阅数组）带进来，用户选有效期与是否开放网页版，
- * 创建成功后在同一对话框展示 Web / JSON / Atom 三条链接，可复制、可撤销。
+ * 创建成功后在同一对话框展示 Web / JSON / Atom 三条链接，可复制、可打开、可撤销。
  */
 
 const EXPIRY_DAYS: Record<string, number> = {
@@ -64,10 +64,10 @@ export function ShareLinkDialog() {
   const close = () => closeShareLinkDialog();
 
   const expiryOptions = [
-    { value: "never", label: t("data_control.share_links_expiry_never") },
-    { value: "7d", label: t("data_control.share_links_expiry_7d") },
-    { value: "30d", label: t("data_control.share_links_expiry_30d") },
-    { value: "90d", label: t("data_control.share_links_expiry_90d") },
+    { value: "never", label: t("share_links.expiry_never") },
+    { value: "7d", label: t("share_links.expiry_7d") },
+    { value: "30d", label: t("share_links.expiry_30d") },
+    { value: "90d", label: t("share_links.expiry_90d") },
   ];
 
   const handleCreate = async () => {
@@ -92,7 +92,7 @@ export function ShareLinkDialog() {
       setCreated(link);
     } catch (err) {
       setActionError(
-        shareErrorMessage(err, t("data_control.share_links_create_failed")),
+        shareErrorMessage(err, t("share_links.create_failed")),
       );
     } finally {
       setIsCreating(false);
@@ -107,7 +107,7 @@ export function ShareLinkDialog() {
       close();
     } catch (err) {
       setActionError(
-        shareErrorMessage(err, t("data_control.share_links_revoke_failed")),
+        shareErrorMessage(err, t("share_links.revoke_failed")),
       );
     } finally {
       setIsRevoking(false);
@@ -136,7 +136,7 @@ export function ShareLinkDialog() {
               </span>
               <div className="min-w-0">
                 <div className="text-base font-semibold">
-                  {t("data_control.share_links_title")}
+                  {t("share_links.title")}
                 </div>
                 {preset && (
                   <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-2">
@@ -154,30 +154,40 @@ export function ShareLinkDialog() {
             {created ? (
               <div className="mt-4 space-y-2.5">
                 <div className="text-sm text-muted-foreground">
-                  {t("data_control.share_links_ready")}
+                  {t("share_links.ready")}
                 </div>
                 {created.webEnabled && (
                   <LinkRow
-                    label={t("data_control.share_links_open")}
+                    label={t("share_links.open")}
                     url={shareWebURL(created.token)}
-                    copyLabel={t("data_control.share_links_copy_web")}
+                    copyLabel={t("share_links.copy_web")}
                     icon={<ExternalLink className="size-3.5" />}
+                    onOpen={() =>
+                      window.open(
+                        shareWebURL(created.token),
+                        "_blank",
+                        "noopener,noreferrer",
+                      )
+                    }
                   />
                 )}
                 <LinkRow
-                  label={t("data_control.share_links_copy_json")}
+                  label={t("share_links.copy_json")}
                   url={shareJSONURL(created.token)}
-                  copyLabel={t("data_control.share_links_copy_json")}
+                  copyLabel={t("share_links.copy_json")}
                   icon={<Copy className="size-3.5" />}
                 />
                 <LinkRow
-                  label={t("data_control.share_links_copy_atom")}
+                  label={t("share_links.copy_atom")}
                   url={shareAtomURL(created.token)}
-                  copyLabel={t("data_control.share_links_copy_atom")}
+                  copyLabel={t("share_links.copy_atom")}
                   icon={<Atom className="size-3.5" />}
                 />
                 {actionError && (
-                  <div className="break-all rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                  <div
+                    role="alert"
+                    className="break-all rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                  >
                     {actionError}
                   </div>
                 )}
@@ -185,12 +195,12 @@ export function ShareLinkDialog() {
                   <Button
                     size="sm"
                     variant="danger"
-                    aria-label={t("data_control.share_links_revoke")}
+                    aria-label={t("share_links.revoke")}
                     isDisabled={isRevoking}
                     onPress={() => setConfirmRevoke(true)}
                   >
                     <Trash2 className="size-3.5" />
-                    {t("data_control.share_links_revoke")}
+                    {t("share_links.revoke")}
                   </Button>
                   <Button size="sm" variant="secondary" onPress={close}>
                     {t("actions.close")}
@@ -202,7 +212,7 @@ export function ShareLinkDialog() {
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                   <div className="min-w-32">
                     <Select
-                      ariaLabel={t("data_control.share_links_expiry")}
+                      ariaLabel={t("share_links.expiry")}
                       value={expiry}
                       onChange={setExpiry}
                       options={expiryOptions}
@@ -211,10 +221,10 @@ export function ShareLinkDialog() {
                   </div>
                   <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
                     <span className="text-sm text-foreground">
-                      {t("data_control.share_links_web_enabled")}
+                      {t("share_links.web_enabled")}
                     </span>
                     <HeroSwitch
-                      aria-label={t("data_control.share_links_web_enabled")}
+                      aria-label={t("share_links.web_enabled")}
                       isSelected={webEnabled}
                       onChange={(checked: boolean) => setWebEnabled(checked)}
                     />
@@ -222,7 +232,10 @@ export function ShareLinkDialog() {
                 </div>
 
                 {actionError && (
-                  <div className="break-all rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                  <div
+                    role="alert"
+                    className="break-all rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                  >
                     {actionError}
                   </div>
                 )}
@@ -238,8 +251,8 @@ export function ShareLinkDialog() {
                     onPress={() => void handleCreate()}
                   >
                     {isCreating
-                      ? t("data_control.share_links_creating")
-                      : t("data_control.share_links_create")}
+                      ? t("share_links.creating")
+                      : t("share_links.create")}
                   </Button>
                 </div>
               </div>
@@ -259,12 +272,12 @@ export function ShareLinkDialog() {
             <AlertDialog.Dialog className="max-w-md">
               <AlertDialog.Header>
                 <AlertDialog.Heading>
-                  {t("data_control.share_links_revoke_confirm_title")}
+                  {t("share_links.revoke_confirm_title")}
                 </AlertDialog.Heading>
               </AlertDialog.Header>
               <AlertDialog.Body>
                 <div className="text-sm text-muted-foreground">
-                  {t("data_control.share_links_revoke_confirm_body")}
+                  {t("share_links.revoke_confirm_body")}
                 </div>
               </AlertDialog.Body>
               <AlertDialog.Footer>
@@ -281,7 +294,7 @@ export function ShareLinkDialog() {
                   isDisabled={isRevoking}
                   onPress={() => void handleRevoke()}
                 >
-                  {t("data_control.share_links_revoke")}
+                  {t("share_links.revoke")}
                 </Button>
               </AlertDialog.Footer>
             </AlertDialog.Dialog>
@@ -292,17 +305,19 @@ export function ShareLinkDialog() {
   );
 }
 
-/** 结果区的一条链接：标签 + 截断地址 + 复制按钮。 */
+/** 结果区的一条链接：标签 + 截断地址 + 复制按钮；网页版额外给「打开」。 */
 function LinkRow({
   label,
   url,
   copyLabel,
   icon,
+  onOpen,
 }: {
   label: string;
   url: string;
   copyLabel: string;
   icon: ReactNode;
+  onOpen?: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -316,6 +331,16 @@ function LinkRow({
           {url}
         </code>
       </div>
+      {onOpen && (
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label={label}
+          onPress={onOpen}
+        >
+          <ExternalLink className="size-3.5" />
+        </Button>
+      )}
       <Button
         size="sm"
         variant="outline"
@@ -323,8 +348,8 @@ function LinkRow({
         onPress={() =>
           void copyToClipboard(
             url,
-            t("data_control.share_links_copied"),
-            t("data_control.share_links_copy_failed"),
+            t("share_links.copied"),
+            t("share_links.copy_failed"),
           )
         }
       >
