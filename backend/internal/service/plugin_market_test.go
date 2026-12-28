@@ -134,30 +134,62 @@ func TestFetchPluginMarket_DefaultTierOfficial(t *testing.T) {
 	require.Equal(t, "official", items[0].Tier)
 }
 
-func TestFetchCommunityPlugins(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func TestFetchThirdPartyPlugins_ReadsRegistryAndFallsBack(t *testing.T) {
+	topic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "application/vnd.github+json", r.Header.Get("Accept"))
 		_, _ = w.Write([]byte(`{"items":[
-			{"full_name":"alice/krss-plugin-foo","name":"krss-plugin-foo","description":"社区插件","html_url":"https://github.com/alice/krss-plugin-foo","stargazers_count":3},
+			{"full_name":"alice/krss-plugin-foo","name":"krss-plugin-foo","description":"第三方插件","html_url":"https://github.com/alice/krss-plugin-foo","default_branch":"main","stargazers_count":3},
+			{"full_name":"bob/krss-plugin-raw","name":"krss-plugin-raw","description":"没有 registry","html_url":"https://github.com/bob/krss-plugin-raw","default_branch":"master"},
 			{"full_name":"","name":"bad"}
 		]}`))
 	}))
-	defer ts.Close()
-	items, err := FetchCommunityPlugins(context.Background(), ts.Client(), ts.URL)
+	defer topic.Close()
+	raw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/alice/krss-plugin-foo/main/registry.json" {
+			_, _ = w.Write([]byte(`{"version":1,"plugins":[{"id":"wxpusher","name":"WxPusher","version":"0.1.0","platforms":{"darwin-arm64":{"url":"https://github.com/alice/krss-plugin-foo/releases/download/v0.1.0/wxpusher.zip","sha256":"abc"}}}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer raw.Close()
+
+	items, err := FetchThirdPartyPlugins(context.Background(), topic.Client(), topic.URL, raw.URL)
 	require.NoError(t, err)
-	require.Len(t, items, 1)
-	require.Equal(t, "alice/krss-plugin-foo", items[0].ID)
-	require.Equal(t, "community", items[0].Tier)
-	require.Empty(t, items[0].Platforms)
+	require.Len(t, items, 2)
+
+	require.Equal(t, "wxpusher", items[0].ID, "有 registry.json 的仓库用 registry 里的插件条目")
+	require.Equal(t, "thirdparty", items[0].Tier)
+	require.Equal(t, raw.URL+"/alice/krss-plugin-foo/main/registry.json", items[0].Source)
+	require.Equal(t, "https://github.com/alice/krss-plugin-foo", items[0].Homepage, "registry 没写 homepage 时回落到仓库地址")
+	require.Equal(t, raw.URL+"/alice/krss-plugin-foo/main/README.md", items[0].ReadmeURL, "registry 没写 readme 时回落仓库 README")
+	require.Len(t, items[0].Platforms, 1)
+
+	require.Equal(t, "bob/krss-plugin-raw", items[1].ID, "没有 registry.json 的仓库退化为仓库级条目，仍可见")
+	require.Equal(t, "thirdparty", items[1].Tier)
+	require.Empty(t, items[1].Platforms)
+	require.Equal(t, raw.URL+"/bob/krss-plugin-raw/master/README.md", items[1].ReadmeURL)
 }
 
-func TestFetchCommunityPlugins_Non200(t *testing.T) {
+func TestFetchThirdPartyPlugins_Non200(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer ts.Close()
-	_, err := FetchCommunityPlugins(context.Background(), ts.Client(), ts.URL)
+	_, err := FetchThirdPartyPlugins(context.Background(), ts.Client(), ts.URL, ts.URL)
 	require.ErrorIs(t, err, ErrPluginMarketUnavailable)
+}
+
+func TestRawRepoFileURL(t *testing.T) {
+	require.Equal(t, "https://raw.githubusercontent.com/alice/repo/main/registry.json",
+		rawRepoFileURL("https://raw.githubusercontent.com/", "alice/repo", "", "registry.json"))
+	require.Equal(t, "https://raw.githubusercontent.com/alice/repo/feature/x/registry.json",
+		rawRepoFileURL("https://raw.githubusercontent.com", "alice/repo", "feature/x", "registry.json"))
+	require.Equal(t, "https://raw.githubusercontent.com/alice/repo/main/registry.json",
+		rawRepoFileURL("https://raw.githubusercontent.com", "alice/repo", "main", "registry.json"))
+	for _, bad := range []string{"", "alice", "alice/", "/repo", "alice/../x", "alice/x/extra"} {
+		require.Equal(t, "", rawRepoFileURL("https://raw.githubusercontent.com", bad, "main", "registry.json"), bad)
+	}
+	require.Equal(t, "", rawRepoFileURL("https://raw.githubusercontent.com", "alice/repo", "main/../x", "registry.json"))
 }
 
 func TestPluginService_MarketHTTPClient_PrefersFactoryAndExplicit(t *testing.T) {

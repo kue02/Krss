@@ -1416,14 +1416,14 @@ const docTemplate = `{
         },
         "/api/plugins/market": {
             "get": {
-                "description": "清单来自官方 registry（可用 KRSS_PLUGIN_MARKET_URL 换源）；installed / installedVersion / updateAvailable 按本机插件目录现算。\n更新判定按语义版本比大小，不会把「源里更旧」也算成可更新。",
+                "description": "清单来自官方 registry（可用 KRSS_PLUGIN_MARKET_URL 换源）+ GitHub topic krss-plugin 第三方仓的 registry.json（tier=thirdparty，最佳努力合并）。\ninstalled / installedVersion / updateAvailable 按本机插件目录现算；更新判定按语义版本比大小，不会把「源里更旧」也算成可更新。",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "plugins"
                 ],
-                "summary": "官方插件市场清单（带本机安装 / 更新状态）",
+                "summary": "插件市场清单（官方 + 第三方插件仓，带本机安装 / 更新状态）",
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -1442,7 +1442,7 @@ const docTemplate = `{
         },
         "/api/plugins/market/install": {
             "post": {
-                "description": "服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；更新时先归档旧目录、失败回滚，插件数据与设置保留。\n包内 manifest.id 必须与索引 id 一致，否则拒绝并清理。",
+                "description": "服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；第三方来源不要求官方公钥签名，但仍校验 sha256。更新时先归档旧目录、失败回滚，插件数据与设置保留。\n包内 manifest.id 必须与索引 id 一致，否则拒绝并清理。",
                 "consumes": [
                     "application/json"
                 ],
@@ -1552,7 +1552,7 @@ const docTemplate = `{
         },
         "/api/plugins/market/search": {
             "get": {
-                "description": "官方清单按 id / 名称 / 描述过滤；同时尽力并入带 krss-plugin topic 的社区仓（失败只记日志，不影响官方结果）。",
+                "description": "在市场清单（官方 / 配置源 + GitHub topic 第三方仓）里按 id / 名称 / 描述过滤。",
                 "produces": [
                     "application/json"
                 ],
@@ -10168,7 +10168,7 @@ const docTemplate = `{
                     ]
                 },
                 "tier": {
-                    "description": "Tier / Source 插件来源（builtin / official / thirdparty / community / local）",
+                    "description": "Tier / Source 插件来源（builtin / official / thirdparty / local）",
                     "type": "string"
                 },
                 "title": {

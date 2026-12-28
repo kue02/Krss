@@ -19,11 +19,21 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 
 后端三个接口（都需要登录态）：
 
-- `GET /api/plugins/market` — 官方市场清单，带本机安装 / 更新状态；
-- `GET /api/plugins/market/search?q=` — 官方清单 + GitHub topic `krss-plugin` 社区发现（社区项只做展示，`tier=community`，无平台包时不提供安装）；
+- `GET /api/plugins/market` — 市场清单（官方 registry 源 + GitHub topic `krss-plugin` 第三方仓），带本机安装 / 更新状态；
+- `GET /api/plugins/market/search?q=` — 在市场清单里按 id / 名称 / 描述过滤；
 - `POST /api/plugins/market/install` `{id, version?}` — 下载当前平台包 → 校验 sha256 → 签名校验（按策略）→ 安装（已装则先归档旧目录，实现更新）。
 
-`registry.json` 可用环境变量 `KRSS_PLUGIN_MARKET_URL` 指向私有镜像；GitHub topic 发现可用 `KRSS_PLUGIN_TOPIC_URL` 覆盖，设为 `off` 关闭。
+`registry.json` 可用环境变量 `KRSS_PLUGIN_MARKET_URL` 指向私有镜像（多个源用逗号分隔，第一个为 official，其余为 thirdparty）；GitHub topic 发现可用 `KRSS_PLUGIN_TOPIC_URL` 覆盖，设为 `off` 关闭；topic 名默认 `krss-plugin`，设置项 `market.github_topic` 可改。
+
+#### 第三方插件仓（GitHub topic）
+
+第三方作者可以独立建仓发布插件，和官方仓走同一套安装 / 更新流程，唯一区别是来源徽章标「第三方」（`tier=thirdparty`）：
+
+1. 仓库默认分支根目录放一份 `registry.json`（格式与官方仓一致：插件 id、名称、版本、description、README、`platforms` 各平台包 URL 与 `sha256`）；
+2. 给仓库打 GitHub topic `krss-plugin`；
+3. 插件即可出现在「发现」清单里，像官方插件一样一键安装 / 更新；同 id 与官方 / 优先配置源冲突时以官方为准。
+
+仓库没有 `registry.json` 时仍会以仓库级条目出现在发现里，但没有安装包（按钮显示不可用）。第三方来源不要求内置官方公钥签名：未签名或作者自带未信任 `keyId` 的包在 `enforce` 策略下同样放行（仍校验 `sha256`、兼容性与安装确认）；若签名命中宿主信任的公钥但验不过，照常拒绝。已安装插件的来源按 `plugin.<id>.source` 记录，升级 / 刷新后徽章不变。
 
 #### registry 平台条目与包签名
 
@@ -69,6 +79,7 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 - `off`：不要求签名，有无签名都放行；
 - `warn`：未签名放行并记一条 warn；签名存在但不可信 / 不通过一律拒绝；
 - `enforce`：未签名也拒绝；签名不可信 / 不通过同样拒绝。
+- 例外：`tier=thirdparty` 的市场包（配置源 / GitHub topic 第三方仓）不要求官方公钥签名——未签名或 `keyId` 不在信任列表按未签名放行；若签名命中信任公钥但验不过仍拒绝。
 
 缺省推导（未在设置项 / 环境变量显式配置策略时）：配了任一可信公钥（内置 / 设置 / 环境变量）→ 自动收紧到 `enforce`；没有任何可信公钥 → 维持 `warn` 并记告警。显式配置的 `off` / `warn` / `enforce` 一律优先，不被缺省推导覆盖。
 

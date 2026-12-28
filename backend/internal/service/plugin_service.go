@@ -106,8 +106,10 @@ type pluginService struct {
 	marketURL    string
 	marketClient *http.Client
 	market       marketCache
-	// topicURL GitHub topic 发现（P5，社区插件）。空=默认接口；"off"=关闭。
+	// topicURL GitHub topic 发现（第三方插件仓）。空=默认接口；"off"=关闭。
 	topicURL string
+	// marketRawBase 第三方 topic 仓原始文件根地址（缺省 raw.githubusercontent.com；测试 / 自建 GitHub 镜像可覆盖）。
+	marketRawBase string
 	// sites 站点共享凭证（契约 v2）：插件按 manifest.credentialSites 声明要读哪些站点。
 	// nil = 没装（该部署不返回站点凭证）。
 	sites SiteCredentialService
@@ -223,6 +225,11 @@ func WithPluginMarket(url string, client *http.Client) PluginServiceOption {
 // WithPluginTopic 覆盖 GitHub topic 发现接口（测试 / 关闭用 "off"）。
 func WithPluginTopic(url string) PluginServiceOption {
 	return func(s *pluginService) { s.topicURL = url }
+}
+
+// WithPluginRawBase 覆盖第三方 topic 仓原始文件根地址（测试 / 自建 GitHub 原始文件镜像用）。
+func WithPluginRawBase(base string) PluginServiceOption {
+	return func(s *pluginService) { s.marketRawBase = base }
 }
 
 func NewPluginService(registry *plugin.Registry, plugins repository.PluginRepository, settings repository.SettingsRepository, opts ...PluginServiceOption) PluginService {
