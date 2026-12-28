@@ -146,11 +146,21 @@ var ResolvePluginEntry = resolvePluginEntry
 // SandboxExecAvailable 导出 sandbox-exec 可用性探测（Darwin 沙箱测试用）。
 var SandboxExecAvailable = sandboxExecAvailable
 
-// WriteSandboxProfileForTest 生成插件沙箱 profile（测试 seam：直接给插件目录与数据目录）。
-func WriteSandboxProfileForTest(pluginDir, dataDir string) (string, error) {
+// WriteSandboxProfileForTest 生成插件沙箱 profile（测试 seam：直接给插件目录与数据目录；
+// remoteAccess 控制是否走远程访问放宽档）。
+func WriteSandboxProfileForTest(pluginDir, dataDir string, remoteAccess bool) (string, error) {
 	h := &PluginHost{dataDir: dataDir}
-	return h.writeSandboxProfile(pluginDir)
+	return h.writeSandboxProfile(pluginDir, remoteAccess)
 }
+
+// RemoteAccessCallTimeoutForTest 读当前远程访问状态调用超时（测试用）。
+func RemoteAccessCallTimeoutForTest() time.Duration { return remoteAccessCallTimeout }
+
+// SetRemoteAccessCallTimeoutForTest 收窄远程访问状态调用超时（测试用，返回还原函数）。
+func SetRemoteAccessCallTimeoutForTest(d time.Duration) { remoteAccessCallTimeout = d }
+
+// RemoteAccessFromEnvForTest 暴露包装进程远程访问标记判定（测试用）。
+func RemoteAccessFromEnvForTest() bool { return remoteAccessFromEnv() }
 
 // PluginLogMaxBytesForTest 读当前 plugin.log 轮转阈值。
 func PluginLogMaxBytesForTest() int64 { return pluginLogMaxBytes }

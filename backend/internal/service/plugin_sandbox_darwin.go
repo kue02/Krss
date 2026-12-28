@@ -37,11 +37,17 @@ func sandboxExecAvailable() bool {
 // 规则口径：allow default 打底（保证 Go/Node 运行库、动态链接器、证书读取不被误伤），
 // 再拒绝宿主数据目录与整个用户家目录（Library / Documents / Downloads / Desktop / Pictures 等
 // 全部内容读写），最后重新放行插件自身目录（含 .home / tmp / socket / settings.json）。
-// 网络侧：封死回环出站与 TCP 入站，只放行自身 plugin.sock 的 Unix socket 供宿主 RPC；
-// 公网直连保留（官方 bark 推送 / B 站扫码登录直接用 net/http，不走宿主 /net）；
 // 子进程派生由 deny process-fork 封死。
+//
+// remoteAccess=false（普通插件，既有口径，profile 逐字节保持不变）：
+// 网络封死回环出站与 TCP 入站，只放行自身 plugin.sock 的 Unix socket 供宿主 RPC；
+// 公网直连保留（官方 bark 推送 / B 站扫码登录直接用 net/http，不走宿主 /net）。
+//
+// remoteAccess=true（声明 remote.access 且已授权的隧道插件）：在文件隔离 / fork 拒绝全部保留的
+// 前提下，额外放行回环出站（连 KRSS_PLUGIN_API 与本地 metrics 监听）、回环网络入站与本地地址
+// 绑定（network-inbound / network-bind）；公网出站仍走 allow default，不额外放开。
 // 路径必须用 EvalSymlinks 解析后的真实路径（/tmp 在 macOS 上指向 /private/tmp，不解析会导致 deny 不命中）。
-func (h *PluginHost) writeSandboxProfile(pluginDir string) (string, error) {
+func (h *PluginHost) writeSandboxProfile(pluginDir string, remoteAccess bool) (string, error) {
 	dataDir := h.dataDir
 	if dataDir == "" {
 		dataDir = filepath.Dir(h.dir)
@@ -71,12 +77,24 @@ func (h *PluginHost) writeSandboxProfile(pluginDir string) (string, error) {
 	}
 	b.WriteString("; 重新放行插件自身目录（含 .home / tmp / socket / settings.json）\n")
 	fmt.Fprintf(&b, "(allow file-read* file-write* (subpath %q))\n", realPluginDir)
-	b.WriteString("; 网络：封回环出站与任意 TCP 入站，只放行宿主 <-> 插件自身 plugin.sock 的 Unix socket；\n")
-	b.WriteString("; 公网直连保留（bark 推送、B 站/知乎扫码登录等官方插件直接用 net/http，不走宿主 /net）。\n")
-	b.WriteString("(deny network-outbound (remote ip \"localhost:*\"))\n")
-	b.WriteString("(deny network-inbound)\n")
-	fmt.Fprintf(&b, "(allow network-inbound (local unix-socket (path %q)))\n", socketPath)
-	fmt.Fprintf(&b, "(allow network-outbound (remote unix-socket (path %q)))\n", socketPath)
+
+	if remoteAccess {
+		// 远程访问隧道插件：回环出站（KRSS_PLUGIN_API / 本地 metrics）、回环入站与本地绑定放行；
+		// 自身 plugin.sock 的 Unix socket 照旧放行。fork 拒绝与文件隔离保持不变。
+		b.WriteString("; 远程访问插件：放行回环出站 / 回环入站 / 本地地址绑定（隧道与本地 metrics 监听）\n")
+		b.WriteString("(allow network-outbound (remote ip \"localhost:*\"))\n")
+		b.WriteString("(allow network-inbound (local ip \"localhost:*\"))\n")
+		b.WriteString("(allow network-bind (local ip \"localhost:*\"))\n")
+		fmt.Fprintf(&b, "(allow network-inbound (local unix-socket (path %q)))\n", socketPath)
+		fmt.Fprintf(&b, "(allow network-outbound (remote unix-socket (path %q)))\n", socketPath)
+	} else {
+		b.WriteString("; 网络：封回环出站与任意 TCP 入站，只放行宿主 <-> 插件自身 plugin.sock 的 Unix socket；\n")
+		b.WriteString("; 公网直连保留（bark 推送、B 站/知乎扫码登录等官方插件直接用 net/http，不走宿主 /net）。\n")
+		b.WriteString("(deny network-outbound (remote ip \"localhost:*\"))\n")
+		b.WriteString("(deny network-inbound)\n")
+		fmt.Fprintf(&b, "(allow network-inbound (local unix-socket (path %q)))\n", socketPath)
+		fmt.Fprintf(&b, "(allow network-outbound (remote unix-socket (path %q)))\n", socketPath)
+	}
 	b.WriteString("; 禁止派生子进程（Go runtime 线程不受影响）\n")
 	b.WriteString("(deny process-fork)\n")
 
