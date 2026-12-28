@@ -139,7 +139,7 @@ export function SectionCard({
   title: string;
   description?: string;
   action?: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
   className?: string;
   /** 标题、描述与右侧操作强制同一行；描述过长时由调用方自行精简 */
   inlineAction?: boolean;
@@ -163,7 +163,8 @@ export function SectionCard({
     >
       <div
         className={cn(
-          "flex justify-between gap-3 border-b border-border/50 px-4 py-3.5",
+          "flex justify-between gap-3 px-4 py-3.5",
+          children != null && "border-b border-border/50",
           inlineAction ? "flex-nowrap items-center" : "flex-wrap",
           showDescInline && !inlineAction ? "items-start" : "items-center",
         )}
