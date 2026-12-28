@@ -428,6 +428,8 @@ type remotePlugin struct {
 	manifestSections []SettingsSection
 	// manifestSettings 是 plugin.json 声明的 settings.schema；宿主信任边界以磁盘为准。
 	manifestSettings *SettingsSchema
+	// manifestSync 是 plugin.json 声明的 sync 能力段（订阅变更/额外字段/文件夹约束/新增路由）。
+	manifestSync *SyncCapabilities
 	// caps 是插件自报（/meta.capabilities）的可选扩展点集合，决定适配器是否发对应 RPC。
 	caps map[string]bool
 	// capabilityKeys 是插件主动登记的能力 key（/meta.capabilityKeys，K0 · F3）。
@@ -448,6 +450,11 @@ func (p *remotePlugin) APIVersion() int { return p.apiVersion }
 // WithManifest 把 manifest 里声明的界面贡献 / 视图 / 权限 / 出网策略 / 站点凭证挂到适配器上。
 // 没有这一步，外部插件写了 plugin.json 也不会出现在右键菜单、视图切换器里，
 // 权限裁剪也会把它的 entries:full 当成没申请（56-31），站点凭证也对不上。
+func (p *remotePlugin) WithSyncManifest(sync *SyncCapabilities) *remotePlugin {
+	p.manifestSync = sync
+	return p
+}
+
 func (p *remotePlugin) WithManifest(contributions []Contribution, views []View, permissions []string, network *NetworkConfig, credentialSites []string, sections []SettingsSection, settings *SettingsSchema) *remotePlugin {
 	p.manifestContributions = contributions
 	p.manifestViews = views
@@ -519,6 +526,7 @@ func (p *remotePlugin) Meta() Meta {
 		Network:         p.manifestNetwork,
 		CredentialSites: p.manifestCredentialSites,
 		Settings:        settings,
+		Sync:            p.manifestSync,
 		I18n:            i18n,
 		Title:           p.manifestTitle,
 	}
@@ -722,6 +730,15 @@ func AttachManifest(p Plugin, contributions []Contribution, views []View, permis
 
 // AttachAreaManifest 给外部插件适配器挂上 manifest 里的统一形状贡献与插件字典（K0 · F1）。
 // 非外部插件原样返回，不影响。
+// AttachSyncManifest 把 manifest 的 sync 段挂到外部插件适配器上（宿主信任边界以磁盘为准）。
+// 非外部插件原样返回。
+func AttachSyncManifest(p Plugin, sync *SyncCapabilities) Plugin {
+	if remote, ok := p.(*remotePlugin); ok {
+		return remote.WithSyncManifest(sync)
+	}
+	return p
+}
+
 func AttachAreaManifest(p Plugin, areas []AreaContribution, i18n map[string]map[string]string) Plugin {
 	if remote, ok := p.(*remotePlugin); ok {
 		return remote.WithAreaManifest(areas, i18n)
