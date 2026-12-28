@@ -34,13 +34,16 @@ type PluginSyncFeedLink struct {
 	CreatedAt     string
 }
 
-// PluginSyncEntryLink 远端 entry ↔ 本地 entry 映射。
+// PluginSyncEntryLink 远端 entry ↔ 本地 entry 映射。同一本地 entry 可被同一插件多个远端 key 映射
+// （通用多对一，不写死同步源特例）；RemoteRead/RemoteStarred 是该别名最近一次已知的远端状态。
 type PluginSyncEntryLink struct {
 	PluginID       string
 	RemoteEntryKey string
 	EntryID        int64
 	FeedID         int64
 	CreatedAt      string
+	RemoteRead     bool
+	RemoteStarred  bool
 }
 
 // outbox 回写维度：status（已读/未读）与 star（星标/取消星标）独立排队。
@@ -59,8 +62,9 @@ func outboxKindForAction(action string) string {
 	}
 }
 
-// PluginSyncOutboxItem 一条待回写变更。RemoteEntryKey 来自映射表 LEFT JOIN（映射缺失时为空串，
-// 调用方应清理这种悬挂行）。Kind 是排队维度（status/star），同一条目两个维度可各有一行。
+// PluginSyncOutboxItem 一条待回写变更。RemoteEntryKey 是确定性首个别名（映射缺失时为空串，
+// 调用方应清理这种悬挂行）；全别名扇出由 flush 链路按 ListEntryLinksByEntryID 展开。
+// Kind 是排队维度（status/star），同一条目两个维度可各有一行。
 type PluginSyncOutboxItem struct {
 	PluginID       string
 	EntryID        int64
@@ -86,9 +90,16 @@ type PluginSyncRepository interface {
 	DeleteFeedLink(ctx context.Context, pluginID, remoteFeedKey string) error
 
 	GetEntryLink(ctx context.Context, pluginID, remoteEntryKey string) (*PluginSyncEntryLink, error)
-	GetEntryLinkByEntryID(ctx context.Context, pluginID string, entryID int64) (*PluginSyncEntryLink, error)
-	UpsertEntryLink(ctx context.Context, pluginID, remoteEntryKey string, entryID, feedID int64, now string) error
+	// ListEntryLinks 列出该插件全部 entry 映射（同步开始前快照用）。
+	ListEntryLinks(ctx context.Context, pluginID string) ([]PluginSyncEntryLink, error)
+	// ListEntryLinksByEntryID 返回指向同一本地 entry 的全部远端别名（按 remote_entry_key 排序）；
+	// 多对一映射下不再只有单条。
+	ListEntryLinksByEntryID(ctx context.Context, pluginID string, entryID int64) ([]PluginSyncEntryLink, error)
+	UpsertEntryLink(ctx context.Context, pluginID, remoteEntryKey string, entryID, feedID int64, remoteRead, remoteStarred bool, now string) error
 	DeleteEntryLink(ctx context.Context, pluginID, remoteEntryKey string) error
+	// MarkEntryLinkRemoteState 按回写动作更新该别名映射的远端状态：read/unread 改 remote_read，
+	// star/unstar 改 remote_starred。
+	MarkEntryLinkRemoteState(ctx context.Context, pluginID, remoteEntryKey, action string) error
 
 	// EnqueueOutbox 给「已映射到该插件」的本地条目入队一条变更；未映射时静默不写（返回 false）。
 	EnqueueOutbox(ctx context.Context, pluginID string, entryID int64, action, now string) (bool, error)
@@ -220,42 +231,85 @@ func (r *pluginSyncRepository) DeleteFeedLink(ctx context.Context, pluginID, rem
 
 func (r *pluginSyncRepository) GetEntryLink(ctx context.Context, pluginID, remoteEntryKey string) (*PluginSyncEntryLink, error) {
 	var link PluginSyncEntryLink
+	var remoteRead, remoteStarred int
 	err := r.db.QueryRowContext(ctx, `
-		SELECT plugin_id, remote_entry_key, entry_id, feed_id, created_at
+		SELECT plugin_id, remote_entry_key, entry_id, feed_id, created_at, remote_read, remote_starred
 		FROM plugin_sync_entries WHERE plugin_id = ? AND remote_entry_key = ?
-	`, pluginID, remoteEntryKey).Scan(&link.PluginID, &link.RemoteEntryKey, &link.EntryID, &link.FeedID, &link.CreatedAt)
+	`, pluginID, remoteEntryKey).Scan(&link.PluginID, &link.RemoteEntryKey, &link.EntryID, &link.FeedID, &link.CreatedAt, &remoteRead, &remoteStarred)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("get plugin sync entry link: %w", err)
 	}
+	link.RemoteRead = remoteRead != 0
+	link.RemoteStarred = remoteStarred != 0
 	return &link, nil
 }
 
-func (r *pluginSyncRepository) GetEntryLinkByEntryID(ctx context.Context, pluginID string, entryID int64) (*PluginSyncEntryLink, error) {
-	var link PluginSyncEntryLink
-	err := r.db.QueryRowContext(ctx, `
-		SELECT plugin_id, remote_entry_key, entry_id, feed_id, created_at
-		FROM plugin_sync_entries WHERE plugin_id = ? AND entry_id = ?
-	`, pluginID, entryID).Scan(&link.PluginID, &link.RemoteEntryKey, &link.EntryID, &link.FeedID, &link.CreatedAt)
+func (r *pluginSyncRepository) ListEntryLinks(ctx context.Context, pluginID string) ([]PluginSyncEntryLink, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT plugin_id, remote_entry_key, entry_id, feed_id, created_at, remote_read, remote_starred
+		FROM plugin_sync_entries WHERE plugin_id = ? ORDER BY remote_entry_key
+	`, pluginID)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("get plugin sync entry link by entry: %w", err)
+		return nil, fmt.Errorf("list plugin sync entry links: %w", err)
 	}
-	return &link, nil
+	defer rows.Close()
+	out := make([]PluginSyncEntryLink, 0)
+	for rows.Next() {
+		var link PluginSyncEntryLink
+		var remoteRead, remoteStarred int
+		if err := rows.Scan(&link.PluginID, &link.RemoteEntryKey, &link.EntryID, &link.FeedID, &link.CreatedAt, &remoteRead, &remoteStarred); err != nil {
+			return nil, err
+		}
+		link.RemoteRead = remoteRead != 0
+		link.RemoteStarred = remoteStarred != 0
+		out = append(out, link)
+	}
+	return out, rows.Err()
 }
 
-func (r *pluginSyncRepository) UpsertEntryLink(ctx context.Context, pluginID, remoteEntryKey string, entryID, feedID int64, now string) error {
+func (r *pluginSyncRepository) ListEntryLinksByEntryID(ctx context.Context, pluginID string, entryID int64) ([]PluginSyncEntryLink, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT plugin_id, remote_entry_key, entry_id, feed_id, created_at, remote_read, remote_starred
+		FROM plugin_sync_entries WHERE plugin_id = ? AND entry_id = ? ORDER BY remote_entry_key
+	`, pluginID, entryID)
+	if err != nil {
+		return nil, fmt.Errorf("list plugin sync entry links by entry: %w", err)
+	}
+	defer rows.Close()
+	out := make([]PluginSyncEntryLink, 0)
+	for rows.Next() {
+		var link PluginSyncEntryLink
+		var remoteRead, remoteStarred int
+		if err := rows.Scan(&link.PluginID, &link.RemoteEntryKey, &link.EntryID, &link.FeedID, &link.CreatedAt, &remoteRead, &remoteStarred); err != nil {
+			return nil, err
+		}
+		link.RemoteRead = remoteRead != 0
+		link.RemoteStarred = remoteStarred != 0
+		out = append(out, link)
+	}
+	return out, rows.Err()
+}
+
+func (r *pluginSyncRepository) UpsertEntryLink(ctx context.Context, pluginID, remoteEntryKey string, entryID, feedID int64, remoteRead, remoteStarred bool, now string) error {
+	readVal, starredVal := 0, 0
+	if remoteRead {
+		readVal = 1
+	}
+	if remoteStarred {
+		starredVal = 1
+	}
 	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO plugin_sync_entries (plugin_id, remote_entry_key, entry_id, feed_id, created_at)
-		VALUES (?, ?, ?, ?, ?)
+		INSERT INTO plugin_sync_entries (plugin_id, remote_entry_key, entry_id, feed_id, created_at, remote_read, remote_starred)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(plugin_id, remote_entry_key) DO UPDATE SET
 			entry_id = excluded.entry_id,
-			feed_id = excluded.feed_id
-	`, pluginID, remoteEntryKey, entryID, feedID, now)
+			feed_id = excluded.feed_id,
+			remote_read = excluded.remote_read,
+			remote_starred = excluded.remote_starred
+	`, pluginID, remoteEntryKey, entryID, feedID, now, readVal, starredVal)
 	if err != nil {
 		return fmt.Errorf("upsert plugin sync entry link: %w", err)
 	}
@@ -270,13 +324,46 @@ func (r *pluginSyncRepository) DeleteEntryLink(ctx context.Context, pluginID, re
 	return nil
 }
 
+func (r *pluginSyncRepository) MarkEntryLinkRemoteState(ctx context.Context, pluginID, remoteEntryKey, action string) error {
+	switch action {
+	case "read", "unread":
+		readVal := 0
+		if action == "read" {
+			readVal = 1
+		}
+		_, err := r.db.ExecContext(ctx, `
+			UPDATE plugin_sync_entries SET remote_read = ?
+			WHERE plugin_id = ? AND remote_entry_key = ?
+		`, readVal, pluginID, remoteEntryKey)
+		if err != nil {
+			return fmt.Errorf("mark entry link remote read: %w", err)
+		}
+	case "star", "unstar":
+		starredVal := 0
+		if action == "star" {
+			starredVal = 1
+		}
+		_, err := r.db.ExecContext(ctx, `
+			UPDATE plugin_sync_entries SET remote_starred = ?
+			WHERE plugin_id = ? AND remote_entry_key = ?
+		`, starredVal, pluginID, remoteEntryKey)
+		if err != nil {
+			return fmt.Errorf("mark entry link remote starred: %w", err)
+		}
+	}
+	return nil
+}
+
 func (r *pluginSyncRepository) EnqueueOutbox(ctx context.Context, pluginID string, entryID int64, action, now string) (bool, error) {
 	kind := outboxKindForAction(action)
+	// 多对一映射下 EXISTS 守卫保证同一本地条目只入队一行，不随别名数量重复。
 	result, err := r.db.ExecContext(ctx, `
 		INSERT INTO plugin_sync_outbox (plugin_id, entry_id, kind, action, created_at, updated_at, attempts, last_error)
 		SELECT ?, ?, ?, ?, ?, ?, 0, ''
-		FROM plugin_sync_entries m
-		WHERE m.plugin_id = ? AND m.entry_id = ?
+		WHERE EXISTS (
+			SELECT 1 FROM plugin_sync_entries m
+			WHERE m.plugin_id = ? AND m.entry_id = ?
+		)
 		ON CONFLICT(plugin_id, entry_id, kind) DO UPDATE SET
 			action = excluded.action,
 			updated_at = excluded.updated_at
@@ -293,12 +380,13 @@ func (r *pluginSyncRepository) EnqueueOutbox(ctx context.Context, pluginID strin
 
 func (r *pluginSyncRepository) EnqueueReadForFilter(ctx context.Context, pluginID string, filter EntryListFilter, now string) (int64, error) {
 	args := []interface{}{pluginID, OutboxKindStatus, now, now, pluginID}
+	// EXISTS 守卫：多对一映射下同一本地条目只入队一行，不随别名数量重复。
 	query := `INSERT INTO plugin_sync_outbox (plugin_id, entry_id, kind, action, created_at, updated_at, attempts, last_error)
 		SELECT ?, e.id, ?, 'read', ?, ?, 0, ''
-		FROM plugin_sync_entries m
-		JOIN entries e ON e.id = m.entry_id
+		FROM entries e
 		JOIN feeds f ON f.id = e.feed_id
-		WHERE m.plugin_id = ? AND e.read = 0`
+		WHERE EXISTS (SELECT 1 FROM plugin_sync_entries m WHERE m.plugin_id = ? AND m.entry_id = e.id)
+		AND e.read = 0`
 	if filter.ContentType != nil && *filter.ContentType == "recommended" {
 		// 与 EntryRepository.MarkAllAsRead 的推荐视图口径一致：未静音/未折叠/无感兴趣标记、7 天窗内。
 		query += ` AND e.muted = 0 AND e.folded = 0 AND e.interested = 0 AND e.not_interested = 0
@@ -351,10 +439,15 @@ func (r *pluginSyncRepository) ListOutbox(ctx context.Context, pluginID string, 
 	if limit <= 0 {
 		limit = 200
 	}
+	// 每个 outbox 行只返回一项：不 JOIN 映射表，避免多对一别名把一行扇成多行；
+	// RemoteEntryKey 取确定性首个别名（最小 remote_entry_key），兼容旧消费方与测试。
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT o.plugin_id, o.entry_id, COALESCE(m.remote_entry_key, ''), o.kind, o.action, o.created_at, o.updated_at, o.attempts, o.last_error
+		SELECT o.plugin_id, o.entry_id,
+			COALESCE((SELECT m.remote_entry_key FROM plugin_sync_entries m
+				WHERE m.plugin_id = o.plugin_id AND m.entry_id = o.entry_id
+				ORDER BY m.remote_entry_key LIMIT 1), ''),
+			o.kind, o.action, o.created_at, o.updated_at, o.attempts, o.last_error
 		FROM plugin_sync_outbox o
-		LEFT JOIN plugin_sync_entries m ON m.plugin_id = o.plugin_id AND m.entry_id = o.entry_id
 		WHERE o.plugin_id = ?
 		ORDER BY o.updated_at ASC, o.entry_id ASC, o.kind ASC
 		LIMIT ?
