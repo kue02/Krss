@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Chip } from "@heroui/react";
+import { Button } from "@heroui/react";
 import { showToast } from "@/stores/toast-store";
 import { fetchProviders, fetchSyncSourceStatus, selectProvider } from "./api";
 import type { PluginMeta, PluginProvider } from "./types";
@@ -88,23 +88,20 @@ export function SyncSourcePluginSection({
 
   return (
     <div className="space-y-2.5 border-t border-border/50 px-3.5 py-3">
-      <div className="flex items-center gap-2">
-        <PluginIcon
-          name={plugin.icon}
-          className="size-3.5 shrink-0 text-muted-foreground"
-        />
-        <span className="min-w-0 truncate text-xs font-medium text-foreground">
-          {plugin.name}
-        </span>
-        {isActive && (
-          <Chip size="sm" variant="tertiary" className="border border-border text-muted-foreground">
-            {t("plugins.sync_source_active")}
-          </Chip>
-        )}
-      </div>
+      {!belongsToThis && (
+        <div className="flex items-center gap-2">
+          <PluginIcon
+            name={plugin.icon}
+            className="size-3.5 shrink-0 text-muted-foreground"
+          />
+          <span className="min-w-0 truncate text-xs font-medium text-foreground">
+            {plugin.name}
+          </span>
+        </div>
+      )}
 
       {belongsToThis ? (
-        <SyncSourceStatusPanel icon={plugin.icon} name={plugin.name} />
+        <SyncSourceStatusPanel icon={plugin.icon} name={plugin.name} active={isActive} />
       ) : myProviders.length === 0 ? (
         <p className="text-xs leading-relaxed text-muted-foreground">
           {t("plugins.sync_manage_hint")}
