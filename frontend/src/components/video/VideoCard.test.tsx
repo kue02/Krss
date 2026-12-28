@@ -404,17 +404,18 @@ describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
     expect(badge).not.toBeNull();
     expect(chips).not.toBeNull();
     expect(feedback).not.toBeNull();
-    // 顶行两组：左组（订阅名 + 理由 chips）/ 右组（标签图标 + 反馈 + 时间，移动端同侧贴右、时间最右）
+    // 顶行两组：左组（订阅名 + 标签图标 + 理由 chips）/ 右组（只有反馈 + 时间，移动端贴右、时间最右）
     const main = sourceRow.querySelector("[data-entry-source-main]")!;
     const meta = sourceRow.querySelector("[data-entry-source-meta]")!;
     expect(meta.className).toContain("ml-auto");
     expect(meta.className).toContain("sm:contents");
     expect(main.contains(chips!)).toBe(true);
-    expect(main.contains(badge!)).toBe(false);
-    expect(meta.contains(badge!)).toBe(true);
+    expect(main.contains(badge!)).toBe(true);
+    expect(main.contains(feedback!)).toBe(false);
+    expect(meta.contains(badge!)).toBe(false);
     expect(meta.contains(feedback!)).toBe(true);
     expect(meta.contains(time!)).toBe(true);
-    expect(badge!.compareDocumentPosition(feedback!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(badge!.compareDocumentPosition(chips!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(feedback!.compareDocumentPosition(time!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // 桌面端视觉顺序用 sm:order-*：标签(2) → 理由(3) → 反馈(4) → 时间(5，贴右)
     const order = (el: Element) => (el.className.match(/sm:order-(\d)/) || [])[1];

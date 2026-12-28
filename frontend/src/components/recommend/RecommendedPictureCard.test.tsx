@@ -98,9 +98,9 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
     const chips = container.querySelector('[data-testid="entry-reason-chips"]');
     expect(badge).not.toBeNull();
     expect(chips).not.toBeNull();
-    // 顶行两组：标签在右组 [data-entry-source-meta]（移动端与反馈 / 时间同侧贴右），理由在左组 [data-entry-source-main]
+    // 顶行两组：标签与理由都在左组 [data-entry-source-main]（移动端标签在订阅名后、只留图标）
     expect(badge!.parentElement).toBe(
-      container.querySelector("[data-entry-source-meta]"),
+      container.querySelector("[data-entry-source-main]"),
     );
     expect(chips!.parentElement).toBe(
       container.querySelector("[data-entry-source-main]"),
@@ -142,18 +142,16 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
     const time = sourceRow.querySelector("[data-entry-time]");
     expect(badge).not.toBeNull();
     expect(feedback).not.toBeNull();
-    // 移动端同侧分组：右组 = 标签图标 + 反馈 + 时间（时间最右，DOM 顺序 标签→反馈→时间）
+    // 移动端分组：左组 = 订阅名 + 标签图标，右组 = 只有反馈 + 时间（时间最右）
     const main = sourceRow.querySelector("[data-entry-source-main]")!;
     const meta = sourceRow.querySelector("[data-entry-source-meta]")!;
     expect(meta.className).toContain("ml-auto");
     expect(meta.className).toContain("sm:contents");
-    expect(meta.contains(badge!)).toBe(true);
+    expect(main.contains(badge!)).toBe(true);
+    expect(main.contains(feedback!)).toBe(false);
+    expect(meta.contains(badge!)).toBe(false);
     expect(meta.contains(feedback!)).toBe(true);
     expect(meta.contains(time!)).toBe(true);
-    expect(main.contains(badge!)).toBe(false);
-    expect(
-      badge!.compareDocumentPosition(feedback!) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
     expect(
       feedback!.compareDocumentPosition(time!) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();

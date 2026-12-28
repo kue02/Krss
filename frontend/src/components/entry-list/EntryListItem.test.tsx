@@ -666,19 +666,20 @@ describe("EntryListItem", () => {
       const time = sourceRow.querySelector("[data-entry-time]")!;
       expect(name).not.toBeNull();
       expect(time).not.toBeNull();
-      // 顶行两组：左组（订阅名 + 理由 chips）/ 右组（标签图标 + 反馈 + 时间，移动端同侧贴右、时间最右）
+      // 顶行两组：左组（订阅名 + 标签图标 + 理由 chips）/ 右组（只有反馈 + 时间，移动端贴右、时间最右）
       const main = sourceRow.querySelector("[data-entry-source-main]")!;
       const meta = sourceRow.querySelector("[data-entry-source-meta]")!;
       expect(meta.className).toContain("ml-auto");
       expect(meta.className).toContain("sm:contents");
       expect(main.contains(name)).toBe(true);
+      expect(main.contains(badge)).toBe(true);
       expect(main.contains(chips)).toBe(true);
-      expect(main.contains(badge)).toBe(false);
       expect(main.contains(feedback)).toBe(false);
-      expect(meta.contains(badge)).toBe(true);
+      expect(meta.contains(badge)).toBe(false);
       expect(meta.contains(feedback)).toBe(true);
       expect(meta.contains(time)).toBe(true);
-      expect(badge.compareDocumentPosition(feedback) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(name.compareDocumentPosition(badge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(badge.compareDocumentPosition(chips) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(feedback.compareDocumentPosition(time) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       // 桌面端视觉顺序（sm:order-*）：订阅名(1) → 标签(2) → 理由(3) → 反馈(4) → 时间(5，贴右)
       const order = (el: Element) => (el.className.match(/sm:order-(\d)/) || [])[1];
@@ -1310,7 +1311,7 @@ describe("EntryListItem", () => {
       expect(chips).not.toBeNull();
       expect(feedback).not.toBeNull();
       expect(time).not.toBeNull();
-      // 顶行两组：左组（订阅名 + 理由 chips，放不下在左侧区域内折行）/ 右组（标签图标 + 反馈 + 时间，移动端同侧贴右）
+      // 顶行两组：左组（订阅名 + 标签图标 + 理由 chips，放不下在左侧区域内折行）/ 右组（只有反馈 + 时间，移动端贴右）
       const main = sourceRow.querySelector("[data-entry-source-main]")!;
       const meta = sourceRow.querySelector("[data-entry-source-meta]")!;
       expect(main.className).toContain("flex-wrap");
@@ -1318,13 +1319,14 @@ describe("EntryListItem", () => {
       expect(meta.className).toContain("ml-auto");
       expect(meta.className).toContain("sm:contents");
       expect(main.contains(name!)).toBe(true);
+      expect(main.contains(badge!)).toBe(true);
       expect(main.contains(chips!)).toBe(true);
-      expect(main.contains(badge!)).toBe(false);
       expect(main.contains(feedback!)).toBe(false);
-      expect(meta.contains(badge!)).toBe(true);
+      expect(meta.contains(badge!)).toBe(false);
       expect(meta.contains(feedback!)).toBe(true);
       expect(meta.contains(time!)).toBe(true);
-      expect(badge!.compareDocumentPosition(feedback!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(name!.compareDocumentPosition(badge!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(badge!.compareDocumentPosition(chips!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(feedback!.compareDocumentPosition(time!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       // 桌面端视觉顺序（sm:order-*）：订阅名(1) → 标签(2) → 理由(3) → 反馈(4) → 时间(5，贴右)
       const order = (el: Element) => (el.className.match(/sm:order-(\d)/) || [])[1];
