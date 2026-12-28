@@ -18,6 +18,7 @@ import { PluginsSettings } from "./tabs/PluginsSettings";
 import { AutomationSettings } from "./tabs/AutomationSettings";
 import { NetworkSettings } from "./tabs/NetworkSettings";
 import { AdvancedSettings } from "./tabs/AdvancedSettings";
+import { RemoteAccessSettings } from "./tabs/RemoteAccessSettings";
 import { cn } from "@/lib/utils";
 import { Select } from "@/components/ui/select";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -31,6 +32,7 @@ import { useUpdateCheckStore } from "@/stores/update-check-store";
 export type SettingsTab =
   | "general"
   | "network"
+  | "remote-access"
   | "appearance"
   | "ai"
   | "plugins"
@@ -85,7 +87,7 @@ export const SETTINGS_TAB_GROUPS: SettingsTabGroup[] = [
   {
     id: "system",
     labelKey: "settings.nav_group_system",
-    tabs: ["network", "advanced", "about-data"],
+    tabs: ["network", "remote-access", "advanced", "about-data"],
   },
 ];
 
@@ -101,6 +103,7 @@ export const SETTINGS_TAB_ORDER: SettingsTab[] = SETTINGS_TAB_GROUPS.flatMap(
 export const SETTINGS_TAB_LABEL_KEYS: Record<SettingsTab, string> = {
   general: "settings.general",
   network: "settings.network",
+  "remote-access": "settings.remote_access",
   appearance: "settings.appearance",
   ai: "settings.ai",
   plugins: "plugins.title",
@@ -273,6 +276,8 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
         return <GeneralSettings />;
       case "network":
         return <NetworkSettings />;
+      case "remote-access":
+        return <RemoteAccessSettings />;
       case "appearance":
         return <AppearanceSettings />;
       case "ai":
@@ -303,6 +308,8 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
         return t("settings.general");
       case "network":
         return t("settings.network");
+      case "remote-access":
+        return t("settings.remote_access");
       case "appearance":
         return t("settings.appearance");
       case "ai":
