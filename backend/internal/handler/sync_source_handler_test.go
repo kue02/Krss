@@ -158,3 +158,34 @@ func TestSyncSourceHandler_AddPolicy(t *testing.T) {
 	require.Contains(t, rec2.Body.String(), `"code":"sync_source_conflict"`)
 	require.Contains(t, rec2.Body.String(), "多个同步源同时开启")
 }
+
+func TestSyncSourceHandler_SyncSourceErrorStatusMapping(t *testing.T) {
+	cases := []struct {
+		code    string
+		status  int
+		message string
+	}{
+		{"invalid", http.StatusBadRequest, "参数不合法：标题不能为空"},
+		{"not_configured", http.StatusBadRequest, "请先填写同步源服务器地址与 Token"},
+		{"unsupported", http.StatusBadRequest, "插件不支持该操作"},
+		{"conflict", http.StatusConflict, "订阅地址已存在"},
+		{"unauthorized", http.StatusConflict, "未获同步源授权"},
+		{"disabled", http.StatusConflict, "同步源插件已停用"},
+		{"not_found", http.StatusNotFound, "远端订阅不存在"},
+		{"upstream", http.StatusBadGateway, "上游 HTTP 500"},
+		{"unknown_code", http.StatusBadGateway, "未知错误兜底 502"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.code, func(t *testing.T) {
+			e := newTestEcho()
+			svc := &fakeSyncSourceService{policyErr: &service.SyncSourceError{Code: tc.code, Message: tc.message}}
+			req := newJSONRequest(http.MethodGet, "/api/sync-source/add-policy", nil)
+			c, rec := newTestContext(e, req)
+			require.NoError(t, handler.NewSyncSourceHandler(svc).AddPolicy(c))
+			require.Equal(t, tc.status, rec.Code)
+			// Message 原样透出；Code 带 sync_source_ 前缀。
+			require.Contains(t, rec.Body.String(), `"error":"`+tc.message+`"`)
+			require.Contains(t, rec.Body.String(), `"code":"sync_source_`+tc.code+`"`)
+		})
+	}
+}
