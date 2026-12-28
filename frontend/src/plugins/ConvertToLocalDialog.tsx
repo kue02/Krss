@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 import { showToast } from "@/stores/toast-store";
 import { convertFeedToLocal } from "./api";
+import { notifySyncSourceManagedChanged } from "./syncSourceEvents";
 import type { Feed } from "@/types/api";
 
 export type ConvertToLocalMode = "single" | "batch";
@@ -185,6 +186,8 @@ export function ConvertToLocalDialogHost() {
         await queryClient.invalidateQueries({ queryKey: ["entries", "count"] });
         await queryClient.invalidateQueries({ queryKey: ["unreadCounts"] });
         await queryClient.invalidateQueries({ queryKey: ["refreshStatus"] });
+        // 设置页里已挂载的插件卡片同步刷新托管数量（单条转换入口在右键菜单，不在卡片子树内）。
+        notifySyncSourceManagedChanged();
       }}
     />
   );

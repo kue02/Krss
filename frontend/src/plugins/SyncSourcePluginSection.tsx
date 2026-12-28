@@ -13,6 +13,7 @@ import type { PluginMeta, PluginProvider } from "./types";
 import { PluginIcon } from "./icons";
 import { Select } from "@/components/ui/select";
 import { ConvertToLocalConfirmDialog } from "./ConvertToLocalDialog";
+import { subscribeSyncSourceManagedChanged } from "./syncSourceEvents";
 import { SyncSourceStatusPanel } from "./SyncSourceStatusPanel";
 import { queryClient } from "@/lib/queryClient";
 
@@ -75,6 +76,9 @@ export function SyncSourcePluginSection({
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // 单条转换成功后（宿主顶层弹窗）刷新本卡片的托管数量与同步状态。
+  useEffect(() => subscribeSyncSourceManagedChanged(() => void refresh()), [refresh]);
 
   const isActive = statusConfigured && statusPluginId === plugin.id;
   const belongsToThis = statusPluginId === plugin.id;

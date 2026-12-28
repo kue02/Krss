@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SyncSourcePluginSection } from "./SyncSourcePluginSection";
+import { notifySyncSourceManagedChanged } from "./syncSourceEvents";
 import type { PluginMeta, PluginProvider } from "./types";
 
 const mocks = vi.hoisted(() => ({
@@ -230,15 +231,24 @@ describe("SyncSourcePluginSection", () => {
     expect(screen.getByText("plugins.sync_managed_feeds_count:68")).toBeTruthy();
     unmount();
 
-    // 没有托管订阅（counts 缺省或 0）：不渲染按钮与统计行。
+    // 没有托管订阅（counts 缺省或 0）：不渲染按钮；非当前生效卡片也不显示托管统计行。
     mocks.fetchSyncSourceManagedCounts.mockResolvedValue({});
+    mocks.fetchSyncSourceStatus.mockResolvedValue({
+      ...activeStatus,
+      configured: false,
+      pluginId: "",
+    });
     render(
       <SyncSourcePluginSection
         plugin={plugin({ id: "freshrss", name: "FreshRSS" })}
       />,
     );
-    await waitFor(() => expect(mocks.fetchSyncSourceManagedCounts).toHaveBeenCalled());
-    expect(screen.queryByText(/plugins\.convert_all_to_local/)).toBeNull();
+    await waitFor(() =>
+      expect(mocks.fetchSyncSourceManagedCounts).toHaveBeenCalledTimes(2),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(/plugins\.convert_all_to_local/)).toBeNull(),
+    );
     expect(document.querySelector('[data-slot="sync-convert-all"]')).toBeNull();
     expect(screen.queryByText("plugins.sync_managed_feeds")).toBeNull();
   });
@@ -325,6 +335,26 @@ describe("SyncSourcePluginSection", () => {
     await waitFor(() =>
       expect(screen.queryByText("plugins.convert_to_local_batch_title")).toBeNull(),
     );
+  });
+
+
+  it("设置页已挂载时单条转换成功：托管数量与按钮文案自动刷新", async () => {
+    mocks.fetchSyncSourceManagedCounts
+      .mockResolvedValueOnce({ freshrss: 2 })
+      .mockResolvedValueOnce({ freshrss: 1 });
+    render(
+      <SyncSourcePluginSection
+        plugin={plugin({ id: "freshrss", name: "FreshRSS" })}
+      />,
+    );
+    await screen.findByText("plugins.convert_all_to_local:2");
+
+    act(() => notifySyncSourceManagedChanged());
+
+    await waitFor(() =>
+      expect(screen.getByText("plugins.convert_all_to_local:1")).toBeTruthy(),
+    );
+    expect(mocks.fetchSyncSourceManagedCounts).toHaveBeenCalledTimes(2);
   });
 
   it("重复点击的幂等兜底：后端返回转换 0 个时提示没有可转换订阅并刷新隐藏按钮", async () => {
