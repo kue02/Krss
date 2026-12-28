@@ -58,8 +58,8 @@ vi.mock("@/api", async () => {
   };
 });
 
-// jsdom 不驱动 react-aria Tooltip 的悬浮 / 聚焦开合（Tooltip 关闭时不挂内容），
-// 这里把 Tooltip 三件套替身成恒渲染内联内容（与 ProxyRulesSection.test 同口径），
+// jsdom 不驱动 react-aria Tooltip / Popover 的悬浮 / 点击开合（关闭时不挂内容），
+// 这里把三件套替身成恒渲染内联内容（与 ProxyRulesSection.test 同口径），
 // 其余 HeroUI 组件保持真实实现。
 vi.mock("@heroui/react", async () => {
   const actual = await vi.importActual<typeof import("@heroui/react")>(
@@ -77,6 +77,18 @@ vi.mock("@heroui/react", async () => {
       </span>
     ),
     TooltipContent: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+    Popover: {
+      Root: ({ children }: { children: ReactNode }) => <>{children}</>,
+      Trigger: ({
+        children,
+        ...rest
+      }: { children: ReactNode } & Record<string, unknown>) => (
+        <span data-slot="popover-trigger" {...rest}>
+          {children}
+        </span>
+      ),
+      Content: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+    },
   };
 });
 
@@ -322,11 +334,12 @@ describe("AboutSettings", () => {
 
     fireEvent.click(screen.getByText("update.recheck"));
 
-    // 期间反复采样，安装入口与可更新状态必须一直在
+    // 期间反复采样，安装入口、最新版本徽标与可更新状态必须一直在
     for (let i = 0; i < 5; i += 1) {
       await new Promise((r) => setTimeout(r, 20));
       expect(screen.queryByText("update.install_now")).toBeTruthy();
       expect(screen.queryByText("update.has_update_short")).toBeTruthy();
+      expect(screen.queryByText("v1.5.0")).toBeTruthy();
     }
 
     release(result({ canSelfUpdate: true, targetVersion: "1.5.0" }));
@@ -585,6 +598,7 @@ describe("AboutSettings", () => {
 
     await screen.findByText("v1.4.11");
     // 提交号 / 发版日期在当前版本徽标的 Tooltip 里；版本来源留在提示行
+    expect(screen.getByLabelText("update.version_info")).toBeTruthy();
     expect(screen.getByText(/update\.commit/)).toBeTruthy();
     expect(screen.getByText(/9940320/)).toBeTruthy();
     expect(screen.getByText(/update\.release_date/)).toBeTruthy();
@@ -592,13 +606,13 @@ describe("AboutSettings", () => {
     expect(screen.getByText("about.version")).toBeTruthy();
   });
 
-  it("无提交号与构建日期时不渲染 Tooltip 触发器", async () => {
+  it("提交号与构建日期都为空（含纯空白）时不渲染触发器", async () => {
     mocks.checkForUpdate.mockResolvedValue(
       result({
         hasUpdate: false,
         currentVersion: "1.4.11",
-        currentCommit: "",
-        currentBuiltAt: "",
+        currentCommit: "   ",
+        currentBuiltAt: "\t",
       }),
     );
 
@@ -607,8 +621,43 @@ describe("AboutSettings", () => {
     await screen.findByText("v1.4.11");
     const badge = screen.getByText("v1.4.11");
     expect(badge.closest("[data-slot='tooltip-trigger']")).toBeNull();
+    expect(badge.closest("[data-slot='popover-trigger']")).toBeNull();
     expect(screen.queryByText("update.commit")).toBeNull();
     expect(screen.queryByText("update.release_date")).toBeNull();
+  });
+
+  it("只有提交号：触发器在，发版日期行不出现", async () => {
+    mocks.checkForUpdate.mockResolvedValue(
+      result({
+        hasUpdate: false,
+        currentVersion: "1.4.11",
+        currentCommit: "9940320b1234567",
+        currentBuiltAt: "",
+      }),
+    );
+
+    render(<AboutSettings />);
+
+    await screen.findByText("v1.4.11");
+    expect(screen.getByText(/9940320/)).toBeTruthy();
+    expect(screen.queryByText(/update\.release_date/)).toBeNull();
+  });
+
+  it("只有发版日期：触发器在，提交号行不出现", async () => {
+    mocks.checkForUpdate.mockResolvedValue(
+      result({
+        hasUpdate: false,
+        currentVersion: "1.4.11",
+        currentCommit: "",
+        currentBuiltAt: "2026-12-25T05:30:00Z",
+      }),
+    );
+
+    render(<AboutSettings />);
+
+    await screen.findByText("v1.4.11");
+    expect(screen.getByText(/update\.release_date/)).toBeTruthy();
+    expect(screen.queryByText(/update\.commit/)).toBeNull();
   });
 
   it("不能自更新时保留 箭头→最新版本 与被拦原因，不给立即更新按钮", async () => {
@@ -634,6 +683,120 @@ describe("AboutSettings", () => {
       currentBadge.compareDocumentPosition(latestBadge) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it.each([
+    ["1.5.0", "v1.5.0"],
+    ["1.4.7-dev.9+abc1234", "v1.4.7-dev.9+abc1234"],
+    ["vv1.5.0", "v1.5.0"],
+    ["V1.5.0", "v1.5.0"],
+  ])("最新版本号归一化：%s 显示为 %s", async (raw, expected) => {
+    mocks.checkForUpdate.mockResolvedValue(
+      result({
+        hasUpdate: true,
+        canSelfUpdate: true,
+        latestVersion: raw,
+        targetVersion: "",
+      }),
+    );
+
+    render(<AboutSettings />);
+
+    await screen.findByText("update.has_update_short");
+    expect(screen.getByText(expected)).toBeTruthy();
+    expect(screen.queryByText(`v${expected}`)).toBeNull();
+  });
+
+  it("latestVersion 为空时回退 targetVersion 显示最新版本徽标", async () => {
+    mocks.checkForUpdate.mockResolvedValue(
+      result({
+        hasUpdate: true,
+        canSelfUpdate: true,
+        latestVersion: "",
+        targetVersion: "1.5.0",
+      }),
+    );
+
+    render(<AboutSettings />);
+
+    await screen.findByText("update.has_update_short");
+    expect(screen.getByText("v1.5.0")).toBeTruthy();
+  });
+
+  it("latestVersion 与 targetVersion 都为空：不渲染箭头与最新徽标，安装按钮仍在", async () => {
+    mocks.checkForUpdate.mockResolvedValue(
+      result({
+        hasUpdate: true,
+        canSelfUpdate: true,
+        latestVersion: "",
+        targetVersion: "",
+      }),
+    );
+
+    render(<AboutSettings />);
+
+    await screen.findByText("update.install_now");
+    expect(screen.getByText("v1.4.0")).toBeTruthy();
+    expect(screen.queryByText("v1.5.0")).toBeNull();
+  });
+
+  it("当前版本号自带 v 前缀时不出现 vv", async () => {
+    mocks.checkForUpdate.mockResolvedValue(
+      result({ hasUpdate: false, currentVersion: "v1.3.0" }),
+    );
+
+    render(<AboutSettings />);
+
+    await screen.findByText("v1.3.0");
+    expect(screen.queryByText("vv1.3.0")).toBeNull();
+  });
+
+  it("result 为 null：无版本徽标触发器，无箭头与最新徽标", async () => {
+    // 挂住检查请求，保持 store 里的 result 为 null
+    mocks.checkForUpdate.mockReturnValue(new Promise(() => {}));
+
+    render(<AboutSettings />);
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(screen.queryByText("update.commit")).toBeNull();
+    expect(screen.queryByText("update.release_date")).toBeNull();
+    expect(screen.queryByText("v1.5.0")).toBeNull();
+  });
+
+  it("触屏设备：版本徽标走 Popover 触发器，点开看到同样的提交号与日期", async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query === "(hover: none)" || query === "(pointer: coarse)",
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    try {
+      mocks.checkForUpdate.mockResolvedValue(
+        result({
+          hasUpdate: false,
+          currentVersion: "1.4.11",
+          currentCommit: "9940320b1234567",
+          currentBuiltAt: "2026-12-25T05:30:00Z",
+        }),
+      );
+
+      render(<AboutSettings />);
+      await screen.findByText("v1.4.11");
+
+      const popoverTrigger = screen.getByLabelText("update.version_info");
+      expect(
+        popoverTrigger.closest("[data-slot='popover-trigger']"),
+      ).toBeTruthy();
+      expect(popoverTrigger.closest("[data-slot='tooltip-trigger']")).toBeNull();
+      expect(screen.getByText(/9940320/)).toBeTruthy();
+      expect(screen.getByText(/update\.release_date/)).toBeTruthy();
+      fireEvent.click(popoverTrigger);
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
   });
 
   it("稳定通道下当前是开发版且稳定版更旧：按已是最新处理，不提供切回稳定版/降级入口", async () => {
