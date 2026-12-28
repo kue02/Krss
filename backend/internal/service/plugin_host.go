@@ -532,10 +532,14 @@ func newShellPlugin(manifest pluginManifest) plugin.Plugin {
 	if name == "" {
 		name = manifest.ID
 	}
+	description := strings.TrimSpace(manifest.Description)
+	if description == "" {
+		description = "外部插件（已停用）——启用后才加载它的能力。"
+	}
 	return shellPlugin{meta: plugin.Meta{
 		ID:          manifest.ID,
 		Name:        name,
-		Description: "外部插件（已停用）——启用后才加载它的能力。",
+		Description: description,
 		Version:     manifest.Version,
 		Icon:        manifest.Icon,
 		Builtin:     false,
