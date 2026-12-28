@@ -33,9 +33,6 @@ vi.mock("@/components/settings/tabs/MCPOutboundSection", () => ({
 vi.mock("@/components/settings/tabs/OfflineReadingSection", () => ({
   OfflineReadingSection: () => null,
 }));
-vi.mock("@/components/settings/tabs/ShareLinksSection", () => ({
-  ShareLinksSection: () => null,
-}));
 
 vi.mock("@/lib/settings-sync", () => ({
   pullSettingsFromServer: vi.fn(),

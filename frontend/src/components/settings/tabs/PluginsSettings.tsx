@@ -50,6 +50,7 @@ import {
   SYNC_SOURCE_KIND,
 } from "@/plugins/SyncSourcePluginSection";
 import { PluginSlot } from "@/plugins/PluginSlot";
+import { ShareLinksSection } from "@/components/settings/tabs/ShareLinksSection";
 import { PluginGrantsPanel } from "@/plugins/PluginGrantsPanel";
 import { refreshPluginAreas, usePluginAreas } from "@/plugins/useAreas";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
@@ -1128,6 +1129,11 @@ export function PluginsSettings() {
         <div className="px-3 py-2">
           {tab === "installed" ? (
             <>
+              {/* 内置能力卡片：只读分享链接（宿主提供路由 / 频控 / DB，不是外部插件） */}
+              <div className="mb-3">
+                <ShareLinksSection />
+              </div>
+
               <AppCommandsBlock />
 
               {listError && pendingUninstall === null && (

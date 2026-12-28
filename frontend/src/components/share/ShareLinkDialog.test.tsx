@@ -70,7 +70,7 @@ describe("全局分享链接对话框", () => {
 
     expect(await screen.findByText("源甲")).toBeTruthy();
     expect(
-      screen.getByText("data_control.share_links_target_feeds:1"),
+      screen.getByText("share_links.target_feeds:1"),
     ).toBeTruthy();
   });
 
@@ -80,7 +80,7 @@ describe("全局分享链接对话框", () => {
     render(<ShareLinkDialog />);
 
     await screen.findByText("源甲");
-    fireEvent.click(screen.getByText("data_control.share_links_create"));
+    fireEvent.click(screen.getByText("share_links.create"));
 
     await waitFor(() =>
       expect(mocks.createShareLink).toHaveBeenCalledWith(
@@ -103,19 +103,21 @@ describe("全局分享链接对话框", () => {
       screen.getByText(`${window.location.origin}/share/dialog-token/feed.xml`),
     ).toBeTruthy();
 
-    fireEvent.click(screen.getByLabelText("data_control.share_links_copy_web"));
-    fireEvent.click(screen.getByLabelText("data_control.share_links_copy_json"));
-    fireEvent.click(screen.getByLabelText("data_control.share_links_copy_atom"));
+    fireEvent.click(screen.getByLabelText("share_links.copy_web"));
+    // 网页版那一条额外带「打开」入口
+    expect(screen.getByLabelText("share_links.open")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("share_links.copy_json"));
+    fireEvent.click(screen.getByLabelText("share_links.copy_atom"));
 
     expect(mocks.copyToClipboard).toHaveBeenCalledWith(
       `${window.location.origin}/share/dialog-token`,
-      "data_control.share_links_copied",
-      "data_control.share_links_copy_failed",
+      "share_links.copied",
+      "share_links.copy_failed",
     );
     expect(mocks.copyToClipboard).toHaveBeenCalledWith(
       `${window.location.origin}/share/dialog-token/json`,
-      "data_control.share_links_copied",
-      "data_control.share_links_copy_failed",
+      "share_links.copied",
+      "share_links.copy_failed",
     );
   });
 
@@ -128,8 +130,8 @@ describe("全局分享链接对话框", () => {
 
     await screen.findByText("源甲");
     // 关掉网页开关
-    fireEvent.click(screen.getByLabelText("data_control.share_links_web_enabled"));
-    fireEvent.click(screen.getByText("data_control.share_links_create"));
+    fireEvent.click(screen.getByLabelText("share_links.web_enabled"));
+    fireEvent.click(screen.getByText("share_links.create"));
 
     await waitFor(() =>
       expect(mocks.createShareLink).toHaveBeenCalledWith(
@@ -149,13 +151,13 @@ describe("全局分享链接对话框", () => {
     render(<ShareLinkDialog />);
 
     await screen.findByText("源甲");
-    fireEvent.click(screen.getByText("data_control.share_links_create"));
+    fireEvent.click(screen.getByText("share_links.create"));
 
     expect(await screen.findByText("boom-dialog")).toBeTruthy();
 
     // 重试：修复后成功
     mocks.createShareLink.mockResolvedValue(link());
-    fireEvent.click(screen.getByText("data_control.share_links_create"));
+    fireEvent.click(screen.getByText("share_links.create"));
     await waitFor(() => expect(mocks.createShareLink).toHaveBeenCalledTimes(2));
   });
 
@@ -166,15 +168,15 @@ describe("全局分享链接对话框", () => {
     render(<ShareLinkDialog />);
 
     await screen.findByText("源甲");
-    fireEvent.click(screen.getByText("data_control.share_links_create"));
+    fireEvent.click(screen.getByText("share_links.create"));
     await screen.findByText(`${window.location.origin}/share/dialog-token/json`);
 
-    fireEvent.click(screen.getByLabelText("data_control.share_links_revoke"));
+    fireEvent.click(screen.getByLabelText("share_links.revoke"));
     expect(
-      await screen.findByText("data_control.share_links_revoke_confirm_title"),
+      await screen.findByText("share_links.revoke_confirm_title"),
     ).toBeTruthy();
 
-    const confirmButtons = screen.getAllByText("data_control.share_links_revoke");
+    const confirmButtons = screen.getAllByText("share_links.revoke");
     expect(confirmButtons.length).toBeGreaterThan(0);
     fireEvent.click(confirmButtons[confirmButtons.length - 1]!);
 
@@ -192,7 +194,7 @@ describe("全局分享链接对话框", () => {
     const { unmount } = render(<ShareLinkDialog />);
 
     await screen.findByText("源甲");
-    fireEvent.click(screen.getByText("data_control.share_links_create"));
+    fireEvent.click(screen.getByText("share_links.create"));
     await screen.findByText(`${window.location.origin}/share/dialog-token/json`);
 
     fireEvent.click(screen.getByText("actions.close"));

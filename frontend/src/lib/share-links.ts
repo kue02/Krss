@@ -63,13 +63,13 @@ export function resolveShareTargetTypeLabel(
 ): string {
   switch (link.targetType) {
     case "view":
-      return t("data_control.share_links_target_view");
+      return t("share_links.target_view");
     case "folder":
-      return t("data_control.share_links_target_folder");
+      return t("share_links.target_folder");
     case "smart_folder":
-      return t("data_control.share_links_target_smart_folder");
+      return t("share_links.target_smart_folder");
     case "feeds":
-      return t("data_control.share_links_target_feeds", {
+      return t("share_links.target_feeds", {
         count: link.feedIds?.length ?? 0,
       });
   }

@@ -13,7 +13,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { FeedContextMenuItems } from "./FeedContextMenuItems";
 import { queryClient } from "@/lib/queryClient";
 import { useFilterEditorStore } from "@/stores/filter-editor-store";
-import { useShareLinkDialogStore } from "@/stores/share-link-dialog-store";
 import { useConvertToLocalDialogStore } from "@/plugins/ConvertToLocalDialog";
 import type { Feed } from "@/types/api";
 import type { PluginContribution } from "@/plugins/types";
@@ -77,7 +76,6 @@ describe("FeedContextMenuItems（卡 B：第一栏与第二栏共用的订阅组
   afterEach(() => {
     cleanup();
     useFilterEditorStore.getState().close();
-    useShareLinkDialogStore.getState().closeShareLinkDialog();
     useConvertToLocalDialogStore.getState().close();
     queryClient.clear();
     pluginContributions.current = [];
@@ -97,10 +95,10 @@ describe("FeedContextMenuItems（卡 B：第一栏与第二栏共用的订阅组
     expect(screen.getByText("actions.open_site")).toBeTruthy();
     expect(screen.getByText("actions.copy_site_url")).toBeTruthy();
     expect(screen.getByText("automation.rule_from_feed")).toBeTruthy();
-    expect(screen.getByText("actions.share")).toBeTruthy();
+    expect(screen.queryByText("actions.share")).toBeNull();
     expect(screen.getByText("actions.unsubscribe")).toBeTruthy();
 
-    // 顺序与原来第一栏一致：刷新 → 编辑 → 复制地址 → 主站 → 新建规则 → 分享 → 删除（最后）
+    // 顺序与原来第一栏一致：刷新 → 编辑 → 复制地址 → 主站 → 新建规则 → 删除（最后）
     const items = screen.getAllByRole("menuitem").map((el) => el.textContent);
     const order = [
       "actions.refresh",
@@ -109,7 +107,6 @@ describe("FeedContextMenuItems（卡 B：第一栏与第二栏共用的订阅组
       "actions.open_site",
       "actions.copy_site_url",
       "automation.rule_from_feed",
-      "actions.share",
       "actions.unsubscribe",
     ];
     // 「移动到文件夹 / 更改类型」是子菜单触发器（role 不同），只断直接项的相对顺序
@@ -179,22 +176,6 @@ describe("FeedContextMenuItems（卡 B：第一栏与第二栏共用的订阅组
     expect(state.draft?.scopeId).toBe(feed.id);
   });
 
-  it("分享：打开全局分享对话框并带入订阅预设", () => {
-    queryClient.setQueryData(["feeds"], [feed]);
-    renderMenu();
-
-    fireEvent.contextMenu(screen.getByText("trigger"));
-    fireEvent.click(screen.getByText("actions.share"));
-
-    const state = useShareLinkDialogStore.getState();
-    expect(state.open).toBe(true);
-    expect(state.preset).toEqual({
-      targetType: "feeds",
-      feedIds: [feed.id],
-      targetName: feed.title,
-    });
-  });
-
   it("56-13：这个挂点有插件贡献 → 菜单末尾多出插件项", () => {
     queryClient.setQueryData(["feeds"], [feed]);
     pluginContributions.current = [
@@ -214,9 +195,9 @@ describe("FeedContextMenuItems（卡 B：第一栏与第二栏共用的订阅组
     fireEvent.contextMenu(screen.getByText("trigger"));
 
     expect(screen.getByText("推送到手机（Bark）")).toBeTruthy();
-    // 宿主原有 10 项（8 个直接项 + 2 个子菜单触发器）一个不少，插件项排在菜单内容末尾
+    // 宿主原有 9 项（7 个直接项 + 2 个子菜单触发器）一个不少，插件项排在菜单内容末尾
     const items = screen.getAllByRole("menuitem").map((el) => el.textContent);
-    expect(items).toHaveLength(11);
+    expect(items).toHaveLength(10);
     expect(items[items.length - 1]).toContain("推送到手机（Bark）");
   });
 
@@ -228,8 +209,8 @@ describe("FeedContextMenuItems（卡 B：第一栏与第二栏共用的订阅组
     fireEvent.contextMenu(screen.getByText("trigger"));
 
     expect(screen.queryByText("推送到手机（Bark）")).toBeNull();
-    // 仍是原来那 10 项（插槽没有贡献时不占位）
-    expect(screen.getAllByRole("menuitem")).toHaveLength(10);
+    // 仍是原来那 9 项（插槽没有贡献时不占位）
+    expect(screen.getAllByRole("menuitem")).toHaveLength(9);
   });
 
   it("第一栏与第二栏渲染同一组件（源码断言，防照抄第二份）", () => {
