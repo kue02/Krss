@@ -6,9 +6,13 @@ import {
   ProgressBar,
   ToggleButton,
   ToggleButtonGroup,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from "@heroui/react";
 import {
   AlertCircle,
+  ArrowRight,
   Bug,
   CheckCircle2,
   ExternalLink,
@@ -83,6 +87,15 @@ function formatDateTime(iso: string): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+/**
+ * 后端 latestVersion 的 v 前缀可有可无：tag 名带 v（v1.5.0），manifest 版本不带
+ * （1.4.7-dev.9+abc1234）。统一规整成与当前版本徽标一致的 v 前缀形态，避免 vv 或漏 v。
+ */
+function normalizeVersionBadge(version: string): string {
+  const body = version.trim().replace(/^v/i, "");
+  return `v${body}`;
 }
 
 function formatBytes(bytes: number): string {
@@ -507,7 +520,12 @@ export function AboutSettings() {
       ? t("update.starting_update")
       : t("update.install_now");
 
-  // 版本行提示：版本来源 · 检查状态 · 上次检查时间；提交 / 构建时间附在末尾。
+  // 提交号 / 构建日期不再铺在提示行，改为悬浮（或键盘聚焦）当前版本徽标时在 Tooltip 里看。
+  const currentCommit = result?.currentCommit?.trim() ?? "";
+  const currentBuiltAt = result?.currentBuiltAt?.trim() ?? "";
+  const showVersionTooltip = !!(currentCommit || currentBuiltAt);
+
+  // 版本行提示：版本来源 · 检查状态 · 上次检查时间。
   const hintSegments: string[] = [];
   if (result?.versionSource) {
     hintSegments.push(
@@ -523,7 +541,6 @@ export function AboutSettings() {
   if (result && (checking || status === "success")) {
     if (result.hasUpdate) {
       hintSegments.push(t("update.has_update_short"));
-      if (result.latestVersion) hintSegments.push(result.latestVersion);
     } else {
       hintSegments.push(t("update.up_to_date_short"));
     }
@@ -540,9 +557,6 @@ export function AboutSettings() {
   if (checkedAt) {
     hintSegments.push(t("update.checked_at", { time: formatTime(checkedAt) }));
   }
-  const metaParts: string[] = [];
-  if (result?.currentCommit) metaParts.push(result.currentCommit.slice(0, 7));
-  if (result?.currentBuiltAt) metaParts.push(formatDateTime(result.currentBuiltAt));
 
   return (
     <SectionCard
@@ -555,11 +569,67 @@ export function AboutSettings() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-sm text-foreground">
               <span className="font-medium">{t("about.version")}</span>
-              <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-xs leading-normal text-foreground">
-                v{currentVersion}
-              </span>
+              {showVersionTooltip ? (
+                <Tooltip delay={100} closeDelay={0}>
+                  <TooltipTrigger tabIndex={0} className="cursor-default">
+                    <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-xs leading-normal text-foreground">
+                      {`v${currentVersion}`}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent
+                    offset={4}
+                    className="max-w-[16rem] rounded-lg border border-border/60 bg-popover/95 px-3 py-1.5 text-xs leading-relaxed whitespace-pre-line break-words text-popover-foreground backdrop-blur-xl shadow-nf-md"
+                  >
+                    <div className="flex flex-col gap-0.5">
+                      {currentCommit && (
+                        <span>
+                          {t("update.commit")}: {currentCommit.slice(0, 7)}
+                        </span>
+                      )}
+                      {currentBuiltAt && (
+                        <span>
+                          {t("update.release_date")}:{" "}
+                          {formatDateTime(currentBuiltAt)}
+                        </span>
+                      )}
+                    </div>
+                  </TooltipContent>
+                </Tooltip>
+              ) : (
+                <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-xs leading-normal text-foreground">
+                  {`v${currentVersion}`}
+                </span>
+              )}
+              {showInstall && result?.latestVersion && (
+                <>
+                  <ArrowRight
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                    aria-hidden
+                  />
+                  <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-xs leading-normal text-foreground">
+                    {normalizeVersionBadge(result.latestVersion)}
+                  </span>
+                </>
+              )}
+              {showInstall && canSelfUpdate && (
+                <Button
+                  size="sm"
+                  className={actionButtonClass}
+                  isDisabled={busy}
+                  onPress={() => void handleApply()}
+                >
+                  {actionBusy === "apply" ? (
+                    <span className="flex items-center gap-1.5">
+                      <Loader2 className="size-3.5 animate-spin" />
+                      {installLabel}
+                    </span>
+                  ) : (
+                    installLabel
+                  )}
+                </Button>
+              )}
             </div>
-            {(hintSegments.length > 0 || metaParts.length > 0) && (
+            {hintSegments.length > 0 && (
               <div className="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
                 {hintSegments.map((segment, index) => (
                   <span key={index}>
@@ -567,14 +637,6 @@ export function AboutSettings() {
                       <span aria-hidden className="mx-1 text-border">·</span>
                     )}
                     {segment}
-                  </span>
-                ))}
-                {metaParts.map((part, index) => (
-                  <span key={`meta-${index}`}>
-                    {hintSegments.length > 0 || index > 0 ? (
-                      <span aria-hidden className="mx-1 text-border">·</span>
-                    ) : null}
-                    {part}
                   </span>
                 ))}
               </div>
@@ -586,23 +648,6 @@ export function AboutSettings() {
             )}
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {showInstall && canSelfUpdate && (
-              <Button
-                size="sm"
-                className={actionButtonClass}
-                isDisabled={busy}
-                onPress={() => void handleApply()}
-              >
-                {actionBusy === "apply" ? (
-                  <span className="flex items-center gap-1.5">
-                    <Loader2 className="size-3.5 animate-spin" />
-                    {installLabel}
-                  </span>
-                ) : (
-                  installLabel
-                )}
-              </Button>
-            )}
             {status === "success" && result?.releaseUrl && (
               <a
                 href={result.releaseUrl}

@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { AboutSettings } from "./AboutSettings";
 import { ApiError } from "@/api";
 import { useUpdateCheckStore } from "@/stores/update-check-store";
@@ -54,6 +55,28 @@ vi.mock("@/api", async () => {
     applyUpdate: mocks.applyUpdate,
     cancelUpdate: mocks.cancelUpdate,
     getUpdateStatus: mocks.getUpdateStatus,
+  };
+});
+
+// jsdom 不驱动 react-aria Tooltip 的悬浮 / 聚焦开合（Tooltip 关闭时不挂内容），
+// 这里把 Tooltip 三件套替身成恒渲染内联内容（与 ProxyRulesSection.test 同口径），
+// 其余 HeroUI 组件保持真实实现。
+vi.mock("@heroui/react", async () => {
+  const actual = await vi.importActual<typeof import("@heroui/react")>(
+    "@heroui/react",
+  );
+  return {
+    ...actual,
+    Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
+    TooltipTrigger: ({
+      children,
+      ...rest
+    }: { children: ReactNode } & Record<string, unknown>) => (
+      <span data-slot="tooltip-trigger" role="button" {...rest}>
+        {children}
+      </span>
+    ),
+    TooltipContent: ({ children }: { children: ReactNode }) => <span>{children}</span>,
   };
 });
 
@@ -121,7 +144,7 @@ describe("AboutSettings", () => {
     await waitFor(() => expect(mocks.checkForUpdate).toHaveBeenCalledTimes(1));
   });
 
-  it("有更新时在版本行展示可更新状态、安装入口与查看内容", async () => {
+  it("有更新且可自更新时：版本行依次为 当前版本 → 箭头 → 最新版本 → 立即更新", async () => {
     mocks.checkForUpdate.mockResolvedValue(
       result({ canSelfUpdate: true, targetVersion: "1.5.0" }),
     );
@@ -129,10 +152,24 @@ describe("AboutSettings", () => {
     render(<AboutSettings />);
 
     expect(await screen.findByText("update.has_update_short")).toBeTruthy();
-    // 最新版本号出现在版本行提示里
-    expect(screen.getAllByText("v1.5.0").length).toBeGreaterThan(0);
-    expect(screen.getByText("update.install_now")).toBeTruthy();
+    const currentBadge = screen.getByText("v1.4.0");
+    const latestBadge = screen.getByText("v1.5.0");
+    const installButton = screen
+      .getByText("update.install_now")
+      .closest("button") as HTMLElement;
+    // 顺序：当前版本徽标 → 箭头 → 最新版本徽标 → 立即更新按钮，同一行容器内
+    expect(
+      currentBadge.compareDocumentPosition(latestBadge) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      latestBadge.compareDocumentPosition(installButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(installButton).toBeTruthy();
     expect(screen.getByText("update.view_details")).toBeTruthy();
+    // 最新版本号只出现在徽标里，提示行不再重复
+    expect(screen.getAllByText("v1.5.0")).toHaveLength(1);
   });
 
   it("已是最新时展示已是最新，不出现安装入口", async () => {
@@ -513,8 +550,9 @@ describe("AboutSettings", () => {
     render(<AboutSettings />);
 
     expect(await screen.findByText("update.install_now")).toBeTruthy();
-    // 新字段展示：提交（短 sha）与版本来源
-    expect(screen.getByText("abc1234")).toBeTruthy();
+    // 提交号收进当前版本徽标的 Tooltip；版本来源仍留在提示行
+    expect(screen.getByText(/abc1234/)).toBeTruthy();
+    expect(screen.getByText(/update\.commit/)).toBeTruthy();
     expect(screen.getByText("update.version_source_seed")).toBeTruthy();
 
     fireEvent.click(screen.getByText("update.install_now"));
@@ -532,7 +570,7 @@ describe("AboutSettings", () => {
     expect(mocks.checkForUpdate).toHaveBeenCalledTimes(2);
   });
 
-  it("当前版本、提交、构建时间、版本来源合并在版本行里展示", async () => {
+  it("提交号与发版日期收进当前版本徽标的 Tooltip，版本来源留在提示行", async () => {
     mocks.checkForUpdate.mockResolvedValue(
       result({
         hasUpdate: false,
@@ -545,16 +583,35 @@ describe("AboutSettings", () => {
 
     render(<AboutSettings />);
 
-    expect(await screen.findByText("v1.4.11")).toBeTruthy();
-    expect(screen.getByText("9940320")).toBeTruthy();
+    await screen.findByText("v1.4.11");
+    // 提交号 / 发版日期在当前版本徽标的 Tooltip 里；版本来源留在提示行
+    expect(screen.getByText(/update\.commit/)).toBeTruthy();
+    expect(screen.getByText(/9940320/)).toBeTruthy();
+    expect(screen.getByText(/update\.release_date/)).toBeTruthy();
     expect(screen.getByText("update.version_source_self")).toBeTruthy();
     expect(screen.getByText("about.version")).toBeTruthy();
-    expect(screen.queryByText("update.current_commit")).toBeNull();
-    expect(screen.queryByText("update.current_built_at")).toBeNull();
-    expect(screen.queryByText("update.version_source")).toBeNull();
   });
 
-  it("不能自更新时显示被拦原因，不给立即更新按钮", async () => {
+  it("无提交号与构建日期时不渲染 Tooltip 触发器", async () => {
+    mocks.checkForUpdate.mockResolvedValue(
+      result({
+        hasUpdate: false,
+        currentVersion: "1.4.11",
+        currentCommit: "",
+        currentBuiltAt: "",
+      }),
+    );
+
+    render(<AboutSettings />);
+
+    await screen.findByText("v1.4.11");
+    const badge = screen.getByText("v1.4.11");
+    expect(badge.closest("[data-slot='tooltip-trigger']")).toBeNull();
+    expect(screen.queryByText("update.commit")).toBeNull();
+    expect(screen.queryByText("update.release_date")).toBeNull();
+  });
+
+  it("不能自更新时保留 箭头→最新版本 与被拦原因，不给立即更新按钮", async () => {
     mocks.checkForUpdate.mockResolvedValue(
       result({
         hasUpdate: true,
@@ -570,6 +627,13 @@ describe("AboutSettings", () => {
       await screen.findByText("update.blocked_schema_too_new"),
     ).toBeTruthy();
     expect(screen.queryByText("update.install_now")).toBeNull();
+    // 箭头后的最新版本徽标仍在，顺序：当前版本 → 箭头 → 最新版本
+    const currentBadge = screen.getByText("v1.4.0");
+    const latestBadge = screen.getByText("v1.5.0");
+    expect(
+      currentBadge.compareDocumentPosition(latestBadge) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("稳定通道下当前是开发版且稳定版更旧：按已是最新处理，不提供切回稳定版/降级入口", async () => {
