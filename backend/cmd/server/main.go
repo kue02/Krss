@@ -281,7 +281,15 @@ func main() {
 		// 评论插件代抓复用统一出网客户端：按条目所属订阅解析代理（订阅→文件夹→全局，含智能档）。
 		service.WithPluginNetOutboundClient(clientFactory),
 		// 站点共享凭证（契约 v2）：/plugins/:id/credentials 按 manifest.credentialSites 出参。
-		service.WithSiteCredentialsProvider(func() service.SiteCredentialService { return siteCredentialService }))
+		service.WithSiteCredentialsProvider(func() service.SiteCredentialService { return siteCredentialService }),
+		// 通用宿主只读数据 API（/api/plugins/:id/host/*）：feeds/folders/filters/entries。
+		service.WithPluginHostData(service.PluginHostDataDeps{
+			Entries:   entryService,
+			Folders:   folderRepo,
+			Feeds:     feedRepo,
+			Filters:   filterRepo,
+			Recommend: recommendService,
+		}))
 	// P4-1 级联：条目批量删除 / 合并订阅删掉重复条目后，清掉残留的条目级插件数据。
 	entryService.WithPluginDataCleaner(pluginService)
 	feedService.WithPluginDataCleaner(pluginService)
@@ -392,12 +400,7 @@ func main() {
 	siteCredentialHandler := handler.NewSiteCredentialHandler(favoriteService)
 	favoriteHandler := handler.NewFavoriteHandler(favoriteService)
 
-	// 只读分享链接（issue #26）：公开端点独立限流；管理接口走 JWT。
-	shareRepo := repository.NewShareLinkRepository(dbConn)
-	shareService := service.NewShareService(shareRepo, entryService, filterRepo, folderRepo, feedRepo, recommendService, nil)
-	shareHandler := handler.NewShareHandler(shareService, handler.NewShareRateLimiter(nil))
-
-	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, aiDecisionHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, podcastTranscriptHandler, siteCredentialHandler, favoriteHandler, shareHandler, authService, cfg.StaticDir, cfg.EnableSwagger, syncSourceHandler)
+	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, aiDecisionHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, podcastTranscriptHandler, siteCredentialHandler, favoriteHandler, authService, cfg.StaticDir, cfg.EnableSwagger, syncSourceHandler)
 	pprofServer := startPprofServer(cfg.PprofAddr)
 
 	// 定时刷新：间隔来自设置（设置 → 高级 → 拉取），每轮重新读一次 —— 改完下一轮生效，不用重启

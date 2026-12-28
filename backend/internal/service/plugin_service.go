@@ -127,6 +127,8 @@ type pluginService struct {
 	providers ProviderService
 	// pipeline 流水线编排器（P4-5）。nil = 不跑流水线阶段。
 	pipeline *PipelineRunner
+	// hostData 通用宿主只读数据 API 依赖（feeds/folders/filters/entries）。nil = 未装配。
+	hostData *PluginHostDataDeps
 }
 
 // InvokeEntryReader / InvokeFeedReader / InvokeFilterReader 是界面直调需要的只读能力。

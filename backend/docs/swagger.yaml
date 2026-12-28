@@ -377,27 +377,6 @@ definitions:
       url:
         type: string
     type: object
-  internal_handler.createShareLinkRequest:
-    properties:
-      expiresAt:
-        type: string
-      feedIds:
-        description: |-
-          FeedIDs 运行时同时接受字符串数组与数字数组（parseFeedIDList 兼容解析）；
-          swaggertype 仅用于 swagger 文档：[]json.RawMessage 默认会被 swag 画成嵌套整数数组，
-          文档口径统一标为 array of string（与响应 shareLinkResponse.FeedIDs 对齐）。
-        items:
-          type: string
-        type: array
-      targetId:
-        type: string
-      targetKey:
-        type: string
-      targetType:
-        type: string
-      webEnabled:
-        type: boolean
-    type: object
   internal_handler.decisionLabelItem:
     properties:
       confidence:
@@ -1951,72 +1930,6 @@ definitions:
     properties:
       imported:
         type: integer
-    type: object
-  internal_handler.shareJSONEntry:
-    properties:
-      author:
-        type: string
-      content:
-        type: string
-      feedTitle:
-        type: string
-      id:
-        type: string
-      publishedAt:
-        type: string
-      summary:
-        type: string
-      title:
-        type: string
-      url:
-        type: string
-    type: object
-  internal_handler.shareJSONResponse:
-    properties:
-      count:
-        type: integer
-      entries:
-        items:
-          $ref: '#/definitions/internal_handler.shareJSONEntry'
-        type: array
-      share:
-        properties:
-          targetType:
-            type: string
-          title:
-            type: string
-          updatedAt:
-            type: string
-        type: object
-    type: object
-  internal_handler.shareLinkResponse:
-    properties:
-      createdAt:
-        type: string
-      expired:
-        type: boolean
-      expiresAt:
-        type: string
-      feedIds:
-        items:
-          type: string
-        type: array
-      id:
-        type: string
-      targetId:
-        type: string
-      targetKey:
-        type: string
-      targetMissing:
-        type: boolean
-      targetName:
-        type: string
-      targetType:
-        type: string
-      token:
-        type: string
-      webEnabled:
-        type: boolean
     type: object
   internal_handler.starredCountResponse:
     properties:
@@ -3946,6 +3859,11 @@ definitions:
         type: array
       group:
         type: string
+      height:
+        description: |-
+          Height 沙箱富页面（settings.section page）的建议高度（px；0 = 宿主默认 420）。
+          只对带 Page 的富面板生效，宿主会收敛到安全区间。
+        type: integer
       icon:
         type: string
       id:
@@ -4514,6 +4432,8 @@ definitions:
         type: array
       filterId:
         type: integer
+      folderId:
+        type: integer
       textRange:
         $ref: '#/definitions/plugin.TextRange'
       viewId:
@@ -4567,6 +4487,8 @@ definitions:
     - entry.reader.toolbar
     - entry.reader.body
     - feed.contextmenu
+    - folder.contextmenu
+    - filter.contextmenu
     - filter.editor.footer
     - settings.section
     - app.command
@@ -4580,6 +4502,8 @@ definitions:
     - SurfaceEntryReaderToolbar
     - SurfaceEntryReaderBody
     - SurfaceFeedContextMenu
+    - SurfaceFolderContextMenu
+    - SurfaceFilterContextMenu
     - SurfaceFilterEditorFooter
     - SurfaceSettingsSection
     - SurfaceAppCommand
@@ -9921,163 +9845,6 @@ paths:
       summary: Update UI settings
       tags:
       - settings
-  /share-links:
-    get:
-      description: List all read-only share links with resolved target names and status
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            items:
-              $ref: '#/definitions/internal_handler.shareLinkResponse'
-            type: array
-      summary: List share links
-      tags:
-      - share
-    post:
-      consumes:
-      - application/json
-      description: Create a read-only share link for a built-in view, folder, smart
-        folder, or feeds
-      parameters:
-      - description: Share link target
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/internal_handler.createShareLinkRequest'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/internal_handler.shareLinkResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-      summary: Create a share link
-      tags:
-      - share
-  /share-links/{id}:
-    delete:
-      description: Revoke a share link; the token stops working immediately
-      parameters:
-      - description: Share link ID
-        in: path
-        name: id
-        required: true
-        type: string
-      responses:
-        "204":
-          description: No Content
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-      summary: Delete a share link
-      tags:
-      - share
-  /share/{token}:
-    get:
-      description: Read-only public web page for a share link
-      parameters:
-      - description: Share token
-        in: path
-        name: token
-        required: true
-        type: string
-      produces:
-      - text/html
-      responses:
-        "200":
-          description: HTML page
-          schema:
-            type: string
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-        "410":
-          description: Gone
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-        "503":
-          description: Service Unavailable
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-      summary: Share link web page
-      tags:
-      - share
-  /share/{token}/feed.xml:
-    get:
-      description: Read-only public Atom 1.0 feed for a share link
-      parameters:
-      - description: Share token
-        in: path
-        name: token
-        required: true
-        type: string
-      produces:
-      - application/atom+xml
-      responses:
-        "200":
-          description: Atom feed XML
-          schema:
-            type: string
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-        "410":
-          description: Gone
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-        "503":
-          description: Service Unavailable
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-      summary: Share link Atom feed
-      tags:
-      - share
-  /share/{token}/json:
-    get:
-      description: Read-only public JSON feed for a share link
-      parameters:
-      - description: Share token
-        in: path
-        name: token
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/internal_handler.shareJSONResponse'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-        "410":
-          description: Gone
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-        "503":
-          description: Service Unavailable
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-      summary: Share link JSON
-      tags:
-      - share
   /starred-count:
     get:
       description: Get the total count of starred entries

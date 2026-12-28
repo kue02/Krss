@@ -1530,39 +1530,6 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("add plugin_sync_state.last_feeds_error column: %w", err)
 	}
 
-
-	// Migration 88: 只读分享链接（issue #26）。一条分享可指向内置内容视图 / 文件夹 /
-	// 智能文件夹 / 一组订阅；不另存规则副本，访问时实时解析目标取条目。
-	// token 唯一；expires_at 可空（永不过期）；web_enabled 控制网页版只读页是否开放
-	// （JSON / Atom 端点不受此开关影响）。target_key 存内置视图 key；feed_ids 存 JSON 数组。
-	if _, err := db.Exec(`
-		CREATE TABLE IF NOT EXISTS share_links (
-			id          INTEGER PRIMARY KEY,
-			token       TEXT NOT NULL UNIQUE,
-			target_type TEXT NOT NULL,
-			target_id   INTEGER NOT NULL,
-			target_key  TEXT NOT NULL DEFAULT '',
-			feed_ids    TEXT NOT NULL DEFAULT '',
-			web_enabled INTEGER NOT NULL DEFAULT 1,
-			expires_at  TEXT,
-			created_at  TEXT NOT NULL,
-			updated_at  TEXT NOT NULL
-		)
-	`); err != nil {
-		return fmt.Errorf("create share_links table: %w", err)
-	}
-	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_share_links_target ON share_links(target_type, target_id)`); err != nil {
-		return fmt.Errorf("create share_links index: %w", err)
-	}
-	if err := addColumnIfMissing(db, "share_links", "target_key",
-		`ALTER TABLE share_links ADD COLUMN target_key TEXT NOT NULL DEFAULT ''`); err != nil {
-		return fmt.Errorf("add share_links.target_key column: %w", err)
-	}
-	if err := addColumnIfMissing(db, "share_links", "feed_ids",
-		`ALTER TABLE share_links ADD COLUMN feed_ids TEXT NOT NULL DEFAULT ''`); err != nil {
-		return fmt.Errorf("add share_links.feed_ids column: %w", err)
-	}
-
 	return nil
 }
 

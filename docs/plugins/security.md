@@ -104,12 +104,22 @@
 ### 2.5 令牌 / 路由权限边界
 
 - 插件进程没有登录态，凭 spawn 时新生成的随机 token（16 字节 hex）访问宿主。
-- 中间件只在以下两条路径放行插件 token，且 token 换回的插件 id **必须等于路径里的 id**（一枚 token 只能碰自己）：
+- 中间件只在以下三条路径放行插件 token，且 token 换回的插件 id **必须等于路径里的 id**（一枚 token 只能碰自己）：
   - `GET/PUT/DELETE /api/plugins/<自己>/data/...`（插件专属 KV）
   - `POST /api/plugins/<自己>/net`（宿主代抓出网）
+  - `GET /api/plugins/<自己>/host/{feeds,folders,filters,entries}`（宿主通用只读数据 API；只放行这四个固定端点、不开放子路径，且按插件启用状态 + 用户已授予的 `feeds:read` / `filters:read` / `entries:read` / `entries:full` 逐项门禁，不返回凭证 / 代理配置）
 - 其余路由（`/settings`、`/net/audit`、`/net/hosts`、`/entries`、市场 / 授权 / 凭证接口等）一律要登录态 JWT，插件 token 不认。
 - 用户显式放行主机的读写接口 `GET/POST/DELETE /api/plugins/:id/net/hosts` 挂在 JWT 登录态组里，只能由本机用户在插件页操作；插件进程自己不能调。
 - socket 上每个请求都校验 `X-Krss-Plugin-Token`；token 每次 spawn 重新生成，停用 / 崩溃后旧 token 失效。
+
+### 2.5.1 匿名公开只读路由（`public:http`）
+
+- **声明 ≠ 授权**：manifest `publicRoutes` 只是申请；必须插件已启用且用户已授予 `public:http`，宿主才把匹配的匿名请求转给插件。未授权 403、插件停用 404；停用/崩溃后仍保留壳 manifest 参与前缀匹配，公开路径不会跌进 SPA 返回 200。
+- **只读面**：仅放行 `GET` / `HEAD`（其它方法 405）；不携带登录态，也不向插件转发 Cookie / Authorization / X-Forwarded-*，只透传 `Accept` / `Accept-Language` / `User-Agent` / `If-None-Match` / `If-Modified-Since`。
+- **宿主统一收口**：最长前缀匹配（按路径段边界，`/shares` 不命中 `/share`）；拒绝 `//`、`.`、`..`、NUL、反斜杠路径；固定覆盖 CSP（`default-src 'none'; style-src 'unsafe-inline'; img-src data:; ...`）、`nosniff`、`no-referrer`、`X-Robots-Tag: noindex, nofollow`、`Cache-Control: no-store`；不透传插件 Set-Cookie 等白名单外响应头。
+- **资源上限**：单请求超时 10s；响应体上限 4 MiB；令牌桶按「插件 id + RemoteAddr」60 次/分钟、突发 20（不信任 X-Forwarded-For），超限 429 + `Retry-After`。
+- **前缀冲突**：保留顶层段（`api` / `swagger` / `mcp` / `health` / `ws` / `pprof` / `icons` / `fonts` / `static` / `assets`）禁止声明；多插件前缀相等或互为嵌套时在安装校验与注册表注册两处直接拒绝，避免路由劫持 / 归属歧义。
+- **插件侧责任**：公开 HTML 必须自行转义所有用户/订阅数据、不把 token 或设置写进页面；建议按 `Cache-Control: no-store` 语义处理撤销 / 过期（过期 410、撤销 / 目标缺失 404）。
 
 ### 2.6 包签名与本地上传确认
 

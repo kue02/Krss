@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -24,10 +25,22 @@ import (
 // PluginHandler 插件管理：清单 / 启停 / 插件设置 / 动作测试。
 type PluginHandler struct {
 	service service.PluginService
+	// publicLimiter 匿名公开路由限流器（所有声明 publicRoutes 的插件共用一套通用限流）。
+	publicLimiter     *pluginPublicRateLimiter
+	publicLimiterOnce sync.Once
 }
 
 func NewPluginHandler(svc service.PluginService) *PluginHandler {
 	return &PluginHandler{service: svc}
+}
+
+func (h *PluginHandler) publicRateLimiter() *pluginPublicRateLimiter {
+	h.publicLimiterOnce.Do(func() {
+		if h.publicLimiter == nil {
+			h.publicLimiter = newPluginPublicRateLimiter()
+		}
+	})
+	return h.publicLimiter
 }
 
 // DataTokenResolver 把「插件进程 token → 插件 id」的解析能力交给认证中间件（56-32 单库数据通道）。
@@ -81,6 +94,11 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.PUT("/plugins/:id/credentials", h.PutPluginCredentials)
 	g.POST("/plugins/:id/actions/:actionId/test", h.TestAction)
 	g.POST("/plugins/:id/actions/:actionId/invoke", h.InvokePluginAction)
+	// 通用宿主只读数据 API（插件 token 域）：feeds/folders/filters/entries，按权限门返回数据。
+	g.GET("/plugins/:id/host/feeds", h.PluginHostFeeds)
+	g.GET("/plugins/:id/host/folders", h.PluginHostFolders)
+	g.GET("/plugins/:id/host/filters", h.PluginHostFilters)
+	g.GET("/plugins/:id/host/entries", h.PluginHostEntries)
 	// 网络代抓（视频评论插件的地基，规格 §3）：同 /plugins/:id/data/* 一样走登录态 JWT。
 	// 插件在沙箱里不能联网，由宿主按白名单 + SSRF 拦截代抓第三方 API。
 	g.POST("/plugins/:id/net", h.PluginNet)
@@ -526,6 +544,7 @@ func (h *PluginHandler) InvokePluginAction(c echo.Context) error {
 		Query:     req.Query,
 		Payload:   req.Payload,
 		Lang:      req.Lang,
+		BaseURL:   publicBaseURL(c),
 	})
 	if err != nil {
 		logger.Error("plugin action invoke failed", "module", "handler", "action", "invoke", "resource", "plugin", "result", "failed", "id", pluginID, "actionId", actionID, "error", err)

@@ -37,7 +37,6 @@ func NewRouter(
 	podcastTranscriptHandler *handler.PodcastTranscriptHandler,
 	siteCredentialHandler *handler.SiteCredentialHandler,
 	favoriteHandler *handler.FavoriteHandler,
-	shareHandler *handler.ShareHandler,
 	authService service.AuthService,
 	staticDir string,
 	enableSwagger bool,
@@ -96,7 +95,6 @@ func NewRouter(
 	// 站点凭证（B站/知乎/X 共享 Cookie）+ 收藏视图（自建收藏聚合）
 	siteCredentialHandler.RegisterRoutes(api)
 	favoriteHandler.RegisterRoutes(api)
-	shareHandler.RegisterRoutes(api)
 	// 同步源（sync.source）：状态查询 + 立即同步（插件化 Miniflux 地基）
 	if syncSourceHandler != nil {
 		syncSourceHandler.RegisterRoutes(api)
@@ -114,10 +112,9 @@ func NewRouter(
 	// 自托管字体：公开只读静态资源（@font-face 不带 Authorization），须在 registerStatic 兜底之前注册
 	fontHandler.RegisterRoutes(e)
 
-	// 只读分享链接（issue #26）：公开端点不走 JWT，单独限流；须在静态兜底之前注册
-	shareHandler.RegisterPublicRoutes(e)
-
-	registerStatic(e, staticDir)
+	// 匿名公开只读路由（插件 public:http 通用能力）：匹配 manifest.publicRoutes 的请求在静态兜底之前
+	// 动态转发给启用的授权插件；未命中则继续走静态资源 / SPA。限流与安全头由 PluginHandler 统一处理。
+	registerStaticWithPublic(e, staticDir, pluginHandler.ServePublicHTTP)
 
 	return e
 }
