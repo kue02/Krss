@@ -1,12 +1,13 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
+import { Dialog, DialogTitle } from "@/components/ui/dialog";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  FormDialogBody,
+  FormDialogContent,
+  FormDialogFooter,
+  FormDialogHeader,
+} from "@/components/ui/form-dialog";
 import { useUpdateFeed, useUpdateFeedAI } from "@/hooks/useFeeds";
 import { copyToClipboard } from "@/stores/toast-store";
 import { useUpdateFeedProxy, useProxySources } from "@/hooks/useProxySources";
@@ -99,11 +100,21 @@ export function EditFeedDialog({
   const queryClient = useQueryClient();
   // 同步源能力声明：按订阅上的 pluginId 从插件目录取 `sync.feedFields`（通用渲染，不写死字段）
   const { data: plugins } = usePluginCatalog();
+  const syncPlugin = findPluginById(plugins, feed?.syncSource?.pluginId);
   const syncFields = useMemo(() => {
     if (!isPluginSource) return [];
-    const plugin = findPluginById(plugins, feed?.syncSource?.pluginId);
-    return (plugin?.sync?.feedFields ?? []).filter(fieldShowsInEdit);
-  }, [isPluginSource, plugins, feed?.syncSource?.pluginId]);
+    return (syncPlugin?.sync?.feedFields ?? []).filter(fieldShowsInEdit);
+  }, [isPluginSource, syncPlugin]);
+  // 通用插件生命周期：同步源插件停用/不可用时，远端字段只读保留、仅允许保存本地设置。
+  // plugins 尚未加载（undefined）时不提前锁死；目录返回后若插件已停用/缺失则进入只读态。
+  const syncPluginUnavailable = Boolean(
+    isPluginSource && plugins !== undefined && !syncPlugin?.enabled,
+  );
+  const syncPluginLabel =
+    syncPlugin?.name ??
+    feed?.syncSource?.label ??
+    feed?.syncSource?.pluginId ??
+    "";
   // 16-14：MCP 订阅的取数配置走向导编辑模式（AI 栏不另起入口）
   const [mcpWizardOpen, setMcpWizardOpen] = useState(false);
   const isMCPFeed = feed?.sourceType === "mcp";
@@ -162,7 +173,7 @@ export function EditFeedDialog({
   const isResetToDefault = open && title.trim() === "";
 
   // 同步源额外字段控件：类型由插件声明决定，宿主只透传原始文本（不解析 / 不执行内容）。
-  const renderSyncFieldControl = (field: SyncFeedField) => {
+  const renderSyncFieldControl = (field: SyncFeedField, disabled: boolean) => {
     const value = syncFieldValues[field.id] ?? "";
     const setValue = (next: string) =>
       setSyncFieldValues((prev) => ({ ...prev, [field.id]: next }));
@@ -174,6 +185,7 @@ export function EditFeedDialog({
           value={value}
           onChange={(event) => setValue(event.target.value)}
           placeholder={field.placeholder}
+          disabled={disabled}
           rows={3}
           className="w-full text-sm"
         />
@@ -185,6 +197,7 @@ export function EditFeedDialog({
           ariaLabel={field.label}
           value={value}
           onChange={setValue}
+          disabled={disabled}
           options={(field.options ?? []).map((option) => ({
             value: option.value,
             label: option.label,
@@ -200,11 +213,13 @@ export function EditFeedDialog({
         value={value}
         onChange={(event) => setValue(event.target.value)}
         placeholder={field.placeholder}
+        disabled={disabled}
         autoComplete="off"
         className={cn(
           "w-full rounded-field border border-border bg-background px-3 py-2 text-sm",
           "focus:outline-none focus:ring-2 focus:ring-primary/50",
           "placeholder:text-muted-foreground",
+          "disabled:cursor-not-allowed disabled:bg-secondary/50 disabled:text-muted-foreground",
         )}
       />
     );
@@ -227,18 +242,28 @@ export function EditFeedDialog({
       // 同步源托管订阅：不走本地合并预览，单次 PUT 把标题 / 地址 / 额外字段一起回写同步源；
       // 远端拒绝（含重复地址 / 嵌套规则等）时后端原样带 message，这里直接回显，不弹合并。
       if (isPluginSource) {
-        const syncFieldMap: Record<string, string> = {};
-        for (const field of syncFields) {
-          syncFieldMap[field.id] = syncFieldValues[field.id] ?? "";
+        if (syncPluginUnavailable) {
+          // 插件停用/不可用期间远端字段只读：仅提交本地字段，后端通用网关只改本地列。
+          await updateFeed.mutateAsync({
+            id: feed.id,
+            title: feed.title,
+            folderId: feed.folderId,
+            summaryPromptReminder,
+          });
+        } else {
+          const syncFieldMap: Record<string, string> = {};
+          for (const field of syncFields) {
+            syncFieldMap[field.id] = syncFieldValues[field.id] ?? "";
+          }
+          await updateFeed.mutateAsync({
+            id: feed.id,
+            title: title.trim(),
+            folderId: feed.folderId,
+            summaryPromptReminder,
+            url: trimmedUrl,
+            syncFields: syncFieldMap,
+          });
         }
-        await updateFeed.mutateAsync({
-          id: feed.id,
-          title: title.trim(),
-          folderId: feed.folderId,
-          summaryPromptReminder,
-          url: trimmedUrl,
-          syncFields: syncFieldMap,
-        });
       } else if (urlChanged) {
         // 本地 RSS：改地址先撞车探测，命中走内联「确认合并」；
         // 地址失败则其它字段一个都不写，避免“部分保存成功却提示更新失败”的误导。
@@ -311,8 +336,7 @@ export function EditFeedDialog({
       }
       onOpenChange(false);
     } catch (err) {
-      // 同步源托管订阅：远端 / 上游拒绝的原文（如「Miniflux 拒绝请求：…」）直接回显；
-      // 本地 RSS 仍走通用兜底文案。
+      // 同步源托管订阅：远端 / 上游拒绝的原文由宿主原样回显；本地 RSS 仍走通用兜底文案。
       if (isPluginSource && err instanceof ApiError && err.message) {
         setError(err.message);
       } else {
@@ -363,13 +387,14 @@ export function EditFeedDialog({
   return (
     <>
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg p-0">
-        <DialogHeader className="p-4">
+      <FormDialogContent>
+        <FormDialogHeader>
           <DialogTitle>{t("feeds.edit_feed")}</DialogTitle>
-        </DialogHeader>
+        </FormDialogHeader>
         {mergePreview?.target ? (
-          <div className="space-y-4 px-4 pb-4">
-            <div className="space-y-1">
+          <div className="flex min-h-0 flex-1 flex-col">
+            <FormDialogBody>
+              <div className="space-y-1">
               <h3 className="text-sm font-medium text-foreground">
                 {t("feeds.url_conflict_title")}
               </h3>
@@ -382,12 +407,13 @@ export function EditFeedDialog({
                 })}
               </p>
             </div>
-            {error && (
-              <div className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-                {error}
-              </div>
-            )}
-            <div className="flex justify-end gap-2 border-t border-border pt-4">
+              {error && (
+                <div className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                  {error}
+                </div>
+              )}
+            </FormDialogBody>
+            <FormDialogFooter>
               <button
                 type="button"
                 onClick={handleCancelMerge}
@@ -410,10 +436,21 @@ export function EditFeedDialog({
               >
                 {isMerging ? t("settings.saving") : t("feeds.url_merge_confirm")}
               </button>
-            </div>
+            </FormDialogFooter>
           </div>
         ) : (
-        <form onSubmit={handleSubmit} className="space-y-4 px-4 pb-4">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <FormDialogBody>
+          {syncPluginUnavailable && (
+            <div
+              data-slot="sync-plugin-paused"
+              className="rounded-md border border-border bg-secondary/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+            >
+              {t("feeds.sync_plugin_paused_edit_hint", {
+                plugin: syncPluginLabel,
+              })}
+            </div>
+          )}
           <div className="space-y-2">
             <label
               htmlFor="feed-title-input"
@@ -427,12 +464,16 @@ export function EditFeedDialog({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={feed?.title}
+              readOnly={syncPluginUnavailable}
+              aria-disabled={syncPluginUnavailable || undefined}
               className={cn(
                 "w-full rounded-field border border-border bg-background px-3 py-2 text-sm",
                 "focus:outline-none focus:ring-2 focus:ring-primary/50",
                 "placeholder:text-muted-foreground",
+                syncPluginUnavailable &&
+                  "cursor-not-allowed bg-secondary/50 text-muted-foreground focus:ring-0",
               )}
-              autoFocus
+              autoFocus={!syncPluginUnavailable}
             />
             {/* 52-3：清空名称 = 存成默认名称（后端重抓取该源的 feed 标题） */}
             {isResetToDefault && (
@@ -457,7 +498,8 @@ export function EditFeedDialog({
                 type="text"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
-                readOnly={!urlEditing}
+                readOnly={!urlEditing || syncPluginUnavailable}
+                aria-disabled={syncPluginUnavailable || undefined}
                 title={url}
                 placeholder={feed?.url}
                 spellCheck={false}
@@ -496,7 +538,9 @@ export function EditFeedDialog({
               {/* 「修改」与「复制」并排、同款方形图标按钮：点它切换地址可编辑（默认只读展示） */}
               <button
                 type="button"
+                disabled={syncPluginUnavailable}
                 onClick={() => {
+                  if (syncPluginUnavailable) return;
                   if (urlEditing) {
                     // 退出编辑：把输入框复位回已保存的地址
                     setUrl(feed?.url ?? "");
@@ -505,18 +549,35 @@ export function EditFeedDialog({
                     setUrlEditing(true);
                   }
                 }}
-                title={urlEditing ? t("feeds.url_edit_cancel") : t("feeds.url_edit")}
-                aria-label={urlEditing ? t("feeds.url_edit_cancel") : t("feeds.url_edit")}
+                title={
+                  syncPluginUnavailable
+                    ? t("feeds.sync_plugin_fields_locked")
+                    : urlEditing
+                      ? t("feeds.url_edit_cancel")
+                      : t("feeds.url_edit")
+                }
+                aria-label={
+                  syncPluginUnavailable
+                    ? t("feeds.sync_plugin_fields_locked")
+                    : urlEditing
+                      ? t("feeds.url_edit_cancel")
+                      : t("feeds.url_edit")
+                }
                 className={cn(
                   "flex size-9 shrink-0 items-center justify-center rounded-[var(--radius)]",
                   "border border-border bg-background text-muted-foreground",
                   "transition-colors hover:bg-secondary hover:text-foreground",
+                  "disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-background",
                 )}
               >
-                {urlEditing ? <X className="size-4" /> : <Pencil className="size-4" />}
+                {urlEditing && !syncPluginUnavailable ? (
+                  <X className="size-4" />
+                ) : (
+                  <Pencil className="size-4" />
+                )}
               </button>
             </div>
-            {urlEditing && (
+            {urlEditing && !syncPluginUnavailable && (
               <p className="text-xs text-muted-foreground">
                 {t("feeds.url_change_hint")}
               </p>
@@ -565,7 +626,7 @@ export function EditFeedDialog({
                     {field.label}
                     {field.required && <span className="text-destructive"> *</span>}
                   </label>
-                  {renderSyncFieldControl(field)}
+                  {renderSyncFieldControl(field, syncPluginUnavailable)}
                   {field.help && (
                     <p className="text-[11px] text-muted-foreground/70">
                       {field.help}
@@ -680,8 +741,10 @@ export function EditFeedDialog({
             </div>
           </div>
 
-          {/* 底部按钮区：对齐 Nextflux 的 Modal.Footer（border-t + p-4） */}
-          <div className="flex justify-end gap-2 border-t border-border pt-4">
+          </FormDialogBody>
+
+          {/* 底部按钮区：固定不随表单主体滚动 */}
+          <FormDialogFooter>
             <button
               type="button"
               onClick={handleClose}
@@ -703,10 +766,10 @@ export function EditFeedDialog({
             >
               {submitting ? t("settings.saving") : t("actions.save")}
             </button>
-          </div>
+          </FormDialogFooter>
         </form>
         )}
-      </DialogContent>
+      </FormDialogContent>
     </Dialog>
     {isMCPFeed && (
       <MCPSubscriptionWizard

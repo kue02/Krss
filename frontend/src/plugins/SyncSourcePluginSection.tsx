@@ -100,12 +100,28 @@ export function SyncSourcePluginSection({
         </div>
       )}
 
-      {belongsToThis ? (
-        <SyncSourceStatusPanel icon={plugin.icon} name={plugin.name} active={isActive} />
-      ) : myProviders.length === 0 ? (
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          {t("plugins.sync_manage_hint")}
+      {!plugin.enabled && (
+        <p
+          data-slot="sync-plugin-paused"
+          className="rounded-lg border border-border/60 bg-secondary/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+        >
+          {t("plugins.sync_paused_preserved", { plugin: plugin.name })}
         </p>
+      )}
+
+      {belongsToThis ? (
+        <SyncSourceStatusPanel
+          icon={plugin.icon}
+          name={plugin.name}
+          active={isActive}
+          pluginEnabled={plugin.enabled}
+        />
+      ) : myProviders.length === 0 ? (
+        plugin.enabled && (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {t("plugins.sync_manage_hint")}
+          </p>
+        )
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           {renderSelect && (

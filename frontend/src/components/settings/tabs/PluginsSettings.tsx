@@ -60,6 +60,7 @@ import {
 } from "@/plugins/useContributions";
 import { PLUGIN_VIEWS_QUERY_KEY } from "@/plugins/usePluginViews";
 import { SYNC_ADD_POLICY_QUERY_KEY } from "@/plugins/syncSourceKeys";
+import { PLUGIN_CATALOG_QUERY_KEY } from "@/plugins/usePluginCatalog";
 import { queryClient } from "@/lib/queryClient";
 import { parseHtml } from "@/lib/parse-html";
 import { HeroSwitch } from "@/components/ui/hero-switch";
@@ -892,6 +893,7 @@ export function PluginsSettings() {
     });
     void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
     void queryClient.invalidateQueries({ queryKey: SYNC_ADD_POLICY_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_QUERY_KEY });
     void refreshPluginAreas();
   }, []);
 

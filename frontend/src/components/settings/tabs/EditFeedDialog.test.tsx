@@ -99,17 +99,27 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogContent: ({
     children,
     className,
+    ...rest
   }: {
     children: ReactNode;
     className?: string;
-  }) => <div className={className}>{children}</div>,
+  } & Record<string, unknown>) => (
+    <div className={className} {...rest}>
+      {children}
+    </div>
+  ),
   DialogHeader: ({
     children,
     className,
+    ...rest
   }: {
     children: ReactNode;
     className?: string;
-  }) => <div className={className}>{children}</div>,
+  } & Record<string, unknown>) => (
+    <div className={className} {...rest}>
+      {children}
+    </div>
+  ),
   DialogTitle: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
@@ -400,7 +410,7 @@ describe("EditFeedDialog", () => {
 
   // ---- 同步源托管订阅（plugin 源）：通用字段区 + 单次 PUT + 错误原文回显 ----
 
-  function pluginFixture() {
+  function pluginFixture(enabled = true) {
     return {
       id: "miniflux",
       name: "Miniflux",
@@ -408,7 +418,7 @@ describe("EditFeedDialog", () => {
       version: "1.0.0",
       builtin: false,
       transport: "http",
-      enabled: true,
+      enabled,
       actions: [],
       sections: [],
       schema: { groups: [] },
@@ -545,6 +555,105 @@ describe("EditFeedDialog", () => {
       ).toBeTruthy();
     });
     expect(mockOnOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("plugin 源停用：远端字段只读保留、提示文案动态带插件名，本地摘要提示仍可保存", async () => {
+    mockPluginCatalog.mockReturnValue([pluginFixture(false)]);
+    render(
+      <EditFeedDialog
+        feed={buildPluginFeed({ summaryPromptReminder: "旧提示" })}
+        open
+        onOpenChange={mockOnOpenChange}
+      />,
+    );
+
+    const hint = screen.getByText("feeds.sync_plugin_paused_edit_hint");
+    expect(hint).toBeTruthy();
+    // 动态插件名由 catalog 提供，宿主不写死插件名
+    expect(mockPluginCatalog()).toHaveLength(1);
+
+    const title = screen.getByLabelText("feeds.feed_title") as HTMLInputElement;
+    expect(title.readOnly).toBe(true);
+    const url = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
+    expect(url.readOnly).toBe(true);
+    const editUrl = screen.getByRole("button", {
+      name: "feeds.sync_plugin_fields_locked",
+    }) as HTMLButtonElement;
+    expect(editUrl.disabled).toBe(true);
+    const note = screen.getByLabelText("备注") as HTMLTextAreaElement;
+    expect(note.disabled).toBe(true);
+    expect(note.value).toBe("已有备注");
+
+    // 本地设置（摘要提示）仍可编辑并保存；提交只带本地字段，不等同整单改远端
+    fireEvent.change(screen.getByLabelText("feeds.summary_prompt_reminder"), {
+      target: { value: "停用期间仍可保存的本地提示" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
+
+    await waitFor(() => {
+      expect(mockMutateAsync).toHaveBeenCalledWith({
+        id: "feed-1",
+        title: "Feed Title",
+        folderId: "folder-1",
+        summaryPromptReminder: "停用期间仍可保存的本地提示",
+      });
+    });
+    // 停用期间不提交 url / syncFields，避免触发远端字段写入
+    const payload = mockMutateAsync.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty("url");
+    expect(payload).not.toHaveProperty("syncFields");
+    await waitFor(() => {
+      expect(mockUpdateFeedProxy).toHaveBeenCalled();
+    });
+  });
+
+  it("通用长表单：任意插件声明多个 feedFields 都放进可滚动的通用弹层主体", () => {
+    const longFields = Array.from({ length: 12 }, (_, index) => ({
+      id: `field_${index + 1}`,
+      label: `字段 ${index + 1}`,
+      type: "textarea" as const,
+      default: `默认值 ${index + 1}`,
+    }));
+    mockPluginCatalog.mockReturnValue([
+      {
+        id: "long-form-source",
+        name: "Long Form Source",
+        description: "",
+        version: "1.0.0",
+        builtin: false,
+        transport: "http",
+        enabled: true,
+        actions: [],
+        sections: [],
+        schema: { groups: [] },
+        sync: { feedFields: longFields },
+      },
+    ]);
+    render(
+      <EditFeedDialog
+        feed={buildFeed({
+          sourceType: "plugin",
+          syncSource: { pluginId: "long-form-source", label: "Long Form Source" },
+          syncFields: {},
+        })}
+        open
+        onOpenChange={mockOnOpenChange}
+      />,
+    );
+
+    expect(screen.getAllByText(/^字段 \d+$/)).toHaveLength(12);
+    const content = document.querySelector('[data-slot="form-dialog-content"]');
+    expect(content?.className).toContain("max-h-[calc(100dvh-2rem)]");
+    expect(content?.className).toContain("flex-col");
+    expect(content?.className).toContain("overflow-hidden");
+    const body = document.querySelector('[data-slot="form-dialog-body"]');
+    expect(body?.className).toContain("min-h-0");
+    expect(body?.className).toContain("flex-1");
+    expect(body?.className).toContain("overflow-y-auto");
+    const header = document.querySelector('[data-slot="form-dialog-header"]');
+    expect(header?.className).toContain("shrink-0");
+    const footer = document.querySelector('[data-slot="form-dialog-footer"]');
+    expect(footer?.className).toContain("shrink-0");
   });
 
   it("本地 RSS：插件声明的字段区块不渲染", () => {

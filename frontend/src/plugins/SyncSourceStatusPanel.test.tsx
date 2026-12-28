@@ -108,6 +108,21 @@ describe("SyncSourceStatusPanel", () => {
     expect(screen.queryByText("plugins.sync_trigger")).toBeNull();
   });
 
+  it("所属插件停用：保留阻断原因，但不显示去启用授权的通用引导", async () => {
+    mocks.fetchSyncSourceStatus.mockResolvedValue({
+      ...ACTIVE_STATUS,
+      enabled: false,
+      reason: "同步源插件「GitHub」已停用",
+    });
+    render(<SyncSourceStatusPanel pluginEnabled={false} />);
+
+    await waitFor(() =>
+      expect(screen.getByText("同步源插件「GitHub」已停用")).toBeTruthy(),
+    );
+    expect(screen.queryByText("plugins.sync_manage_hint")).toBeNull();
+    expect(screen.queryByText("plugins.sync_trigger")).toBeNull();
+  });
+
   it("状态加载失败：展示失败原因与重试按钮", async () => {
     mocks.fetchSyncSourceStatus.mockRejectedValue(new Error("boom"));
     render(<SyncSourceStatusPanel />);

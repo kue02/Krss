@@ -11,7 +11,13 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh" } }),
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, string>) =>
+      params && typeof params.plugin === "string"
+        ? `${key}:${params.plugin}`
+        : key,
+    i18n: { language: "zh" },
+  }),
 }));
 vi.mock("@/stores/toast-store", () => ({ showToast: mocks.showToast }));
 vi.mock("./api", async (importOriginal) => ({
@@ -128,6 +134,41 @@ describe("SyncSourcePluginSection", () => {
         "default",
       ),
     );
+  });
+
+  it("插件停用：通用卡片显示暂停保留文案（动态插件名），不显示去启用授权的引导", async () => {
+    mocks.fetchProviders.mockResolvedValue([
+      provider({ pluginId: "other-reader", id: "default", selected: true }),
+    ]);
+    mocks.fetchSyncSourceStatus.mockResolvedValue({
+      ...activeStatus,
+      pluginId: "other-reader",
+      label: "Other Reader",
+      configured: true,
+      enabled: false,
+      reason: "同步源插件「Other Reader」已停用",
+    });
+
+    render(
+      <SyncSourcePluginSection
+        plugin={plugin({
+          id: "other-reader",
+          name: "Other Reader",
+          enabled: false,
+        })}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(document.querySelector('[data-slot="sync-plugin-paused"]')).toBeTruthy(),
+    );
+    expect(screen.getByText("plugins.sync_paused_preserved:Other Reader")).toBeTruthy();
+    // 停用态由暂停说明接管，不再展示「去插件列表启用并授权」的通用引导
+    await waitFor(() =>
+      expect(document.querySelector('[data-slot="sync-status"]')).toBeTruthy(),
+    );
+    expect(screen.queryByText("plugins.sync_manage_hint")).toBeNull();
+    expect(document.body.textContent).not.toContain("Miniflux");
   });
 
   it("插件未暴露 Provider：显示启用 / 授权引导", async () => {

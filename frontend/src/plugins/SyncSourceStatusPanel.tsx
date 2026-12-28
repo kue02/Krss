@@ -35,6 +35,7 @@ export function SyncSourceStatusPanel({
   icon,
   name,
   active = false,
+  pluginEnabled = true,
 }: {
   /** 当前同步源插件图标名（可选） */
   icon?: string;
@@ -42,6 +43,8 @@ export function SyncSourceStatusPanel({
   name?: string;
   /** 是否为当前生效的同步源（卡片内展示「当前同步源」标记） */
   active?: boolean;
+  /** 所属插件是否启用；停用时由插件卡片展示暂停说明，不再显示「去启用授权」的通用引导 */
+  pluginEnabled?: boolean;
 } = {}) {
   const { t } = useTranslation();
   const [status, setStatus] = useState<SyncSourceStatus | null>(null);
@@ -197,9 +200,11 @@ export function SyncSourceStatusPanel({
               {reason}
             </p>
           )}
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {t("plugins.sync_manage_hint")}
-          </p>
+          {pluginEnabled && (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {t("plugins.sync_manage_hint")}
+            </p>
+          )}
         </div>
       ) : (
         <div className="space-y-1.5 text-xs">
