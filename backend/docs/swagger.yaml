@@ -3305,6 +3305,38 @@ definitions:
       updated:
         type: integer
     type: object
+  krss_backend_internal_service.RemoteAccessItem:
+    properties:
+      description:
+        type: string
+      enabled:
+        type: boolean
+      endpoints:
+        items:
+          $ref: '#/definitions/plugin.RemoteAccessEndpoint'
+        type: array
+      error:
+        type: string
+      granted:
+        type: boolean
+      message:
+        type: string
+      name:
+        type: string
+      pluginId:
+        type: string
+      state:
+        type: string
+      version:
+        type: string
+    type: object
+  krss_backend_internal_service.RemoteAccessListResult:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.RemoteAccessItem'
+        type: array
+    type: object
   krss_backend_internal_service.SettingsExport:
     properties:
       excludedKeys:
@@ -4192,6 +4224,18 @@ definitions:
       en:
         type: string
       zh:
+        type: string
+    type: object
+  plugin.RemoteAccessEndpoint:
+    properties:
+      kind:
+        description: public | tailnet | login
+        type: string
+      label:
+        description: 界面展示名，如「临时隧道」「自有域名」「Tailnet」
+        type: string
+      url:
+        description: 地址（http(s) URL）
         type: string
     type: object
   plugin.RowAction:
@@ -9310,6 +9354,20 @@ paths:
       summary: List proxy sources
       tags:
       - proxy
+  /remote-access:
+    get:
+      description: 聚合所有声明 remote.access 的插件及其隧道状态；单条调用超时 / 失败 / panic 只把该条降级为 error，不阻塞其它插件。Message
+        / Endpoints 由插件保证不含凭据。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.RemoteAccessListResult'
+      summary: 远程访问插件清单
+      tags:
+      - plugins
   /settings/ai:
     get:
       description: Get the AI provider configuration with masked API keys

@@ -66,6 +66,7 @@ const (
 type pluginManifest struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
+	Description  string   `json:"description,omitempty"`
 	Version      string   `json:"version"`
 	Icon         string   `json:"icon,omitempty"`
 	Transport    string   `json:"transport"`
@@ -162,6 +163,8 @@ type PluginHost struct {
 
 	// wrapperBin 包装进程二进制路径（测试注入；默认 os.Executable()）。
 	wrapperBin string
+	// grants 授权仓储（K0 · F3 声明 ≠ 授权）；nil 时沿用「声明即放行」既有口径。
+	grants repository.PluginGrantRepository
 	// dataDir 宿主数据目录（沙箱 profile 拒绝清单用；缺省取插件根目录上级）。
 	dataDir string
 	// memoryWatchdogBytes RSS watchdog 阈值（字节）；0 = 关闭。Darwin 专用，其它平台由 rlimit / Job 承接。
@@ -216,6 +219,12 @@ func WithPluginWrapperBinary(path string) PluginHostOption {
 // WithPluginDataDir 宿主数据目录（沙箱 profile 拒绝清单用；缺省取插件根目录的上级）。
 func WithPluginDataDir(dir string) PluginHostOption {
 	return func(h *PluginHost) { h.dataDir = strings.TrimSpace(dir) }
+}
+
+// WithHostGrantRepo 接入授权仓储：remote.access 等权限词的「声明 ≠ 授权」门禁在 spawn
+// 前再过一道，未授权的远程访问插件不会以放松后的沙箱 / rlimit 启动。nil 沿用旧口径。
+func WithHostGrantRepo(grants repository.PluginGrantRepository) PluginHostOption {
+	return func(h *PluginHost) { h.grants = grants }
 }
 
 // WithPluginMemoryWatchdog 配置内存 RSS 采样 watchdog（阈值字节、采样间隔）；≤0 关闭。
@@ -523,17 +532,26 @@ func newShellPlugin(manifest pluginManifest) plugin.Plugin {
 	if name == "" {
 		name = manifest.ID
 	}
+	description := strings.TrimSpace(manifest.Description)
+	if description == "" {
+		description = "外部插件（已停用）——启用后才加载它的能力。"
+	}
 	return shellPlugin{meta: plugin.Meta{
 		ID:          manifest.ID,
 		Name:        name,
-		Description: "外部插件（已停用）——启用后才加载它的能力。",
+		Description: description,
 		Version:     manifest.Version,
 		Icon:        manifest.Icon,
 		Builtin:     false,
 		Transport:   plugin.TransportHTTP,
 		Permissions: manifest.Permissions,
 		Network:     manifest.Network,
-		Sync:        manifest.Sync,
+		// 停用壳也带 manifest 里的设置 schema / 字典 / 标题：停用态下设置页仍能渲染表单
+		// （勾回来之前先填好配置，比如远程访问插件的 token），而不是整块消失。
+		Settings: manifest.Settings,
+		I18n:     manifest.I18n,
+		Title:    manifest.Title,
+		Sync:     manifest.Sync,
 	}}
 }
 
@@ -558,7 +576,7 @@ func (h *PluginHost) startLocked(ctx context.Context, manifest pluginManifest) e
 	}
 	p.client = plugin.NewRemoteClient(p.socketPath, p.token)
 
-	err := h.spawnLocked(p)
+	err := h.spawnLocked(ctx, p)
 	if err == nil {
 		err = h.registerLocked(p)
 	}
@@ -604,7 +622,7 @@ var pluginLogMaxBytes int64 = 5 << 20
 //
 // 文件系统隔离（可移植缓解）：HOME / TMPDIR / TMP / TEMP / XDG_* 一律指到插件专属目录
 // （0700），不继承真实用户 HOME，避免插件凭环境变量定位到用户配置 / 缓存目录。
-func pluginChildEnv(pluginDir, socketPath, token, id, apiBase string) []string {
+func pluginChildEnv(pluginDir, socketPath, token, id, apiBase string, remoteAccess bool) []string {
 	homeDir := filepath.Join(pluginDir, ".home")
 	tmpDir := filepath.Join(pluginDir, "tmp")
 	_ = os.MkdirAll(filepath.Join(homeDir, ".config"), 0o700)
@@ -646,7 +664,50 @@ func pluginChildEnv(pluginDir, socketPath, token, id, apiBase string) []string {
 		"KRSS_PLUGIN_ID="+id,
 		"KRSS_PLUGIN_API="+apiBase,
 	)
+	// 远程访问插件（已授权）：长驻隧道进程，SDK 据此跳过 CPU / 地址空间自限；
+	// 与沙箱 profile 放宽同一份门禁判断（declared && granted）。未授权不注入。
+	if remoteAccess {
+		env = append(env, "KRSS_PLUGIN_REMOTE_ACCESS=1")
+	}
 	return env
+}
+
+// declaresPermission 判断权限切片是否含某权限（去空白规范化、大小写敏感；口径同
+// plugin.DeclaresPermission）。空权限词返回 false。
+func declaresPermission(permissions []string, want string) bool {
+	want = strings.TrimSpace(want)
+	if want == "" {
+		return false
+	}
+	for _, item := range permissions {
+		if strings.TrimSpace(item) == want {
+			return true
+		}
+	}
+	return false
+}
+
+// remoteAccessGranted 判断该外部插件是否已获 remote.access 授权：
+//   - 无授权仓储（h.grants == nil）：沿用既有「声明即放行」口径，返回 true；
+//   - 仓储在读：plugin_grants 里有 capability=remote.access 授权行才算已授权；
+//     读仓储失败按未授权保守处理（不放松沙箱 / rlimit）。
+func (h *PluginHost) remoteAccessGranted(ctx context.Context, pluginID string) bool {
+	if h.grants == nil {
+		return true
+	}
+	rows, err := h.grants.List(ctx, pluginID)
+	if err != nil {
+		logger.Warn("读插件授权失败，remote.access 按未授权保守处理",
+			"module", "service", "action", "spawn", "resource", "plugin", "plugin_id", pluginID, "error", err)
+		return false
+	}
+	for _, row := range rows {
+		if row.Kind == repository.PluginGrantKindCapability &&
+			strings.TrimSpace(row.Value) == plugin.PermissionRemoteAccess {
+			return true
+		}
+	}
+	return false
 }
 
 // stripProxyUserinfo 剥掉代理 URL 里内嵌的账号口令（user:pass@host），避免把宿主代理
@@ -696,17 +757,20 @@ func resolvePluginEntry(dir, entrypoint, id string) (string, error) {
 }
 
 // spawnLocked 起进程 + 轮询 /ready（进程先退出算一次崩溃，不用等满超时）。
-func (h *PluginHost) spawnLocked(p *externalPluginProcess) error {
+// remoteAccess = 声明了 remote.access 且已获授权：放松沙箱 profile、注入放宽 rlimit 的环境变量。
+func (h *PluginHost) spawnLocked(ctx context.Context, p *externalPluginProcess) error {
 	entry, err := resolvePluginEntry(p.dir, p.manifest.Entrypoint, p.id)
 	if err != nil {
 		return err
 	}
-	cmd, err := h.buildPluginCommand(p, entry)
+	remoteAccess := declaresPermission(p.manifest.Permissions, plugin.PermissionRemoteAccess) &&
+		h.remoteAccessGranted(ctx, p.id)
+	cmd, err := h.buildPluginCommand(p, entry, remoteAccess)
 	if err != nil {
 		return err
 	}
 	cmd.Dir = p.dir
-	env := pluginChildEnv(p.dir, p.socketPath, p.token, p.id, h.apiBase)
+	env := pluginChildEnv(p.dir, p.socketPath, p.token, p.id, h.apiBase, remoteAccess)
 	// 走包装进程时打上标记 + 目标路径；包装进程据此先收紧 rlimit 再 exec 成插件。
 	if wrapper := h.resolveWrapperBinary(); wrapper != "" {
 		env = append(env, envPluginWrap+"=1", envPluginTarget+"="+entry)
@@ -841,7 +905,7 @@ func (h *PluginHost) supervise(p *externalPluginProcess, initialErr error) {
 
 		h.mu.Lock()
 		h.killLocked(p) // 收拾上一轮残留（/meta 失败那种：进程可能还在）
-		spawnErr := h.spawnLocked(p)
+		spawnErr := h.spawnLocked(context.Background(), p)
 		if spawnErr == nil {
 			spawnErr = h.registerLocked(p)
 		}
@@ -1265,6 +1329,10 @@ func (p placeholderPlugin) Meta() plugin.Meta {
 		Permissions:     p.manifest.Permissions,
 		Network:         p.manifest.Network,
 		CredentialSites: p.manifest.CredentialSites,
+		// 与停用壳同理：起不来的插件也保留 manifest 设置 schema，排障时能看到并修改配置。
+		Settings: p.manifest.Settings,
+		I18n:     p.manifest.I18n,
+		Title:    p.manifest.Title,
 	}
 }
 func (placeholderPlugin) Actions() []plugin.Action                   { return nil }

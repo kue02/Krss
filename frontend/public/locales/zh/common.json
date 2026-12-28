@@ -2874,5 +2874,24 @@
     "theme": "主题",
     "reading": "阅读",
     "views": "视图"
+  },
+  "remote_access": {
+    "title": "远程访问",
+    "state_running": "运行中",
+    "state_starting": "启动中",
+    "state_needs_login": "等待登录",
+    "state_unconfigured": "未配置",
+    "state_stopped": "已停止",
+    "state_disabled": "未启用",
+    "state_unauthorized": "未授权",
+    "state_error": "出错",
+    "state_unknown": "未知状态",
+    "login_link": "前往登录",
+    "copied": "链接已复制",
+    "copy_failed": "复制失败，请手动复制",
+    "copy": "复制链接",
+    "qr_title": "扫码访问",
+    "qr_hint": "用手机或另一台设备扫码访问该地址。",
+    "load_failed": "远程访问清单加载失败"
   }
 }
