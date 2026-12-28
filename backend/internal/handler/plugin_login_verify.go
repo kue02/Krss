@@ -135,6 +135,7 @@ func writeVerifyProxyResponse(c echo.Context, token string, resp *service.Plugin
 		extraOrigins = resp.Origins[1:]
 	}
 	verifyOrigins := newVerifyProxyOrigins(prefix, mainOrigin, extraOrigins)
+	publicOrigin := verifyPublicOrigin(c)
 	headers := c.Response().Header()
 	setVerifyCORSHeaders(c)
 	headers.Set("Cache-Control", "no-store")
@@ -165,9 +166,24 @@ func writeVerifyProxyResponse(c echo.Context, token string, resp *service.Plugin
 		// 上游 403 等 JSON 里的 redirect / next 也常带同源绝对 URL（知乎风控返回
 		// {"error":{"redirect":"https:\/\/www.zhihu.com\/account\/unhuman?..."}}），
 		// 前端脚本会直接 location.href = redirect；不改写就会跳出代理会话。
-		body = rewriteVerifyJSONBodyFor(body, prefix, verifyOrigins, resp.Origin)
+		body = rewriteVerifyJSONBodyFor(body, prefix, verifyOrigins, resp.Origin, publicOrigin)
 	}
 	return c.Blob(resp.Status, contentType, body)
+}
+
+// verifyPublicOrigin 返回浏览器访问宿主用的 scheme://host，用于 JSON 里的代理地址。
+// 上游验证页 JS 会用 new URL(str) 校验重写后的脚本/资源地址，相对路径会校验失败，
+// 因此 JSON 里的改写结果必须带上宿主绝对 origin。
+func verifyPublicOrigin(c echo.Context) string {
+	host := strings.TrimSpace(c.Request().Host)
+	if host == "" {
+		return ""
+	}
+	scheme := "http"
+	if c.Request().TLS != nil || strings.EqualFold(strings.TrimSpace(c.Request().Header.Get("X-Forwarded-Proto")), "https") {
+		scheme = "https"
+	}
+	return scheme + "://" + host
 }
 
 func setVerifyCORSHeaders(c echo.Context) {
@@ -358,10 +374,10 @@ func rewriteVerifyBodyURLsFor(body []byte, prefix string, om verifyProxyOrigins,
 // rewriteVerifyJSONBody 递归改写 JSON 响应里的字符串 URL，使其留在验证会话前缀下。
 func rewriteVerifyJSONBody(body []byte, prefix, origin string, extraOrigins ...string) []byte {
 	om := newVerifyProxyOrigins(prefix, origin, extraOrigins)
-	return rewriteVerifyJSONBodyFor(body, prefix, om, origin)
+	return rewriteVerifyJSONBodyFor(body, prefix, om, origin, "")
 }
 
-func rewriteVerifyJSONBodyFor(body []byte, prefix string, om verifyProxyOrigins, targetOrigin string) []byte {
+func rewriteVerifyJSONBodyFor(body []byte, prefix string, om verifyProxyOrigins, targetOrigin, publicOrigin string) []byte {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
 		return body
@@ -370,25 +386,25 @@ func rewriteVerifyJSONBodyFor(body []byte, prefix string, om verifyProxyOrigins,
 	if err := json.Unmarshal(trimmed, &v); err != nil {
 		return body
 	}
-	out, err := json.Marshal(rewriteVerifyJSONValue(v, prefix, om, targetOrigin))
+	out, err := json.Marshal(rewriteVerifyJSONValue(v, prefix, om, targetOrigin, publicOrigin))
 	if err != nil {
 		return body
 	}
 	return out
 }
 
-func rewriteVerifyJSONValue(v any, prefix string, om verifyProxyOrigins, targetOrigin string) any {
+func rewriteVerifyJSONValue(v any, prefix string, om verifyProxyOrigins, targetOrigin, publicOrigin string) any {
 	switch t := v.(type) {
 	case string:
-		return rewriteVerifyJSONStringFor(t, prefix, om, targetOrigin)
+		return rewriteVerifyJSONStringFor(t, prefix, om, targetOrigin, publicOrigin)
 	case []any:
 		for i := range t {
-			t[i] = rewriteVerifyJSONValue(t[i], prefix, om, targetOrigin)
+			t[i] = rewriteVerifyJSONValue(t[i], prefix, om, targetOrigin, publicOrigin)
 		}
 		return t
 	case map[string]any:
 		for k, val := range t {
-			t[k] = rewriteVerifyJSONValue(val, prefix, om, targetOrigin)
+			t[k] = rewriteVerifyJSONValue(val, prefix, om, targetOrigin, publicOrigin)
 		}
 		return t
 	default:
@@ -398,10 +414,16 @@ func rewriteVerifyJSONValue(v any, prefix string, om verifyProxyOrigins, targetO
 
 func rewriteVerifyJSONString(raw, prefix, origin string, extraOrigins ...string) string {
 	om := newVerifyProxyOrigins(prefix, origin, extraOrigins)
-	return rewriteVerifyJSONStringFor(raw, prefix, om, origin)
+	return rewriteVerifyJSONStringFor(raw, prefix, om, origin, "")
 }
 
-func rewriteVerifyJSONStringFor(raw, prefix string, om verifyProxyOrigins, targetOrigin string) string {
+func rewriteVerifyJSONStringFor(raw, prefix string, om verifyProxyOrigins, targetOrigin, publicOrigin string) string {
+	absProxy := func(path string) string {
+		if publicOrigin == "" {
+			return path
+		}
+		return strings.TrimRight(publicOrigin, "/") + path
+	}
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return raw
@@ -423,22 +445,22 @@ func rewriteVerifyJSONStringFor(raw, prefix string, om verifyProxyOrigins, targe
 		}
 		for _, prefixURL := range variants {
 			if s == prefixURL {
-				return base + "/"
+				return absProxy(base + "/")
 			}
 			if strings.HasPrefix(s, prefixURL+"/") {
-				return base + s[len(prefixURL):]
+				return absProxy(base + s[len(prefixURL):])
 			}
 		}
 	}
 	if strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "//") {
 		if om.isProxyPath(s) {
-			return raw
+			return absProxy(s)
 		}
 		base := om.baseForTarget(targetOrigin)
 		if base == "" {
 			base = prefix
 		}
-		return base + s
+		return absProxy(base + s)
 	}
 	return raw
 }
