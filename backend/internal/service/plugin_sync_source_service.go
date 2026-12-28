@@ -883,6 +883,7 @@ func (s *syncSourceService) reconcileFeeds(ctx context.Context, pluginID string,
 				FolderID:    folderID,
 				Type:        syncFeedType(remote.Type),
 				SourceType:  model.FeedSourcePlugin,
+				SyncFields:  cloneStringMap(remote.Fields),
 			}
 			created, cerr := s.deps.Feeds.Create(ctx, feed)
 			if cerr != nil {
@@ -968,6 +969,10 @@ func (s *syncSourceService) applyRemoteFeed(ctx context.Context, feed *model.Fee
 	}
 	if desc := strings.TrimSpace(remote.Description); desc != "" {
 		feed.Description = &desc
+	}
+	// 额外字段：远端返回非 nil（含空 map）即整体覆盖；nil 保留本地既有值。
+	if remote.Fields != nil {
+		feed.SyncFields = cloneStringMap(remote.Fields)
 	}
 	feed.FolderID = folderID
 	s.applyRemoteIcon(ctx, feed, remote, false, warn)

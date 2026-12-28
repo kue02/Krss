@@ -564,16 +564,18 @@ func (s *feedService) addManagedFeed(ctx context.Context, trimmedURL string, fol
 	if policy.UnavailableReason != "" {
 		return model.Feed{}, &SyncSourceError{Code: plugin.SyncErrorCodeDisabled, Message: policy.UnavailableReason}
 	}
+	var folder *model.Folder
 	var folderName *string
 	if folderID != nil {
-		folder, err := s.folders.GetByID(ctx, *folderID)
+		loaded, err := s.folders.GetByID(ctx, *folderID)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return model.Feed{}, ErrNotFound
 			}
 			return model.Feed{}, fmt.Errorf("check folder: %w", err)
 		}
-		if err := s.syncFeeds.ValidateManagedFolder(ctx, policy.PluginID, &folder); err != nil {
+		folder = &loaded
+		if err := s.syncFeeds.ValidateManagedFolder(ctx, policy.PluginID, folder); err != nil {
 			return model.Feed{}, err
 		}
 		name := folder.Name
@@ -606,7 +608,12 @@ func (s *feedService) addManagedFeed(ctx context.Context, trimmedURL string, fol
 	if remoteURL == "" {
 		remoteURL = trimmedURL
 	}
+	// 类型跟随所选文件夹：文件夹类型非空时采用 folder.Type，避免订阅在所选文件夹不可见；
+	// 未选文件夹或文件夹无类型时退回请求类型，再缺省 article。
 	finalType := feedType
+	if folder != nil && strings.TrimSpace(folder.Type) != "" {
+		finalType = folder.Type
+	}
 	if finalType == "" {
 		finalType = "article"
 	}
@@ -623,10 +630,12 @@ func (s *feedService) addManagedFeed(ctx context.Context, trimmedURL string, fol
 		IsR18:       isR18,
 	})
 	if err != nil {
+		logger.Error("managed feed local create failed after remote create", "module", "service", "action", "create", "resource", "feed", "result", "failed", "plugin_id", remote.PluginID, "remote_key", remote.Feed.Key, "remote_url", remoteURL, "error", err)
 		return model.Feed{}, err
 	}
 	if err := s.syncFeeds.LinkManagedFeed(ctx, remote.PluginID, remote.Feed.Key, created.ID); err != nil {
 		_ = s.feeds.Delete(ctx, created.ID)
+		logger.Warn("managed feed link failed after local create; remote subscription may remain until next reconcile", "module", "service", "action", "create", "resource", "feed", "result", "failed", "feed_id", created.ID, "plugin_id", remote.PluginID, "remote_key", remote.Feed.Key, "error", err)
 		return model.Feed{}, err
 	}
 	logger.Info("managed feed created", "module", "service", "action", "create", "resource", "feed", "result", "ok", "feed_id", created.ID, "feed_title", created.Title, "plugin_id", remote.PluginID)
@@ -1347,7 +1356,8 @@ func (s *feedService) DeleteBatch(ctx context.Context, ids []int64) error {
 	// Delete and check affected rows to detect missing IDs
 	affected, err := s.feeds.DeleteBatch(ctx, localIDs)
 	if err != nil {
-		logger.Error("feed batch delete failed", "module", "service", "action", "delete", "resource", "feed", "result", "failed", "count", len(ids), "error", err)
+		// 远端已删的托管订阅若本地删除失败，远端残留会在下一轮 pull 对账时重新拉回（自愈合），这里记可对账错误。
+		logger.Error("feed batch delete failed; remote-managed feeds may already be deleted and will reconcile on next sync", "module", "service", "action", "delete", "resource", "feed", "result", "failed", "count", len(ids), "error", err)
 		return err
 	}
 	if affected != int64(len(localIDs)) {
