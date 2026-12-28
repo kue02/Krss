@@ -1,24 +1,16 @@
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ComponentProps, ComponentType } from "react";
+import type { ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertDialog, Button, Chip, Dropdown, Label, Modal, Tabs } from "@heroui/react";
 import type { Components } from "hast-util-to-jsx-runtime";
 import {
-  AtSign,
-  Bell,
-  BookOpenText,
   Compass,
   Download,
   ExternalLink,
-  MessageCircle,
-  MessagesSquare,
   MoreHorizontal,
   Package,
-  Puzzle,
-  Rss,
   Search,
   Upload,
-  MonitorPlay,
 } from "lucide-react";
 import {
   fetchPluginGrants,
@@ -52,6 +44,8 @@ import { PluginTasksPanel } from "@/plugins/PluginTasksPanel";
 import { ProvidersSection } from "@/plugins/ProvidersSection";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { PluginGrantsPanel } from "@/plugins/PluginGrantsPanel";
+import { pluginIcon } from "@/plugins/plugin-icon";
+import { PluginConsentDialog } from "@/plugins/PluginConsentDialog";
 import { refreshPluginAreas, usePluginAreas } from "@/plugins/useAreas";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
 import { isSafeHref, pluginLang, resolveText } from "@/plugins/areas";
@@ -64,26 +58,6 @@ import { queryClient } from "@/lib/queryClient";
 import { parseHtml } from "@/lib/parse-html";
 import { HeroSwitch } from "@/components/ui/hero-switch";
 import { ApiError } from "@/api";
-
-/**
- * 插件图标按 manifest 声明的 icon **名字**映射（不再按插件 id 硬编码）：
- * 插件写 `icon: "bell"` 就命中这里，认不出的（含社区/第三方插件）统一回落 Puzzle。
- */
-const ICON_NAMES: Record<string, ComponentType<{ className?: string }>> = {
-  bell: Bell,
-  rss: Rss,
-  "messages-square": MessagesSquare,
-  youtube: MonitorPlay,
-  "message-circle": MessageCircle,
-  "at-sign": AtSign,
-  "book-open-text": BookOpenText,
-  "rss-icon": Rss,
-  puzzle: Puzzle,
-};
-
-function pluginIcon(icon?: string): ComponentType<{ className?: string }> {
-  return (icon ? ICON_NAMES[icon] : undefined) ?? Puzzle;
-}
 
 /**
  * 来源徽章（契约 v2 §3）：official → 官方、community → 社区、thirdparty → 第三方。
@@ -1593,130 +1567,12 @@ export function PluginsSettings() {
         </AlertDialog.Backdrop>
       </AlertDialog>
 
-      {/* 启用前权限确认：首次启用 / 更新新增声明权限时弹出；允许后按声明全量授权并启用。 */}
-      <AlertDialog>
-        <Button className="hidden" aria-hidden />
-        <AlertDialog.Backdrop
-          isOpen={pendingConsent !== null}
-          onOpenChange={(open) => {
-            if (!open) setPendingConsent(null);
-          }}
-        >
-          <AlertDialog.Container>
-            <AlertDialog.Dialog className="max-w-lg">
-              <AlertDialog.Header>
-                <AlertDialog.Heading>
-                  {t("plugins.consent_title")}
-                </AlertDialog.Heading>
-              </AlertDialog.Header>
-              <AlertDialog.Body>
-                {pendingConsent && (
-                  <div className="space-y-3 text-sm text-muted-foreground">
-                    <p>
-                      {t("plugins.consent_name", { name: pendingConsent.name })}
-                    </p>
-                    {pendingConsent.grants.capabilityEntries.length > 0 && (
-                      <div>
-                        <div className="mb-1.5 text-xs font-medium text-foreground">
-                          {t("plugins.install_permissions")}
-                        </div>
-                        <ul className="space-y-1">
-                          {pendingConsent.grants.capabilityEntries.map((entry) => (
-                            <li
-                              key={entry.value}
-                              className="flex items-baseline justify-between gap-2"
-                            >
-                              <span className="text-foreground">
-                                {entry.unknown
-                                  ? t("plugin_grants.unknown")
-                                  : describePermission(
-                                      entry.value,
-                                      pendingConsent.grants.descriptions,
-                                    )}
-                              </span>
-                              <code className="text-[11px] text-muted-foreground">
-                                {entry.value}
-                              </code>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {pendingConsent.grants.hostEntries.length > 0 && (
-                      <div>
-                        <div className="mb-1.5 text-xs font-medium text-foreground">
-                          {t("plugins.install_hosts")}
-                        </div>
-                        <ul className="space-y-1">
-                          {pendingConsent.grants.hostEntries.map((entry) => (
-                            <li
-                              key={entry.value}
-                              className="flex items-baseline justify-between gap-2"
-                            >
-                              <span className="text-foreground">
-                                {entry.value === "*"
-                                  ? t("plugin_grants.wildcard_host")
-                                  : entry.value}
-                              </span>
-                              {entry.value === "*" && (
-                                <code className="text-[11px] text-muted-foreground">
-                                  {entry.value}
-                                </code>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {(pendingConsent.grants.replaceEntries ?? []).length > 0 && (
-                      <div>
-                        <div className="mb-1.5 text-xs font-medium text-foreground">
-                          {t("plugin_grants.replaces")}
-                        </div>
-                        <ul className="space-y-1">
-                          {(pendingConsent.grants.replaceEntries ?? []).map((entry) => (
-                            <li
-                              key={entry.value}
-                              className="flex items-baseline justify-between gap-2"
-                            >
-                              <span className="text-foreground">
-                                {entry.unknown
-                                  ? t("plugin_grants.unknown")
-                                  : t(`plugin_grants.replace_${entry.value}`)}
-                              </span>
-                              <code className="text-[11px] text-muted-foreground">
-                                {entry.value}
-                              </code>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    <p className="text-xs leading-relaxed">{t("plugins.consent_body")}</p>
-                  </div>
-                )}
-              </AlertDialog.Body>
-              <AlertDialog.Footer>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onPress={() => setPendingConsent(null)}
-                >
-                  {t("plugins.consent_cancel")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  isDisabled={busyId !== null}
-                  onPress={() => void confirmConsent()}
-                >
-                  {t("plugins.consent_confirm")}
-                </Button>
-              </AlertDialog.Footer>
-            </AlertDialog.Dialog>
-          </AlertDialog.Container>
-        </AlertDialog.Backdrop>
-      </AlertDialog>
+      <PluginConsentDialog
+        pending={pendingConsent}
+        busy={busyId !== null}
+        onConfirm={() => void confirmConsent()}
+        onClose={() => setPendingConsent(null)}
+      />
       {/* 插件详情：装之前先看 README。清单只给 readmeUrl，点开时按需拉取 */}
       <Modal>
         <Button className="hidden" aria-hidden />

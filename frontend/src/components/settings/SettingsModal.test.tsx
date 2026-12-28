@@ -30,6 +30,7 @@ vi.mock("./tabs/FeedsSettings", () => ({ FeedsSettings: () => <div>tab-feeds</di
 vi.mock("./tabs/FoldersSettings", () => ({ FoldersSettings: () => <div>tab-folders</div> }));
 vi.mock("./tabs/AutomationSettings", () => ({ AutomationSettings: () => <div>tab-automation</div> }));
 vi.mock("./tabs/AdvancedSettings", () => ({ AdvancedSettings: () => <div>tab-advanced</div> }));
+vi.mock("./tabs/RemoteAccessSettings", () => ({ RemoteAccessSettings: () => <div>tab-remote-access</div> }));
 // 「订阅与文件夹」分段标签需要真实数量；测试里给稳定数据，避免依赖 QueryClientProvider。
 vi.mock("@/hooks/useFeeds", () => ({
   useFeeds: () => ({
@@ -198,7 +199,7 @@ describe("SettingsModal 打开时落在哪个 tab", () => {
     const expectedHeadings = [
       { id: "preferences", label: "settings.nav_group_preferences", buttons: ["settings.appearance", "settings.general", "settings.ai"] },
       { id: "content", label: "settings.nav_group_content", buttons: ["settings.subscriptions_and_folders", "automation.title", "plugins.title"] },
-      { id: "system", label: "settings.nav_group_system", buttons: ["settings.network", "settings.advanced", "settings.about_data"] },
+      { id: "system", label: "settings.nav_group_system", buttons: ["settings.network", "settings.remote_access", "settings.advanced", "settings.about_data"] },
     ];
 
     expectedHeadings.forEach((expected, index) => {
@@ -241,7 +242,7 @@ describe("SettingsModal 打开时落在哪个 tab", () => {
 });
 
 describe("设置标签分组与顺序", () => {
-  it("SETTINGS_TAB_ORDER 由三组 flatten 得到，共 9 个标签", () => {
+  it("SETTINGS_TAB_ORDER 由三组 flatten 得到，共 10 个标签", () => {
     expect(SETTINGS_TAB_ORDER).toEqual([
       "appearance",
       "general",
@@ -250,6 +251,7 @@ describe("设置标签分组与顺序", () => {
       "automation",
       "plugins",
       "network",
+      "remote-access",
       "advanced",
       "about-data",
     ]);

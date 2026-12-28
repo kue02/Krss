@@ -327,7 +327,8 @@
     "proxy_memory_dialog_count": "共 {{count}} 个域名",
     "export_dir": "导出目录",
     "export_dir_description": "插件导出的文件写到这个目录，留空则走浏览器下载。",
-    "export_dir_placeholder": "/Users/你/Obsidian/Vault/Inbox"
+    "export_dir_placeholder": "/Users/你/Obsidian/Vault/Inbox",
+    "remote_access": "远程访问"
   },
   "theme": {
     "system": "跟随系统",
@@ -2786,5 +2787,31 @@
     "theme": "主题",
     "reading": "阅读",
     "views": "视图"
+  },
+  "remote_access": {
+    "title": "远程访问",
+    "description": "通过隧道插件把本机 Krss 开放到外网或 Tailnet，无需公网 IP。",
+    "state_running": "运行中",
+    "state_starting": "启动中",
+    "state_needs_login": "等待登录",
+    "state_unconfigured": "未配置",
+    "state_stopped": "已停止",
+    "state_disabled": "未启用",
+    "state_unauthorized": "未授权",
+    "state_error": "出错",
+    "state_unknown": "未知状态",
+    "login_link": "前往登录",
+    "copied": "链接已复制",
+    "copy_failed": "复制失败，请手动复制",
+    "copy": "复制链接",
+    "qr_title": "扫码访问",
+    "qr_hint": "用手机或另一台设备扫码访问该地址。",
+    "empty_title": "还没有远程访问插件",
+    "empty_desc": "安装支持隧道的插件后，即可在这里把本机 Krss 开放到外网或 Tailnet。",
+    "empty_action": "去插件页安装",
+    "toggle_label": "启用 {{name}}",
+    "load_failed": "远程访问清单加载失败",
+    "toggle_failed": "启停失败：{{reason}}",
+    "consent_failed": "授权确认失败：{{reason}}"
   }
 }
