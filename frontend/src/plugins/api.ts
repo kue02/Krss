@@ -34,13 +34,15 @@ import {
  * 后端 Go 侧的空 slice 会序列化成 `null`（`sections: null`），
  * 前端一律按「空数组」处理，别让页面里的 `.map/.length` 踩空。
  */
-function normalize(item: PluginMeta): PluginMeta {
+export function normalize(item: PluginMeta): PluginMeta {
   return {
     ...item,
     actions: item.actions ?? [],
     sections: item.sections ?? [],
     schema: item.schema ?? item.settings,
     lastError: item.lastError ?? "",
+    // 同步源能力声明原样透传（manifest 的 sync 段；旧后端 / 旧插件缺省 undefined）
+    sync: item.sync,
   };
 }
 

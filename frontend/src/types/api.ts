@@ -1,4 +1,5 @@
 import type { MCPFeedConfig } from "@/types/mcp";
+import type { SyncFeedField } from "@/plugins/types";
 
 export type ContentType =
   | "article"
@@ -95,10 +96,31 @@ export interface Feed {
   sourceType?: "rss" | "mcp" | "plugin";
   /** 同步源插件托管标记：该订阅由哪个同步源插件拉入（后端可选下发）；用于行内小图标角标 */
   syncSource?: FeedSyncSource;
+  /** 同步源插件声明的额外字段当前值（字段 id → 原始文本）；宿主不解析内容，仅原样回传 */
+  syncFields?: Record<string, string>;
   /** MCP 源的取数配置（连接 id + 工具/资源 + 参数 + 字段映射 + 去重键）；rss 源为空 */
   mcpConfig?: MCPFeedConfig;
   createdAt: string;
   updatedAt: string;
+}
+
+/**
+ * `GET /api/sync-source/add-policy` 的回包：当前是否有同步源插件接管「新增订阅」，
+ * 以及对应的通用约束（嵌套文件夹 / 创建字段）。后端 nil 安全，缺省给 false / 空串。
+ */
+export interface SyncSourceAddPolicy {
+  /** 有且仅有一个插件开启了自动新增订阅路由 */
+  active: boolean;
+  pluginId?: string;
+  pluginName?: string;
+  /** false = 托管订阅只能进顶层文件夹 */
+  allowNestedFolders: boolean;
+  /** 插件声明支持的订阅变更操作：create / update / delete */
+  feedOperations?: string[];
+  /** 新增表单可收集的额外字段（contexts 含 create） */
+  feedFields?: SyncFeedField[];
+  /** 插件未启用 / 未授权等不可用原因；为空 = 无问题（提交仍由后端兜底报错） */
+  unavailableReason?: string;
 }
 
 // ---------- 14 批：代理按来源生效 ----------
