@@ -123,8 +123,12 @@ vi.mock("@/components/entry-list/EntryBriefLine", () => ({
 }));
 
 vi.mock("@/components/entry-list/EntryFeedbackButtons", () => ({
-  EntryFeedbackButtons: (props: { size?: string }) => (
-    <span data-testid="entry-feedback-actions" data-feedback-size={props.size ?? "md"} />
+  EntryFeedbackButtons: (props: { size?: string; className?: string }) => (
+    <span
+      data-testid="entry-feedback-actions"
+      data-feedback-size={props.size ?? "md"}
+      className={props.className}
+    />
   ),
   entryFeedbackHoverClass: "",
 }));
@@ -327,8 +331,10 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
     const chips = screen.getByTestId("entry-reason-chips");
     expect(badge).not.toBeNull();
     expect(chips).not.toBeNull();
-    expect(badge!.parentElement).toBe(chips.parentElement);
-    expect(badge!.parentElement!.className).toContain("flex-wrap");
+    // 顶行两组：标签在右组 [data-entry-source-meta]（移动端与反馈 / 时间同侧贴右），理由在左组 [data-entry-source-main]
+    expect(badge!.parentElement).toBe(root.querySelector("[data-entry-source-meta]"));
+    expect(chips.parentElement).toBe(root.querySelector("[data-entry-source-main]"));
+    expect(chips.parentElement!.className).toContain("flex-wrap");
   });
 
   it("点展开箭头：原地展开内嵌 reader，不回传 App 选择", () => {
@@ -448,13 +454,29 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
       expect(feedback).not.toBeNull();
       // 顶行反馈用紧凑档（sm → 20px 按钮，不撑高 20px 行）
       expect(feedback!.getAttribute("data-feedback-size")).toBe("sm");
-      for (const [a, b] of [
-        [badge!, chips!],
-        [chips!, feedback!],
-        [feedback!, time!],
-      ] as const) {
-        expect(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      }
+      // 顶行两组：左组（订阅名 + 理由 chips）/ 右组（标签图标 + 反馈 + 时间，移动端同侧贴右、时间最右）
+      const main = sourceRow.querySelector("[data-entry-source-main]")!;
+      const meta = sourceRow.querySelector("[data-entry-source-meta]")!;
+      expect(meta.className).toContain("ml-auto");
+      expect(meta.className).toContain("sm:contents");
+      expect(main.contains(chips!)).toBe(true);
+      expect(main.contains(badge!)).toBe(false);
+      expect(meta.contains(badge!)).toBe(true);
+      expect(meta.contains(feedback!)).toBe(true);
+      expect(meta.contains(time!)).toBe(true);
+      expect(badge!.compareDocumentPosition(feedback!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(feedback!.compareDocumentPosition(time!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // 桌面端视觉顺序用 sm:order-*：标签(2) → 理由(3) → 反馈(4) → 时间(5，贴右)
+      const order = (el: Element) => (el.className.match(/sm:order-(\d)/) || [])[1];
+      expect(order(badge!)).toBe("2");
+      expect(order(chips!)).toBe("3");
+      expect(order(feedback!)).toBe("4");
+      expect(order(time!)).toBe("5");
+      expect(time!.className).toContain("sm:ml-auto");
+      // 移动端标签只留图标：文字 hidden sm:inline，aria-label / title 补文字
+      expect(badge!.getAttribute("aria-label")).toBe("content_type.notification");
+      expect(badge!.getAttribute("title")).toBe("content_type.notification");
+      expect(badge!.querySelector("span")!.className).toContain("hidden");
       // 内容区不重复：整张卡里徽标 / 理由 / 反馈各只有顶行那一份
       expect(contentCol.querySelectorAll('[data-content-type-badge="notification"]')).toHaveLength(1);
       expect(contentCol.querySelectorAll('[data-testid="entry-reason-chips"]')).toHaveLength(1);
