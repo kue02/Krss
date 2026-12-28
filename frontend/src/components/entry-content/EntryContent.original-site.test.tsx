@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "@/types/api";
 
@@ -8,6 +8,7 @@ import type { Entry } from "@/types/api";
 const state = vi.hoisted(() => ({
   match: undefined as { matched: boolean; pluginId?: string } | undefined,
   pending: false,
+  feedMode: null as "reader" | "rss" | "site" | null,
 }));
 
 const viewProps = vi.hoisted(
@@ -33,7 +34,9 @@ vi.mock("./EntryContentHeader", () => ({
     <button onClick={props.onToggleOriginalSite}>toggle-original-site</button>
   ),
 }));
-vi.mock("./EntryContentBody", () => ({ EntryContentBody: () => <div /> }));
+vi.mock("./EntryContentBody", () => ({
+  EntryContentBody: () => <div data-testid="entry-body" />,
+}));
 vi.mock("./EntryToc", () => ({ EntryToc: () => null }));
 vi.mock("./ReadingProgressBar", () => ({ ReadingProgressBar: () => null }));
 vi.mock("./OriginalSiteView", () => ({
@@ -77,7 +80,13 @@ vi.mock("@/hooks/useEntries", () => ({
 }));
 vi.mock("@/hooks/useAISettings", () => ({ useAISettings: () => ({ data: {} }) }));
 vi.mock("@/hooks/useGeneralSettings", () => ({ useGeneralSettings: () => ({ data: {} }) }));
-vi.mock("@/hooks/useFeeds", () => ({ useFeeds: () => ({ data: [] }) }));
+vi.mock("@/hooks/useFeeds", () => ({
+  useFeeds: () => ({
+    data: state.feedMode
+      ? [{ id: "feed-1", articleMode: state.feedMode }]
+      : [],
+  }),
+}));
 vi.mock("@/hooks/useEntryContentScroll", () => ({
   useEntryContentScroll: () => ({ scrollRef: { current: null }, isAtTop: true, scrollNode: null }),
 }));
@@ -124,12 +133,13 @@ vi.mock("@/hooks/useUISettings", () => ({
 
 async function renderContent() {
   const { EntryContent } = await import("./EntryContent");
-  render(<EntryContent entryId="entry-1" />);
+  return render(<EntryContent entryId="entry-1" />);
 }
 
 beforeEach(() => {
   state.match = undefined;
   state.pending = false;
+  state.feedMode = null;
   viewProps.length = 0;
 });
 
@@ -192,5 +202,44 @@ describe("EntryContent 查看原文入口接管判定", () => {
     expect(last?.url).toBe("https://example.com/post/1");
     expect(last?.frameSrc).toBeUndefined();
     expect(last?.pending).toBe(false);
+  });
+});
+
+describe("EntryContent 订阅级正文打开方式三态", () => {
+  it("articleMode=site 打开即自动加载原文网站，再点工具栏可回到正文", async () => {
+    state.feedMode = "site";
+    await renderContent();
+
+    await screen.findByTestId("original-site");
+    expect(screen.queryByTestId("entry-body")).toBeNull();
+
+    screen.getByText("toggle-original-site").click();
+    await screen.findByTestId("entry-body");
+    expect(screen.queryByTestId("original-site")).toBeNull();
+  });
+
+  it("手动点过返回正文后，订阅切到别的模式再切回原文网站会重新按默认值加载", async () => {
+    state.feedMode = "site";
+    const view = await renderContent();
+    await screen.findByTestId("original-site");
+    await act(async () => {
+      screen.getByText("toggle-original-site").click();
+    });
+    await screen.findByTestId("entry-body");
+
+    const { EntryContent } = await import("./EntryContent");
+    state.feedMode = "reader";
+    view.rerender(<EntryContent entryId="entry-1" />);
+    state.feedMode = "site";
+    view.rerender(<EntryContent entryId="entry-1" />);
+    await screen.findByTestId("original-site");
+  });
+
+  it("articleMode=rss 默认显示正文，不自动加载原文网站", async () => {
+    state.feedMode = "rss";
+    await renderContent();
+
+    await screen.findByTestId("entry-body");
+    expect(screen.queryByTestId("original-site")).toBeNull();
   });
 });

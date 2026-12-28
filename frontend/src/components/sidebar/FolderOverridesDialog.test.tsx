@@ -242,7 +242,7 @@ describe("FolderOverridesDialog", () => {
         autoTranslate: true,
         autoSummary: undefined,
         qualityAutoScore: undefined,
-        readerMode: undefined,
+        articleMode: undefined,
         isR18: undefined,
         proxyMode: "proxy",
       });
@@ -293,7 +293,7 @@ describe("FolderOverridesDialog", () => {
         autoTranslate: true,
         autoSummary: true,
         qualityAutoScore: true,
-        readerMode: false,
+        articleMode: "rss",
         isR18: true,
         proxyMode: "proxy",
       }),
@@ -304,7 +304,7 @@ describe("FolderOverridesDialog", () => {
         autoTranslate: true,
         autoSummary: null,
         qualityAutoScore: true,
-        readerMode: false,
+        articleMode: "rss",
         isR18: true,
         proxyMode: "proxy",
       }),
@@ -342,7 +342,7 @@ describe("FolderOverridesDialog", () => {
         autoTranslate: true,
         autoSummary: null,
         qualityAutoScore: true,
-        readerMode: false,
+        articleMode: "rss",
         isR18: true,
         proxyMode: "proxy",
       });
@@ -379,7 +379,7 @@ describe("FolderOverridesDialog", () => {
         autoTranslate: true,
         autoSummary: undefined,
         qualityAutoScore: undefined,
-        readerMode: true,
+        articleMode: "reader",
         isR18: true,
         proxyMode: "direct",
       });
@@ -614,7 +614,7 @@ describe("FolderOverridesDialog", () => {
       fireEvent.click(confirmAction);
       await waitFor(() => {
         expect(mockMutateAsync).toHaveBeenCalledWith(
-          expect.objectContaining({ feedIds: ["f1"], readerMode: true }),
+          expect.objectContaining({ feedIds: ["f1"], articleMode: "reader" }),
         );
       });
     } finally {
@@ -822,7 +822,7 @@ describe("FolderOverridesDialog", () => {
           autoTranslate: undefined,
           autoSummary: undefined,
           qualityAutoScore: undefined,
-          readerMode: undefined,
+          articleMode: undefined,
           isR18: undefined,
           proxyMode: undefined,
           pluginUpdates: [
@@ -880,7 +880,7 @@ describe("FolderOverridesDialog", () => {
           autoTranslate: undefined,
           autoSummary: undefined,
           qualityAutoScore: undefined,
-          readerMode: undefined,
+          articleMode: undefined,
           isR18: undefined,
           proxyMode: undefined,
           pluginUpdates: [
@@ -926,7 +926,7 @@ describe("FolderOverridesDialog", () => {
           autoTranslate: true,
           autoSummary: undefined,
           qualityAutoScore: undefined,
-          readerMode: undefined,
+          articleMode: undefined,
           isR18: undefined,
           proxyMode: undefined,
           pluginUpdates: [
@@ -999,7 +999,7 @@ describe("FolderOverridesDialog", () => {
           autoTranslate: undefined,
           autoSummary: undefined,
           qualityAutoScore: undefined,
-          readerMode: undefined,
+          articleMode: undefined,
           isR18: undefined,
           proxyMode: undefined,
           pluginUpdates: [

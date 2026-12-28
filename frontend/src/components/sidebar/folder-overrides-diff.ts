@@ -1,7 +1,9 @@
-import type { Feed, ProxyMode } from "@/types/api";
+import type { Feed, FeedArticleMode, ProxyMode } from "@/types/api";
+import { getFeedArticleMode } from "@/lib/article-mode";
 import type { SyncFeedField } from "@/plugins/types";
 
 export type AiChoice = "keep" | "global" | "on" | "off";
+export type ArticleModeChoice = "keep" | "global" | FeedArticleMode;
 export type R18Choice = "keep" | "on" | "off";
 export type ProxyChoice = "keep" | "inherit" | "proxy" | "direct";
 
@@ -9,7 +11,7 @@ export interface FolderOverrideSelection {
   autoTranslate: AiChoice;
   autoSummary: AiChoice;
   qualityAutoScore: AiChoice;
-  readerMode: AiChoice;
+  articleMode: ArticleModeChoice;
   /** undefined = 不修改；true = 开；false = 关 */
   isR18: boolean | undefined;
   /** undefined = 不修改 */
@@ -20,7 +22,7 @@ export type OverrideFieldKey =
   | "autoTranslate"
   | "autoSummary"
   | "qualityAutoScore"
-  | "readerMode"
+  | "articleMode"
   | "isR18"
   | "proxyMode";
 
@@ -95,7 +97,7 @@ const FIELD_LABEL_KEYS: Record<OverrideFieldKey, string> = {
   autoTranslate: "feeds.auto_translate",
   autoSummary: "feeds.auto_summary",
   qualityAutoScore: "feeds.quality_auto_score",
-  readerMode: "feeds.reader_mode",
+  articleMode: "feeds.reader_mode",
   isR18: "feeds.r18_content",
   proxyMode: "proxy.override_label",
 };
@@ -106,10 +108,11 @@ const AI_VALUE_KEYS: Record<"global" | "on" | "off", string> = {
   off: "feeds.off",
 };
 
-const READER_VALUE_KEYS: Record<"global" | "on" | "off", string> = {
+const ARTICLE_MODE_VALUE_KEYS: Record<"global" | FeedArticleMode, string> = {
   global: "feeds.follow_global",
-  on: "feeds.reader_mode_on",
-  off: "feeds.reader_mode_off",
+  reader: "feeds.reader_mode_on",
+  rss: "feeds.reader_mode_off",
+  site: "feeds.reader_mode_site",
 };
 
 const R18_VALUE_KEYS: Record<"on" | "off", string> = {
@@ -129,7 +132,7 @@ export function hasOverrideSelection(selection: FolderOverrideSelection): boolea
     selection.autoTranslate !== "keep" ||
     selection.autoSummary !== "keep" ||
     selection.qualityAutoScore !== "keep" ||
-    selection.readerMode !== "keep" ||
+    selection.articleMode !== "keep" ||
     selection.isR18 !== undefined ||
     selection.proxyMode !== undefined
   );
@@ -149,7 +152,7 @@ function triStateKey(value: boolean | null): "global" | "on" | "off" {
 }
 
 function aiDiff(
-  field: "autoTranslate" | "autoSummary" | "qualityAutoScore" | "readerMode",
+  field: "autoTranslate" | "autoSummary" | "qualityAutoScore",
   labelKey: string,
   current: boolean | null | undefined,
   choice: AiChoice,
@@ -159,16 +162,34 @@ function aiDiff(
     choice === "global" ? null : choice === "on";
   const normalized = current ?? null;
   if (sameTriState(normalized, target)) return null;
-  const keys = field === "readerMode" ? READER_VALUE_KEYS : AI_VALUE_KEYS;
   return {
     diff: {
       field,
       labelKey,
-      beforeKey: keys[triStateKey(normalized)],
-      afterKey: keys[triStateKey(target)],
+      beforeKey: AI_VALUE_KEYS[triStateKey(normalized)],
+      afterKey: AI_VALUE_KEYS[triStateKey(target)],
     },
     // 当前值是显式开/关才算已有自定义；null/undefined 是默认的跟随全局
     custom: normalized !== null,
+  };
+}
+
+function articleModeDiff(
+  feed: Feed,
+  choice: ArticleModeChoice,
+): { diff: StandardOverrideFieldDiff; custom: boolean } | null {
+  if (choice === "keep") return null;
+  const current = getFeedArticleMode(feed);
+  const target: FeedArticleMode | null = choice === "global" ? null : choice;
+  if (current === target) return null;
+  return {
+    diff: {
+      field: "articleMode",
+      labelKey: FIELD_LABEL_KEYS.articleMode,
+      beforeKey: ARTICLE_MODE_VALUE_KEYS[current ?? "global"],
+      afterKey: ARTICLE_MODE_VALUE_KEYS[target ?? "global"],
+    },
+    custom: current !== null,
   };
 }
 
@@ -220,14 +241,7 @@ export function computeFolderOverridesDiff(
         selection.qualityAutoScore,
       ),
     );
-    push(
-      aiDiff(
-        "readerMode",
-        FIELD_LABEL_KEYS.readerMode,
-        feed.readerMode,
-        selection.readerMode,
-      ),
-    );
+    push(articleModeDiff(feed, selection.articleMode));
 
     if (selection.isR18 !== undefined) {
       // R18 的 undefined 与 false 都算「关」

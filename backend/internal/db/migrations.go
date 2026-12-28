@@ -1530,6 +1530,15 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("add plugin_sync_state.last_feeds_error column: %w", err)
 	}
 
+	// Migration 88: feeds.article_mode 三态正文打开方式（NULL 跟随全局 / reader 阅读模式 / rss 显示原文 / site 原文网站）。
+	// 旧列 reader_mode 保留兼容并回填：1→reader，0→rss；之后由仓储与服务保持两列同步。
+	if err := addColumnIfMissing(db, "feeds", "article_mode", `ALTER TABLE feeds ADD COLUMN article_mode TEXT`); err != nil {
+		return fmt.Errorf("add feeds.article_mode column: %w", err)
+	}
+	if _, err := db.Exec(`UPDATE feeds SET article_mode = CASE WHEN reader_mode = 1 THEN 'reader' WHEN reader_mode = 0 THEN 'rss' END WHERE article_mode IS NULL AND reader_mode IS NOT NULL`); err != nil {
+		return fmt.Errorf("backfill feeds.article_mode: %w", err)
+	}
+
 	return nil
 }
 

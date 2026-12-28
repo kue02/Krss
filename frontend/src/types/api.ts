@@ -64,6 +64,9 @@ export interface FeedSyncSource {
   icon?: string;
 }
 
+/** 订阅级正文打开方式（三态枚举，null 表示跟随全局） */
+export type FeedArticleMode = "reader" | "rss" | "site";
+
 export interface Feed {
   id: string;
   folderId?: string;
@@ -79,7 +82,9 @@ export interface Feed {
   autoSummary?: boolean | null;
   /** 订阅级质量打分覆盖（issue #12）：null/undefined = 跟随全局类型范围 */
   qualityAutoScore?: boolean | null;
-  /** 正文打开方式：true=阅读模式 false=原文 空=跟随全局（订阅级覆盖） */
+  /** 正文打开方式：reader=阅读模式 rss=显示原文 site=原文网站 空=跟随全局（订阅级覆盖） */
+  articleMode?: FeedArticleMode | null;
+  /** 旧布尔字段（兼容旧备份/旧客户端）：readerMode=true 等价 articleMode=reader；读新字段优先 */
   readerMode?: boolean | null;
   /** R18 内容标记：该订阅的条目在列表/预览里会被整卡模糊（详情仍清晰） */
   isR18?: boolean;

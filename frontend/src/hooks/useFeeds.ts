@@ -8,7 +8,7 @@ import {
   updateFeedAI,
   updateFeedProxy,
 } from "@/api";
-import type { ContentType, ProxyMode } from "@/types/api";
+import type { ContentType, FeedArticleMode, ProxyMode } from "@/types/api";
 import { PROXY_SOURCES_QUERY_KEY } from "@/hooks/useProxySources";
 
 export function useFeeds() {
@@ -131,7 +131,7 @@ export function useUpdateFeedsOverrides() {
       autoSummary?: boolean | null;
       /** null = 跟随全局；true / false = 覆盖 */
       qualityAutoScore?: boolean | null;
-      readerMode?: boolean | null;
+      articleMode?: FeedArticleMode | null;
       /** undefined = 不修改（请求里不带该字段，后端保持原值） */
       isR18?: boolean;
       /** undefined = 不修改（不调用代理接口） */
@@ -149,7 +149,7 @@ export function useUpdateFeedsOverrides() {
         payload.autoTranslate !== undefined ||
         payload.autoSummary !== undefined ||
         payload.qualityAutoScore !== undefined ||
-        payload.readerMode !== undefined ||
+        payload.articleMode !== undefined ||
         payload.isR18 !== undefined;
       const pluginUpdateById = new Map(
         (payload.pluginUpdates ?? []).map((update) => [update.id, update]),
@@ -169,7 +169,7 @@ export function useUpdateFeedsOverrides() {
               autoTranslate: payload.autoTranslate,
               autoSummary: payload.autoSummary,
               qualityAutoScore: payload.qualityAutoScore,
-              readerMode: payload.readerMode,
+              articleMode: payload.articleMode,
               isR18: payload.isR18,
             });
           } catch {
@@ -222,14 +222,14 @@ export function useUpdateFeedAI() {
       autoTranslate?: boolean | null;
       autoSummary?: boolean | null;
       qualityAutoScore?: boolean | null;
-      readerMode?: boolean | null;
+      articleMode?: FeedArticleMode | null;
       isR18?: boolean | null;
     }) =>
       updateFeedAI(payload.id, {
         autoTranslate: payload.autoTranslate,
         autoSummary: payload.autoSummary,
         qualityAutoScore: payload.qualityAutoScore,
-        readerMode: payload.readerMode,
+        articleMode: payload.articleMode,
         isR18: payload.isR18,
       }),
     onSuccess: () => {

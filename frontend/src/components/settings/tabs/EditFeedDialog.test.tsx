@@ -805,6 +805,7 @@ describe("EditFeedDialog（三期：即时保存 / 层级文件夹 / 来自插�
         autoTranslate: null,
         autoSummary: null,
         qualityAutoScore: null,
+        articleMode: null,
         readerMode: null,
         isR18: false,
       }),
@@ -856,7 +857,7 @@ describe("EditFeedDialog（三期：即时保存 / 层级文件夹 / 来自插�
     await waitFor(() =>
       expect(mocks.updateFeedAI).toHaveBeenCalledWith({
         id: "feed-1",
-        readerMode: true,
+        articleMode: "reader",
       }),
     );
     fireEvent.click(screen.getByRole("switch", { name: "feeds.r18_content" }));

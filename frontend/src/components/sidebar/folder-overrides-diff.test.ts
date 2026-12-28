@@ -23,7 +23,7 @@ const keepAll: FolderOverrideSelection = {
   autoTranslate: "keep",
   autoSummary: "keep",
   qualityAutoScore: "keep",
-  readerMode: "keep",
+  articleMode: "keep",
   isR18: undefined,
   proxyMode: undefined,
 };
@@ -87,18 +87,19 @@ describe("folder-overrides-diff", () => {
     expect(diff.hasCustom.map((item) => item.feed.id)).toEqual(["c"]);
   });
 
-  it("正文打开方式：global/on/off 用 reader_mode_on/off 文案，默认跟随全局", () => {
+  it("正文打开方式：reader/rss/site 三态文案，默认跟随全局，兼容旧 readerMode", () => {
     const diff = computeFolderOverridesDiff(
       [
         feed({ id: "global" }),
-        feed({ id: "reader", readerMode: true }),
+        feed({ id: "reader", articleMode: "reader" }),
         feed({ id: "orig", readerMode: false }),
+        feed({ id: "site", articleMode: "site" }),
       ],
-      { ...keepAll, readerMode: "off" },
+      { ...keepAll, articleMode: "rss" },
     );
-    expect(diff.changedIds).toEqual(["global", "reader"]);
+    expect(diff.changedIds).toEqual(["global", "reader", "site"]);
     expect(diff.changed[0]!.diffs[0]).toEqual({
-      field: "readerMode",
+      field: "articleMode",
       labelKey: "feeds.reader_mode",
       beforeKey: "feeds.follow_global",
       afterKey: "feeds.reader_mode_off",
@@ -109,6 +110,22 @@ describe("folder-overrides-diff", () => {
       expect(readerBefore.beforeKey).toBe("feeds.reader_mode_on");
     }
     expect(diff.changed[1]!.hasCustom).toBe(true);
+    const siteBefore = diff.changed[2]!.diffs[0]!;
+    expect(isPluginFieldDiff(siteBefore)).toBe(false);
+    if (!isPluginFieldDiff(siteBefore)) {
+      expect(siteBefore.beforeKey).toBe("feeds.reader_mode_site");
+      expect(siteBefore.afterKey).toBe("feeds.reader_mode_off");
+    }
+    // 设为 site 时只改非 site 的订阅
+    const toSite = computeFolderOverridesDiff(
+      [feed({ id: "rss", articleMode: "rss" }), feed({ id: "site", articleMode: "site" })],
+      { ...keepAll, articleMode: "site" },
+    );
+    expect(toSite.changedIds).toEqual(["rss"]);
+    expect(isPluginFieldDiff(toSite.changed[0]!.diffs[0]!)).toBe(false);
+    if (!isPluginFieldDiff(toSite.changed[0]!.diffs[0]!)) {
+      expect(toSite.changed[0]!.diffs[0]!.afterKey).toBe("feeds.reader_mode_site");
+    }
   });
 
   it("R18：undefined 与 false 都算关；开→关才变化并标已有自定义，关→开不算已有自定义", () => {
@@ -174,7 +191,7 @@ describe("folder-overrides-diff", () => {
         autoTranslate: "on",
         autoSummary: "on",
         qualityAutoScore: "on",
-        readerMode: "global",
+        articleMode: "global",
         isR18: false,
         proxyMode: "inherit",
       },
@@ -188,7 +205,7 @@ describe("folder-overrides-diff", () => {
         autoTranslate: "on",
         autoSummary: "off",
         qualityAutoScore: "global",
-        readerMode: "on",
+        articleMode: "reader",
         isR18: true,
         proxyMode: "direct",
       },
@@ -196,7 +213,7 @@ describe("folder-overrides-diff", () => {
     expect(multiple.changed[0]!.diffs.map((d) => d.field)).toEqual([
       "autoTranslate",
       "autoSummary",
-      "readerMode",
+      "articleMode",
       "isR18",
       "proxyMode",
     ]);

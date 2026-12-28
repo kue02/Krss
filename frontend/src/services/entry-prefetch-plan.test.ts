@@ -67,6 +67,10 @@ describe("resolvePrefetchPlan", () => {
     expect(resolvePrefetchPlan(entry(), feed({ readerMode: true }), ctx()).readerMode).toBe(true);
     // 没有订阅级设置就跟随全局
     expect(resolvePrefetchPlan(entry(), feed(), context).readerMode).toBe(true);
+    // 新三态字段：site/rss 不预载全文；reader 即使全局关也预载
+    expect(resolvePrefetchPlan(entry(), feed({ articleMode: "site" }), context).readerMode).toBe(false);
+    expect(resolvePrefetchPlan(entry(), feed({ articleMode: "rss" }), context).readerMode).toBe(false);
+    expect(resolvePrefetchPlan(entry(), feed({ articleMode: "reader" }), ctx()).readerMode).toBe(true);
   });
 
   it("摘要：条目级规则标记最大，订阅级次之，全局垫底", () => {
