@@ -28,6 +28,7 @@ type permissionEntry struct {
 // 它不是可向用户授予的能力，不出现在授权面板 / 安装确认清单里。
 var permissionTable = []permissionEntry{
 	{PermissionData, PermissionText{Zh: "读写插件自己的数据", En: "Read and write its own data"}},
+	{PermissionCredentials, PermissionText{Zh: "使用站点凭证库（读取已保存账号的登录态）", En: "Use site credentials (read saved account logins)"}},
 	{PermissionEntriesFull, PermissionText{Zh: "读取条目全文", En: "Read full entry content"}},
 	{PermissionEntriesRead, PermissionText{Zh: "读取条目（标题与摘要）", En: "Read entries (title and summary)"}},
 	{PermissionExport, PermissionText{Zh: "导出数据", En: "Export data"}},

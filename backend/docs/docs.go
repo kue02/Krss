@@ -2026,6 +2026,64 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/plugins/{id}/credential-account": {
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "为插件选择某站点要使用的凭证库账号（accountId 为空 = 用站点默认账号）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件 id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "{site, accountId}",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginCredentialAccountRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginCredentialsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/{id}/credentials": {
             "get": {
                 "produces": [
@@ -2060,7 +2118,7 @@ const docTemplate = `{
                 "tags": [
                     "plugins"
                 ],
-                "summary": "写插件声明过的站点共享凭证（未声明站点 403）",
+                "summary": "写插件声明过的站点共享凭证（未声明站点 403；外部插件需申请并获授 credentials 能力）",
                 "parameters": [
                     {
                         "type": "string",
@@ -2093,7 +2151,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "该站点未在 manifest.credentialSites 声明",
+                        "description": "该站点未在 manifest.credentialSites 声明，或未获 credentials 能力",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.errorResponse"
                         }
@@ -10209,6 +10267,17 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.pluginCredentialAccountRequest": {
+            "type": "object",
+            "properties": {
+                "accountId": {
+                    "type": "string"
+                },
+                "site": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.pluginCredentialWriteRequest": {
             "type": "object",
             "properties": {
@@ -10226,6 +10295,21 @@ const docTemplate = `{
         "internal_handler.pluginCredentialsResponse": {
             "type": "object",
             "properties": {
+                "accounts": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/definitions/krss_backend_internal_service.CredentialLibraryAccount"
+                        }
+                    }
+                },
+                "selection": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
                 "sites": {
                     "type": "object",
                     "additionalProperties": {
@@ -11623,6 +11707,32 @@ const docTemplate = `{
                 },
                 "qn": {
                     "type": "integer"
+                }
+            }
+        },
+        "krss_backend_internal_service.CredentialLibraryAccount": {
+            "type": "object",
+            "properties": {
+                "avatar": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "primary": {
+                    "type": "boolean"
+                },
+                "site": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
                 }
             }
         },

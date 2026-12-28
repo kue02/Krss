@@ -120,14 +120,18 @@ type FavoriteService interface {
 	DeletePublicAccount(ctx context.Context, accountID string) error
 	// DeleteAccountData 立即清理某个账号名下的收藏数据（删除账号/退出登录时调用）。
 	DeleteAccountData(ctx context.Context, source, accountKey string) (int64, error)
-	// GetCredentialView 收藏弹窗用的站点登录账号视图（账号列表/主账号标记等归收藏模型）。
+	// GetCredentialView 收藏弹窗用的站点登录账号视图（收藏弹窗 / 评论插件 / 播放器共用同一份凭证库）。
 	GetCredentialView(ctx context.Context, site string) (FavoriteCredentialView, error)
-	// SaveSiteCookie 保存/更新一个收藏登录账号（同值去重；新账号成为主账号）。
+	// SaveSiteCookie 保存/更新一个站点账号（同值去重；新账号成为该站点默认账号）。
 	SaveSiteCookie(ctx context.Context, site, label, cookie string) (FavoriteCookieAccount, error)
-	// DeleteSiteCookieAccount 删除指定收藏账号；主账号顺延到下一个账号。
+	// DeleteSiteCookieAccount 删除指定站点账号；默认账号顺延到下一个账号。
 	DeleteSiteCookieAccount(ctx context.Context, site, accountID string) error
-	// LogoutSiteCookieAccounts 退出某站点全部收藏登录账号并清掉名下收藏数据。
+	// LogoutSiteCookieAccounts 退出某站点全部登录账号并清掉名下收藏数据。
 	LogoutSiteCookieAccounts(ctx context.Context, site string) error
+	// ListCredentialLibrary 设置 → 凭证库页的站点分组视图。
+	ListCredentialLibrary(ctx context.Context) (CredentialLibraryView, error)
+	// SetPrimaryCredentialAccount 切换某站点默认账号（共享 cookie 跟随切换）。
+	SetPrimaryCredentialAccount(ctx context.Context, site, accountID string) error
 }
 
 type favoriteSourceDef struct {

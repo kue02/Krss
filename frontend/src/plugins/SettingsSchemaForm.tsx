@@ -9,12 +9,14 @@ import { Select } from "@/components/ui/select";
 import { HeroSwitch } from "@/components/ui/hero-switch";
 import { useSettingsDirty } from "@/stores/settings-dirty-store";
 import {
-  fetchPluginCredentials,
+  fetchPluginCredentialBundle,
   fetchPluginSettings,
   invokePluginAction,
   savePluginCredential,
+  savePluginCredentialAccount,
   savePluginSettings,
 } from "./api";
+import type { PluginCredentialAccount } from "./api";
 import { normalizeSettings } from "./settings-schema";
 import { URL_REWRITE_RESULT } from "./useFeedUrlRewrite";
 import { SYNC_ADD_POLICY_QUERY_KEY } from "./syncSourceKeys";
@@ -73,12 +75,6 @@ function isVisible(field: SettingsField, values: Values): boolean {
   return false;
 }
 
-function cloneCredentials(input: Credentials): Credentials {
-  const out: Credentials = {};
-  for (const [site, fields] of Object.entries(input)) out[site] = { ...fields };
-  return out;
-}
-
 /**
  * 宿主 hook 动作（`result: "urlRewrite"`）：由宿主在添加订阅等链路后台调用，
  * 不是给用户点的按钮，设置页不渲染按钮与结果。
@@ -105,8 +101,15 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
   }, [plugin, t]);
 
   const [values, setValues] = useState<Values>({});
+  // 凭证输入框只存「本次新粘贴的值」：已保存的明文绝不在表单里回显，避免把凭证库 cookie 摊在 DOM。
   const [credentials, setCredentials] = useState<Credentials>({});
   const [snapshot, setSnapshot] = useState<Snapshot>({ values: {}, credentials: {} });
+  const [credentialAccounts, setCredentialAccounts] = useState<
+    Record<string, PluginCredentialAccount[]>
+  >({});
+  const [credentialSelection, setCredentialSelection] = useState<Record<string, string>>({});
+  const [credentialError, setCredentialError] = useState("");
+  const [selectingAccountSite, setSelectingAccountSite] = useState<string | null>(null);
   const [invalidKeys, setInvalidKeys] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const [actionResults, setActionResults] = useState<Record<string, ActionResponse>>({});
@@ -129,22 +132,26 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
       }
     }
     let loaded: Values;
-    let loadedCreds: Credentials;
     try {
       loaded = await fetchPluginSettings(plugin.id);
     } catch {
       loaded = {};
     }
-    try {
-      loadedCreds = await fetchPluginCredentials(plugin.id);
-    } catch {
-      loadedCreds = {};
-    }
     const nextValues: Values = { ...defaults, ...loaded };
-    const nextCreds = cloneCredentials(loadedCreds ?? {});
     setValues(nextValues);
-    setCredentials(nextCreds);
-    setSnapshot({ values: { ...nextValues }, credentials: cloneCredentials(nextCreds) });
+    setCredentials({});
+    setSnapshot({ values: { ...nextValues }, credentials: {} });
+    try {
+      const bundle = await fetchPluginCredentialBundle(plugin.id);
+      setCredentialAccounts(bundle.accounts);
+      setCredentialSelection(bundle.selection);
+      setCredentialError("");
+    } catch (error) {
+      // 插件没有 credentials 权限 / 授权被拒时，凭证字段显示明确原因而不是假装「没有账号」。
+      setCredentialAccounts({});
+      setCredentialSelection({});
+      setCredentialError(error instanceof Error ? error.message : String(error));
+    }
   }, [plugin.id, schema]);
 
   useEffect(() => {
@@ -177,13 +184,26 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
     setSaving(true);
     try {
       await savePluginSettings(plugin.id, values);
-      // 凭证字段按站点落库（与旧 CredentialSitesForm 同一接口）
+      // 凭证字段只提交本次新粘贴的非空值：后端会写入站点凭证库（cookie 自动入账号并切换为这个插件使用的账号）。
       for (const [site, fields] of Object.entries(credentials)) {
-        const before = snapshot.credentials[site];
-        if (before && JSON.stringify(before) === JSON.stringify(fields)) continue;
-        await savePluginCredential(plugin.id, site, fields);
+        const changed: Record<string, string> = {};
+        for (const [field, value] of Object.entries(fields)) {
+          if (value.trim() !== "") changed[field] = value;
+        }
+        if (Object.keys(changed).length > 0) {
+          await savePluginCredential(plugin.id, site, changed);
+        }
       }
-      setSnapshot({ values: { ...values }, credentials: cloneCredentials(credentials) });
+      setSnapshot({ values: { ...values }, credentials: {} });
+      setCredentials({});
+      try {
+        const bundle = await fetchPluginCredentialBundle(plugin.id);
+        setCredentialAccounts(bundle.accounts);
+        setCredentialSelection(bundle.selection);
+        setCredentialError("");
+      } catch {
+        // 保存仍算成功；凭证账号刷新失败不阻塞表单收起，下次打开设置会重新拉取。
+      }
       // 插件设置（含开关 / 凭证）变化会影响新增订阅路由策略，保存后失效策略缓存让新增页重拉。
       void queryClient.invalidateQueries({ queryKey: SYNC_ADD_POLICY_QUERY_KEY });
       showToast(t("plugins.settings_saved"));
@@ -201,7 +221,7 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
 
   const handleReset = useCallback(() => {
     setValues({ ...snapshot.values });
-    setCredentials(cloneCredentials(snapshot.credentials));
+    setCredentials({});
     setInvalidKeys(new Set());
   }, [snapshot]);
 
@@ -312,6 +332,28 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
     setCredentials((prev) => ({ ...prev, [site]: { ...(prev[site] ?? {}), [field]: value } }));
   }, []);
 
+  const selectCredentialAccount = useCallback(
+    async (site: string, accountId: string) => {
+      setSelectingAccountSite(site);
+      try {
+        const bundle = await savePluginCredentialAccount(plugin.id, site, accountId);
+        setCredentialAccounts(bundle.accounts);
+        setCredentialSelection(bundle.selection);
+        setCredentialError("");
+        showToast(t("plugins.credential_account_switched"));
+      } catch (error) {
+        showToast(
+          t("plugins.credential_account_switch_failed", {
+            reason: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      } finally {
+        setSelectingAccountSite(null);
+      }
+    },
+    [plugin.id, t],
+  );
+
   const renderField = (group: SettingsGroup, field: SettingsField, usedActions: Set<string>): ReactNode => {
     if (field.type === "divider") {
       return <hr key={`${group.id}-${field.key}-divider`} className="border-border/60" />;
@@ -353,7 +395,7 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
       const site = field.site ?? "";
       const fieldKey = field.field ?? field.key;
       return (
-        <div key={id} className="space-y-1">
+        <div key={id}>
           <CredentialField
             label={field.label ?? fieldKey}
             value={credentials[site]?.[fieldKey] ?? ""}
@@ -364,6 +406,11 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
             invalid={invalid}
             multiline={field.multiline}
             rows={field.rows}
+            accounts={credentialAccounts[site] ?? []}
+            selectedAccountId={credentialSelection[site]}
+            onSelectAccount={(accountId) => void selectCredentialAccount(site, accountId)}
+            selectingAccount={selectingAccountSite === site}
+            credentialError={credentialError || undefined}
           />
         </div>
       );

@@ -5,9 +5,10 @@ import { SettingsSchemaForm } from "./SettingsSchemaForm";
 
 const mocks = vi.hoisted(() => ({
   fetchPluginSettings: vi.fn(),
-  fetchPluginCredentials: vi.fn(),
+  fetchPluginCredentialBundle: vi.fn(),
   savePluginSettings: vi.fn(),
   savePluginCredential: vi.fn(),
+  savePluginCredentialAccount: vi.fn(),
   invokePluginAction: vi.fn(),
   showToast: vi.fn(),
   invalidateQueries: vi.fn(),
@@ -34,9 +35,10 @@ vi.mock("@tanstack/react-query", () => ({
 
 vi.mock("./api", () => ({
   fetchPluginSettings: mocks.fetchPluginSettings,
-  fetchPluginCredentials: mocks.fetchPluginCredentials,
+  fetchPluginCredentialBundle: mocks.fetchPluginCredentialBundle,
   savePluginSettings: mocks.savePluginSettings,
   savePluginCredential: mocks.savePluginCredential,
+  savePluginCredentialAccount: mocks.savePluginCredentialAccount,
   invokePluginAction: mocks.invokePluginAction,
 }));
 
@@ -45,9 +47,18 @@ afterEach(cleanup);
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.fetchPluginSettings.mockResolvedValue({});
-  mocks.fetchPluginCredentials.mockResolvedValue({});
+  mocks.fetchPluginCredentialBundle.mockResolvedValue({
+    sites: {},
+    accounts: {},
+    selection: {},
+  });
   mocks.savePluginSettings.mockResolvedValue({});
   mocks.savePluginCredential.mockResolvedValue({});
+  mocks.savePluginCredentialAccount.mockResolvedValue({
+    sites: {},
+    accounts: {},
+    selection: {},
+  });
   mocks.invokePluginAction.mockResolvedValue({});
 });
 
@@ -69,7 +80,7 @@ function makePlugin(schema: PluginMeta["schema"]): PluginMeta {
 describe("SettingsSchemaForm（§3.2 通用渲染）", () => {
   /** 等首次 load（settings + credentials）的微任务落地，避免用户输入被随后到达的初始值覆盖。 */
   async function flushLoad() {
-    await waitFor(() => expect(mocks.fetchPluginCredentials).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.fetchPluginCredentialBundle).toHaveBeenCalled());
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -125,8 +136,17 @@ describe("SettingsSchemaForm（§3.2 通用渲染）", () => {
     expect(mocks.showToast).toHaveBeenCalledWith("plugins.settings_saved");
   });
 
-  it("凭证字段：读站点凭证回填，保存走 savePluginCredential", async () => {
-    mocks.fetchPluginCredentials.mockResolvedValue({ bilibili: { cookie: "old-cookie" } });
+  it("凭证字段：不回显已保存明文，按 名称→说明→已保存账号→粘贴框 排序", async () => {
+    mocks.fetchPluginCredentialBundle.mockResolvedValue({
+      sites: { bilibili: { cookie: "old-cookie" } },
+      accounts: {
+        bilibili: [
+          { site: "bilibili", id: "a1", name: "主号", primary: true },
+          { site: "bilibili", id: "a2", name: "小号", primary: false },
+        ],
+      },
+      selection: {},
+    });
     const { container } = render(
       <SettingsSchemaForm
         plugin={makePlugin({
@@ -135,32 +155,60 @@ describe("SettingsSchemaForm（§3.2 通用渲染）", () => {
               id: "cred",
               title: "凭证",
               fields: [
-                { type: "credential", key: "cookie", label: "B 站 Cookie", site: "bilibili", field: "cookie" },
+                {
+                  type: "credential",
+                  key: "cookie",
+                  label: "B 站 Cookie（可选，解锁更高画质）",
+                  help: "Cookie 只用来让应用内播放器拿到更高清晰度。",
+                  site: "bilibili",
+                  field: "cookie",
+                },
               ],
             },
           ],
         })}
       />,
     );
-    await waitFor(() => {
-      const input = container.querySelector('input[type="password"]') as HTMLInputElement | null;
-      expect(input?.value).toBe("old-cookie");
-    });
+    const label = await screen.findByText("B 站 Cookie（可选，解锁更高画质）");
+    const help = screen.getByText("Cookie 只用来让应用内播放器拿到更高清晰度。");
+    const savedTitle = await screen.findByText("plugins.credential_saved_accounts");
     const input = container.querySelector('input[type="password"]') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "new-cookie" } });
+    expect(input.value).toBe("");
+    expect(container.textContent).not.toContain("old-cookie");
+    expect(
+      label.compareDocumentPosition(help) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      help.compareDocumentPosition(savedTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      savedTitle.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText("主号")).toBeTruthy();
+    expect(screen.getByText("小号")).toBeTruthy();
+
+    // 点另一个账号 → 立即调 savePluginCredentialAccount，不需要点保存
+    mocks.savePluginCredentialAccount.mockResolvedValue({
+      sites: { bilibili: { cookie: "old-cookie" } },
+      accounts: {
+        bilibili: [
+          { site: "bilibili", id: "a1", name: "主号", primary: true },
+          { site: "bilibili", id: "a2", name: "小号", primary: false },
+        ],
+      },
+      selection: { bilibili: "a2" },
+    });
+    fireEvent.click(screen.getByRole("radio", { name: /小号/ }));
     await waitFor(() =>
-      expect((screen.getByText("plugins.schema_save") as HTMLButtonElement).disabled).toBe(false),
-    );
-    fireEvent.click(screen.getByText("plugins.schema_save"));
-    await waitFor(() =>
-      expect(mocks.savePluginCredential).toHaveBeenCalledWith("rsshub", "bilibili", { cookie: "new-cookie" }),
+      expect(mocks.savePluginCredentialAccount).toHaveBeenCalledWith(
+        "rsshub",
+        "bilibili",
+        "a2",
+      ),
     );
   });
 
-  it("凭证字段：同一站点多字段（cookie/apiKey）分别回填并整体保存", async () => {
-    mocks.fetchPluginCredentials.mockResolvedValue({
-      "custom-site": { cookie: "old-cookie", apiKey: "old-key" },
-    });
+  it("凭证字段：只提交本次新粘贴的非空值，同站点多字段合并提交", async () => {
     render(
       <SettingsSchemaForm
         plugin={makePlugin({
@@ -177,20 +225,42 @@ describe("SettingsSchemaForm（§3.2 通用渲染）", () => {
         })}
       />,
     );
-    await waitFor(() => {
-      expect((screen.getByLabelText("Cookie") as HTMLInputElement).value).toBe("old-cookie");
-      expect((screen.getByLabelText("API Key") as HTMLInputElement).value).toBe("old-key");
-    });
-    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "new-key" } });
+    await flushLoad();
+    const keyInput = screen.getByLabelText("API Key");
+    expect((keyInput as HTMLInputElement).value).toBe("");
+    fireEvent.change(keyInput, { target: { value: "new-key" } });
     await waitFor(() =>
       expect((screen.getByText("plugins.schema_save") as HTMLButtonElement).disabled).toBe(false),
     );
     fireEvent.click(screen.getByText("plugins.schema_save"));
     await waitFor(() =>
       expect(mocks.savePluginCredential).toHaveBeenCalledWith("rsshub", "custom-site", {
-        cookie: "old-cookie",
         apiKey: "new-key",
       }),
+    );
+  });
+
+  it("凭证字段：没有 credentials 权限时显示接口错误", async () => {
+    mocks.fetchPluginCredentialBundle.mockRejectedValue(
+      new Error("permission denied: credentials"),
+    );
+    render(
+      <SettingsSchemaForm
+        plugin={makePlugin({
+          groups: [
+            {
+              id: "cred",
+              title: "凭证",
+              fields: [
+                { type: "credential", key: "cookie", label: "B 站 Cookie", site: "bilibili", field: "cookie" },
+              ],
+            },
+          ],
+        })}
+      />,
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "permission denied: credentials",
     );
   });
 
@@ -288,7 +358,11 @@ describe("SettingsSchemaForm（§3.2 通用渲染）", () => {
 
   it("动作带 clearsCredential：成功后以空串清空该站点凭证", async () => {
     mocks.invokePluginAction.mockResolvedValue({ kind: "toast" });
-    mocks.fetchPluginCredentials.mockResolvedValue({ bilibili: { cookie: "old-cookie" } });
+    mocks.fetchPluginCredentialBundle.mockResolvedValue({
+      sites: { bilibili: { cookie: "old-cookie" } },
+      accounts: { bilibili: [{ site: "bilibili", id: "a1", name: "主号", primary: true }] },
+      selection: {},
+    });
     render(
       <SettingsSchemaForm
         plugin={makePlugin({
@@ -315,7 +389,11 @@ describe("SettingsSchemaForm（§3.2 通用渲染）", () => {
 
   it("动作不带 clearsCredential：不清空站点凭证", async () => {
     mocks.invokePluginAction.mockResolvedValue({ kind: "toast" });
-    mocks.fetchPluginCredentials.mockResolvedValue({ bilibili: { cookie: "old-cookie" } });
+    mocks.fetchPluginCredentialBundle.mockResolvedValue({
+      sites: { bilibili: { cookie: "old-cookie" } },
+      accounts: { bilibili: [{ site: "bilibili", id: "a1", name: "主号", primary: true }] },
+      selection: {},
+    });
     render(
       <SettingsSchemaForm
         plugin={makePlugin({

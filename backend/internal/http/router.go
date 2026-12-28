@@ -85,6 +85,8 @@ func NewRouter(
 
 	// 插件模块（55 批）：清单 / 启停 / 设置 / 测试动作
 	pluginHandler.RegisterRoutes(api)
+	// 内嵌登录安全验证公开代理：不走 JWT，靠会话签发的随机 token 授权。
+	pluginHandler.RegisterVerifyPublicRoutes(e)
 	exportHandler.RegisterRoutes(api)
 	backupHandler.RegisterRoutes(api)
 	updateHandler.RegisterRoutes(api)

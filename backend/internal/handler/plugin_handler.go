@@ -77,6 +77,11 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	// GET 返回真值——插件自身要用真实 Cookie 去调第三方；信任模型与 permissions 一致（本机单用户，非沙箱）。
 	g.GET("/plugins/:id/credentials", h.PluginCredentials)
 	g.PUT("/plugins/:id/credentials", h.PutPluginCredentials)
+	// 插件使用凭证库时的账号选择（站点一对多里挑一个给该插件使用；accountId 空 = 默认账号）。
+	g.PUT("/plugins/:id/credential-account", h.SetPluginCredentialAccount)
+	// 内嵌登录安全验证：签发短期会话，验证完成后用同一登录会话续扫二维码。
+	g.POST("/plugins/:id/login-verify/sessions", h.CreateLoginVerifySession)
+	g.POST("/plugins/:id/login-verify/resume", h.ResumeLoginVerify)
 	g.POST("/plugins/:id/actions/:actionId/test", h.TestAction)
 	g.POST("/plugins/:id/actions/:actionId/invoke", h.InvokePluginAction)
 	// 网络代抓（视频评论插件的地基，规格 §3）：同 /plugins/:id/data/* 一样走登录态 JWT。
@@ -238,14 +243,24 @@ type pluginSettingsRequest struct {
 }
 
 // pluginCredentialsResponse 站点凭证出参：sites.<site> = {field: 真值} 字段表；只含该插件声明过的站点。
+// accounts/selection 给设置页（插件凭证字段、插件调用凭证时的选账号弹层）渲染账号列表与当前选择；
+// 账号信息不含明文 cookie，cookie 仍只在 sites 里返回当前生效的那一份。
 type pluginCredentialsResponse struct {
-	Sites map[string]map[string]string `json:"sites"`
+	Sites     map[string]map[string]string                  `json:"sites"`
+	Accounts  map[string][]service.CredentialLibraryAccount `json:"accounts,omitempty"`
+	Selection map[string]string                             `json:"selection,omitempty"`
 }
 
 // pluginCredentialWriteRequest 写站点凭证：一次写一个站点的若干字段（空值=删该字段）。
 type pluginCredentialWriteRequest struct {
 	Site   string            `json:"site"`
 	Values map[string]string `json:"values"`
+}
+
+// pluginCredentialAccountRequest 为插件选择某站点要使用的凭证库账号。
+type pluginCredentialAccountRequest struct {
+	Site      string `json:"site"`
+	AccountID string `json:"accountId"`
 }
 
 // pluginCredentialProvider 只有真 pluginService 实现；用类型断言取，不往 PluginService 接口加方法。
@@ -255,6 +270,28 @@ type pluginCredentialProvider interface {
 
 type pluginCredentialWriter interface {
 	PutPluginCredentials(ctx context.Context, pluginID, site string, values map[string]string) (map[string]map[string]string, error)
+}
+
+type pluginCredentialAccountsProvider interface {
+	PluginCredentialAccounts(ctx context.Context, pluginID string) (map[string][]service.CredentialLibraryAccount, map[string]string, error)
+}
+
+type pluginCredentialAccountWriter interface {
+	SetPluginCredentialAccount(ctx context.Context, pluginID, site, accountID string) (map[string]map[string]string, error)
+}
+
+func (h *PluginHandler) credentialResponse(ctx context.Context, pluginID string, sites map[string]map[string]string) pluginCredentialsResponse {
+	if sites == nil {
+		sites = map[string]map[string]string{}
+	}
+	resp := pluginCredentialsResponse{Sites: sites}
+	if provider, ok := h.service.(pluginCredentialAccountsProvider); ok {
+		if accounts, selection, err := provider.PluginCredentialAccounts(ctx, pluginID); err == nil {
+			resp.Accounts = accounts
+			resp.Selection = selection
+		}
+	}
+	return resp
 }
 
 type pluginEnabledRequest struct {
@@ -414,18 +451,16 @@ func (h *PluginHandler) PluginCredentials(c echo.Context) error {
 	if !ok {
 		return c.JSON(http.StatusOK, pluginCredentialsResponse{Sites: map[string]map[string]string{}})
 	}
-	sites, err := provider.PluginCredentials(c.Request().Context(), id)
+	ctx := c.Request().Context()
+	sites, err := provider.PluginCredentials(ctx, id)
 	if err != nil {
 		return writeServiceError(c, err)
 	}
-	if sites == nil {
-		sites = map[string]map[string]string{}
-	}
-	return c.JSON(http.StatusOK, pluginCredentialsResponse{Sites: sites})
+	return c.JSON(http.StatusOK, h.credentialResponse(ctx, id, sites))
 }
 
 // PutPluginCredentials godoc
-// @Summary 写插件声明过的站点共享凭证（未声明站点 403）
+// @Summary 写插件声明过的站点共享凭证（未声明站点 403；外部插件需申请并获授 credentials 能力）
 // @Tags plugins
 // @Accept json
 // @Produce json
@@ -433,7 +468,7 @@ func (h *PluginHandler) PluginCredentials(c echo.Context) error {
 // @Param body body pluginCredentialWriteRequest true "{site, values}"
 // @Success 200 {object} pluginCredentialsResponse
 // @Failure 400 {object} errorResponse
-// @Failure 403 {object} errorResponse "该站点未在 manifest.credentialSites 声明"
+// @Failure 403 {object} errorResponse "该站点未在 manifest.credentialSites 声明，或未获 credentials 能力"
 // @Failure 404 {object} errorResponse
 // @Router /api/plugins/{id}/credentials [put]
 func (h *PluginHandler) PutPluginCredentials(c echo.Context) error {
@@ -445,14 +480,43 @@ func (h *PluginHandler) PutPluginCredentials(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return writeServiceError(c, err)
 	}
-	sites, err := writer.PutPluginCredentials(c.Request().Context(), strings.TrimSpace(c.Param("id")), strings.TrimSpace(req.Site), req.Values)
+	ctx := c.Request().Context()
+	id := strings.TrimSpace(c.Param("id"))
+	sites, err := writer.PutPluginCredentials(ctx, id, strings.TrimSpace(req.Site), req.Values)
 	if err != nil {
 		return writeServiceError(c, err)
 	}
-	if sites == nil {
-		sites = map[string]map[string]string{}
+	return c.JSON(http.StatusOK, h.credentialResponse(ctx, id, sites))
+}
+
+// SetPluginCredentialAccount godoc
+// @Summary 为插件选择某站点要使用的凭证库账号（accountId 为空 = 用站点默认账号）
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param id path string true "插件 id"
+// @Param body body pluginCredentialAccountRequest true "{site, accountId}"
+// @Success 200 {object} pluginCredentialsResponse
+// @Failure 400 {object} errorResponse
+// @Failure 403 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Router /api/plugins/{id}/credential-account [put]
+func (h *PluginHandler) SetPluginCredentialAccount(c echo.Context) error {
+	writer, ok := h.service.(pluginCredentialAccountWriter)
+	if !ok {
+		return c.JSON(http.StatusOK, pluginCredentialsResponse{Sites: map[string]map[string]string{}})
 	}
-	return c.JSON(http.StatusOK, pluginCredentialsResponse{Sites: sites})
+	var req pluginCredentialAccountRequest
+	if err := c.Bind(&req); err != nil {
+		return writeServiceError(c, err)
+	}
+	ctx := c.Request().Context()
+	id := strings.TrimSpace(c.Param("id"))
+	sites, err := writer.SetPluginCredentialAccount(ctx, id, strings.TrimSpace(req.Site), strings.TrimSpace(req.AccountID))
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, h.credentialResponse(ctx, id, sites))
 }
 
 // TestAction godoc
