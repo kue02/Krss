@@ -97,12 +97,12 @@ const permSyncSource = plugin.PermissionSyncSource
 
 // pluginNetAllowedMethods 代抓允许的 HTTP 方法（§2.5：GET/POST/PUT/PATCH/DELETE/HEAD 全放开）。
 var pluginNetAllowedMethods = map[string]bool{
-	http.MethodGet:     true,
-	http.MethodPost:    true,
-	http.MethodPut:     true,
-	http.MethodPatch:   true,
-	http.MethodDelete:  true,
-	http.MethodHead:    true,
+	http.MethodGet:    true,
+	http.MethodPost:   true,
+	http.MethodPut:    true,
+	http.MethodPatch:  true,
+	http.MethodDelete: true,
+	http.MethodHead:   true,
 }
 
 // basePluginNetRequestHeaders 基础请求头白名单：其余一律丢弃。
@@ -886,9 +886,21 @@ func isBlockedIP(ip net.IP) bool {
 	return network.IsBlockedIP(ip)
 }
 
-// isTextContentType 只回文本类（content-type 含 json / text / javascript）的 body。
+// isTextContentType 判定响应体是否可按文本读取：
+//   - 空 Content-Type 放行：常见于 204/205/304 等无 body 响应（Miniflux 回写即返回 204 且不带 Content-Type）；
+//   - 显式二进制类型（image/audio/video、octet-stream）拒绝；
+//   - 其余按含 json / text / javascript 判定。
 func isTextContentType(contentType string) bool {
-	ct := strings.ToLower(contentType)
+	ct := strings.ToLower(strings.TrimSpace(strings.SplitN(contentType, ";", 2)[0]))
+	if ct == "" {
+		return true
+	}
+	if strings.HasPrefix(ct, "image/") ||
+		strings.HasPrefix(ct, "audio/") ||
+		strings.HasPrefix(ct, "video/") ||
+		strings.HasPrefix(ct, "application/octet-stream") {
+		return false
+	}
 	return strings.Contains(ct, "json") ||
 		strings.Contains(ct, "text") ||
 		strings.Contains(ct, "javascript")

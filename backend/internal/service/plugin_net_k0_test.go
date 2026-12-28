@@ -62,6 +62,50 @@ func TestPluginNet_BinaryWithoutEncodingStillRejected(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrPluginNetUnsupportedContentType)
 }
 
+// 204 No Content（Miniflux 回写常见）不带 Content-Type：按无 body 响应放行，不判成不支持的类型。
+func TestPluginNet_EmptyContentTypeNoBodyAllowed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	r := newNetRegistryWithHosts(t, "icon-fetcher", []string{plugin.PermissionNetwork}, true, []string{"127.0.0.1"})
+	svc := newNetK0Service(t, r)
+	resp, err := svc.Fetch(context.Background(), "icon-fetcher", service.PluginNetRequest{URL: srv.URL + "/a"})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusNoContent, resp.Status)
+	require.Empty(t, resp.ContentType)
+	require.Empty(t, resp.Body)
+}
+
+// 空 Content-Type 带小文本 body：同样放行文本读取。
+func TestPluginNet_EmptyContentTypeTextBodyAllowed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer srv.Close()
+
+	r := newNetRegistryWithHosts(t, "icon-fetcher", []string{plugin.PermissionNetwork}, true, []string{"127.0.0.1"})
+	svc := newNetK0Service(t, r)
+	resp, err := svc.Fetch(context.Background(), "icon-fetcher", service.PluginNetRequest{URL: srv.URL + "/a"})
+	require.NoError(t, err)
+	require.Equal(t, "ok", resp.Body)
+}
+
+// application/octet-stream 仍是二进制：文本通道照旧拒。
+func TestPluginNet_OctetStreamWithoutEncodingStillRejected(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write([]byte{0x00, 0x01})
+	}))
+	defer srv.Close()
+
+	r := newNetRegistryWithHosts(t, "icon-fetcher", []string{plugin.PermissionNetwork}, true, []string{"127.0.0.1"})
+	svc := newNetK0Service(t, r)
+	_, err := svc.Fetch(context.Background(), "icon-fetcher", service.PluginNetRequest{URL: srv.URL + "/a.bin"})
+	require.ErrorIs(t, err, service.ErrPluginNetUnsupportedContentType)
+}
+
 // 二进制超上限是硬错误（413），不截断 —— 半张图对插件没有意义。
 func TestPluginNet_BinaryTooLarge(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
