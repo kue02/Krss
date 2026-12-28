@@ -98,8 +98,14 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
     const chips = container.querySelector('[data-testid="entry-reason-chips"]');
     expect(badge).not.toBeNull();
     expect(chips).not.toBeNull();
-    expect(badge!.parentElement).toBe(chips!.parentElement);
-    expect(badge!.parentElement!.className).toContain("flex-wrap");
+    // 顶行两组：标签在右组 [data-entry-source-meta]（移动端与反馈 / 时间同侧贴右），理由在左组 [data-entry-source-main]
+    expect(badge!.parentElement).toBe(
+      container.querySelector("[data-entry-source-meta]"),
+    );
+    expect(chips!.parentElement).toBe(
+      container.querySelector("[data-entry-source-main]"),
+    );
+    expect(chips!.parentElement!.className).toContain("flex-wrap");
     expect(container.querySelector("[data-entry-brief]")?.textContent).toContain(
       "图片里是一张关键图表",
     );
@@ -136,9 +142,29 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
     const time = sourceRow.querySelector("[data-entry-time]");
     expect(badge).not.toBeNull();
     expect(feedback).not.toBeNull();
+    // 移动端同侧分组：右组 = 标签图标 + 反馈 + 时间（时间最右，DOM 顺序 标签→反馈→时间）
+    const main = sourceRow.querySelector("[data-entry-source-main]")!;
+    const meta = sourceRow.querySelector("[data-entry-source-meta]")!;
+    expect(meta.className).toContain("ml-auto");
+    expect(meta.className).toContain("sm:contents");
+    expect(meta.contains(badge!)).toBe(true);
+    expect(meta.contains(feedback!)).toBe(true);
+    expect(meta.contains(time!)).toBe(true);
+    expect(main.contains(badge!)).toBe(false);
+    expect(
+      badge!.compareDocumentPosition(feedback!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(
       feedback!.compareDocumentPosition(time!) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    // 桌面端顺序用 sm:order-*：标签(2) → 反馈(4) → 时间(5，贴右)；移动端标签只留图标
+    const order = (el: Element) => (el.className.match(/sm:order-(\d)/) || [])[1];
+    expect(order(badge!)).toBe("2");
+    expect(order(feedback!)).toBe("4");
+    expect(order(time!)).toBe("5");
+    expect(time!.className).toContain("sm:ml-auto");
+    expect(badge!.getAttribute("aria-label")).not.toBeNull();
+    expect(badge!.querySelector("span")!.className).toContain("hidden");
     expect(contentCol!.querySelectorAll('[data-content-type-badge="picture"]')).toHaveLength(1);
     expect(contentCol!.querySelectorAll('[data-testid="entry-feedback-actions"]')).toHaveLength(1);
     // 说明行不再重复源名 / 时间（已上移到顶行）

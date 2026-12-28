@@ -15,15 +15,20 @@ import type { Entry, Feed } from "@/types/api";
 /**
  * 推荐视图混排流里六类卡片（文章 / 社媒 / 视频 / 播客 / 通知 / 图片）共用的统一顶行。
  *
- * 顺序固定：订阅名 → 星标 / 静音徽章 → 视图标签（文章 / 社媒 / 视频 / 播客 / 通知 / 图片）
- * → 画像 / 推荐理由 chips → 感兴趣 / 不感兴趣（紧凑档，置于时间前）→ 时间（贴右）。
+ * 桌面（≥ sm）顺序固定：
+ *   订阅名 →（星标 / 静音徽章）→ 视图标签（文章 / 社媒 / 视频 / 播客 / 通知 / 图片，图标 + 文字）
+ *   → 画像 / 推荐理由 chips → 感兴趣 / 不感兴趣（紧凑档，置于时间前）→ 时间（贴右）。
  *
- * 换行约定：
- *   - 左侧「订阅名 + 标签 / 理由 / 反馈」是一组可换行的 flex 容器（flex-1 min-w-0），
- *     窄屏或理由很长时组内自动折行，绝不横向溢出；
- *   - 时间单独一列 `shrink-0 ml-auto` 永远贴右，折行时仍留在顶行右上角，不会被挤走；
- *   - 订阅名用 `min-w-0 shrink`（不设 flex-1）：短名时紧跟其后的标签 / 理由贴在一起，
- *     长名时先压缩自己走跑马灯，不把整行撑破。
+ * 移动（< sm）：
+ *   - 视图标签只显示图标（不显示「文章」「社交媒体」等文字，aria-label / title 补文字）；
+ *   - 视图标签图标与 感兴趣 / 不感兴趣 跟时间同一侧：`[视图标签图标][👍👎][时间]` 紧挨着贴右，
+ *     时间仍最右；画像 / 推荐理由 chips 不跟它们挤在一起；
+ *   - 订阅名那组（订阅名 + 星标 / 静音 + 画像 / 理由 chips）在左侧，放不下时在左侧区域内折行。
+ *
+ * 实现：外框是一个 flex；左侧 `[data-entry-source-main]` 与右侧 `[data-entry-source-meta]` 两个分组。
+ * 右侧分组在 ≥ sm 用 `sm:contents` 打散回外框（子项按 `sm:order-*` 还原成桌面顺序），
+ * 移动端它保持为一个真实容器、`ml-auto` 贴右。订阅名用 `min-w-0 shrink`（不设 flex-1）：短名时
+ * 与后面内容贴在一起，长名时先压缩自己走跑马灯，不把整行撑破。
  *
  * 只服务推荐视图；原生各视图的来源行仍是各自原有实现，不经过这里。
  */
@@ -63,59 +68,76 @@ export function RecommendSourceRow({
       data-entry-source-row=""
       className={cn(
         // ⚠️ 这一行不要加 overflow-hidden：未读角标（UnreadIndicator）要压在左侧 20px 图标左上角、
-        // 有外露部分。文字溢出由 MarqueeText 自己兜，理由 chips 在组内折行。
-        "flex min-h-5 min-w-0 items-start gap-x-1.5 text-[11.5px] sm:text-xs",
+        // 有外露部分。文字溢出由 MarqueeText 自己兜，理由 chips 在左组内折行。
+        "flex min-h-5 min-w-0 items-start gap-x-1.5 text-[11.5px] sm:flex-wrap sm:items-center sm:gap-y-1 sm:text-xs",
         isUnread ? "text-muted-foreground" : "text-muted-foreground/70",
       )}
     >
-      {/* 左组：订阅名 + 标签 / 理由 / 反馈（可换行） */}
+      {/* 左侧组：订阅名 + 星标 / 静音 + 画像 / 推荐理由 chips。
+          移动端：在左侧区域内折行；桌面端（sm:contents）打散回外框，按 sm:order-* 排进桌面顺序。 */}
       <div
         data-entry-source-main=""
-        className="flex min-h-5 min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1"
+        className="flex min-h-5 min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 sm:contents"
       >
         <MarqueeText
           text={displayFeedName}
           {...sourceProps}
           className={cn(
-            "min-w-0 max-w-full shrink font-bold",
+            "min-w-0 max-w-full shrink font-bold sm:order-1",
             sourceProps?.className,
           )}
         />
         {entry.starred && (
           <Star
-            className="size-3.5 shrink-0 text-amber-500"
+            className="size-3.5 shrink-0 text-amber-500 sm:order-1"
             aria-hidden="true"
             data-entry-starred-badge=""
           />
         )}
         {entry.muted && (
-          <EntryRuleBadge kind="muted" filterId={entry.filterId} />
-        )}
-        {showContentTypeBadge && (
-          <ContentTypeBadge type={feed?.type ?? "article"} />
+          <EntryRuleBadge
+            kind="muted"
+            filterId={entry.filterId}
+            className="sm:order-1"
+          />
         )}
         {hasReasonChips && (
           <EntryReasonChips
             reasons={entry.reasons}
-            className="min-w-0 max-w-full"
+            className="min-w-0 max-w-full sm:order-3"
+          />
+        )}
+      </div>
+      {/* 右侧组：视图标签图标 + 感兴趣 / 不感兴趣 + 时间。
+          移动端：紧挨着贴右（时间最右）；桌面端（sm:contents）打散：标签/反馈排回订阅名之后、时间贴右。 */}
+      <div
+        data-entry-source-meta=""
+        className="ml-auto flex min-h-5 shrink-0 items-center gap-x-1.5 sm:contents"
+      >
+        {showContentTypeBadge && (
+          /* 移动端只留图标（aria-label / title 补文字），桌面端仍是图标 + 文字 */
+          <ContentTypeBadge
+            type={feed?.type ?? "article"}
+            iconOnlyOnMobile
+            className="sm:order-2"
           />
         )}
         <EntryFeedbackButtons
           entry={entry}
           size="sm"
-          className={cn(entryFeedbackHoverClass)}
+          className={cn(entryFeedbackHoverClass, "sm:order-4")}
         />
+        {timeLabel && (
+          <span
+            {...(timeDataAttr === "data-timeline-time"
+              ? { "data-timeline-time": "" }
+              : { "data-entry-time": "" })}
+            className="flex min-h-5 shrink-0 items-center whitespace-nowrap pl-1 tabular-nums sm:order-5 sm:ml-auto"
+          >
+            {timeLabel}
+          </span>
+        )}
       </div>
-      {timeLabel && (
-        <span
-          {...(timeDataAttr === "data-timeline-time"
-            ? { "data-timeline-time": "" }
-            : { "data-entry-time": "" })}
-          className="ml-auto flex min-h-5 shrink-0 items-center whitespace-nowrap pl-1 tabular-nums"
-        >
-          {timeLabel}
-        </span>
-      )}
     </div>
   );
 }

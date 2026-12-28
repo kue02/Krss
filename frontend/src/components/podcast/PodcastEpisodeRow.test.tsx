@@ -162,9 +162,29 @@ describe("PodcastEpisodeRow · 透明悬浮与推荐视图标签/摘要", () => 
     const time = sourceRow.querySelector("[data-entry-time]");
     expect(badge).not.toBeNull();
     expect(feedback).not.toBeNull();
+    // 移动端同侧分组：右组 = 标签图标 + 反馈 + 时间（时间最右，DOM 顺序 标签→反馈→时间）
+    const main = sourceRow.querySelector("[data-entry-source-main]")!;
+    const meta = sourceRow.querySelector("[data-entry-source-meta]")!;
+    expect(meta.className).toContain("ml-auto");
+    expect(meta.className).toContain("sm:contents");
+    expect(meta.contains(badge!)).toBe(true);
+    expect(meta.contains(feedback!)).toBe(true);
+    expect(meta.contains(time!)).toBe(true);
+    expect(main.contains(badge!)).toBe(false);
+    expect(
+      badge!.compareDocumentPosition(feedback!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(
       feedback!.compareDocumentPosition(time!) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    // 桌面端顺序用 sm:order-*：标签(2) → 反馈(4) → 时间(5，贴右)；移动端标签只留图标
+    const order = (el: Element) => (el.className.match(/sm:order-(\d)/) || [])[1];
+    expect(order(badge!)).toBe("2");
+    expect(order(feedback!)).toBe("4");
+    expect(order(time!)).toBe("5");
+    expect(time!.className).toContain("sm:ml-auto");
+    expect(badge!.getAttribute("aria-label")).not.toBeNull();
+    expect(badge!.querySelector("span")!.className).toContain("hidden");
     expect(contentCol.querySelectorAll('[data-content-type-badge="podcast"]')).toHaveLength(1);
     expect(contentCol.querySelectorAll('[data-testid="entry-feedback-actions"]')).toHaveLength(1);
     // 队列 + 播放钮（onPlay 传入时）落在内容列最右的按钮列里

@@ -404,14 +404,29 @@ describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
     expect(badge).not.toBeNull();
     expect(chips).not.toBeNull();
     expect(feedback).not.toBeNull();
-    // 顺序：徽标 → 理由 → 反馈 → 时间
-    for (const [a, b] of [
-      [badge!, chips!],
-      [chips!, feedback!],
-      [feedback!, time!],
-    ] as const) {
-      expect(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    }
+    // 顶行两组：左组（订阅名 + 理由 chips）/ 右组（标签图标 + 反馈 + 时间，移动端同侧贴右、时间最右）
+    const main = sourceRow.querySelector("[data-entry-source-main]")!;
+    const meta = sourceRow.querySelector("[data-entry-source-meta]")!;
+    expect(meta.className).toContain("ml-auto");
+    expect(meta.className).toContain("sm:contents");
+    expect(main.contains(chips!)).toBe(true);
+    expect(main.contains(badge!)).toBe(false);
+    expect(meta.contains(badge!)).toBe(true);
+    expect(meta.contains(feedback!)).toBe(true);
+    expect(meta.contains(time!)).toBe(true);
+    expect(badge!.compareDocumentPosition(feedback!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(feedback!.compareDocumentPosition(time!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 桌面端视觉顺序用 sm:order-*：标签(2) → 理由(3) → 反馈(4) → 时间(5，贴右)
+    const order = (el: Element) => (el.className.match(/sm:order-(\d)/) || [])[1];
+    expect(order(badge!)).toBe("2");
+    expect(order(chips!)).toBe("3");
+    expect(order(feedback!)).toBe("4");
+    expect(order(time!)).toBe("5");
+    expect(time!.className).toContain("sm:ml-auto");
+    // 移动端标签只留图标：文字 hidden sm:inline，aria-label / title 补文字
+    expect(badge!.getAttribute("aria-label")).not.toBeNull();
+    expect(badge!.getAttribute("title")).not.toBeNull();
+    expect(badge!.querySelector("span")!.className).toContain("hidden");
     // 反馈按钮在顶行用紧凑档（size-5），不撑高 20px 行
     expect(
       sourceRow.querySelector<HTMLButtonElement>('[data-testid="entry-interested-button"]')!

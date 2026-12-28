@@ -666,17 +666,32 @@ describe("EntryListItem", () => {
       const time = sourceRow.querySelector("[data-entry-time]")!;
       expect(name).not.toBeNull();
       expect(time).not.toBeNull();
-      for (const [a, b] of [
-        [name, badge],
-        [badge, chips],
-        [chips, feedback],
-        [feedback, time],
-      ] as const) {
-        expect(
-          a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING,
-        ).toBeTruthy();
-      }
-      expect(time.parentElement).toBe(sourceRow);
+      // 顶行两组：左组（订阅名 + 理由 chips）/ 右组（标签图标 + 反馈 + 时间，移动端同侧贴右、时间最右）
+      const main = sourceRow.querySelector("[data-entry-source-main]")!;
+      const meta = sourceRow.querySelector("[data-entry-source-meta]")!;
+      expect(meta.className).toContain("ml-auto");
+      expect(meta.className).toContain("sm:contents");
+      expect(main.contains(name)).toBe(true);
+      expect(main.contains(chips)).toBe(true);
+      expect(main.contains(badge)).toBe(false);
+      expect(main.contains(feedback)).toBe(false);
+      expect(meta.contains(badge)).toBe(true);
+      expect(meta.contains(feedback)).toBe(true);
+      expect(meta.contains(time)).toBe(true);
+      expect(badge.compareDocumentPosition(feedback) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(feedback.compareDocumentPosition(time) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // 桌面端视觉顺序（sm:order-*）：订阅名(1) → 标签(2) → 理由(3) → 反馈(4) → 时间(5，贴右)
+      const order = (el: Element) => (el.className.match(/sm:order-(\d)/) || [])[1];
+      expect(order(name)).toBe("1");
+      expect(order(badge)).toBe("2");
+      expect(order(chips)).toBe("3");
+      expect(order(feedback)).toBe("4");
+      expect(order(time)).toBe("5");
+      expect(time.className).toContain("sm:ml-auto");
+      // 移动端标签只留图标：文字 hidden sm:inline，aria-label / title 补文字
+      expect(badge.getAttribute("aria-label")).toBe("content_type.social");
+      expect(badge.getAttribute("title")).toBe("content_type.social");
+      expect(badge.querySelector("span")!.className).toContain("hidden");
       // 内容区不重复标签 / 理由 / 反馈；正文照常渲染
       expect(contentCol!.querySelectorAll('[data-content-type-badge="social"]')).toHaveLength(1);
       expect(contentCol!.querySelectorAll('[data-testid="entry-reason-chips"]')).toHaveLength(1);
@@ -1295,20 +1310,35 @@ describe("EntryListItem", () => {
       expect(chips).not.toBeNull();
       expect(feedback).not.toBeNull();
       expect(time).not.toBeNull();
-      for (const [a, b] of [
-        [name!, badge!],
-        [badge!, chips!],
-        [chips!, feedback!],
-        [feedback!, time!],
-      ] as const) {
-        expect(
-          a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING,
-        ).toBeTruthy();
-      }
-      // 时间单独一列贴在顶行右端（不参与左组折行）
-      expect(time!.parentElement).toBe(sourceRow);
-      expect(time!.className).toContain("ml-auto");
+      // 顶行两组：左组（订阅名 + 理由 chips，放不下在左侧区域内折行）/ 右组（标签图标 + 反馈 + 时间，移动端同侧贴右）
+      const main = sourceRow.querySelector("[data-entry-source-main]")!;
+      const meta = sourceRow.querySelector("[data-entry-source-meta]")!;
+      expect(main.className).toContain("flex-wrap");
+      expect(main.className).toContain("sm:contents");
+      expect(meta.className).toContain("ml-auto");
+      expect(meta.className).toContain("sm:contents");
+      expect(main.contains(name!)).toBe(true);
+      expect(main.contains(chips!)).toBe(true);
+      expect(main.contains(badge!)).toBe(false);
+      expect(main.contains(feedback!)).toBe(false);
+      expect(meta.contains(badge!)).toBe(true);
+      expect(meta.contains(feedback!)).toBe(true);
+      expect(meta.contains(time!)).toBe(true);
+      expect(badge!.compareDocumentPosition(feedback!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(feedback!.compareDocumentPosition(time!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // 桌面端视觉顺序（sm:order-*）：订阅名(1) → 标签(2) → 理由(3) → 反馈(4) → 时间(5，贴右)
+      const order = (el: Element) => (el.className.match(/sm:order-(\d)/) || [])[1];
+      expect(order(name!)).toBe("1");
+      expect(order(badge!)).toBe("2");
+      expect(order(chips!)).toBe("3");
+      expect(order(feedback!)).toBe("4");
+      expect(order(time!)).toBe("5");
+      expect(time!.className).toContain("sm:ml-auto");
       expect(time!.className).toContain("shrink-0");
+      // 移动端标签只留图标：文字 hidden sm:inline，aria-label / title 补文字
+      expect(badge!.getAttribute("aria-label")).toBe("content_type.article");
+      expect(badge!.getAttribute("title")).toBe("content_type.article");
+      expect(badge!.querySelector("span")!.className).toContain("hidden");
       // 顶行反馈用紧凑档（size-5，20px 行高不撑开）
       expect(
         sourceRow.querySelector<HTMLButtonElement>(
