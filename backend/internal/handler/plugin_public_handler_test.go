@@ -151,10 +151,16 @@ func TestPluginPublicHandler_MethodPathAndErrorMapping(t *testing.T) {
 	require.Equal(t, "GET, HEAD", rec.Header().Get("Allow"))
 
 	// 目录穿越形态在宿主就被拒绝（不转给插件）。
-	for _, target := range []string{"/share/%2e%2e/secret", "/share/a/%2e%2e/b", "/share/a//b"} {
+	for _, target := range []string{"/share/%2e%2e/secret", "/share/a/%2e%2e/b", "/share/a//b", "/share/t/abc//"} {
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
 		require.Equal(t, http.StatusBadRequest, rec.Code, target)
+	}
+	// 单个尾斜杠放宽（旧 /share/:token/ 也命中），转发给插件。
+	for _, target := range []string{"/share/t/abc/", "/share/t/abc/json/"} {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		require.Equal(t, http.StatusOK, rec.Code, target)
 	}
 
 	// 插件返回错误 → 502（不泄露内部错误文本）。

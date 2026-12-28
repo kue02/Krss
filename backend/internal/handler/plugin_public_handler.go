@@ -131,6 +131,8 @@ func validPublicRelPath(rel string) bool {
 	if rel == "/" {
 		return true
 	}
+	// 单个尾斜杠放宽（/share/<token>/ 与旧实现一致）；双尾斜杠含 "//" 已在上方拒绝。
+	rel = strings.TrimSuffix(rel, "/")
 	for _, segment := range strings.Split(rel[1:], "/") {
 		if segment == "" || segment == "." || segment == ".." {
 			return false
