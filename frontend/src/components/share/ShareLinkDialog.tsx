@@ -209,18 +209,17 @@ export function ShareLinkDialog() {
               </div>
             ) : (
               <div className="mt-4 space-y-3">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                  <div className="min-w-32">
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4">
+                  <div className="w-32 shrink-0">
                     <Select
                       ariaLabel={t("share_links.expiry")}
                       value={expiry}
                       onChange={setExpiry}
                       options={expiryOptions}
-                      className="min-w-32"
                     />
                   </div>
-                  <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-                    <span className="text-sm text-foreground">
+                  <div className="flex min-w-0 items-center justify-between gap-2 sm:flex-1">
+                    <span className="whitespace-nowrap text-sm text-foreground">
                       {t("share_links.web_enabled")}
                     </span>
                     <HeroSwitch
@@ -240,13 +239,19 @@ export function ShareLinkDialog() {
                   </div>
                 )}
 
-                <div className="flex justify-end gap-2">
-                  <Button size="sm" variant="ghost" onPress={close}>
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-10 w-full sm:h-9 sm:w-auto"
+                    onPress={close}
+                  >
                     {t("actions.cancel")}
                   </Button>
                   <Button
                     size="sm"
                     variant="primary"
+                    className="h-10 w-full shrink-0 sm:h-9 sm:w-auto"
                     isDisabled={isCreating}
                     onPress={() => void handleCreate()}
                   >

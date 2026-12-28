@@ -1149,7 +1149,7 @@
     "web_enabled": "Allow web page",
     "create": "Generate link",
     "creating": "Generating…",
-    "empty": "No share links yet",
+    "empty": "No share links yet. Choose a target above to create your first read-only link.",
     "open": "Open web",
     "ready": "Link ready. Copy it to share with an external reader or agent.",
     "copy_web": "Copy web link",

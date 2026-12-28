@@ -122,6 +122,11 @@ export function ShareLinksSection() {
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
 
   const { data: feeds = [] } = useFeeds();
+  // 订阅列表刷新后若已选订阅被删除，按当前可用订阅过滤，避免残留 chip / 提交已删 id。
+  const validFeedIds = useMemo(() => {
+    const available = new Set(feeds.map((feed) => feed.id));
+    return feedIds.filter((id) => available.has(id));
+  }, [feeds, feedIds]);
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -196,11 +201,11 @@ export function ShareLinksSection() {
     setFeedIds(next);
   };
 
-  const hasTarget = targetSelection !== "" || feedIds.length > 0;
+  const hasTarget = targetSelection !== "" || validFeedIds.length > 0;
 
   const handleCreate = useCallback(async () => {
     const parsed = parseTarget(targetSelection);
-    if (!parsed && feedIds.length === 0) return;
+    if (!parsed && validFeedIds.length === 0) return;
 
     setIsCreating(true);
     setActionError(null);
@@ -212,8 +217,8 @@ export function ShareLinksSection() {
               Date.now() + (EXPIRY_DAYS[expiry] ?? 30) * 86_400_000,
             ).toISOString();
       const payload: CreateShareLinkPayload =
-        feedIds.length > 0
-          ? { targetType: "feeds", feedIds, webEnabled, expiresAt }
+        validFeedIds.length > 0
+          ? { targetType: "feeds", feedIds: validFeedIds, webEnabled, expiresAt }
           : {
               targetType: parsed!.targetType,
               targetId: parsed!.targetId,
@@ -232,7 +237,7 @@ export function ShareLinksSection() {
     } finally {
       setIsCreating(false);
     }
-  }, [targetSelection, feedIds, webEnabled, expiry, load, t]);
+  }, [targetSelection, validFeedIds, webEnabled, expiry, load, t]);
 
   const handleRevoke = useCallback(async () => {
     if (!confirmRevokeId) return;
@@ -298,20 +303,21 @@ export function ShareLinksSection() {
 
           <FeedPicker
             feeds={feeds}
-            values={feedIds}
+            values={validFeedIds}
             onValuesChange={handleFeedsChange}
           />
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <Select
-              ariaLabel={t("share_links.expiry")}
-              value={expiry}
-              onChange={setExpiry}
-              options={expiryOptions}
-              className="min-w-32"
-            />
-            <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-              <span className="text-sm text-foreground">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
+            <div className="w-32 shrink-0">
+              <Select
+                ariaLabel={t("share_links.expiry")}
+                value={expiry}
+                onChange={setExpiry}
+                options={expiryOptions}
+              />
+            </div>
+            <div className="flex min-w-0 items-center justify-between gap-2 sm:flex-1">
+              <span className="whitespace-nowrap text-sm text-foreground">
                 {t("share_links.web_enabled")}
               </span>
               <HeroSwitch
@@ -323,6 +329,7 @@ export function ShareLinksSection() {
             <Button
               size="sm"
               variant="secondary"
+              className="h-10 w-full shrink-0 sm:h-9 sm:w-auto"
               isDisabled={!hasTarget || isCreating}
               onPress={() => void handleCreate()}
             >
@@ -639,7 +646,7 @@ function FeedPicker({
                 {...(rest as ButtonHTMLAttributes<HTMLButtonElement>)}
                 type="button"
                 aria-label={t("share_links.pick_feeds")}
-                className={`flex h-9 w-full items-center justify-between gap-3 rounded-lg border border-border bg-background px-3 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-primary ${triggerClassName ?? ""}`}
+                className={`flex h-10 w-full items-center justify-between gap-3 rounded-lg border border-border bg-background px-3 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-primary sm:h-9 ${triggerClassName ?? ""}`}
               >
                 <span className="flex min-w-0 items-center gap-2.5">
                   <ListChecks className="size-4 shrink-0 text-muted-foreground" />
