@@ -2316,6 +2316,7 @@ export function EntryList({
           onToggleSidebar={onToggleSidebar}
           sidebarVisible={sidebarVisible}
           onSearchClick={onSearchClick}
+          entryView={contentType}
         />
 
         <AlertDialog>

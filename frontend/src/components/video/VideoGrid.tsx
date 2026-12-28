@@ -370,6 +370,7 @@ export function VideoGrid({
           onSearchClick={onSearchClick}
           videoLayout={videoLayout}
           onToggleVideoLayout={handleToggleVideoLayout}
+          entryView={contentType}
         />
       </MobileDocumentHeader>
 

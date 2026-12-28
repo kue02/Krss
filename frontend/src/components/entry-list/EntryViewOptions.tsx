@@ -87,13 +87,15 @@ type ThumbKind =
 type TriggerIcon = LucideIcon | ComponentType<{ className?: string }>;
 
 /** 各布局视图的档位注册表：标签前缀、示意图、触发按钮图标 */
-const VIEW_CONFIG: Record<
-  EntryViewOptionsView,
-  {
-    labelPrefix: string;
-    thumbs: Record<string, ThumbKind>;
-    triggerIcons: Record<string, TriggerIcon>;
-  }
+const VIEW_CONFIG: Partial<
+  Record<
+    EntryViewOptionsView,
+    {
+      labelPrefix: string;
+      thumbs: Record<string, ThumbKind>;
+      triggerIcons: Record<string, TriggerIcon>;
+    }
+  >
 > = {
   article: {
     labelPrefix: "appearance_view.article_layout",
@@ -495,7 +497,9 @@ export function EntryViewOptions({
   }, [view, register, unregister]);
 
   const config = VIEW_CONFIG[view];
-  const TriggerIcon = config.triggerIcons[current] ?? LayoutList;
+  // 非布局视图（推荐 / 社交 / 播客）在 VIEW_CONFIG 里没有档位注册表：
+  // 触发按钮回退通用图标，不取档位图标，避免缺表崩溃。
+  const TriggerIcon = config?.triggerIcons[current] ?? LayoutList;
 
   const handlePress = () => {
     const trigger = triggerRef.current;
@@ -622,7 +626,7 @@ function EntryViewOptionsPanelContent({
 
   // 布局档位：当前入口视图沿用 EntryListHeader 传来的 order（已按实验过滤），
   // 浮层内切到其它视图时按同一套实验可见性算出该视图的可见档位。
-  const layoutOptionsByView = useMemo<Record<EntryViewOptionsView, string[]>>(
+  const layoutOptionsByView = useMemo<Partial<Record<EntryViewOptionsView, string[]>>>(
     () => ({
       article:
         activeView === view && order.length > 0
@@ -730,11 +734,11 @@ function EntryViewOptionsPanelContent({
   // 但保留整行占位（invisible）保证切换方向时面板高度不变、不跳动。
   const coverRowHidden = pushDirection === "down";
   const layoutConfig =
-    activeView in VIEW_CONFIG
+    (activeView in VIEW_CONFIG
       ? VIEW_CONFIG[activeView as EntryViewOptionsView]
-      : null;
+      : null) ?? null;
   const layoutOptions = layoutConfig
-    ? layoutOptionsByView[activeView as EntryViewOptionsView]
+    ? layoutOptionsByView[activeView as EntryViewOptionsView] ?? []
     : [];
 
   const activeLayout = currentLayout(activeView);
