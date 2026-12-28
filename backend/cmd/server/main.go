@@ -251,7 +251,9 @@ func main() {
 	// 外部插件宿主（55-7b）：$KRSS_DATA_DIR/plugins/<id>/ = manifest + 可执行，不重启即装即用。
 	pluginHost := service.NewPluginHost(pluginRegistry, pluginRepo, filepath.Join(cfg.DataDir, "plugins"),
 		service.WithPluginAPIBase(pluginAPIBase(cfg.Addr)),
-		service.WithPluginDataDir(cfg.DataDir))
+		service.WithPluginDataDir(cfg.DataDir),
+		// remote.access 等权限词的 spawn 前门禁：未授权的远程访问插件不走放松沙箱 / rlimit。
+		service.WithHostGrantRepo(pluginGrantRepo))
 	// 每 5s 扫一次插件目录（不上 fsnotify）：丢个文件夹进去，5s 内就发现并拉起。
 	pluginWatchCtx, pluginWatchCancel := context.WithCancel(context.Background())
 	pluginHost.Watch(pluginWatchCtx, 5*time.Second)

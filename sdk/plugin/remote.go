@@ -246,6 +246,8 @@ type metaResponse struct {
 	PipelineStages []remoteStage `json:"pipelineStages,omitempty"`
 	// I18n 插件自报的字典（K0 · F1）；宿主 manifest 里有则以 manifest 为准。
 	I18n map[string]map[string]string `json:"i18n,omitempty"`
+	// RemoteAccess 插件实现了 RemoteAccessProvider（/meta.capabilities 含 "remote-access"）。
+	RemoteAccess bool `json:"remoteAccess,omitempty"`
 }
 
 type remoteStage struct {
