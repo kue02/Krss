@@ -37,6 +37,7 @@ func NewRouter(
 	podcastTranscriptHandler *handler.PodcastTranscriptHandler,
 	siteCredentialHandler *handler.SiteCredentialHandler,
 	favoriteHandler *handler.FavoriteHandler,
+	shareHandler *handler.ShareHandler,
 	authService service.AuthService,
 	staticDir string,
 	enableSwagger bool,
@@ -94,6 +95,7 @@ func NewRouter(
 	// 站点凭证（B站/知乎/X 共享 Cookie）+ 收藏视图（自建收藏聚合）
 	siteCredentialHandler.RegisterRoutes(api)
 	favoriteHandler.RegisterRoutes(api)
+	shareHandler.RegisterRoutes(api)
 
 	// MCP 出向端点 /mcp：**不走 JWT** —— 它用长期 token（MCP 客户端只会带这个）
 	mcpEndpointHandler.RegisterRoutes(e)
@@ -106,6 +108,9 @@ func NewRouter(
 	iconHandler.RegisterRoutes(e)
 	// 自托管字体：公开只读静态资源（@font-face 不带 Authorization），须在 registerStatic 兜底之前注册
 	fontHandler.RegisterRoutes(e)
+
+	// 只读分享链接（issue #26）：公开端点不走 JWT，单独限流；须在静态兜底之前注册
+	shareHandler.RegisterPublicRoutes(e)
 
 	registerStatic(e, staticDir)
 

@@ -1,0 +1,312 @@
+//go:generate mockgen -source=$GOFILE -destination=mock/$GOFILE -package=mock
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/kue02/krss/sdk/model"
+
+	"krss/backend/internal/repository"
+)
+
+// 分享链接公开解析阶段的哨兵错误：handler 按它映射 404 / 410 / 404（网页被关）。
+var (
+	// ErrShareNotFound token 不存在（或已被撤销）。
+	ErrShareNotFound = errors.New("share link not found")
+	// ErrShareExpired 链接已过有效期。
+	ErrShareExpired = errors.New("share link expired")
+	// ErrShareWebDisabled 网页版只读页被关掉（仅 HTML 页用；JSON / Atom 不受影响）。
+	ErrShareWebDisabled = errors.New("share web page disabled")
+	// ErrShareTargetMissing 被分享的视图 / 文件夹已被删除。
+	ErrShareTargetMissing = errors.New("share target missing")
+)
+
+// 公开条目列表的默认与上限（与界面列表口径一致，这里只收口分页）。
+const (
+	ShareDefaultLimit = 50
+	ShareMaxLimit     = 100
+)
+
+// CreateShareInput 新建分享链接的入参（service 层自有形状，不暴露仓储模型）。
+type CreateShareInput struct {
+	TargetType string
+	TargetID   int64
+	WebEnabled bool
+	ExpiresAt  *time.Time
+}
+
+// ShareLinkSummary 管理列表 / 公开解析共用的链接摘要：带上实时查出来的目标名与状态。
+type ShareLinkSummary struct {
+	model.ShareLink
+	// TargetName 目标名（视图名 / 文件夹名）；目标已删时为空。
+	TargetName string
+	// TargetMissing 目标（视图 / 文件夹）已被删除。
+	TargetMissing bool
+	// Expired 是否已过有效期。
+	Expired bool
+}
+
+// ShareEntry 对外暴露的条目：只带公开字段，FeedTitle 由订阅补齐。
+type ShareEntry struct {
+	Entry     model.Entry
+	FeedTitle string
+}
+
+// ShareEntries 一个分享链接当前的条目列表。
+type ShareEntries struct {
+	Summary ShareLinkSummary
+	Entries []ShareEntry
+}
+
+// ShareService 只读分享链接（issue #26）。
+type ShareService interface {
+	// Create 校验目标存在且类型匹配，生成随机 token 落库。
+	Create(ctx context.Context, input CreateShareInput) (ShareLinkSummary, error)
+	// List 全部链接，附实时目标名与缺失 / 过期状态。
+	List(ctx context.Context) ([]ShareLinkSummary, error)
+	// Delete 撤销链接（删行，token 永久失效）。
+	Delete(ctx context.Context, id int64) error
+	// ResolvePublic 公开解析（含网页开关判定，仅 HTML 页用）。
+	ResolvePublic(ctx context.Context, token string) (ShareLinkSummary, error)
+	// Entries 按目标实时取条目（与界面同口径）；不判 web_enabled。
+	Entries(ctx context.Context, token string, limit int) (ShareEntries, error)
+}
+
+type shareService struct {
+	shareRepo   repository.ShareLinkRepository
+	entries     EntryService
+	filters     repository.FilterRepository
+	folders     repository.FolderRepository
+	feeds       repository.FeedRepository
+	now         func() time.Time
+}
+
+// NewShareService 装配分享服务。now 可注入时钟（测试用）；nil 回落 time.Now。
+func NewShareService(
+	shareRepo repository.ShareLinkRepository,
+	entries EntryService,
+	filters repository.FilterRepository,
+	folders repository.FolderRepository,
+	feeds repository.FeedRepository,
+	now func() time.Time,
+) ShareService {
+	if now == nil {
+		now = time.Now
+	}
+	return &shareService{
+		shareRepo: shareRepo,
+		entries:   entries,
+		filters:   filters,
+		folders:   folders,
+		feeds:     feeds,
+		now:       now,
+	}
+}
+
+func (s *shareService) Create(ctx context.Context, input CreateShareInput) (ShareLinkSummary, error) {
+	if input.TargetType != model.ShareTargetView && input.TargetType != model.ShareTargetFolder {
+		return ShareLinkSummary{}, fmt.Errorf("%w: target type must be view or folder", ErrInvalid)
+	}
+	if input.TargetID <= 0 {
+		return ShareLinkSummary{}, fmt.Errorf("%w: target id required", ErrInvalid)
+	}
+	if input.ExpiresAt != nil && !input.ExpiresAt.After(s.now()) {
+		return ShareLinkSummary{}, fmt.Errorf("%w: expiry must be in the future", ErrInvalid)
+	}
+
+	name, missing, err := s.resolveTargetName(ctx, input.TargetType, input.TargetID)
+	if err != nil {
+		return ShareLinkSummary{}, err
+	}
+	if missing {
+		return ShareLinkSummary{}, fmt.Errorf("%w: target not found", ErrNotFound)
+	}
+
+	// token：crypto/rand 24 字节 → base64 RawURL（32 字符）；唯一冲突重试。
+	var saved model.ShareLink
+	for attempt := 0; attempt < 5; attempt++ {
+		var token string
+		token, err = newShareToken()
+		if err != nil {
+			return ShareLinkSummary{}, err
+		}
+		link := model.ShareLink{
+			Token:      token,
+			TargetType: input.TargetType,
+			TargetID:   input.TargetID,
+			WebEnabled: input.WebEnabled,
+			ExpiresAt:  input.ExpiresAt,
+		}
+		saved, err = s.shareRepo.Create(ctx, link)
+		if err == nil {
+			return ShareLinkSummary{
+				ShareLink:  saved,
+				TargetName: name,
+			}, nil
+		}
+		// UNIQUE 冲突（24 字节随机下概率极低）→ 换 token 重试；其余错误直接返回。
+		if !isUniqueViolation(err) {
+			return ShareLinkSummary{}, err
+		}
+	}
+	return ShareLinkSummary{}, fmt.Errorf("share token generation failed")
+}
+
+func (s *shareService) List(ctx context.Context) ([]ShareLinkSummary, error) {
+	links, err := s.shareRepo.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ShareLinkSummary, 0, len(links))
+	for _, link := range links {
+		summary := s.toSummary(ctx, link)
+		out = append(out, summary)
+	}
+	return out, nil
+}
+
+func (s *shareService) Delete(ctx context.Context, id int64) error {
+	err := s.shareRepo.Delete(ctx, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrNotFound
+	}
+	return err
+}
+
+func (s *shareService) ResolvePublic(ctx context.Context, token string) (ShareLinkSummary, error) {
+	summary, err := s.resolve(ctx, token)
+	if err != nil {
+		return ShareLinkSummary{}, err
+	}
+	if summary.TargetMissing {
+		return ShareLinkSummary{}, ErrShareTargetMissing
+	}
+	if !summary.WebEnabled {
+		return summary, ErrShareWebDisabled
+	}
+	return summary, nil
+}
+
+func (s *shareService) Entries(ctx context.Context, token string, limit int) (ShareEntries, error) {
+	summary, err := s.resolve(ctx, token)
+	if err != nil {
+		return ShareEntries{}, err
+	}
+	if summary.TargetMissing {
+		return ShareEntries{}, ErrShareTargetMissing
+	}
+
+	if limit <= 0 {
+		limit = ShareDefaultLimit
+	}
+	if limit > ShareMaxLimit {
+		limit = ShareMaxLimit
+	}
+
+	params := EntryListParams{Limit: limit}
+	switch summary.TargetType {
+	case model.ShareTargetView:
+		viewID := summary.TargetID
+		params.ViewID = &viewID
+	case model.ShareTargetFolder:
+		folderID := summary.TargetID
+		params.FolderID = &folderID
+	}
+
+	entries, err := s.entries.List(ctx, params)
+	if err != nil {
+		return ShareEntries{}, err
+	}
+
+	out := make([]ShareEntry, 0, len(entries))
+	for _, entry := range entries {
+		feedTitle := ""
+		if entry.FeedID > 0 {
+			if feed, err := s.feeds.GetByID(ctx, entry.FeedID); err == nil {
+				feedTitle = feed.Title
+			}
+		}
+		out = append(out, ShareEntry{Entry: entry, FeedTitle: feedTitle})
+	}
+	return ShareEntries{Summary: summary, Entries: out}, nil
+}
+
+// resolve 取链接并补目标名 / 缺失 / 过期状态；不判网页开关。
+func (s *shareService) resolve(ctx context.Context, token string) (ShareLinkSummary, error) {
+	link, err := s.shareRepo.GetByToken(ctx, token)
+	if errors.Is(err, repository.ErrNotFound) {
+		return ShareLinkSummary{}, ErrShareNotFound
+	}
+	if err != nil {
+		return ShareLinkSummary{}, err
+	}
+	summary := s.toSummary(ctx, link)
+	if summary.Expired {
+		return summary, ErrShareExpired
+	}
+	return summary, nil
+}
+
+// toSummary 补实时目标名与状态；目标删除不报错，只标 TargetMissing。
+func (s *shareService) toSummary(ctx context.Context, link model.ShareLink) ShareLinkSummary {
+	name, missing, err := s.resolveTargetName(ctx, link.TargetType, link.TargetID)
+	if err != nil {
+		missing = true
+	}
+	expired := link.ExpiresAt != nil && !s.now().Before(*link.ExpiresAt)
+	return ShareLinkSummary{
+		ShareLink:     link,
+		TargetName:    name,
+		TargetMissing: missing,
+		Expired:       expired,
+	}
+}
+
+// resolveTargetName 按目标类型取名字；目标不存在返回 ( "", true, nil )。
+func (s *shareService) resolveTargetName(ctx context.Context, targetType string, targetID int64) (string, bool, error) {
+	switch targetType {
+	case model.ShareTargetView:
+		filter, err := s.filters.GetByID(ctx, targetID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", true, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if filter.Kind != model.FilterKindView {
+			return "", true, nil
+		}
+		return filter.Name, false, nil
+	case model.ShareTargetFolder:
+		folder, err := s.folders.GetByID(ctx, targetID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", true, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		return folder.Name, false, nil
+	}
+	return "", true, nil
+}
+
+// isUniqueViolation 识别 modernc.org/sqlite 的 UNIQUE 冲突（仓储层未包错误码）。
+func isUniqueViolation(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}
+
+// newShareToken 24 字节随机数 → base64 RawURL（32 字符，URL 段安全字符）。
+func newShareToken() (string, error) {
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}

@@ -377,6 +377,17 @@ definitions:
       url:
         type: string
     type: object
+  internal_handler.createShareLinkRequest:
+    properties:
+      expiresAt:
+        type: string
+      targetId:
+        type: string
+      targetType:
+        type: string
+      webEnabled:
+        type: boolean
+    type: object
   internal_handler.decisionLabelItem:
     properties:
       confidence:
@@ -1152,6 +1163,15 @@ definitions:
         type: string
       folderId:
         type: string
+      mutedOnly:
+        type: boolean
+      starredOnly:
+        type: boolean
+      viewId:
+        description: |-
+          保存筛选视图 / 已静音 / 星标视图的「全部标为已读」必须与列表同口径，
+          否则星标视图会把整个内容类型都标已读（审查 P1-1 / P2-5）。
+        type: string
     type: object
   internal_handler.mcpFeedConfigReq:
     properties:
@@ -1877,6 +1897,66 @@ definitions:
     properties:
       imported:
         type: integer
+    type: object
+  internal_handler.shareJSONEntry:
+    properties:
+      author:
+        type: string
+      content:
+        type: string
+      feedTitle:
+        type: string
+      id:
+        type: string
+      publishedAt:
+        type: string
+      summary:
+        type: string
+      title:
+        type: string
+      url:
+        type: string
+    type: object
+  internal_handler.shareJSONResponse:
+    properties:
+      count:
+        type: integer
+      entries:
+        items:
+          $ref: '#/definitions/internal_handler.shareJSONEntry'
+        type: array
+      share:
+        properties:
+          targetType:
+            type: string
+          title:
+            type: string
+          updatedAt:
+            type: string
+        type: object
+    type: object
+  internal_handler.shareLinkResponse:
+    properties:
+      createdAt:
+        type: string
+      expired:
+        type: boolean
+      expiresAt:
+        type: string
+      id:
+        type: string
+      targetId:
+        type: string
+      targetMissing:
+        type: boolean
+      targetName:
+        type: string
+      targetType:
+        type: string
+      token:
+        type: string
+      webEnabled:
+        type: boolean
     type: object
   internal_handler.starredCountResponse:
     properties:
@@ -6788,7 +6868,9 @@ paths:
         name: folderId
         type: integer
       - description: Filter by content type (article, picture, video, notification,
-          social, podcast)
+          social, podcast, recommended). recommended + starredOnly=true returns plain
+          starred entries across all content types (used by the starred view opened
+          from recommended).
         in: query
         name: contentType
         type: string
@@ -7196,7 +7278,9 @@ paths:
         in: query
         name: viewId
         type: integer
-      - description: Content type
+      - description: Content type (article, picture, video, notification, social,
+          podcast, recommended); recommended + starredOnly=true counts plain starred
+          entries across all content types
         in: query
         name: contentType
         type: string
@@ -7247,8 +7331,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Mark all entries as read, optionally filtered by feed, folder,
-        or content type
+      description: Mark matching unread entries as read. Plain requests filter by
+        feed, folder or content type; starredOnly, mutedOnly or viewId mark only the
+        entries in that list scope (starred view includes muted starred entries; saved
+        filter views resolve through the same view conditions as the list).
       parameters:
       - description: Filter criteria
         in: body
@@ -9280,6 +9366,150 @@ paths:
       summary: Update UI settings
       tags:
       - settings
+  /share-links:
+    get:
+      description: List all read-only share links with resolved target names and status
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/internal_handler.shareLinkResponse'
+            type: array
+      summary: List share links
+      tags:
+      - share
+    post:
+      consumes:
+      - application/json
+      description: Create a read-only share link for a saved view or folder
+      parameters:
+      - description: Share link target
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.createShareLinkRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/internal_handler.shareLinkResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Create a share link
+      tags:
+      - share
+  /share-links/{id}:
+    delete:
+      description: Revoke a share link; the token stops working immediately
+      parameters:
+      - description: Share link ID
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Delete a share link
+      tags:
+      - share
+  /share/{token}:
+    get:
+      description: Read-only public web page for a share link
+      parameters:
+      - description: Share token
+        in: path
+        name: token
+        required: true
+        type: string
+      produces:
+      - text/html
+      responses:
+        "200":
+          description: HTML page
+          schema:
+            type: string
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "410":
+          description: Gone
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Share link web page
+      tags:
+      - share
+  /share/{token}/feed.xml:
+    get:
+      description: Read-only public Atom 1.0 feed for a share link
+      parameters:
+      - description: Share token
+        in: path
+        name: token
+        required: true
+        type: string
+      produces:
+      - application/atom+xml
+      responses:
+        "200":
+          description: Atom feed XML
+          schema:
+            type: string
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "410":
+          description: Gone
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Share link Atom feed
+      tags:
+      - share
+  /share/{token}/json:
+    get:
+      description: Read-only public JSON feed for a share link
+      parameters:
+      - description: Share token
+        in: path
+        name: token
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.shareJSONResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "410":
+          description: Gone
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Share link JSON
+      tags:
+      - share
   /starred-count:
     get:
       description: Get the total count of starred entries
