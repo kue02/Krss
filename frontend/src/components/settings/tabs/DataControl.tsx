@@ -54,6 +54,7 @@ import {
   SettingRow,
 } from "@/components/settings/settings-primitives";
 import { MCPOutboundSection } from "@/components/settings/tabs/MCPOutboundSection";
+import { OfflineReadingSection } from "@/components/settings/tabs/OfflineReadingSection";
 import { ShareLinksSection } from "@/components/settings/tabs/ShareLinksSection";
 import { pullSettingsFromServer } from "@/lib/settings-sync";
 import type { ImportResult, ImportTask } from "@/types/api";
@@ -948,6 +949,9 @@ export function DataControl() {
 
       {/* 只读分享链接（issue #26） */}
       <ShareLinksSection />
+
+      {/* 离线阅读：本地缓存正文 / 列表，离线写操作联网回放 */}
+      <OfflineReadingSection />
 
       {/* 清理缓存 */}
       <SectionCard

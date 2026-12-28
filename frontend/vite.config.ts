@@ -114,6 +114,39 @@ export default defineConfig({
             },
           },
           {
+            // 离线阅读（issue #25）：只读列表 / 元数据 / 详情接口 NetworkFirst 兜底。
+            // 白名单之外的接口（设置、认证、MCP、插件、凭证、备份、导出、AI、写入等）
+            // 一律不缓存 —— 带凭据 / 会变状态的响应不落离线缓存。
+            // 容量由前端缓存管理器按配额清理，这里不设 Workbox expiration。
+            urlPattern: ({ request, url, sameOrigin }) => {
+              if (!sameOrigin || request.method !== "GET") return false;
+              const p = url.pathname;
+              if (
+                p === "/api/entries" ||
+                p === "/api/entries/count" ||
+                p === "/api/entries/search" ||
+                p === "/api/feeds" ||
+                p === "/api/folders" ||
+                p === "/api/filters" ||
+                p === "/api/unread-counts" ||
+                p === "/api/starred-count" ||
+                p === "/api/filters/view-counts"
+              ) {
+                return true;
+              }
+              // 单条详情：/api/entries/<数字 id>
+              return /^\/api\/entries\/\d+$/.test(p);
+            },
+            handler: "NetworkFirst",
+            options: {
+              cacheName: "krss-offline-api-v1",
+              networkTimeoutSeconds: 4,
+              cacheableResponse: {
+                statuses: [200],
+              },
+            },
+          },
+          {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
             handler: "CacheFirst",
             options: {
