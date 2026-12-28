@@ -94,6 +94,8 @@ export interface BulkOverridesResult {
 export interface BulkOverridePluginUpdate {
   id: string;
   title: string;
+  /** 当前文件夹 id（根目录订阅省略），避免 PUT 时被后端当成「移到根」 */
+  folderId?: string;
   syncFields: Record<string, string>;
 }
 
@@ -187,6 +189,8 @@ export function useUpdateFeedsOverrides() {
           try {
             await updateFeed(id, {
               title: pluginUpdate.title,
+              // folderId 缺省在后端表示移到根；带上当前文件夹才能保持原分组不动
+              ...(pluginUpdate.folderId ? { folderId: pluginUpdate.folderId } : {}),
               syncFields: pluginUpdate.syncFields,
             });
           } catch {

@@ -829,11 +829,13 @@ describe("FolderOverridesDialog", () => {
             {
               id: "f-parent",
               title: "父订阅",
+              folderId: "folder-1",
               syncFields: { scraper_rules: "", rewrite_rules: "新重写" },
             },
             {
               id: "f-child",
               title: "子订阅",
+              folderId: "folder-1",
               syncFields: { rewrite_rules: "新重写" },
             },
           ],
@@ -879,6 +881,7 @@ describe("FolderOverridesDialog", () => {
             {
               id: "f-parent",
               title: "父订阅",
+              folderId: "folder-1",
               syncFields: { scraper_rules: "新采集" },
             },
           ],
@@ -948,7 +951,12 @@ describe("FolderOverridesDialog", () => {
           isR18: undefined,
           proxyMode: undefined,
           pluginUpdates: [
-            { id: "f2", title: "订阅二", syncFields: { scraper_rules: "新规则" } },
+            {
+              id: "f2",
+              title: "订阅二",
+              folderId: "folder-1",
+              syncFields: { scraper_rules: "新规则" },
+            },
           ],
         });
       });

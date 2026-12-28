@@ -174,7 +174,12 @@ describe("useUpdateFeedsOverrides", () => {
       res = await result.current.mutateAsync({
         feedIds: [],
         pluginUpdates: [
-          { id: "f1", title: "订阅一", syncFields: { scraper_rules: "新规则" } },
+          {
+            id: "f1",
+            title: "订阅一",
+            folderId: "folder-1",
+            syncFields: { scraper_rules: "新规则" },
+          },
           { id: "f2", title: "订阅二", syncFields: { scraper_rules: "" } },
         ],
       });
@@ -186,6 +191,7 @@ describe("useUpdateFeedsOverrides", () => {
     expect(mockFeed).toHaveBeenCalledTimes(2);
     expect(mockFeed).toHaveBeenCalledWith("f1", {
       title: "订阅一",
+      folderId: "folder-1",
       syncFields: { scraper_rules: "新规则" },
     });
     expect(mockFeed).toHaveBeenCalledWith("f2", {

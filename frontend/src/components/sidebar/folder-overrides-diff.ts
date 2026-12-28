@@ -65,6 +65,11 @@ export interface PluginFieldTarget {
 export interface PluginFeedUpdate {
   id: string;
   title: string;
+  /**
+   * 当前文件夹 id（根目录订阅省略）。单订阅 PUT 的 folderId 语义是「不传 = 挪到根」，
+   * 必须带上当前所属文件夹才能保持订阅原有分组不变。
+   */
+  folderId?: string;
   syncFields: Record<string, string>;
 }
 
@@ -288,6 +293,7 @@ export function computeFolderOverridesDiff(
         pluginUpdates.push({
           id: feed.id,
           title: feed.title,
+          ...(feed.folderId ? { folderId: feed.folderId } : {}),
           syncFields: pluginSyncFields,
         });
       }

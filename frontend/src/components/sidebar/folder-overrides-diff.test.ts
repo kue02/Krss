@@ -205,7 +205,7 @@ describe("folder-overrides-diff", () => {
 
   it("插件字段：只作用于匹配插件的托管订阅（含嵌套子孙），不碰本地 RSS 与其他插件", () => {
     const feeds = [
-      feed({ id: "folder-feed", title: "父级订阅", sourceType: "plugin", syncSource: { pluginId: "miniflux" }, syncFields: { scraper_rules: "旧" } }),
+      feed({ id: "folder-feed", folderId: "folder-root", title: "父级订阅", sourceType: "plugin", syncSource: { pluginId: "miniflux" }, syncFields: { scraper_rules: "旧" } }),
       feed({ id: "child-feed", title: "子级订阅", sourceType: "plugin", syncSource: { pluginId: "miniflux" }, syncFields: { scraper_rules: "" } }),
       feed({ id: "nested-feed", title: "孙级订阅", sourceType: "plugin", syncSource: { pluginId: "miniflux" }, syncFields: {} }),
       feed({ id: "other-plugin", title: "别的插件", sourceType: "plugin", syncSource: { pluginId: "other" }, syncFields: { scraper_rules: "旧" } }),
@@ -221,7 +221,7 @@ describe("folder-overrides-diff", () => {
     expect(diff.changedIds).toEqual(["folder-feed", "child-feed", "nested-feed"]);
     expect(diff.standardChangedIds).toEqual([]);
     expect(diff.pluginUpdates).toEqual([
-      { id: "folder-feed", title: "父级订阅", syncFields: { scraper_rules: "新" } },
+      { id: "folder-feed", title: "父级订阅", folderId: "folder-root", syncFields: { scraper_rules: "新" } },
       { id: "child-feed", title: "子级订阅", syncFields: { scraper_rules: "新" } },
       { id: "nested-feed", title: "孙级订阅", syncFields: { scraper_rules: "新" } },
     ]);
