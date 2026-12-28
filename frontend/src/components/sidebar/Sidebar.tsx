@@ -1492,9 +1492,11 @@ function SidebarImpl({
         folderName={
           folders.find((item) => item.id === bulkOverridesFolderId)?.name
         }
-        feedIds={feeds
-          .filter((feed) => feed.folderId === bulkOverridesFolderId)
-          .map((feed) => feed.id)}
+        // 批量设置必须覆盖文件夹里的完整订阅（推荐视图下 `feeds` 只保留
+        // 当前有推荐的源，直接用会漏掉其余订阅并算错变更明细）。
+        feeds={allFeeds.filter(
+          (feed) => feed.folderId === bulkOverridesFolderId,
+        )}
       />
 
       {/* 编辑订阅弹窗已搬到 App 顶层（与设置弹窗平级，见 App.tsx）——

@@ -1249,7 +1249,18 @@
     "edit_plugins_empty_desc": "安装并启用带有编辑订阅设置的插件后，会按插件显示在这里。",
     "edit_plugins_count": "{{count}} 项",
     "edit_plugins_custom_title": "{{name}} 自定义设置",
-    "url_edit_confirm": "确认修改"
+    "url_edit_confirm": "确认修改",
+    "folder_overrides_section_reading_network": "阅读与网络",
+    "folder_overrides_feed_count": "{{count}} 个订阅",
+    "folder_overrides_confirm_title": "确认批量设置",
+    "folder_overrides_confirm_summary": "将改变 {{changed}} 个订阅（共 {{total}} 个订阅，其余不会变化）",
+    "folder_overrides_no_changes": "所有订阅已是所选设置",
+    "folder_overrides_changed_custom": "已有自定义的订阅",
+    "folder_overrides_changed_other": "其他将改变设置的订阅",
+    "folder_overrides_has_custom": "已有自定义",
+    "folder_overrides_confirm_action": "确认修改",
+    "folder_overrides_diff_colon": "：",
+    "folder_overrides_confirm_back": "返回"
   },
   "entry_list": {
     "all_articles": "全部文章",
