@@ -237,3 +237,13 @@ func TestVerifyProxyAllowedOriginsRewriting(t *testing.T) {
 	require.Contains(t, html, `"https://captcha.zhihu.com"`)
 	require.Contains(t, html, `ORIGB.push(oi === 0 ? P : P + "/_o/" + oi)`)
 }
+
+func TestNormalizeVerifyContentTypeForCaptchaScript(t *testing.T) {
+	jsBody := []byte("\n\n!function(n){n.ZS_CAP=n.ZS_CAP||{};}();")
+	require.Equal(t, "application/javascript; charset=utf-8", normalizeVerifyContentType("text/plain", jsBody))
+	require.Equal(t, "application/javascript; charset=utf-8", normalizeVerifyContentType("", jsBody))
+	require.Equal(t, "application/javascript; charset=utf-8", normalizeVerifyContentType("text/javascript", jsBody))
+	require.Equal(t, "text/html; charset=utf-8", normalizeVerifyContentType("text/html; charset=utf-8", []byte("<html></html>")))
+	require.Equal(t, "application/json", normalizeVerifyContentType("application/json", []byte(`{"a":1}`)))
+	require.Equal(t, "text/plain", normalizeVerifyContentType("text/plain", []byte("hello")))
+}
