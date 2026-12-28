@@ -1339,7 +1339,15 @@
     "folder_overrides_has_custom": "已有自定义",
     "folder_overrides_confirm_action": "确认修改",
     "folder_overrides_diff_colon": "：",
-    "folder_overrides_confirm_back": "返回"
+    "folder_overrides_confirm_back": "返回",
+    "folder_overrides_set_value": "设置",
+    "folder_overrides_plugins_empty_title": "当前文件夹没有由插件托管的订阅",
+    "folder_overrides_plugins_empty_desc": "只有由同步源插件托管的订阅才有插件字段可批量设置。",
+    "folder_overrides_plugin_feed_count": "{{count}} 个托管订阅",
+    "folder_overrides_plugin_loading": "正在加载插件「{{plugin}}」的字段信息…",
+    "folder_overrides_plugin_unavailable": "插件「{{plugin}}」已停用或当前不可用，无法设置其订阅字段。",
+    "folder_overrides_plugin_no_fields": "插件「{{plugin}}」没有可设置到订阅的字段。",
+    "folder_overrides_plugin_empty_value": "（空）"
   },
   "entry_list": {
     "all_articles": "全部文章",
