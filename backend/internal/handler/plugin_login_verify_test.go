@@ -154,3 +154,25 @@ func TestWriteVerifyProxyResponseBlocksOffOriginLocation(t *testing.T) {
 	require.Empty(t, rec.Header().Get("Location"))
 	require.Contains(t, rec.Body.String(), "站外")
 }
+
+func TestSetVerifyCORSHeadersForSandboxOrigin(t *testing.T) {
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodOptions, "/api/plugin-login-verify/tok/udid", nil)
+	req.Header.Set("Origin", "null")
+	req.Header.Set("Access-Control-Request-Headers", "x-zse-93,x-zse-96")
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+
+	setVerifyCORSHeaders(c)
+
+	require.Equal(t, "null", rec.Header().Get("Access-Control-Allow-Origin"))
+	require.Equal(t, "true", rec.Header().Get("Access-Control-Allow-Credentials"))
+	require.Contains(t, rec.Header().Values("Vary"), "Origin")
+	require.Equal(t, "x-zse-93,x-zse-96", rec.Header().Get("Access-Control-Allow-Headers"))
+
+	req2 := httptest.NewRequest(http.MethodGet, "/api/plugin-login-verify/tok", nil)
+	rec2 := httptest.NewRecorder()
+	setVerifyCORSHeaders(e.NewContext(req2, rec2))
+	require.Equal(t, "*", rec2.Header().Get("Access-Control-Allow-Origin"))
+	require.Empty(t, rec2.Header().Get("Access-Control-Allow-Credentials"))
+}
