@@ -1205,7 +1205,7 @@
     "summary_prompt_reminder": "Summary Prompt Reminder",
     "summary_prompt_reminder_count": "{{count}} / {{max}}",
     "summary_prompt_reminder_too_long": "The custom prompt cannot exceed {{max}} characters",
-    "url_change_hint": "After saving, this feed is fetched once with the new URL; existing articles are kept.",
+    "url_change_hint": "After confirming, this feed is fetched once with the new URL; existing articles are kept.",
     "url_invalid": "Enter a valid feed URL (http:// or https://).",
     "url_edit": "Edit",
     "url_edit_cancel": "Cancel edit",
@@ -1239,9 +1239,17 @@
     "edit_rules_scope_folder": "Folder · {{name}}",
     "edit_rules_scope_all": "All feeds",
     "edit_rules_disabled": "Disabled",
-    "edit_rules_live_hint": "Rules take effect immediately — no need to press Save. Name, folder, and other fields still need Save.",
+    "edit_rules_live_hint": "Rules take effect immediately — no need to save. Other fields save automatically.",
     "edit_rules_empty": "Click “New rule” to add one for this feed.",
-    "edit_rules_toggle_aria": "Toggle rule {{name}}"
+    "edit_rules_toggle_aria": "Toggle rule {{name}}",
+    "edit_section_plugins": "From plugins",
+    "edit_save_state_saving": "Saving…",
+    "edit_save_state_saved": "Saved",
+    "edit_plugins_empty_title": "No plugins provide edit-feed settings yet",
+    "edit_plugins_empty_desc": "Install and enable plugins with edit-feed settings, and they will appear here grouped by plugin.",
+    "edit_plugins_count": "{{count}} items",
+    "edit_plugins_custom_title": "{{name}} custom settings",
+    "url_edit_confirm": "Confirm edit"
   },
   "entry_list": {
     "all_articles": "All Articles",

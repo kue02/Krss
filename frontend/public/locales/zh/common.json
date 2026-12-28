@@ -1239,9 +1239,17 @@
     "edit_rules_scope_folder": "文件夹 · {{name}}",
     "edit_rules_scope_all": "全部订阅",
     "edit_rules_disabled": "已停用",
-    "edit_rules_live_hint": "规则即时生效，不需要点「保存」；名字、文件夹等字段仍点右下角保存。",
+    "edit_rules_live_hint": "规则即时生效，不需要保存；其它字段也会自动保存。",
     "edit_rules_empty": "点「新建规则」为这个订阅添加一条规则。",
-    "edit_rules_toggle_aria": "启用规则 {{name}}"
+    "edit_rules_toggle_aria": "切换规则 {{name}}",
+    "edit_section_plugins": "来自插件",
+    "edit_save_state_saving": "保存中…",
+    "edit_save_state_saved": "已保存",
+    "edit_plugins_empty_title": "还没有插件提供编辑订阅设置",
+    "edit_plugins_empty_desc": "安装并启用带有编辑订阅设置的插件后，会按插件显示在这里。",
+    "edit_plugins_count": "{{count}} 项",
+    "edit_plugins_custom_title": "{{name}} 自定义设置",
+    "url_edit_confirm": "确认修改"
   },
   "entry_list": {
     "all_articles": "全部文章",
