@@ -574,7 +574,7 @@ export async function updateFeed(
     sortOrder?: number;
     /** 同步源托管订阅的新地址（普通 RSS 源仍走 updateFeedUrl 的合并流程） */
     url?: string;
-    /** 同步源额外字段全量回传（空串 = 清除该字段）；不传 = 不改 */
+    /** 同步源额外字段 map（空串 = 清除该字段）；编辑弹层传全量，批量设置传本次变化的局部 map；不传 = 不改 */
     syncFields?: Record<string, string>;
   },
 ): Promise<Feed> {
