@@ -1,5 +1,6 @@
 import {
   Fragment,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -57,12 +58,18 @@ import {
 } from "@/components/ui/context-menu";
 import { RefreshCw } from "lucide-react";
 import { useBottomScrollBlank } from "@/components/entry-list/useBottomScrollBlank";
+import { MobileEntryEdgePeek } from "@/components/mobile/MobileEntryEdgePeek";
+import { useMobileEntryPager } from "@/components/mobile/mobile-entry-pager-context";
 import type { ListViewType } from "@/types/api";
 
 interface VideoDetailProps {
   entryId: string;
   onBack: () => void;
   isMobile?: boolean;
+  /** 是否当前激活页（pager 邻页为 false：不自动标已读、不挂页边预览） */
+  pageActive?: boolean;
+  /** 是否由滑动切篇进入（与 EntryContent 同签名；视频详情暂不区分 5 秒倒计时） */
+  arrivedBySwitch?: boolean;
   /** 已读判定解析视图（默认 video；推荐流打开时传 recommended） */
   readDecisionView?: ListViewType;
 }
@@ -79,6 +86,7 @@ export function VideoDetail({
   entryId,
   onBack,
   isMobile,
+  pageActive = true,
   readDecisionView,
 }: VideoDetailProps) {
   const { t } = useTranslation();
@@ -163,9 +171,17 @@ export function VideoDetail({
   // 打开详情标已读（视频视图没有正文滚动标已读）——仅在「播完再标已读」关闭时适用。
   // 只对「每个条目首次进入」执行一次：用 ref 记住已处理过的 entryId，
   // 用户随后手动点「标为未读」（entry.read 变 false）时，此 effect 不会又把条目翻回已读。
+  const pager = useMobileEntryPager();
   const autoReadEntryRef = useRef<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const detailScrollRef = useRef<HTMLDivElement>(null);
+  const [scrollNode, setScrollNode] = useState<HTMLDivElement | null>(null);
+  const setDetailScrollNode = useCallback((node: HTMLDivElement | null) => {
+    detailScrollRef.current = node;
+    setScrollNode(node);
+  }, []);
   useEffect(() => {
+    if (!pageActive) return;
     if (!entry) return;
     if (autoReadEntryRef.current === entry.id) return;
     autoReadEntryRef.current = entry.id;
@@ -173,7 +189,7 @@ export function VideoDetail({
     if (!entry.read) {
       markAsRead({ id: entry.id, read: true, skipInvalidate: true });
     }
-  }, [entry, markAsRead, markReadOnOpen]);
+  }, [entry, markAsRead, markReadOnOpen, pageActive]);
 
   // 播完自动标已读（仅「播完自动标已读」档）
   const handleVideoEnded = () => {
@@ -364,10 +380,12 @@ export function VideoDetail({
 
   return (
     <div
+      ref={rootRef}
       className={cn(
         "flex h-full flex-col",
         contentPanelBackground ? "bg-card" : "bg-background",
       )}
+      data-testid="video-detail"
     >
       {entry ? (
       <EntryContentHeader
@@ -402,7 +420,7 @@ export function VideoDetail({
       />
       ) : null}
 
-      <div ref={detailScrollRef} className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={setDetailScrollNode} className="min-h-0 flex-1 overflow-y-auto">
         {isLoading ? (
           <div className="flex h-full items-center justify-center py-16">
             <div className="size-6 animate-spin rounded-full border-2 border-muted-foreground/20 border-t-muted-foreground/60" />
@@ -663,6 +681,13 @@ export function VideoDetail({
           />
         )}
       </div>
+      {isMobile && pageActive && !showOriginalSite && !pager?.switching && (
+        <MobileEntryEdgePeek
+          entryId={entryId}
+          scrollNode={scrollNode}
+          rootRef={rootRef}
+        />
+      )}
     </div>
   );
 }

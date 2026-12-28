@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "@/types/api";
 
@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   selectEntry: vi.fn(),
   pages: [] as { entries: Entry[] }[],
   feeds: [] as { id: string; title: string }[],
+  swipeSwitchEnabled: true,
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -23,6 +24,11 @@ vi.mock("@/hooks/useSelection", () => ({
 
 vi.mock("@/hooks/useFeeds", () => ({
   useFeeds: () => ({ data: mocks.feeds }),
+}));
+
+vi.mock("@/hooks/useUISettings", () => ({
+  useUISettingKey: (key: string) =>
+    key === "mobileEntrySwipeSwitch" ? mocks.swipeSwitchEnabled : undefined,
 }));
 
 vi.mock("react-i18next", () => ({
@@ -128,6 +134,19 @@ function touch(
   fireEvent(target, makeTouchEvent(type, y, x));
 }
 
+function renderWithPager(element: ReactElement) {
+  const utils = render(element);
+  const scroller = screen.getByTestId("scroller");
+  setScrollerMetrics(scroller);
+  return {
+    ...utils,
+    root: screen.getByTestId("root"),
+    previous: utils.container.querySelector<HTMLElement>(
+      '[data-entry-peek-panel="previous"]',
+    )!,
+  };
+}
+
 beforeEach(() => {
   now = 1000;
   Object.defineProperty(window, "innerWidth", {
@@ -136,6 +155,7 @@ beforeEach(() => {
     value: 390,
   });
   setMobileEntrySwitchDirection("next");
+  mocks.swipeSwitchEnabled = true;
   mocks.selectEntry.mockReset();
   mocks.pages = [
     {
@@ -376,5 +396,34 @@ describe("MobileEntryEdgePeek", () => {
     expect(previous.textContent).toContain("entry.peek_release");
     touch(root, "touchend", 160, 58.5, 30);
     expect(mocks.selectEntry).toHaveBeenCalledWith("a");
+  });
+
+  it("外层 pager 处于非文章视图（backZoneActive=false）时：左 15% 区也能触发页边预览并交给 pager 切篇", () => {
+    const requestSiblingSwitch = vi.fn(() => true);
+    const { root, previous } = renderWithPager(
+      <MobileEntryPagerContext.Provider
+        value={{ requestSiblingSwitch, backZoneActive: false }}
+      >
+        <Harness />
+      </MobileEntryPagerContext.Provider>,
+    );
+    touch(root, "touchstart", 100, 40);
+    touch(root, "touchmove", 160, 40, 100);
+    expect(previous.style.getPropertyValue("--peek-offset")).not.toBe("");
+    touch(root, "touchend", 160, 40, 30);
+    expect(requestSiblingSwitch).toHaveBeenCalledWith("previous");
+  });
+
+  it("设置关闭 mobileEntrySwipeSwitch 时：不渲染页边预览、不挂手势", () => {
+    mocks.swipeSwitchEnabled = false;
+    const { container } = render(<Harness />);
+    expect(container.querySelector("[data-entry-peek-panel]")).toBeNull();
+    const root = screen.getByTestId("root");
+    const scroller = screen.getByTestId("scroller");
+    setScrollerMetrics(scroller);
+    touch(root, "touchstart", 100);
+    touch(root, "touchmove", 160, 200, 100);
+    touch(root, "touchend", 160, 200, 30);
+    expect(mocks.selectEntry).not.toHaveBeenCalled();
   });
 });

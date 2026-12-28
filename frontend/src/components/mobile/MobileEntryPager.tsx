@@ -40,9 +40,9 @@ interface MobileEntryPagerProps {
    */
   active?: boolean;
   /**
-   * 左 15% 手势区：右滑跟手拖动返回，超过约 1/3 屏宽或短距离轻扫松手后完成关闭；
-   * 未过阈值回弹复位；左区内向左滑忽略。
-   * 右 85% 手势区负责左右滑动切上下篇（左滑上一篇、右滑下一篇），不触发返回。
+   * 仅文章视图正文传入：左 15% 手势区右滑跟手拖动返回，超过约 1/3 屏宽或短距离轻扫
+   * 松手后完成关闭；未过阈值回弹复位；左区内向左滑忽略。
+   * 不传时整屏都归滑动切篇区（其他视图正文不启用跟手返回，但仍可全宽左右滑动切篇）。
    */
   onBack?: () => void;
   /**
@@ -69,7 +69,7 @@ interface PagerGesture {
   lastMoveDuration: number;
   prevMoveDelta: number;
   prevMoveDuration: number;
-  /** 起手时确认的手势分区：左 15% 右滑跟手返回，右 85% 做左右切篇 */
+  /** 起手时确认的手势分区：仅传入 onBack 时左 15% 归跟手返回，其余全宽归切篇 */
   zone: MobileGestureZone;
   startTarget: Element | null;
   mode: "pending" | "horizontal" | "back" | "ignore";
@@ -189,6 +189,9 @@ export function MobileEntryPager({
   const { selectEntry } = useSelection();
   const reduceMotion = useUISettingKey("reduceMotion");
   const articlePushDirection = useUISettingKey("articlePushDirection");
+  const swipeSwitchSetting = useUISettingKey("mobileEntrySwipeSwitch");
+  const swipeSwitchEnabled = swipeSwitchSetting !== false;
+  const backZoneActive = typeof onBack === "function";
   const noMotion = Boolean(reduceMotion) || articlePushDirection === "none";
 
   const neighbors = useMobileEntryNeighbors(queryClient, entryId);
@@ -197,12 +200,13 @@ export function MobileEntryPager({
 
   // 轨道页序（左→右）：下一篇、当前篇、上一篇。左滑露右侧 = previous，右滑露左侧 = next。
   const pages = useMemo(() => {
+    if (!swipeSwitchEnabled) return [entryId];
     const list: string[] = [];
     if (nextId) list.push(nextId);
     list.push(entryId);
     if (previousId) list.push(previousId);
     return list;
-  }, [nextId, entryId, previousId]);
+  }, [nextId, entryId, previousId, swipeSwitchEnabled]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -264,6 +268,7 @@ export function MobileEntryPager({
 
   // 预热相邻篇详情，拖动/滑入时邻页直接有真实内容
   useEffect(() => {
+    if (!swipeSwitchEnabled) return;
     const ids = [previousId, nextId].filter(
       (id): id is string => Boolean(id),
     );
@@ -274,7 +279,7 @@ export function MobileEntryPager({
         staleTime: 60_000,
       });
     }
-  }, [queryClient, previousId, nextId]);
+  }, [queryClient, previousId, nextId, swipeSwitchEnabled]);
 
   // 每次轨道重排（entryId 或邻篇变化）都无过渡归位；同时清掉页级转场内联样式。
   // - 只在 entryId 真正变化时裁剪 arrivedIds：提交后外部 entryId 可能晚于邻篇列表更新，
@@ -544,6 +549,7 @@ export function MobileEntryPager({
       const zone = getMobileGestureZoneAt(
         touch.clientX,
         measureMobileGestureViewport(root),
+        latestRef.current.onBack != null,
       );
       setGesture({
         zone,
@@ -614,6 +620,10 @@ export function MobileEntryPager({
           }
           g.mode = "back";
         } else {
+          if (!swipeSwitchEnabled) {
+            g.mode = "ignore";
+            return;
+          }
           g.mode = "horizontal";
         }
       }
@@ -749,7 +759,7 @@ export function MobileEntryPager({
       root.removeEventListener("touchend", onTouchEnd);
       root.removeEventListener("touchcancel", onTouchCancel);
     };
-  }, [measureWidth, applyOffset, markArrived]);
+  }, [measureWidth, applyOffset, markArrived, swipeSwitchEnabled]);
 
   /**
    * 页边预览松手切上下篇：方向语义不变（上一篇从顶落下 / 下一篇从底升起），与新横向
@@ -758,6 +768,7 @@ export function MobileEntryPager({
    */
   const requestSiblingSwitch = useCallback(
     (direction: SwipeDirection): boolean => {
+      if (!swipeSwitchEnabled) return false;
       const targetId =
         direction === "next"
           ? latestRef.current.nextId
@@ -844,12 +855,17 @@ export function MobileEntryPager({
       );
       return true;
     },
-    [measureWidth, markArrived],
+    [measureWidth, markArrived, swipeSwitchEnabled],
   );
 
   const controller = useMemo<MobileEntryPagerController>(
-    () => ({ requestSiblingSwitch, switching, detailActive: active }),
-    [requestSiblingSwitch, switching, active],
+    () => ({
+      requestSiblingSwitch,
+      switching,
+      detailActive: active,
+      backZoneActive,
+    }),
+    [requestSiblingSwitch, switching, active, backZoneActive],
   );
 
   return (

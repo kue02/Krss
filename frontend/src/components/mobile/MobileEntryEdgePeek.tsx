@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useSelection } from "@/hooks/useSelection";
 import { useFeeds } from "@/hooks/useFeeds";
+import { useUISettingKey } from "@/hooks/useUISettings";
 import { cn } from "@/lib/utils";
 import { setMobileEntrySwitchDirection } from "./mobile-entry-switch";
 import { useMobileEntryNeighbors } from "./mobile-entry-neighbors";
@@ -55,6 +56,8 @@ export function MobileEntryEdgePeek({
   const { selectEntry } = useSelection();
   const { data: feeds = [] } = useFeeds();
   const pager = useMobileEntryPager();
+  const swipeSwitchSetting = useUISettingKey("mobileEntrySwipeSwitch");
+  const swipeSwitchEnabled = swipeSwitchSetting !== false;
 
   const nav = useMobileEntryNeighbors(queryClient, entryId);
 
@@ -75,6 +78,7 @@ export function MobileEntryEdgePeek({
   useEffect(() => {
     const root = rootRef.current;
     const scroller = scrollNode;
+    if (!swipeSwitchEnabled) return undefined;
     if (!root || !scroller || (!hasPrevious && !hasNext)) return undefined;
 
     const previousPanel = previousPanelRef.current;
@@ -227,11 +231,15 @@ export function MobileEntryEdgePeek({
       }
       const touch = event.touches[0];
       if (!touch) return;
-      // 与 pager 同口径分区：只有右 85% 区起手才触发页边预览，左 15% 区交还正常滚动
+      // 只有外层 pager 保留左 15% 跟手返回区（文章正文）时才让出左区；
+      // 其他视图正文全宽都可起手页边预览，和左右滑动切篇一致。
+      const backZoneActive =
+        latestRef.current.pager?.backZoneActive !== false;
       if (
         getMobileGestureZoneAt(
           touch.clientX,
           measureMobileGestureViewport(root),
+          backZoneActive,
         ) === "back"
       ) {
         cancelGesture();
@@ -401,8 +409,9 @@ export function MobileEntryEdgePeek({
         panel?.style.removeProperty("--peek-meta-opacity");
       }
     };
-  }, [scrollNode, rootRef, entryId, hasPrevious, hasNext]);
+  }, [scrollNode, rootRef, entryId, hasPrevious, hasNext, swipeSwitchEnabled]);
 
+  if (!swipeSwitchEnabled) return null;
   if (!nav || (!nav.previous && !nav.next)) return null;
 
   const labels: Record<PeekSide, string> = {

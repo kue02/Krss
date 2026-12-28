@@ -403,7 +403,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(
       screen.queryByTestId("appearance-toolbar-manage-button"),
     ).toBeNull();
-    // 移动端样式折叠卡：默认收起，点开显示 3 项，再点收起
+    // 移动端样式折叠卡：默认收起，点开显示 4 项（含合并后的滑动切篇开关），再点收起
     const collapsible = screen.getByTestId("appearance-mobile-collapsible");
     const toggle = within(collapsible).getByRole("button", {
       name: /appearance_mobile\.title/,
@@ -415,6 +415,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(screen.getByText("appearance_mobile.sidebar_views")).toBeTruthy();
     expect(screen.getByText("appearance_mobile.entry_menu")).toBeTruthy();
     expect(screen.getByText("appearance_mobile.swipe_action_style")).toBeTruthy();
+    expect(screen.getByText("appearance_mobile.swipe_switch")).toBeTruthy();
     fireEvent.click(toggle);
     expect(screen.queryByText("appearance_mobile.sidebar_views")).toBeNull();
   });

@@ -374,6 +374,11 @@ interface UISettings {
    *  - circle = 独立圆形按钮（描边 + 卡片底 + 阴影）
    */
   mobileSwipeActionStyle: "flat" | "circle";
+  /**
+   * 移动端正文页滑动切篇（左右滑动 + 页边上下拉）总开关。
+   * 两项手势合并成一个设置项：开启后所有视图正文都可滑动切上下篇。
+   */
+  mobileEntrySwipeSwitch: boolean;
   /** 社交媒体视图里，条目正文过短（只给摘要）时是否自动抓正文 */
   fetchReadableByView: ViewFlags;
   /**
@@ -1066,6 +1071,7 @@ export const defaultUISettings: UISettings = {
   mobileSidebarShowViews: false,
   mobileEntryMenuPlacement: "sheet",
   mobileSwipeActionStyle: "flat",
+  mobileEntrySwipeSwitch: true,
   fetchReadableByView: {
     article: false,
     picture: false,
