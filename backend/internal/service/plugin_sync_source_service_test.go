@@ -115,6 +115,12 @@ type syncTestEnv struct {
 
 func newSyncTestEnv(t *testing.T, filterSvc service.FilterService, opts ...service.SyncSourceOption) *syncTestEnv {
 	t.Helper()
+	return newSyncTestEnvReg(t, nil, filterSvc, opts...)
+}
+
+// newSyncTestEnvReg 注入真实注册表（用于校验插件启用位/授权/能力登记的网关分支）。
+func newSyncTestEnvReg(t *testing.T, reg *plugin.Registry, filterSvc service.FilterService, opts ...service.SyncSourceOption) *syncTestEnv {
+	t.Helper()
 	db := testutil.NewTestDB(t)
 	ctx := context.Background()
 	feeds := repository.NewFeedRepository(db)
@@ -127,7 +133,7 @@ func newSyncTestEnv(t *testing.T, filterSvc service.FilterService, opts ...servi
 	deps := service.SyncSourceDeps{
 		Plugins:   fake,
 		Providers: nil,
-		Registry:  nil,
+		Registry:  reg,
 		Settings:  settings,
 		Sync:      repository.NewPluginSyncRepository(db),
 		Feeds:     feeds,
@@ -371,7 +377,7 @@ func TestSyncSource_ReconcileFeeds_CreateUpdateAdoptConflictDelete(t *testing.T)
 func TestSyncSource_ReconcileFeeds_UpdateFields(t *testing.T) {
 	env := newSyncTestEnv(t, nil)
 	ctx := context.Background()
-	feed := plugin.SyncFeed{Key: "f1", URL: "https://example.com/feed.xml", Title: "V1"}
+	feed := plugin.SyncFeed{Key: "f1", URL: "https://example.com/feed.xml", Title: "V1", Fields: map[string]string{"custom_field": "v"}}
 	env.plugin.setHandler(func(_ context.Context, req plugin.SyncRequest) (plugin.SyncResponse, error) {
 		return syncResp(plugin.SyncPullResult{NextCursor: "c1", Done: true, ReplaceFeeds: true, Feeds: []plugin.SyncFeed{feed}}), nil
 	})
@@ -381,6 +387,7 @@ func TestSyncSource_ReconcileFeeds_UpdateFields(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "V1", created.Title)
 	require.Equal(t, model.FeedSourcePlugin, created.SourceType)
+	require.Equal(t, map[string]string{"custom_field": "v"}, created.SyncFields)
 
 	// URL 变更撞到另一条本地订阅的 UNIQUE：跳过该订阅并记 warning，不覆盖别的订阅。
 	conflictID := seedSyncFeed(t, env.db, model.Feed{Title: "Occupied", URL: "https://example.com/occupied.xml", SourceType: model.FeedSourceRSS})
@@ -395,13 +402,15 @@ func TestSyncSource_ReconcileFeeds_UpdateFields(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "V1", unchanged.Title)
 	require.Equal(t, "https://example.com/feed.xml", unchanged.URL)
+	require.Equal(t, map[string]string{"custom_field": "v"}, unchanged.SyncFields)
 	occupied, err := env.feeds.GetByID(ctx, conflictID)
 	require.NoError(t, err)
 	require.Equal(t, model.FeedSourceRSS, occupied.SourceType)
 
-	// 正常更新标题/URL。
+	// 正常更新标题/URL；远端把额外字段清空（非 nil 空值 map），本地跟随清空。
 	newURL := "https://example.com/feed-v2.xml"
 	feed.URL = newURL
+	feed.Fields = map[string]string{"custom_field": ""}
 	env.plugin.setHandler(func(_ context.Context, req plugin.SyncRequest) (plugin.SyncResponse, error) {
 		return syncResp(plugin.SyncPullResult{NextCursor: "c3", Done: true, ReplaceFeeds: true, Feeds: []plugin.SyncFeed{feed}}), nil
 	})
@@ -411,6 +420,7 @@ func TestSyncSource_ReconcileFeeds_UpdateFields(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "V2", updated.Title)
 	require.Equal(t, newURL, updated.URL)
+	require.Equal(t, map[string]string{"custom_field": ""}, updated.SyncFields)
 }
 
 func TestSyncSource_IngestEntries_AdoptTombstonePipelineAndRemoteState(t *testing.T) {
