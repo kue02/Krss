@@ -1580,6 +1580,13 @@ definitions:
           type: array
         type: object
     type: object
+  internal_handler.pluginCredentialAccountRequest:
+    properties:
+      accountId:
+        type: string
+      site:
+        type: string
+    type: object
   internal_handler.pluginCredentialWriteRequest:
     properties:
       site:
@@ -1591,6 +1598,16 @@ definitions:
     type: object
   internal_handler.pluginCredentialsResponse:
     properties:
+      accounts:
+        additionalProperties:
+          items:
+            $ref: '#/definitions/krss_backend_internal_service.CredentialLibraryAccount'
+          type: array
+        type: object
+      selection:
+        additionalProperties:
+          type: string
+        type: object
       sites:
         additionalProperties:
           additionalProperties:
@@ -2520,6 +2537,23 @@ definitions:
         type: string
       qn:
         type: integer
+    type: object
+  krss_backend_internal_service.CredentialLibraryAccount:
+    properties:
+      avatar:
+        type: string
+      id:
+        type: string
+      label:
+        type: string
+      name:
+        type: string
+      primary:
+        type: boolean
+      site:
+        type: string
+      source:
+        type: string
     type: object
   krss_backend_internal_service.ExportFile:
     properties:
@@ -5695,6 +5729,44 @@ paths:
       summary: 按能力 key 派发（K0 · F3 能力注册表）
       tags:
       - plugins
+  /api/plugins/{id}/credential-account:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: 插件 id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: '{site, accountId}'
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.pluginCredentialAccountRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.pluginCredentialsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 为插件选择某站点要使用的凭证库账号（accountId 为空 = 用站点默认账号）
+      tags:
+      - plugins
   /api/plugins/{id}/credentials:
     get:
       produces:
@@ -5738,14 +5810,14 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
         "403":
-          description: 该站点未在 manifest.credentialSites 声明
+          description: 该站点未在 manifest.credentialSites 声明，或未获 credentials 能力
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
         "404":
           description: Not Found
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
-      summary: 写插件声明过的站点共享凭证（未声明站点 403）
+      summary: 写插件声明过的站点共享凭证（未声明站点 403；外部插件需申请并获授 credentials 能力）
       tags:
       - plugins
   /api/plugins/{id}/data/{collection}:

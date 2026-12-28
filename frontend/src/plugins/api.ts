@@ -169,13 +169,56 @@ export function savePluginSettings(
  */
 export type PluginCredentialSites = Record<string, Record<string, string>>;
 
-/** 读一个插件可见的站点凭证：`{ sites: { [site]: { [field]: value } } }` */
+/** 凭证库里的一个站点账号（不含明文 cookie，账号截图/昵称只用于展示选择）。 */
+export interface PluginCredentialAccount {
+  site: string;
+  id: string;
+  label?: string;
+  name?: string;
+  avatar?: string;
+  source?: string;
+  primary?: boolean;
+}
+
+/** 插件可见的凭证完整视图：真值字段 + 该站点已保存账号列表 + 当前插件选择。 */
+export interface PluginCredentialsBundle {
+  sites: PluginCredentialSites;
+  accounts: Record<string, PluginCredentialAccount[]>;
+  selection: Record<string, string>;
+}
+
+function normalizeCredentialBundle(data: {
+  sites?: PluginCredentialSites | null;
+  accounts?: Record<string, PluginCredentialAccount[]> | null;
+  selection?: Record<string, string> | null;
+}): PluginCredentialsBundle {
+  const accounts: Record<string, PluginCredentialAccount[]> = {};
+  for (const [site, list] of Object.entries(data.accounts ?? {})) {
+    accounts[site] = Array.isArray(list) ? list : [];
+  }
+  const selection: Record<string, string> = {};
+  for (const [site, accountId] of Object.entries(data.selection ?? {})) {
+    if (typeof accountId === "string" && accountId) selection[site] = accountId;
+  }
+  return { sites: data.sites ?? {}, accounts, selection };
+}
+
+/** 读一个插件可见的站点凭证（含账号列表与选择，设置页/选账号弹层用）。 */
+export function fetchPluginCredentialBundle(
+  id: string,
+): Promise<PluginCredentialsBundle> {
+  return request<{
+    sites?: PluginCredentialSites | null;
+    accounts?: Record<string, PluginCredentialAccount[]> | null;
+    selection?: Record<string, string> | null;
+  }>(`/api/plugins/${encodeURIComponent(id)}/credentials`).then(normalizeCredentialBundle);
+}
+
+/** 读一个插件可见的站点凭证字段真值：`{ sites: { [site]: { [field]: value } } }` */
 export function fetchPluginCredentials(
   id: string,
 ): Promise<PluginCredentialSites> {
-  return request<{ sites?: PluginCredentialSites | null }>(
-    `/api/plugins/${encodeURIComponent(id)}/credentials`,
-  ).then((data) => data.sites ?? {});
+  return fetchPluginCredentialBundle(id).then((bundle) => bundle.sites);
 }
 
 /**
@@ -191,6 +234,55 @@ export function savePluginCredential(
     `/api/plugins/${encodeURIComponent(id)}/credentials`,
     { method: "PUT", body: JSON.stringify({ site, values }) },
   ).then((data) => data.sites ?? {});
+}
+
+/** 选择这个插件在某站点使用的凭证库账号（空 accountId = 恢复默认账号），回最新账号/选择。 */
+export function savePluginCredentialAccount(
+  id: string,
+  site: string,
+  accountId: string,
+): Promise<PluginCredentialsBundle> {
+  return request<{
+    sites?: PluginCredentialSites | null;
+    accounts?: Record<string, PluginCredentialAccount[]> | null;
+    selection?: Record<string, string> | null;
+  }>(`/api/plugins/${encodeURIComponent(id)}/credential-account`, {
+    method: "PUT",
+    body: JSON.stringify({ site, accountId }),
+  }).then(normalizeCredentialBundle);
+}
+
+/** 内嵌登录安全验证会话（短期 token + 代理入口 URL）。 */
+export interface PluginLoginVerifySession {
+  token: string;
+  url: string;
+  expiresAt?: string;
+}
+
+/** 为一个插件签发内嵌安全验证会话（宿主代理 iframe 用）。 */
+export function createPluginLoginVerifySession(
+  id: string,
+  descriptor: Record<string, unknown>,
+): Promise<PluginLoginVerifySession> {
+  return request<PluginLoginVerifySession>(
+    `/api/plugins/${encodeURIComponent(id)}/login-verify/sessions`,
+    { method: "POST", body: JSON.stringify(descriptor) },
+  );
+}
+
+/** 验证完成后续扫：凭会话 token 用同一登录会话重新拉起二维码（返回插件 qr 首屏结果）。 */
+export function resumePluginLoginVerify(
+  id: string,
+  token: string,
+): Promise<PluginInvokeResult> {
+  return request<PluginInvokeResult>(
+    `/api/plugins/${encodeURIComponent(id)}/login-verify/resume`,
+    {
+      method: "POST",
+      body: JSON.stringify({ token }),
+      timeoutMs: PLUGIN_INVOKE_TIMEOUT_MS,
+    },
+  ).then((data) => data ?? {});
 }
 
 /** 让插件动作自己发一次测试（失败会抛 ApiError，页面上给红字） */

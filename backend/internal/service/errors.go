@@ -90,13 +90,13 @@ var (
 	//   ErrPluginNetBlocked         目标解析到私网 / loopback / link-local / ULA —— 400（SSRF 拦截）；
 	//   ErrPluginNetUnsupportedContentType 只回文本类，二进制回 400；
 	//   ErrPluginNetFetchFailed     联系不上目标 / 超时 / 重定向过多 —— 502（网关类故障）。
-	ErrPluginNoNetworkPermission       = errors.New("plugin has no network permission")
-	ErrPluginNetHostsRequired          = errors.New("plugin net hosts required")
-	ErrPluginNetBlocked                = errors.New("plugin net target blocked")
+	ErrPluginNoNetworkPermission = errors.New("plugin has no network permission")
+	ErrPluginNetHostsRequired    = errors.New("plugin net hosts required")
+	ErrPluginNetBlocked          = errors.New("plugin net target blocked")
 	// ErrPluginNetHostQuota 该插件的用户显式放行主机已到上限（每插件 50 条）—— 409。
 	ErrPluginNetHostQuota = errors.New("plugin net user hosts quota exceeded")
 	// ErrPluginNetHostStoreUnavailable 该部署没接用户主机仓储（迁移 82 表）—— 500。
-	ErrPluginNetHostStoreUnavailable = errors.New("plugin net user hosts store is not available")
+	ErrPluginNetHostStoreUnavailable   = errors.New("plugin net user hosts store is not available")
 	ErrPluginNetUnsupportedContentType = errors.New("unsupported content-type")
 	ErrPluginNetFetchFailed            = errors.New("plugin net fetch failed")
 	// 站点共享凭证（契约 v2，/api/plugins/:id/credentials）：
@@ -104,6 +104,10 @@ var (
 	//   ErrPluginCredentialStoreUnavailable 该部署没接站点凭证存储 —— 500。
 	ErrPluginCredentialSiteUndeclared   = errors.New("plugin credential site not declared")
 	ErrPluginCredentialStoreUnavailable = errors.New("plugin credential store unavailable")
+	// ErrPluginCredentialPermissionUndeclared 插件 manifest 没有申请 credentials 能力 —— 403。
+	ErrPluginCredentialPermissionUndeclared = errors.New("plugin has not declared credentials permission")
+	// ErrPluginCredentialAccountNotFound 指定的凭据库账号不存在 / 不属于该站点 —— 404。
+	ErrPluginCredentialAccountNotFound = errors.New("plugin credential account not found")
 	// 异步任务（P4-3）：
 	//   ErrTaskNotFound        任务不存在 / 不属于该插件；
 	//   ErrTaskHandlerNotFound 插件没有注册这个任务处理器；

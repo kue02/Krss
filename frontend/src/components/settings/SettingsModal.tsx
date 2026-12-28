@@ -16,6 +16,7 @@ import { FeedsFoldersSettings } from "./tabs/FeedsFoldersSettings";
 import { AISettings } from "./tabs/AISettings";
 import { PluginsSettings } from "./tabs/PluginsSettings";
 import { AutomationSettings } from "./tabs/AutomationSettings";
+import { CredentialsSettings } from "./tabs/CredentialsSettings";
 import { NetworkSettings } from "./tabs/NetworkSettings";
 import { AdvancedSettings } from "./tabs/AdvancedSettings";
 import { cn } from "@/lib/utils";
@@ -37,6 +38,7 @@ export type SettingsTab =
   | "about-data"
   | "feeds-folders"
   | "automation"
+  | "credentials"
   | "advanced";
 
 /** 「订阅与文件夹」合并页的两个分段 */
@@ -80,7 +82,7 @@ export const SETTINGS_TAB_GROUPS: SettingsTabGroup[] = [
   {
     id: "content",
     labelKey: "settings.nav_group_content",
-    tabs: ["feeds-folders", "automation", "plugins"],
+    tabs: ["feeds-folders", "automation", "plugins", "credentials"],
   },
   {
     id: "system",
@@ -104,6 +106,7 @@ export const SETTINGS_TAB_LABEL_KEYS: Record<SettingsTab, string> = {
   appearance: "settings.appearance",
   ai: "settings.ai",
   plugins: "plugins.title",
+  credentials: "settings.credentials",
   "about-data": "settings.about_data",
   "feeds-folders": "settings.subscriptions_and_folders",
   automation: "automation.title",
@@ -279,6 +282,8 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
         return <AISettings />;
       case "plugins":
         return <PluginsSettings />;
+      case "credentials":
+        return <CredentialsSettings />;
       case "automation":
         return <AutomationSettings />;
       case "about-data":
@@ -309,6 +314,8 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
         return t("settings.ai");
       case "plugins":
         return t("plugins.title");
+      case "credentials":
+        return t("settings.credentials");
       case "automation":
         return t("automation.title");
       case "about-data":
