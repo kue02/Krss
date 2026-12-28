@@ -421,6 +421,8 @@
     "view_options": "View options",
     "view_options_layout": "Layout",
     "view_options_article_display": "Article display",
+    "view_options_view_settings": "View settings",
+    "view_options_switch_view": "Switch view",
     "decrease_font_size": "Decrease text size",
     "increase_font_size": "Increase text size",
     "decrease_line_height": "Decrease line height",
@@ -1595,7 +1597,9 @@
     "swipe_action_style_hint": "Choose the look of the two quick actions revealed when swiping an entry",
     "swipe_action_flat": "Flat",
     "swipe_action_circle": "Circle",
-    "collapsed_summary": "Sidebar views · Long-press menu · Swipe buttons"
+    "swipe_switch": "Swipe between entries",
+    "swipe_switch_hint": "Swipe left or right in an entry, or keep pulling past the top/bottom edge, to switch to the previous/next entry. Works in every view.",
+    "collapsed_summary": "Sidebar views · Long-press menu · Swipe buttons · Entry swipe"
   },
   "appearance_view": {
     "title": "Per-view settings",

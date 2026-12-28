@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   onBackDragOffset: vi.fn(),
   getEntry: vi.fn(),
   noMotion: false,
+  swipeSwitchEnabled: true,
   controller: null as MobileEntryPagerController | null,
   feeds: [] as { id: string; title: string }[],
 }));
@@ -35,6 +36,7 @@ vi.mock("@/hooks/useUISettings", () => ({
   useUISettingKey: (key: string) => {
     if (key === "reduceMotion") return mocks.noMotion;
     if (key === "articlePushDirection") return mocks.noMotion ? "none" : "right";
+    if (key === "mobileEntrySwipeSwitch") return mocks.swipeSwitchEnabled;
     return undefined;
   },
 }));
@@ -248,6 +250,7 @@ function renderPager(ids: string[], initialId: string, extra?: (id: string) => R
 beforeEach(() => {
   now = 1000;
   mocks.noMotion = false;
+  mocks.swipeSwitchEnabled = true;
   mocks.controller = null;
   mocks.feeds = [];
   mocks.selectEntry.mockReset();
@@ -666,7 +669,7 @@ describe("MobileEntryPager · 左右手势分区（左 15% 右滑跟手返回 / 
     expect(translateX(track.style.transform)).toBe(base);
   });
 
-  it("左区未传 onBack 时忽略横向手势（安全兜底，不拖动、不 preventDefault）", () => {
+  it("未传 onBack（非文章正文）时左区也归滑动切篇：左区右滑切到下一篇", () => {
     const client = makeClient(["a", "b", "c"]);
     const { container } = render(
       <PagerHarness client={client} initialId="b" withBack={false} />,
@@ -676,15 +679,33 @@ describe("MobileEntryPager · 左右手势分区（左 15% 右滑跟手返回 / 
     const base = -VIEWPORT_WIDTH;
 
     fireTouch(root, "touchstart", 40, 300);
-    const move = fireTouch(root, "touchmove", 100, 300, 100);
-    expect(move.defaultPrevented).toBe(false);
+    const move = fireTouch(root, "touchmove", 190, 300, 100);
+    expect(move.defaultPrevented).toBe(true);
     expect(mocks.onBack).not.toHaveBeenCalled();
     expect(mocks.onBackDragOffset).not.toHaveBeenCalled();
-    expect(mocks.selectEntry).not.toHaveBeenCalled();
-    expect(translateX(track.style.transform)).toBe(base);
+    expect(translateX(track.style.transform)).toBe(base + 150);
     expect(root.style.transform).toBe("");
-    fireTouch(root, "touchend", 100, 300, 20);
-    expect(translateX(track.style.transform)).toBe(base);
+    fireTouch(root, "touchend", 190, 300, 20);
+    fireTransitionEnd(track);
+    expect(mocks.selectEntry).toHaveBeenCalledWith("c");
+    expect(pageIds(container)).toEqual(["c", "b"]);
+  });
+
+  it("设置关闭 mobileEntrySwipeSwitch 时：左右滑动不切篇、不挂邻页", () => {
+    mocks.swipeSwitchEnabled = false;
+    const { container } = renderPager(["a", "b", "c"], "b");
+    const root = getRoot(container);
+    const track = getTrack(container);
+
+    expect(pageIds(container)).toEqual(["b"]);
+    fireTouch(root, "touchstart", 160, 300);
+    const move = fireTouch(root, "touchmove", 310, 300, 100);
+    expect(move.defaultPrevented).toBe(false);
+    expect(root.style.transform).toBe("");
+    fireTouch(root, "touchend", 310, 300, 20);
+    fireTransitionEnd(track);
+    expect(mocks.selectEntry).not.toHaveBeenCalled();
+    expect(pageIds(container)).toEqual(["b"]);
   });
 
   it("左区右滑过 1/3 屏宽松手：220ms 滑出收尾后清理视觉并调用一次 onBack，轨道不动", () => {

@@ -42,10 +42,14 @@ export function getMobileGestureZone(
   return localX < viewportWidth * MOBILE_BACK_ZONE_RATIO ? "back" : "switch";
 }
 
-/** 由 clientX 与容器视口直接判定分区（pager / EdgePeek 共用的完整入口）。 */
+/** 由 clientX 与容器视口直接判定分区（pager / EdgePeek 共用的完整入口）。
+ *  `backZoneEnabled=false`（非文章正文页不提供跟手返回）时全宽都归切篇区，
+ *  滑动切篇在所有正文里都能从任意位置起手。 */
 export function getMobileGestureZoneAt(
   clientX: number,
   viewport: MobileGestureViewport,
+  backZoneEnabled = true,
 ): MobileGestureZone {
+  if (!backZoneEnabled) return "switch";
   return getMobileGestureZone(clientX - viewport.left, viewport.width);
 }
