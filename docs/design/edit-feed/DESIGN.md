@@ -64,3 +64,55 @@
 - 不新增任何网络请求、不改后端、不改 `Feed` 类型语义。
 - 测试：更新 `EditFeedDialog.test.tsx`（切分区后再操作对应字段；保留既有 12 个行为断言），新增：分区导航切换、跨分区编辑汇总一次提交、关闭按钮调用 `onOpenChange(false)`、移动端/桌面同构渲染下导航可点、冲突态显示确认卡与按钮、URL 修改态切换、MCP 小卡。
 - 验收：桌面 1440×900 与移动 390×844 无横向溢出；卡片与导航无遮挡；滚动正常；`impeccable detect --json --changed` 返回 `[]`；前端 `bun run test` exit 0 + `bunx tsc -b` 0 error + eslint 改动文件 0 error；后端未改也跑 `make test && make lint` 确认全绿。
+---
+
+# 二期增量（2026-12-28 · 基于 main `c9e2e0a0` 的一期实现）
+
+k 在原「编辑订阅」弹窗基础上追加三项：
+
+1. **常规顶部统计条**（Feeder 同位置）：最新帖子 / 文章每天 / 未读 / 过去 4 周柱状图。
+2. **常规加「名字」「文件夹」**：把既有 `feeds.feed_title` 文案从「标题」改为「名字」；文件夹复用 `useFolders()` + `updateFeed({ folderId })`，仅列 `folder.type === feed.type` 的文件夹，空 = 无文件夹。
+3. **新增「规则」分区**（导航第 2 项，常规之后）：把既有全局规则能力收进弹窗，不重造规则编辑器。
+
+草图截图：`shots/desktop-1440-{general,rules}-v2.png`、`shots/mobile-390-{general,rules}-v2.png`。
+
+## 4. 统计条
+
+- 位置：常规分区内容最顶部、基本信息卡上方；其余分区不显示。
+- 桌面：四列横排，无卡片底（直接落在画布上），列间 1px 发丝线，首列无左线；标签 11.5px muted，值 14px/600 `tabular-nums`。移动：一张 2×2 统计卡（纸白、14px 圆角），与下方卡片同宽。
+- 四格口径：
+  1. **最新帖子**：标签前 6px 绿点（`bg-success` 或既有成功色 token）；值为 `formatRelativeTime(latestEntryAt, t)`（复用 `@/lib/date-utils`，> 1 周自动显示绝对日期）；无条目显示 `—`。
+  2. **文章 / 天**：近 28 天日均，保留 1 位小数（`toFixed(1)`）；无条目为 `0.0`。
+  3. **未读**：`{{count}} 条未读` / `{{count}} unread`；数字复用 `useUnreadCounts()`（`/api/entries/unread-counts` 的 `counts[feed.id] ?? 0`），不塞进后端 stats 接口，避免两处口径漂移。
+  4. **过去 4 周**：4 根柱，旧→新各 7 天桶；柱高按最大值归一化（全 0 时显示 4 根 2px 矮柱），每根 `title` 为「N 周前 · X 篇」（最后一根「本周 · X 篇」），容器 `role="img"` + `aria-label` 列出四周篇数。
+- 数据接口（新增）：`GET /api/feeds/:id/stats`（登录鉴权）→ `{ latestEntryAt: string | null, entriesPerDay: number, weeklyCounts: [number, number, number, number] }`（旧→新）；feed 不存在 404。口径：`entries.feed_id = ?`，`published_at` 解析后与当前时间比较；近 28 天窗口 `[now-28d, now]` 内日均 = 总数 / 28（保留 1 位小数）；周桶 = `[now-7k, now-7(k-1)]` 内条目数（k=1..4）。
+- 前端 hook：`useFeedStats(feedId)`（query key `["feed-stats", feedId]`，`enabled` 仅弹窗打开时；保存/改地址/刷新 feed 后失效）；请求中显示占位（值 `—`，柱 4 根 2px），失败静默显示 `—`，不阻塞表单。
+
+## 5. 名字与文件夹
+
+- 常规基本信息卡第一行改为两列表单（桌面 `grid-cols-2 gap-3.5`，移动堆叠）：左「名字」（i18n `feeds.feed_title` 值改为 名字 / Name，仍是 `htmlFor` 关联，`getByLabelText("feeds.feed_title")` 测试不受影响），右「文件夹」。
+- 文件夹用 `Select`（`@/components/ui/select`，HeroUI Select 包装）：首项 `{ value: "", label: t("feeds.no_folder") }`（无文件夹 / No folder）+ 过滤后的文件夹；state `folderId` 初值 `feed.folderId ?? ""`，保存时 `updateFeed({ title, folderId: folderId || undefined, ... })`（既有 `updateFeed` 参数结构以当前实现为准；空串需转 undefined 或按后端空值语义处理，确保能把已有文件夹移回「无文件夹」——实现时核对后端 `folderId` 空值更新语义，若 `omitempty` 无法清空则改用既有 `moveFeedToFolder`/`PATCH /feeds/:id/folder` 或传 null，以实测为准）。
+- 移动端顺序：名字 → 文件夹 → 订阅源地址。
+
+## 6. 规则分区
+
+- 导航顺序：**常规 / 规则 / AI / 阅读 / 网络**；「规则」项位于常规之后，图标用 lucide `ListFilter`；桌面导航项右端显示数量角标（当前订阅的直接规则数，0 时不显示），移动分段 tab 用 10px 小角标放在「规则」文字后；移动 5 项等宽、可正常点按不溢出。
+- 右栏标题「规则」，不显示保存类主按钮以外的特殊按钮；底部「取消 / 保存」保持原位（规则即时生效，不随表单保存；在规则分区底部放一行 muted 小字说明：`feeds.edit_rules_live_hint`：规则即时生效，不需要点「保存」；名字、文件夹等字段仍点右下角保存）。
+- 卡片 1「此订阅的规则」（header 右端 `+ 新建规则` 按钮，HeroUI ghost 小按钮）：
+  - 直接规则 = `kind !== "view"` 且 `scopeType === "feed"` 且 (`scopeId === feed.id` 或 `scopeIds` 包含 `feed.id`)；
+  - 每行：HeroUI Switch（行内启停，打开中/禁用态用 mutation pending 保护）→ 规则名（点击打开编辑）→ 右侧命中数 `automation.hits` 与铅笔图标按钮（打开编辑）；第二行条件→动作摘要（复用 `describeConditions` / `describeActions`，中间 `→`）；第三行 meta：`automation.last_matched` 相对时间或 `automation.never_matched`；停用规则整行降透明度并标注 `已停用`（沿用 AutomationSettings 文案）。
+  - 覆写/更新规则用与 `AutomationSettings.tsx` 的 `toWritePayload(rule, position)` 等价的完整 payload，走 `useFilterMutations().update`（成功后既有逻辑失效 filters/entries/unread 等）。
+  - 空状态：无直接规则时卡片内显示 `automation.empty`（可带一行提示文字 / 或沿用现有空状态语汇）+ 引导点「新建规则」。
+  - 「新建规则」/ 点击行 / 铅笔：一律复用既有 `useFilterEditorStore`（`openEdit(rule)`；新建用 `openFilterEditorForFeed(feed, rules, mergeNote)`，与右键菜单同语义：已有该订阅规则时打开最早一条并提示合并）。
+- 卡片 2「来自文件夹或全部订阅」（仅当有继承规则时显示）：
+  - 继承规则 = `kind !== "view"` 且（`scopeType === "all"` 或 `scopeType === "folder"` 且规则范围命中该订阅所在文件夹或其祖先链）；
+  - 可折叠（`<button>` header + 数量角标 + Chevron，默认展开），行内展示 scope 标签（`文件夹 · <name>` / `全部订阅`）、规则名、条件→动作摘要、铅笔编辑入口（点击打开同一规则抽屉），不显示开关（避免误改全局/文件夹规则）。
+- 弹出抽屉防误关：照搬 `SettingsModal.tsx` 的 `useFilterEditorStore(s => s.open)` → `childOverlayOpen` 守卫，在 EditFeedDialog 的 `DialogContent` 上加 `onInteractOutside` / `onEscapeKeyDown`（并保留 alertdialog 判断），抽屉打开时点它/按 Esc 不得关掉编辑订阅弹窗；冲突态（确认合并卡）沿用一期禁用分区切换行为（规则分区同样禁用）。
+- 规则列表用 `useFilters()`（query key `["filters"]`），规则抽屉在 App 根 `FilterEditorDialog`，保存后自动刷新；确保与弹窗 z-index 叠放正确（抽屉在弹窗之上）。
+
+## 7. 文案与测试
+
+- 新增/调整 zh/en i18n：`feeds.feed_title` 标题→名字 / Name；`feeds.edit_section_rules` 规则 / Rules；`feeds.no_folder` 无文件夹 / No folder；`feeds.edit_stats_*`（最新帖子 / 文章 / 天 / 未读 / `{{count}} 条未读` / 过去 4 周 / `{{weeks}} 周前 · {{count}} 篇` / 本周 · `{{count}}` 篇 / 无数据 `—`）；`feeds.edit_rules_*`（此订阅的规则 / 新建规则 / 来自文件夹或全部订阅 / 文件夹范围 / 全部订阅 / 即时生效说明 / 空状态）。
+- 后端测试：repository 统计口径（空 feed、跨 28 天边界、周桶旧→新、未读不计入/只算发布）、service 透传与 1 位小数、handler 200/404/未授权；`make gen` 重生成 mock、`swag init` 重生成文档。
+- 前端测试：`EditFeedDialog.test.tsx` 增加 stats 渲染与占位、文件夹选项过滤与保存 payload、规则分区列表/开关/新建/打开编辑、继承规则折叠、抽屉打开时 Dialog 不关闭、移动端 tab 数量。mock `getFeedStats` / `useUnreadCounts` / `useFolders` / `useFilters`。
+- 验收：ego-browser 桌面 1440×900 + 移动 390×844 实测（含规则抽屉叠加不误关、启停生效、保存名字+文件夹、统计数字与库中一致）；impeccable detect `[]`；全量门禁。
