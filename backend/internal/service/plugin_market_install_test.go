@@ -66,6 +66,7 @@ func newMarketTestEnvWithTopic(t *testing.T, ts *httptest.Server, topicURL strin
 		service.WithPluginHost(host),
 		service.WithPluginMarket(ts.URL+"/registry.json", ts.Client()),
 		service.WithPluginTopic(topicURL),
+		service.WithPluginBundleRawBase(ts.URL+"/community-raw"),
 		service.WithPluginDataRepo(dataRepo),
 		service.WithPluginGrantRepo(grantRepo),
 	)

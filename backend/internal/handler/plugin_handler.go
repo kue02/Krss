@@ -69,6 +69,9 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/market/mirrors", h.MarketMirrors)
 	g.PUT("/plugins/market/mirrors", h.MarketMirrors)
 	g.POST("/plugins/market/install", h.InstallFromMarket)
+	// 插件包：导入链接（记住后留在发现列表）与移除导入；成员安装仍走 /plugins/market/install。
+	g.POST("/plugins/market/bundles/import", h.ImportBundle)
+	g.DELETE("/plugins/market/bundles/imported", h.RemoveImportedBundle)
 	g.PATCH("/plugins/:id", h.SetEnabled)
 	g.DELETE("/plugins/:id", h.Uninstall)
 	g.GET("/plugins/:id/settings", h.GetSettings)
@@ -1386,6 +1389,71 @@ type pluginMarketResponse struct {
 // pluginReadme 只由真实现提供：按插件 README 地址按需拉取并转 HTML。
 type pluginReadme interface {
 	FetchPluginReadme(ctx context.Context, rawURL string) (string, error)
+}
+
+// pluginBundleManager 只由真实现提供：插件包链接导入 / 移除（测试或精简部署可缺省）。
+type pluginBundleManager interface {
+	ImportBundle(ctx context.Context, rawURL string) (service.MarketItem, error)
+	RemoveImportedBundle(ctx context.Context, rawURL string) error
+}
+
+type pluginBundleImportRequest struct {
+	URL string `json:"url"`
+}
+
+type pluginBundleResponse struct {
+	Bundle service.MarketItem `json:"bundle"`
+}
+
+// ImportBundle godoc
+// @Summary 导入一个插件包链接
+// @Description 拉取并校验插件包 JSON（GitHub blob 链接自动转 raw），成功后记住该链接；之后 GET /api/plugins/market 会以 imported 条目返回。
+// @Description 服务端对链接做 SSRF 守卫。插件包只含插件 id 清单，不含下载地址/权限/凭证。
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param body body pluginBundleImportRequest true "插件包链接"
+// @Success 200 {object} pluginBundleResponse
+// @Failure 400 {object} errorResponse "链接或插件包格式不合法"
+// @Failure 502 {object} errorResponse "拉取失败"
+// @Router /api/plugins/market/bundles/import [post]
+func (h *PluginHandler) ImportBundle(c echo.Context) error {
+	m, ok := h.service.(pluginBundleManager)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持导入插件包"})
+	}
+	var req pluginBundleImportRequest
+	if err := c.Bind(&req); err != nil || strings.TrimSpace(req.URL) == "" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "缺少插件包链接"})
+	}
+	item, err := m.ImportBundle(c.Request().Context(), req.URL)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, pluginBundleResponse{Bundle: item})
+}
+
+// RemoveImportedBundle godoc
+// @Summary 移除导入的插件包（?url=）
+// @Description 只删除记住的导入链接与发现列表里的导入卡片，不动任何已安装插件。
+// @Tags plugins
+// @Param url query string true "导入时使用的插件包链接"
+// @Success 204 "已移除"
+// @Failure 400 {object} errorResponse "缺少或不合法的链接"
+// @Router /api/plugins/market/bundles/imported [delete]
+func (h *PluginHandler) RemoveImportedBundle(c echo.Context) error {
+	m, ok := h.service.(pluginBundleManager)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持导入插件包"})
+	}
+	rawURL := strings.TrimSpace(c.QueryParam("url"))
+	if rawURL == "" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "缺少插件包链接"})
+	}
+	if err := m.RemoveImportedBundle(c.Request().Context(), rawURL); err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.NoContent(http.StatusNoContent)
 }
 
 type pluginReadmeResponse struct {

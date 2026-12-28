@@ -1,0 +1,352 @@
+package service
+
+import (
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"krss/backend/pkg/network"
+)
+
+// 插件包（Bundle）的清单解析、社区 bundle.json 发现与 URL 导入。
+//
+// 安全边界：插件包只是「插件 id 清单」——不含二进制、下载地址、权限声明、凭证或设置。
+// 成员安装永远按 id 解析到市场里的插件条目，复用单插件安装的签名/sha256/权限确认链路；
+// 包里的任何字段都不会被当成安装来源或授权依据。
+
+const (
+	// defaultBundleRawBase 社区插件包 bundle.json 的默认 raw 基地址（GitHub）。
+	defaultBundleRawBase = "https://raw.githubusercontent.com"
+	// bundleManifestMaxBytes 单份插件包清单大小上限（bundle.json / 导入链接）。
+	bundleManifestMaxBytes = 256 << 10
+	// maxBundleMembers 单个插件包最多包含的成员数（防止巨型清单拖慢页面/安装）。
+	maxBundleMembers = 64
+	// importedBundlesSettingKey 存导入过的插件包 URL 列表（JSON 数组）的 settings 键。
+	importedBundlesSettingKey = "market.imported_bundles"
+	// importedBundleCacheTTL 导入插件包解析结果的缓存时长（成功）；失败只短暂缓存。
+	importedBundleCacheTTL = 5 * time.Minute
+	importedBundleErrorTTL = 30 * time.Second
+)
+
+// bundleIDPattern 与插件包 id 规则保持一致（插件包不是插件，但用同一套字符集方便展示与排障）。
+var bundleIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+type importedBundleCacheEntry struct {
+	item    MarketItem
+	fetched time.Time
+	ttl     time.Duration
+}
+
+// normalizeBundleManifest 校验并清洗一份插件包清单（registry.bundles[] 与 bundle.json 同构）。
+func normalizeBundleManifest(m bundleManifest) (bundleManifest, error) {
+	m.ID = strings.TrimSpace(m.ID)
+	m.Name = strings.TrimSpace(m.Name)
+	m.Description = strings.TrimSpace(m.Description)
+	m.Author = strings.TrimSpace(m.Author)
+	m.Icon = strings.TrimSpace(m.Icon)
+	m.Homepage = strings.TrimSpace(m.Homepage)
+	if m.ID == "" || !bundleIDPattern.MatchString(m.ID) {
+		return bundleManifest{}, fmt.Errorf("%w: 插件包 id 不合法", ErrPluginBundleInvalid)
+	}
+	if m.Name == "" {
+		m.Name = m.ID
+	}
+	if len(m.Plugins) == 0 {
+		return bundleManifest{}, fmt.Errorf("%w: 插件包必须至少包含一个插件", ErrPluginBundleInvalid)
+	}
+	if len(m.Plugins) > maxBundleMembers {
+		return bundleManifest{}, fmt.Errorf("%w: 插件包最多包含 %d 个插件", ErrPluginBundleInvalid, maxBundleMembers)
+	}
+	seen := make(map[string]bool, len(m.Plugins))
+	members := make([]BundleMember, 0, len(m.Plugins))
+	for _, raw := range m.Plugins {
+		id := strings.TrimSpace(raw.ID)
+		if id == "" || !bundleIDPattern.MatchString(id) {
+			return bundleManifest{}, fmt.Errorf("%w: 成员插件 id %q 不合法", ErrPluginBundleInvalid, raw.ID)
+		}
+		if id == m.ID {
+			return bundleManifest{}, fmt.Errorf("%w: 插件包不能包含自己", ErrPluginBundleInvalid)
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		members = append(members, BundleMember{
+			ID:         id,
+			MinVersion: strings.TrimSpace(raw.MinVersion),
+		})
+	}
+	m.Plugins = members
+	return m, nil
+}
+
+// parseBundleManifestBytes 解析并校验 bundle.json / 导入链接的响应体。
+func parseBundleManifestBytes(raw []byte) (bundleManifest, error) {
+	var m bundleManifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return bundleManifest{}, fmt.Errorf("%w: 解析 JSON 失败: %v", ErrPluginBundleInvalid, err)
+	}
+	return normalizeBundleManifest(m)
+}
+
+// bundleMarketItem 把校验过的清单转成市场列表条目（tier 由来源决定，不读自报）。
+func bundleMarketItem(b bundleManifest, tier string) MarketItem {
+	return MarketItem{
+		ID:          b.ID,
+		Kind:        "bundle",
+		Name:        b.Name,
+		Description: b.Description,
+		Author:      b.Author,
+		Icon:        b.Icon,
+		Homepage:    b.Homepage,
+		Tier:        tier,
+		Plugins:     append([]BundleMember(nil), b.Plugins...),
+		Platforms:   map[string]MarketPlatform{},
+	}
+}
+
+// normalizeBundleImportURL 校验导入链接并规范化：GitHub blob 链接自动转 raw。
+func normalizeBundleImportURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", fmt.Errorf("%w: 缺少插件包链接", ErrPluginBundleInvalid)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return "", fmt.Errorf("%w: 链接必须是 http(s) 地址", ErrPluginBundleInvalid)
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "github.com" || host == "www.github.com" {
+		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+		if len(parts) >= 5 && parts[2] == "blob" {
+			// https://github.com/<owner>/<repo>/blob/<ref>/<path> → raw.githubusercontent.com
+			return "https://raw.githubusercontent.com/" + parts[0] + "/" + parts[1] + "/" + parts[3] + "/" + strings.Join(parts[4:], "/"), nil
+		}
+	}
+	u.Fragment = ""
+	return u.String(), nil
+}
+
+// importedBundlePlaceholder 导入的插件包拉取失败时的占位条目：卡片仍留在列表里（带原因 + 可移除），
+// 不能因为远端暂时不可用就悄悄消失。
+func importedBundlePlaceholder(normalizedURL string, err error) MarketItem {
+	sum := sha1.Sum([]byte(normalizedURL))
+	return MarketItem{
+		ID:        "imported:failed:" + hex.EncodeToString(sum[:6]),
+		Kind:      "bundle",
+		Name:      normalizedURL,
+		Tier:      "imported",
+		Source:    normalizedURL,
+		Imported:  true,
+		Error:     err.Error(),
+		Platforms: map[string]MarketPlatform{},
+	}
+}
+
+// fetchExternalBundle 拉取并解析一个插件包链接；生产环境（未注入 marketClient）走 SSRF 守卫，
+// 重定向逐跳复核（与 InstallFromMarket 的包下载同一口径）。
+func (s *pluginService) fetchExternalBundle(ctx context.Context, normalizedURL string) (MarketItem, error) {
+	client := s.marketHTTPClient(ctx, 15*time.Second)
+	if s.marketClient == nil {
+		if guardErr := network.CheckURLHost(ctx, normalizedURL); guardErr != nil {
+			return MarketItem{}, fmt.Errorf("%w: 插件包链接被拒绝: %v", ErrPluginBundleUnavailable, guardErr)
+		}
+		guarded := *client
+		guarded.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			return network.CheckURLHost(req.Context(), req.URL.String())
+		}
+		client = &guarded
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, normalizedURL, nil)
+	if err != nil {
+		return MarketItem{}, fmt.Errorf("%w: %v", ErrPluginBundleInvalid, err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "krss-plugin-market")
+	resp, err := client.Do(req)
+	if err != nil {
+		return MarketItem{}, fmt.Errorf("%w: %v", ErrPluginBundleUnavailable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return MarketItem{}, fmt.Errorf("%w: 返回 %d", ErrPluginBundleUnavailable, resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, bundleManifestMaxBytes+1))
+	if err != nil {
+		return MarketItem{}, fmt.Errorf("%w: %v", ErrPluginBundleUnavailable, err)
+	}
+	if int64(len(body)) > bundleManifestMaxBytes {
+		return MarketItem{}, fmt.Errorf("%w: 响应超过大小上限", ErrPluginBundleUnavailable)
+	}
+	manifest, err := parseBundleManifestBytes(body)
+	if err != nil {
+		return MarketItem{}, err
+	}
+	item := bundleMarketItem(manifest, "imported")
+	// 导入项用独立命名空间，避免远端包自报 id 撞上官方插件/官方插件包。
+	item.ID = "imported:" + manifest.ID
+	item.Imported = true
+	item.Source = normalizedURL
+	return item, nil
+}
+
+func normalizeImportedBundleURLList(urls []string) []string {
+	out := make([]string, 0, len(urls))
+	seen := make(map[string]bool, len(urls))
+	for _, raw := range urls {
+		u, err := normalizeBundleImportURL(raw)
+		if err != nil || seen[u] {
+			continue
+		}
+		seen[u] = true
+		out = append(out, u)
+	}
+	return out
+}
+
+func (s *pluginService) importedBundleURLs(ctx context.Context) []string {
+	if s.settings == nil {
+		return nil
+	}
+	st, err := s.settings.Get(ctx, importedBundlesSettingKey)
+	if err != nil || st == nil || strings.TrimSpace(st.Value) == "" {
+		return nil
+	}
+	var urls []string
+	if err := json.Unmarshal([]byte(st.Value), &urls); err != nil {
+		slog.Warn("plugin bundle: 导入列表损坏，忽略", "err", err)
+		return nil
+	}
+	return normalizeImportedBundleURLList(urls)
+}
+
+func (s *pluginService) saveImportedBundleURLs(ctx context.Context, urls []string) error {
+	if s.settings == nil {
+		return fmt.Errorf("%w: 当前部署不支持保存导入的插件包", ErrPluginBundleUnavailable)
+	}
+	body, err := json.Marshal(urls)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrPluginBundleUnavailable, err)
+	}
+	if err := s.settings.Set(ctx, importedBundlesSettingKey, string(body)); err != nil {
+		return fmt.Errorf("%w: 保存导入列表失败: %v", ErrPluginBundleUnavailable, err)
+	}
+	return nil
+}
+
+func (s *pluginService) loadImportedBundle(ctx context.Context, normalizedURL string) MarketItem {
+	s.importedMu.Lock()
+	if s.importedCache != nil {
+		if e, ok := s.importedCache[normalizedURL]; ok && time.Since(e.fetched) < e.ttl {
+			item := e.item
+			s.importedMu.Unlock()
+			return item
+		}
+	}
+	s.importedMu.Unlock()
+
+	item, err := s.fetchExternalBundle(ctx, normalizedURL)
+	ttl := importedBundleCacheTTL
+	if err != nil {
+		item = importedBundlePlaceholder(normalizedURL, err)
+		ttl = importedBundleErrorTTL
+	}
+	s.importedMu.Lock()
+	if s.importedCache == nil {
+		s.importedCache = map[string]importedBundleCacheEntry{}
+	}
+	s.importedCache[normalizedURL] = importedBundleCacheEntry{item: item, fetched: time.Now(), ttl: ttl}
+	s.importedMu.Unlock()
+	return item
+}
+
+// importedBundleItems 按记住的 URL 列表加载导入的插件包（最新导入的在前）。
+func (s *pluginService) importedBundleItems(ctx context.Context) []MarketItem {
+	urls := s.importedBundleURLs(ctx)
+	if len(urls) == 0 {
+		return nil
+	}
+	items := make([]MarketItem, 0, len(urls))
+	seen := make(map[string]bool, len(urls))
+	for _, rawURL := range urls {
+		item := s.loadImportedBundle(ctx, rawURL)
+		if seen[item.ID] {
+			continue
+		}
+		seen[item.ID] = true
+		items = append(items, item)
+	}
+	return items
+}
+
+// ImportBundle 解析一个插件包链接并记住它：之后每次打开发现列表都会重新拉取（有缓存），
+// 卡片带「导入」标记留在列表里，直到用户移除。
+func (s *pluginService) ImportBundle(ctx context.Context, rawURL string) (MarketItem, error) {
+	normalized, err := normalizeBundleImportURL(rawURL)
+	if err != nil {
+		return MarketItem{}, err
+	}
+	if s.settings == nil {
+		return MarketItem{}, fmt.Errorf("%w: 当前部署不支持保存导入的插件包", ErrPluginBundleUnavailable)
+	}
+	item, err := s.fetchExternalBundle(ctx, normalized)
+	if err != nil {
+		return MarketItem{}, err
+	}
+	urls := s.importedBundleURLs(ctx)
+	found := false
+	for _, u := range urls {
+		if u == normalized {
+			found = true
+			break
+		}
+	}
+	if !found {
+		urls = append([]string{normalized}, urls...)
+	}
+	if err := s.saveImportedBundleURLs(ctx, urls); err != nil {
+		return MarketItem{}, err
+	}
+	s.importedMu.Lock()
+	if s.importedCache == nil {
+		s.importedCache = map[string]importedBundleCacheEntry{}
+	}
+	s.importedCache[normalized] = importedBundleCacheEntry{item: item, fetched: time.Now(), ttl: importedBundleCacheTTL}
+	s.importedMu.Unlock()
+	return item, nil
+}
+
+// RemoveImportedBundle 只移除记住的导入链接与该卡片，不动任何已安装插件。
+func (s *pluginService) RemoveImportedBundle(ctx context.Context, rawURL string) error {
+	normalized, err := normalizeBundleImportURL(rawURL)
+	if err != nil {
+		return err
+	}
+	urls := s.importedBundleURLs(ctx)
+	kept := make([]string, 0, len(urls))
+	for _, u := range urls {
+		if u != normalized {
+			kept = append(kept, u)
+		}
+	}
+	if err := s.saveImportedBundleURLs(ctx, kept); err != nil {
+		return err
+	}
+	s.importedMu.Lock()
+	delete(s.importedCache, normalized)
+	s.importedMu.Unlock()
+	return nil
+}

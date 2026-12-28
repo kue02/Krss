@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { PluginsSettings } from "./PluginsSettings";
 import { ApiError } from "@/api";
+import type { MarketPlugin } from "@/plugins/api";
 import type { PluginMeta, PluginSection } from "@/plugins/types";
 
 const mocks = vi.hoisted(() => ({
@@ -20,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   fetchPluginMarket: vi.fn(),
   searchPluginMarket: vi.fn(),
   installFromMarket: vi.fn(),
+  importPluginBundle: vi.fn(),
+  removeImportedPluginBundle: vi.fn(),
   fetchPluginGrants: vi.fn(),
   savePluginGrants: vi.fn(),
   fetchPluginSettings: vi.fn(),
@@ -66,6 +69,8 @@ vi.mock("@/plugins/api", () => ({
   fetchPluginMarket: mocks.fetchPluginMarket,
   searchPluginMarket: mocks.searchPluginMarket,
   installFromMarket: mocks.installFromMarket,
+  importPluginBundle: mocks.importPluginBundle,
+  removeImportedPluginBundle: mocks.removeImportedPluginBundle,
   fetchPluginGrants: mocks.fetchPluginGrants,
   savePluginGrants: mocks.savePluginGrants,
   fetchPluginSettings: mocks.fetchPluginSettings,
@@ -121,6 +126,39 @@ function plugin(overrides: Partial<PluginMeta> = {}): PluginMeta {
   };
 }
 
+function marketItem(overrides: Partial<MarketPlugin> = {}): MarketPlugin {
+  return {
+    id: "bark",
+    kind: "plugin",
+    name: "Bark 推送",
+    description: "",
+    version: "0.0.1",
+    tier: "official",
+    permissions: ["network"],
+    hosts: ["bilibili.com"],
+    platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1 } },
+    installed: false,
+    updateAvailable: false,
+    ...overrides,
+  };
+}
+
+function marketBundle(overrides: Partial<MarketPlugin> = {}): MarketPlugin {
+  return {
+    id: "starter",
+    kind: "bundle",
+    name: "开箱即用",
+    description: "常用插件一次装好",
+    version: "",
+    tier: "official",
+    platforms: {},
+    plugins: [{ id: "bili" }, { id: "youtube" }],
+    installed: false,
+    updateAvailable: false,
+    ...overrides,
+  };
+}
+
 afterEach(cleanup);
 
 beforeEach(() => {
@@ -137,6 +175,7 @@ beforeEach(() => {
   mocks.fetchPluginMarket.mockResolvedValue([]);
   mocks.searchPluginMarket.mockResolvedValue([]);
   mocks.installFromMarket.mockResolvedValue([]);
+  mocks.removeImportedPluginBundle.mockResolvedValue(undefined);
   mocks.fetchPluginSettings.mockResolvedValue({});
   mocks.savePluginSettings.mockResolvedValue({});
   mocks.fetchPluginGrants.mockResolvedValue({
@@ -896,5 +935,333 @@ describe("设置 → 插件（55-8）", () => {
     expect(
       within(otherCard).getByText("plugins.sync_source_set_active"),
     ).toBeTruthy();
+  });
+
+  describe("插件包", () => {
+    it("发现列表混排展示插件包，点开像文件夹列出成员与不可用原因", async () => {
+      mocks.fetchPlugins.mockResolvedValue([
+        plugin({
+          id: "bili",
+          name: "B站评论",
+          version: "0.0.1",
+          builtin: false,
+          transport: "http",
+        }),
+      ]);
+      mocks.fetchPluginMarket.mockResolvedValue([
+        marketBundle({
+          plugins: [
+            { id: "bili" },
+            { id: "missing" },
+            { id: "youtube", minVersion: "9.0.0" },
+          ],
+        }),
+        marketItem({ id: "youtube", name: "YouTube 评论", version: "0.0.1" }),
+        marketItem({ id: "bark", name: "Bark 推送" }),
+      ]);
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      const card = await screen.findByTestId("plugin-bundle-item-starter");
+      expect(within(card).getByText("开箱即用")).toBeTruthy();
+      expect(within(card).getByText("plugins.bundle_badge")).toBeTruthy();
+      expect(
+        within(card).getByText("plugins.bundle_members_count(count=3)"),
+      ).toBeTruthy();
+      await waitFor(() =>
+        expect(
+          within(card).getByText(
+            "plugins.bundle_installed_progress(done=1,total=3)",
+          ),
+        ).toBeTruthy(),
+      );
+      // 插件与插件包混排
+      expect(screen.getByTestId("plugin-market-item-bark")).toBeTruthy();
+
+      fireEvent.click(card);
+      expect(await screen.findByTestId("bundle-member-bili")).toBeTruthy();
+      const biliRow = screen.getByTestId("bundle-member-bili");
+      expect(within(biliRow).getByText("plugins.market_installed")).toBeTruthy();
+      expect(within(biliRow).getByText("v0.0.1")).toBeTruthy();
+
+      const missingRow = screen.getByTestId("bundle-member-missing");
+      expect(
+        within(missingRow).getByText("plugins.bundle_member_unavailable"),
+      ).toBeTruthy();
+      expect(
+        within(missingRow).getByText("plugins.bundle_member_missing_desc"),
+      ).toBeTruthy();
+
+      const youtubeRow = screen.getByTestId("bundle-member-youtube");
+      expect(
+        within(youtubeRow).getByText(
+          "plugins.bundle_member_min_version(version=9.0.0)",
+        ),
+      ).toBeTruthy();
+      expect(
+        within(youtubeRow).getByText("plugins.market_unavailable"),
+      ).toBeTruthy();
+    });
+
+    it("单个成员安装走权限确认，确认后只装该成员并刷新状态", async () => {
+      mocks.fetchPlugins.mockResolvedValue([]);
+      const initial = [
+        marketBundle({ plugins: [{ id: "bili" }] }),
+        marketItem({
+          id: "bili",
+          name: "B站评论",
+          permissions: ["network"],
+          hosts: ["api.bilibili.com"],
+        }),
+      ];
+      const updated = [
+        marketBundle({ plugins: [{ id: "bili" }] }),
+        marketItem({
+          id: "bili",
+          name: "B站评论",
+          permissions: ["network"],
+          hosts: ["api.bilibili.com"],
+          installed: true,
+          installedVersion: "0.0.1",
+        }),
+      ];
+      mocks.fetchPluginMarket
+        .mockResolvedValueOnce(initial)
+        .mockResolvedValue(updated);
+      mocks.installFromMarket.mockResolvedValue([
+        plugin({
+          id: "bili",
+          name: "B站评论",
+          version: "0.0.1",
+          builtin: false,
+          transport: "http",
+          enabled: false,
+        }),
+      ]);
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      fireEvent.click(await screen.findByTestId("plugin-bundle-item-starter"));
+      const row = await screen.findByTestId("bundle-member-bili");
+      fireEvent.click(within(row).getByText("plugins.market_install"));
+
+      await screen.findByText(
+        "plugins.bundle_install_confirm_title(name=开箱即用,count=1)",
+      );
+      expect(screen.getByText(/plugins\.install_permissions/)).toBeTruthy();
+      expect(screen.getByText("api.bilibili.com")).toBeTruthy();
+      fireEvent.click(screen.getByText("actions.confirm"));
+
+      await waitFor(() =>
+        expect(mocks.installFromMarket).toHaveBeenCalledWith("bili", "0.0.1"),
+      );
+      await waitFor(() =>
+        expect(
+          within(screen.getByTestId("bundle-member-bili")).getByText(
+            "plugins.market_installed",
+          ),
+        ).toBeTruthy(),
+      );
+      expect(screen.queryByText("plugins.consent_title")).toBeNull();
+    });
+
+    it("安装全部逐个调用安装接口；单成员失败不中断，其他成员照常安装", async () => {
+      mocks.fetchPlugins.mockResolvedValue([]);
+      const market = [
+        marketBundle({
+          plugins: [{ id: "a" }, { id: "b" }, { id: "c" }],
+        }),
+        marketItem({ id: "a", name: "A插件", version: "1.0.0" }),
+        marketItem({ id: "b", name: "B插件", version: "1.0.0" }),
+        marketItem({ id: "c", name: "C插件", version: "1.0.0" }),
+      ];
+      mocks.fetchPluginMarket
+        .mockResolvedValueOnce(market)
+        .mockResolvedValue(market);
+      const installedList: PluginMeta[] = [];
+      mocks.installFromMarket.mockImplementation(async (id: string) => {
+        if (id === "a") throw new Error("下载失败");
+        installedList.push(
+          plugin({
+            id,
+            name: `${id.toUpperCase()}插件`,
+            version: "1.0.0",
+            builtin: false,
+            transport: "http",
+            enabled: false,
+          }),
+        );
+        return [...installedList];
+      });
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      fireEvent.click(await screen.findByTestId("plugin-bundle-item-starter"));
+      await screen.findByTestId("bundle-member-a");
+      fireEvent.click(
+        screen.getByText("plugins.bundle_install_all(count=3)"),
+      );
+
+      await screen.findByText(
+        "plugins.bundle_install_confirm_title(name=开箱即用,count=3)",
+      );
+      fireEvent.click(screen.getByText("actions.confirm"));
+
+      await waitFor(() =>
+        expect(mocks.installFromMarket.mock.calls.map((call) => call[0])).toEqual(
+          ["a", "b", "c"],
+        ),
+      );
+      await waitFor(() => {
+        expect(
+          screen.getByTestId("bundle-member-a").textContent,
+        ).toContain("plugins.install_failed(reason=下载失败)");
+        expect(
+          within(screen.getByTestId("bundle-member-b")).getByText(
+            "plugins.market_installed",
+          ),
+        ).toBeTruthy();
+        expect(
+          within(screen.getByTestId("bundle-member-c")).getByText(
+            "plugins.market_installed",
+          ),
+        ).toBeTruthy();
+      });
+    });
+
+    it("导入插件包成功后留在列表并直接打开文件夹详情", async () => {
+      const imported = marketBundle({
+        id: "imported:starter",
+        name: "导入的包",
+        tier: "imported",
+        imported: true,
+        source: "https://example.com/bundle.json",
+        plugins: [{ id: "bili" }],
+      });
+      mocks.fetchPluginMarket
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([
+          imported,
+          marketItem({ id: "bili", name: "B站评论" }),
+        ]);
+      mocks.importPluginBundle.mockResolvedValue(imported);
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      await screen.findByText("plugins.market_empty");
+      fireEvent.click(screen.getByText("plugins.bundle_import"));
+
+      const input = await screen.findByPlaceholderText(
+        "plugins.bundle_import_placeholder",
+      );
+      fireEvent.change(input, {
+        target: { value: "https://example.com/bundle.json" },
+      });
+      fireEvent.click(screen.getByText("plugins.bundle_import_submit"));
+
+      await waitFor(() =>
+        expect(mocks.importPluginBundle).toHaveBeenCalledWith(
+          "https://example.com/bundle.json",
+        ),
+      );
+      await screen.findByTestId("bundle-member-bili");
+      expect(
+        screen.getAllByText("plugins.tier_imported").length,
+      ).toBeGreaterThan(0);
+      fireEvent.click(screen.getByText("actions.close"));
+
+      const card = await screen.findByTestId(
+        "plugin-bundle-item-imported:starter",
+      );
+      expect(within(card).getByText("导入的包")).toBeTruthy();
+      expect(within(card).getByLabelText("plugins.bundle_remove")).toBeTruthy();
+    });
+
+    it("导入失败保留弹窗并显示原因", async () => {
+      mocks.importPluginBundle.mockRejectedValue(
+        new ApiError("缺少 plugins 字段", 400),
+      );
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      await screen.findByText("plugins.market_empty");
+      fireEvent.click(screen.getByText("plugins.bundle_import"));
+      fireEvent.change(
+        await screen.findByPlaceholderText(
+          "plugins.bundle_import_placeholder",
+        ),
+        { target: { value: "https://example.com/bad.json" } },
+      );
+      fireEvent.click(screen.getByText("plugins.bundle_import_submit"));
+
+      await screen.findByText(
+        "plugins.bundle_import_failed(reason=缺少 plugins 字段)",
+      );
+      expect(screen.getByText("plugins.bundle_import_title")).toBeTruthy();
+      expect(mocks.fetchPluginMarket).toHaveBeenCalledTimes(1);
+    });
+
+    it("导入的插件包卡片可移除，且移除不打开文件夹", async () => {
+      const imported = marketBundle({
+        id: "imported:starter",
+        name: "导入的包",
+        tier: "imported",
+        imported: true,
+        source: "https://example.com/bundle.json",
+        plugins: [{ id: "bili" }],
+      });
+      mocks.fetchPluginMarket
+        .mockResolvedValueOnce([imported])
+        .mockResolvedValue([]);
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      const card = await screen.findByTestId(
+        "plugin-bundle-item-imported:starter",
+      );
+      fireEvent.click(within(card).getByLabelText("plugins.bundle_remove"));
+
+      await waitFor(() =>
+        expect(mocks.removeImportedPluginBundle).toHaveBeenCalledWith(
+          "https://example.com/bundle.json",
+        ),
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("plugin-bundle-item-imported:starter"),
+        ).toBeNull(),
+      );
+      expect(screen.queryByTestId("bundle-member-bili")).toBeNull();
+    });
+
+    it("导入包拉取失败卡片保留为不可用占位，详情里可移除", async () => {
+      const failed = marketBundle({
+        id: "imported:failed:abc",
+        name: "https://bad.example/bundle.json",
+        tier: "imported",
+        imported: true,
+        source: "https://bad.example/bundle.json",
+        error: "插件包加载失败：404",
+        plugins: [],
+      });
+      mocks.fetchPluginMarket.mockResolvedValue([failed]);
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      const card = await screen.findByTestId(
+        "plugin-bundle-item-imported:failed:abc",
+      );
+      expect(within(card).getByText("plugins.bundle_load_failed")).toBeTruthy();
+      expect(within(card).getByText("插件包加载失败：404")).toBeTruthy();
+
+      fireEvent.click(card);
+      const removeButton = await screen.findByText("plugins.bundle_remove");
+      fireEvent.click(removeButton);
+      await waitFor(() =>
+        expect(mocks.removeImportedPluginBundle).toHaveBeenCalledWith(
+          "https://bad.example/bundle.json",
+        ),
+      );
+    });
   });
 });
