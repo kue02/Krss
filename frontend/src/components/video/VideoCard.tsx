@@ -354,7 +354,7 @@ export const VideoCard = memo(function VideoCard({
                 )}
               >
                 {titleRow}
-                <EntryBriefLine entryId={entry.id} dimmed={entry.read} />
+                {/* 一句话摘要已统一收到头像壳顶行订阅名下面（RecommendAvatarCard），不再放标题下面 */}
               </div>
             </R18Blur>
           </RecommendAvatarCard>

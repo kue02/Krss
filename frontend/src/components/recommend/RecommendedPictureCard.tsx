@@ -21,7 +21,6 @@ import {
   useImageFailed,
 } from "@/stores/image-dimensions-store";
 import { MachineTranslatedBadge } from "@/components/entry-list/machine-translated-badge";
-import { EntryBriefLine } from "@/components/entry-list/EntryBriefLine";
 import { EntryContextMenuContent } from "@/components/entry-list/EntryListItem";
 import {
   ContextMenu,
@@ -336,7 +335,7 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
             </div>
           </div>
 
-          {/* 图下说明：标题（+ 译文徽章）→ 一句话摘要（类型标签 / 理由 / 反馈已统一收到顶行，此处不再重复） */}
+          {/* 图下说明：标题（+ 译文徽章）；一句话摘要与类型标签 / 理由 / 反馈已统一收到顶行（订阅名下面） */}
           <div data-testid="recommend-picture-caption" className="mt-2">
             {displayTitle && (
               <div className="flex items-start gap-1.5">
@@ -358,7 +357,6 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
                 )}
               </div>
             )}
-            <EntryBriefLine entryId={entry.id} dimmed={entry.read} />
           </div>
         </div>
       </R18Blur>

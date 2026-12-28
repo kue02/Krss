@@ -454,11 +454,11 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
       expect(feedback).not.toBeNull();
       // 顶行反馈用紧凑档（sm → 20px 按钮，不撑高 20px 行）
       expect(feedback!.getAttribute("data-feedback-size")).toBe("sm");
-      // 顶行两组：左组（订阅名 + 标签图标 + 理由 chips）/ 右组（只有反馈 + 时间，移动端贴右、时间最右）
+      // 顶行两组：左组（订阅名 + 标签图标 + 理由 chips）/ 右组（只有反馈 + 时间，桌面与移动端一致贴右、时间最右）
       const main = sourceRow.querySelector("[data-entry-source-main]")!;
       const meta = sourceRow.querySelector("[data-entry-source-meta]")!;
       expect(meta.className).toContain("ml-auto");
-      expect(meta.className).toContain("sm:contents");
+      expect(meta.className).not.toContain("sm:contents");
       expect(main.contains(chips!)).toBe(true);
       expect(main.contains(badge!)).toBe(true);
       expect(main.contains(feedback!)).toBe(false);
@@ -467,13 +467,10 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
       expect(meta.contains(time!)).toBe(true);
       expect(badge!.compareDocumentPosition(chips!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(feedback!.compareDocumentPosition(time!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      // 桌面端视觉顺序用 sm:order-*：标签(2) → 理由(3) → 反馈(4) → 时间(5，贴右)
-      const order = (el: Element) => (el.className.match(/sm:order-(\d)/) || [])[1];
-      expect(order(badge!)).toBe("2");
-      expect(order(chips!)).toBe("3");
-      expect(order(feedback!)).toBe("4");
-      expect(order(time!)).toBe("5");
-      expect(time!.className).toContain("sm:ml-auto");
+      // 桌面端与移动端同构：不再用 sm:order-* 拼桌面顺序，反馈在右组、时间左边，时间不再单独 sm:ml-auto
+      expect(main.className).not.toContain("sm:contents");
+      expect(feedback!.className).not.toMatch(/sm:order-/);
+      expect(time!.className).not.toContain("sm:ml-auto");
       // 移动端标签只留图标：文字 hidden sm:inline，aria-label / title 补文字
       expect(badge!.getAttribute("aria-label")).toBe("content_type.notification");
       expect(badge!.getAttribute("title")).toBe("content_type.notification");

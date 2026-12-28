@@ -963,6 +963,10 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                     onSelectFeedFromEntry={onSelectFeedFromEntry}
                   />
                 )}
+                {/* 一句话摘要：推荐流放在订阅名那一行下面（不再放到标题下面）；原生社媒视图仍在标题下 */}
+                {avatarAside && (
+                  <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
+                )}
                 {/* 作者行：源名 · @handle · 时间（Folo 这里 select-none，拖选只作用于正文）；
                     推荐流（avatarAside）改用上面的统一顶行（订阅名 → 视图标签 → 理由 → 反馈 → 时间贴右），
                     原生社媒视图保持原样 */}
@@ -1043,8 +1047,10 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                   </div>
                 )}
 
-                {/* 条目页「一句话摘要」：只在列表卡片出现，正文页不挂 */}
-                <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
+                {/* 条目页「一句话摘要」：只在列表卡片出现，正文页不挂；推荐流已上移到订阅名下面 */}
+                {!avatarAside && (
+                  <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
+                )}
                 {!avatarAside &&
                   (showContentTypeBadge ||
                     (entry.reasons && entry.reasons.length > 0)) && (
@@ -1297,7 +1303,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
     }
 
     // 来源行：源名 + 星标 + 时间 + 静音徽标；avatarAside（推荐视图）时改用统一顶行
-    // `RecommendSourceRow`（订阅名 → 视图标签 → 理由 chips → 反馈 → 时间贴右），与其它五类卡一致。
+    // `RecommendSourceRow`（订阅名 → 视图标签 → 理由 + 反馈 → 时间贴右，反馈与移动端一致放时间左边）。
     const articleSourceRow = avatarAside ? (
       <RecommendSourceRow
         entry={entry}
@@ -1389,8 +1395,10 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
               )}
             </div>
 
-          {/* 条目页「一句话摘要」：标题下、正文摘要上，只在列表卡片出现 */}
-          <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
+          {/* 条目页「一句话摘要」：标题下、正文摘要上，只在列表卡片出现；推荐流已上移到订阅名下面 */}
+          {!avatarAside && (
+            <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
+          )}
           {/* 推荐理由标签 + 视图标签（画像行）：仅非推荐布局（原生视图）沿用；推荐流统一顶行已收走 */}
           {!avatarAside &&
             (showContentTypeBadge ||
@@ -1542,6 +1550,8 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
             {avatarAside ? (
               <div data-entry-content-col="" className="ml-2 min-w-0 flex-1">
                 {articleSourceRow}
+                {/* 一句话摘要放在订阅名那一行下面，而不是标题下面 */}
+                <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
                 {articleBody}
               </div>
             ) : (

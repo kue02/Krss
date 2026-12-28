@@ -368,6 +368,12 @@ describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
   });
 
   it("推荐视图头像左列（avatarAside）：顶行=订阅名+类型徽标+理由+反馈+日期，缩略图/标题都在头像右侧；原生视图不传时维持原样", () => {
+    useEntryBriefStore.setState({
+      language: "zh-CN",
+      featureEnabled: true,
+      items: { "aside-video": { brief: "视频的一句话在订阅名下面", status: "ready" } },
+      pending: {},
+    });
     const recFeed = { ...feed, type: "video" } as unknown as Feed;
     const { container, unmount } = render(
       <VideoCard
@@ -404,11 +410,11 @@ describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
     expect(badge).not.toBeNull();
     expect(chips).not.toBeNull();
     expect(feedback).not.toBeNull();
-    // 顶行两组：左组（订阅名 + 标签图标 + 理由 chips）/ 右组（只有反馈 + 时间，移动端贴右、时间最右）
+    // 顶行两组：左组（订阅名 + 标签图标 + 理由 chips）/ 右组（只有反馈 + 时间，桌面与移动端一致贴右、时间最右）
     const main = sourceRow.querySelector("[data-entry-source-main]")!;
     const meta = sourceRow.querySelector("[data-entry-source-meta]")!;
     expect(meta.className).toContain("ml-auto");
-    expect(meta.className).toContain("sm:contents");
+    expect(meta.className).not.toContain("sm:contents");
     expect(main.contains(chips!)).toBe(true);
     expect(main.contains(badge!)).toBe(true);
     expect(main.contains(feedback!)).toBe(false);
@@ -417,13 +423,18 @@ describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
     expect(meta.contains(time!)).toBe(true);
     expect(badge!.compareDocumentPosition(chips!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(feedback!.compareDocumentPosition(time!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // 桌面端视觉顺序用 sm:order-*：标签(2) → 理由(3) → 反馈(4) → 时间(5，贴右)
-    const order = (el: Element) => (el.className.match(/sm:order-(\d)/) || [])[1];
-    expect(order(badge!)).toBe("2");
-    expect(order(chips!)).toBe("3");
-    expect(order(feedback!)).toBe("4");
-    expect(order(time!)).toBe("5");
-    expect(time!.className).toContain("sm:ml-auto");
+    // 桌面端与移动端同构：不再用 sm:order-* 拼桌面顺序，反馈在右组、时间左边，时间不再单独 sm:ml-auto
+    expect(main.className).not.toContain("sm:contents");
+    expect(feedback!.className).not.toMatch(/sm:order-/);
+    expect(time!.className).not.toContain("sm:ml-auto");
+    // 一句话摘要在订阅名那一行下面（标题 / 缩略图之前），不再放标题下面
+    const brief = contentCol.querySelector("[data-entry-brief]")!;
+    expect(brief).not.toBeNull();
+    expect(brief.textContent).toContain("视频的一句话在订阅名下面");
+    expect(
+      sourceRow.compareDocumentPosition(brief) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(contentCol.querySelectorAll("[data-entry-brief]")).toHaveLength(1);
     // 移动端标签只留图标：文字 hidden sm:inline，aria-label / title 补文字
     expect(badge!.getAttribute("aria-label")).not.toBeNull();
     expect(badge!.getAttribute("title")).not.toBeNull();
@@ -445,6 +456,11 @@ describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
     expect(contentCol.querySelectorAll('[data-testid="entry-reason-chips"]')).toHaveLength(1);
     expect(contentCol.querySelectorAll('[data-testid="entry-feedback-actions"]')).toHaveLength(1);
     expect(contentCol.textContent).not.toContain("·");
+    // 标题在摘要下面（摘要紧跟顶行）
+    const titleEl = contentCol.querySelector("button.line-clamp-2")!;
+    expect(
+      brief.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     unmount();
 
     // 原生视频视图（不传 avatarAside）：无头像列，仍是原来的卡片壳

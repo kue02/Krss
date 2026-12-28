@@ -9,6 +9,7 @@ import {
   unreadRowClass,
 } from "@/components/entry-list/unread-indicator";
 import { useUISettingKey } from "@/hooks/useUISettings";
+import { EntryBriefLine } from "@/components/entry-list/EntryBriefLine";
 import type { Entry, Feed } from "@/types/api";
 import { RecommendSourceRow } from "./RecommendSourceRow";
 
@@ -18,8 +19,9 @@ import { RecommendSourceRow } from "./RecommendSourceRow";
  * 与推荐流里已经改好的文章卡（`EntryListItem` 的 `avatarAside`）同构：
  *   - 左列 `[data-entry-avatar-col]`：20px 订阅图标 + 未读标记（`UnreadIndicator`，角标 / 圆点 / 变淡跟随设置）；
  *   - 右列 `[data-entry-content-col]`：统一顶行 `RecommendSourceRow`（`[data-entry-source-row]`）=
- *     订阅名 → 星标 / 静音 → 视图标签 → 理由 chips → 感兴趣 / 不感兴趣 → 时间（贴右）；
- *     其余内容（`children`）全部排在头像右侧，头像正下方不留任何内容，内容区不再重复标签 / 理由 / 反馈；
+ *     订阅名 → 星标 / 静音 → 视图标签 → 理由 chips（左侧组）+ 感兴趣 / 不感兴趣 → 时间（右侧组，贴右）；
+ *     顶行下方紧跟条目「一句话摘要」（`EntryBriefLine`，就绪才渲染），再往下才是 `children`（标题 / 封面等）；
+ *     头像正下方不留任何内容，内容区不再重复标签 / 理由 / 反馈；
  *   - 外壳类与文章卡一致：移动端纸面行（整宽 + 底部分隔线），桌面圆角卡片（透明悬浮样式）；
  *   - 选中 / 悬停 / 已读变淡（`unreadRowClass`）沿用文章卡同一套。
  *
@@ -162,7 +164,8 @@ export const RecommendAvatarCard = memo(
         </UnreadIndicator>
       </div>
 
-      {/* 右列：统一顶行（订阅名 → 视图标签 → 理由 → 反馈 → 时间贴右）+ 各类型内容 */}
+      {/* 右列：统一顶行（订阅名 → 视图标签 → 理由 + 反馈 → 时间贴右）
+          + 一句话摘要（放在订阅名这一行下面，而不是标题下面）+ 各类型内容 */}
       <div data-entry-content-col="" className="ml-2 min-w-0 flex-1">
         <RecommendSourceRow
           entry={entry}
@@ -174,6 +177,7 @@ export const RecommendAvatarCard = memo(
           showReasonChips={showReasonChips}
           onSelectFeedFromEntry={onSelectFeedFromEntry}
         />
+        <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
         {children}
       </div>
     </div>

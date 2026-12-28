@@ -15,20 +15,19 @@ import type { Entry, Feed } from "@/types/api";
 /**
  * 推荐视图混排流里六类卡片（文章 / 社媒 / 视频 / 播客 / 通知 / 图片）共用的统一顶行。
  *
- * 桌面（≥ sm）顺序固定：
- *   订阅名 →（星标 / 静音徽章）→ 视图标签（文章 / 社媒 / 视频 / 播客 / 通知 / 图片，图标 + 文字）
- *   → 画像 / 推荐理由 chips → 感兴趣 / 不感兴趣（紧凑档，置于时间前）→ 时间（贴右）。
+ * 桌面（≥ sm）与移动（< sm）同构：
+ *   左侧 `[data-entry-source-main]`：
+ *     订阅名 →（星标 / 静音徽章）→ 视图标签（文章 / 社媒 / 视频 / 播客 / 通知 / 图片）
+ *     → 画像 / 推荐理由 chips；放不下时在左侧区域内折行。
+ *   - 视图标签：桌面端图标 + 文字；移动端只显示图标（不显示「文章」「社交媒体」等文字，
+ *     aria-label / title 补文字），位置不变（仍在订阅名 / 星标 / 静音之后、chips 之前）。
+ *   右侧 `[data-entry-source-meta]`：
+ *     感兴趣 / 不感兴趣（紧凑档）+ 时间，`ml-auto` 贴右，时间最右。
+ *   桌面端反馈不再跟在 chips 之后放在左侧，而是和移动端一致放在时间左边、同属右侧组。
  *
- * 移动（< sm）：
- *   - 视图标签只显示图标（不显示「文章」「社交媒体」等文字，aria-label / title 补文字），
- *     位置不变：仍在订阅名（+ 星标 / 静音）之后、画像 / 理由 chips 之前；
- *   - 只有 感兴趣 / 不感兴趣（👍👎）挪到时间那一侧：`[👍👎][时间]` 紧挨着贴右，时间仍最右；
- *   - 左侧组（订阅名 + 星标 / 静音 + 视图标签图标 + 画像 / 理由 chips）放不下时在左侧区域内折行。
- *
- * 实现：外框是一个 flex；左侧 `[data-entry-source-main]`（订阅名 / 星标 / 静音 / 视图标签 / 理由 chips）
- * 与右侧 `[data-entry-source-meta]`（感兴趣 / 不感兴趣 / 时间）两个分组。右侧分组在 ≥ sm 用 `sm:contents`
- * 打散回外框（子项按 `sm:order-*` 还原成桌面顺序），移动端它保持为一个真实容器、`ml-auto` 贴右。
- * 订阅名用 `min-w-0 shrink`（不设 flex-1）：短名时与后面内容贴在一起，长名时先压缩自己走跑马灯，不把整行撑破。
+ * 实现：外框是一个 flex；左侧分组 `flex-1 flex-wrap`（放不下在左侧折行），右侧分组
+ * `ml-auto shrink-0` 贴右。订阅名用 `min-w-0 shrink`（不设 flex-1）：短名时与后面内容贴在一起，
+ * 长名时先压缩自己走跑马灯，不把整行撑破。
  *
  * 只服务推荐视图；原生各视图的来源行仍是各自原有实现，不经过这里。
  */
@@ -69,70 +68,64 @@ export function RecommendSourceRow({
       className={cn(
         // ⚠️ 这一行不要加 overflow-hidden：未读角标（UnreadIndicator）要压在左侧 20px 图标左上角、
         // 有外露部分。文字溢出由 MarqueeText 自己兜，理由 chips 在左组内折行。
-        "flex min-h-5 min-w-0 items-start gap-x-1.5 text-[11.5px] sm:flex-wrap sm:items-center sm:gap-y-1 sm:text-xs",
+        "flex min-h-5 min-w-0 items-start gap-x-1.5 text-[11.5px] sm:text-xs",
         isUnread ? "text-muted-foreground" : "text-muted-foreground/70",
       )}
     >
       {/* 左侧组：订阅名 + 星标 / 静音 + 视图标签（移动端仅图标）+ 画像 / 推荐理由 chips。
-          移动端：在左侧区域内折行；桌面端（sm:contents）打散回外框，按 sm:order-* 排进桌面顺序。 */}
+          放不下时在左侧区域内折行，不把右侧的反馈 / 时间挤走。 */}
       <div
         data-entry-source-main=""
-        className="flex min-h-5 min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 sm:contents"
+        className="flex min-h-5 min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1"
       >
         <MarqueeText
           text={displayFeedName}
           {...sourceProps}
           className={cn(
-            "min-w-0 max-w-full shrink font-bold sm:order-1",
+            "min-w-0 max-w-full shrink font-bold",
             sourceProps?.className,
           )}
         />
         {entry.starred && (
           <Star
-            className="size-3.5 shrink-0 text-amber-500 sm:order-1"
+            className="size-3.5 shrink-0 text-amber-500"
             aria-hidden="true"
             data-entry-starred-badge=""
           />
         )}
         {entry.muted && (
-          <EntryRuleBadge
-            kind="muted"
-            filterId={entry.filterId}
-            className="sm:order-1"
-          />
+          <EntryRuleBadge kind="muted" filterId={entry.filterId} />
         )}
         {showContentTypeBadge && (
           /* 移动端只留图标（aria-label / title 补文字），桌面端仍是图标 + 文字；位置在订阅名之后、chips 之前 */
           <ContentTypeBadge
             type={feed?.type ?? "article"}
             iconOnlyOnMobile
-            className="sm:order-2"
           />
         )}
         {hasReasonChips && (
           <EntryReasonChips
             reasons={entry.reasons}
-            className="min-w-0 max-w-full sm:order-3"
+            className="min-w-0 max-w-full"
           />
         )}
       </div>
-      {/* 右侧组：感兴趣 / 不感兴趣 + 时间（移动端只有这两项，紧挨着贴右、时间最右）；
-          桌面端（sm:contents）打散：反馈排回标签 / chips 之后、时间贴右。 */}
+      {/* 右侧组：感兴趣 / 不感兴趣 + 时间，桌面与移动端一致紧挨着贴右、时间最右。 */}
       <div
         data-entry-source-meta=""
-        className="ml-auto flex min-h-5 shrink-0 items-center gap-x-1.5 sm:contents"
+        className="ml-auto flex min-h-5 shrink-0 items-center gap-x-1.5"
       >
         <EntryFeedbackButtons
           entry={entry}
           size="sm"
-          className={cn(entryFeedbackHoverClass, "sm:order-4")}
+          className={entryFeedbackHoverClass}
         />
         {timeLabel && (
           <span
             {...(timeDataAttr === "data-timeline-time"
               ? { "data-timeline-time": "" }
               : { "data-entry-time": "" })}
-            className="flex min-h-5 shrink-0 items-center whitespace-nowrap pl-1 tabular-nums sm:order-5 sm:ml-auto"
+            className="flex min-h-5 shrink-0 items-center whitespace-nowrap pl-1 tabular-nums"
           >
             {timeLabel}
           </span>

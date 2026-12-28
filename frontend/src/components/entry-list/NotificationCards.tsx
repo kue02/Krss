@@ -308,19 +308,17 @@ const TimelineCard = memo(function TimelineCard({
           }}
         >
           <R18Blur active={r18}>
-            {/* 视图标签 / 理由 / 反馈已统一收到顶行，内容列不再重复；展开态隐藏卡片标题（内嵌正文页自带 h1）；悬停档不展开、标题保留 */}
+            {/* 视图标签 / 理由 / 反馈已统一收到顶行，内容列不再重复；展开态隐藏卡片标题（内嵌正文页自带 h1）；悬停档不展开、标题保留。
+                一句话摘要已统一收到顶行订阅名下面（RecommendAvatarCard），不再放标题下面 */}
             {bodyOnHover || !expanded ? (
-              <>
-                <div
-                  className={cn(
-                    "mt-1.5 line-clamp-2 text-[14.5px] font-semibold leading-[1.45] tracking-[-0.01em] wrap-anywhere",
-                    isUnread ? "text-foreground" : "text-foreground/80",
-                  )}
-                >
-                  {displayTitle || t("entry.untitled")}
-                </div>
-                <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
-              </>
+              <div
+                className={cn(
+                  "mt-1.5 line-clamp-2 text-[14.5px] font-semibold leading-[1.45] tracking-[-0.01em] wrap-anywhere",
+                  isUnread ? "text-foreground" : "text-foreground/80",
+                )}
+              >
+                {displayTitle || t("entry.untitled")}
+              </div>
             ) : null}
 
             {bodyOnHover ? null : expanded && hasFullContent ? (

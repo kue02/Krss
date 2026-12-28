@@ -125,6 +125,12 @@ describe("PodcastEpisodeRow · 透明悬浮与推荐视图标签/摘要", () => 
   });
 
   it("推荐视图头像左列（avatarAside）：顶行=订阅名+日期，封面/标题/播放操作都在头像右侧；原生视图不传时维持原样", () => {
+    useEntryBriefStore.setState({
+      language: "zh-CN",
+      featureEnabled: true,
+      items: { "pod-aside": { brief: "播客的一句话在订阅名下面", status: "ready" } },
+      pending: {},
+    });
     const onPlay = vi.fn();
     const { container, unmount } = render(
       <PodcastEpisodeRow
@@ -162,11 +168,11 @@ describe("PodcastEpisodeRow · 透明悬浮与推荐视图标签/摘要", () => 
     const time = sourceRow.querySelector("[data-entry-time]");
     expect(badge).not.toBeNull();
     expect(feedback).not.toBeNull();
-    // 移动端分组：左组 = 订阅名 + 标签图标（+ 理由 chips），右组 = 只有反馈 + 时间（时间最右）
+    // 移动端分组：左组 = 订阅名 + 标签图标（+ 理由 chips），右组 = 只有反馈 + 时间（桌面与移动端一致贴右、时间最右）
     const main = sourceRow.querySelector("[data-entry-source-main]")!;
     const meta = sourceRow.querySelector("[data-entry-source-meta]")!;
     expect(meta.className).toContain("ml-auto");
-    expect(meta.className).toContain("sm:contents");
+    expect(meta.className).not.toContain("sm:contents");
     expect(main.contains(badge!)).toBe(true);
     expect(main.contains(feedback!)).toBe(false);
     expect(meta.contains(badge!)).toBe(false);
@@ -175,12 +181,22 @@ describe("PodcastEpisodeRow · 透明悬浮与推荐视图标签/摘要", () => 
     expect(
       feedback!.compareDocumentPosition(time!) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    // 桌面端顺序用 sm:order-*：标签(2) → 反馈(4) → 时间(5，贴右)；移动端标签只留图标
-    const order = (el: Element) => (el.className.match(/sm:order-(\d)/) || [])[1];
-    expect(order(badge!)).toBe("2");
-    expect(order(feedback!)).toBe("4");
-    expect(order(time!)).toBe("5");
-    expect(time!.className).toContain("sm:ml-auto");
+    // 桌面端与移动端同构：不再用 sm:order-* 拼桌面顺序，反馈在右组、时间左边，时间不再单独 sm:ml-auto
+    expect(main.className).not.toContain("sm:contents");
+    expect(feedback!.className).not.toMatch(/sm:order-/);
+    expect(time!.className).not.toContain("sm:ml-auto");
+    // 一句话摘要在订阅名那一行下面（标题之前），不再放标题下面
+    const brief = contentCol.querySelector("[data-entry-brief]")!;
+    const titleEl = contentCol.querySelector("h3")!;
+    expect(brief).not.toBeNull();
+    expect(brief.textContent).toContain("播客的一句话在订阅名下面");
+    expect(
+      sourceRow.compareDocumentPosition(brief) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      brief.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(contentCol.querySelectorAll("[data-entry-brief]")).toHaveLength(1);
     expect(badge!.getAttribute("aria-label")).not.toBeNull();
     expect(badge!.querySelector("span")!.className).toContain("hidden");
     expect(contentCol.querySelectorAll('[data-content-type-badge="podcast"]')).toHaveLength(1);

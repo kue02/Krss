@@ -6,6 +6,7 @@ import { extractContentMedia } from "@/lib/extract-content-media";
 import { getEntryImages } from "@/lib/extract-images";
 import { stripHtml } from "@/lib/html-utils";
 import { useFilterEditorStore } from "@/stores/filter-editor-store";
+import { useEntryBriefStore } from "@/stores/entry-brief-store";
 import type { Entry, Feed } from "@/types/api";
 
 // 部分 mock：保留真实实现，只把 extractContentMedia 换成可断言的 spy。
@@ -666,11 +667,12 @@ describe("EntryListItem", () => {
       const time = sourceRow.querySelector("[data-entry-time]")!;
       expect(name).not.toBeNull();
       expect(time).not.toBeNull();
-      // 顶行两组：左组（订阅名 + 标签图标 + 理由 chips）/ 右组（只有反馈 + 时间，移动端贴右、时间最右）
+      // 顶行两组：左组（订阅名 + 标签图标 + 理由 chips）/ 右组（只有反馈 + 时间，桌面与移动端一致贴右、时间最右）
       const main = sourceRow.querySelector("[data-entry-source-main]")!;
       const meta = sourceRow.querySelector("[data-entry-source-meta]")!;
       expect(meta.className).toContain("ml-auto");
-      expect(meta.className).toContain("sm:contents");
+      // 桌面端不再用 sm:contents 把右组打散，反馈+时间作为一组始终留在右边
+      expect(meta.className).not.toContain("sm:contents");
       expect(main.contains(name)).toBe(true);
       expect(main.contains(badge)).toBe(true);
       expect(main.contains(chips)).toBe(true);
@@ -681,14 +683,11 @@ describe("EntryListItem", () => {
       expect(name.compareDocumentPosition(badge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(badge.compareDocumentPosition(chips) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(feedback.compareDocumentPosition(time) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      // 桌面端视觉顺序（sm:order-*）：订阅名(1) → 标签(2) → 理由(3) → 反馈(4) → 时间(5，贴右)
-      const order = (el: Element) => (el.className.match(/sm:order-(\d)/) || [])[1];
-      expect(order(name)).toBe("1");
-      expect(order(badge)).toBe("2");
-      expect(order(chips)).toBe("3");
-      expect(order(feedback)).toBe("4");
-      expect(order(time)).toBe("5");
-      expect(time.className).toContain("sm:ml-auto");
+      // 桌面端与移动端同构：不再用 sm:order-* 拼桌面顺序，反馈在右组、时间左边，时间不再单独 sm:ml-auto
+      expect(main.className).not.toContain("sm:contents");
+      expect(main.className).toContain("flex-wrap");
+      expect(feedback.className).not.toMatch(/sm:order-/);
+      expect(time.className).not.toContain("sm:ml-auto");
       // 移动端标签只留图标：文字 hidden sm:inline，aria-label / title 补文字
       expect(badge.getAttribute("aria-label")).toBe("content_type.social");
       expect(badge.getAttribute("title")).toBe("content_type.social");
@@ -1311,13 +1310,13 @@ describe("EntryListItem", () => {
       expect(chips).not.toBeNull();
       expect(feedback).not.toBeNull();
       expect(time).not.toBeNull();
-      // 顶行两组：左组（订阅名 + 标签图标 + 理由 chips，放不下在左侧区域内折行）/ 右组（只有反馈 + 时间，移动端贴右）
+      // 顶行两组：左组（订阅名 + 标签图标 + 理由 chips，放不下在左侧区域内折行）/ 右组（只有反馈 + 时间，桌面与移动端一致贴右）
       const main = sourceRow.querySelector("[data-entry-source-main]")!;
       const meta = sourceRow.querySelector("[data-entry-source-meta]")!;
       expect(main.className).toContain("flex-wrap");
-      expect(main.className).toContain("sm:contents");
+      expect(main.className).not.toContain("sm:contents");
       expect(meta.className).toContain("ml-auto");
-      expect(meta.className).toContain("sm:contents");
+      expect(meta.className).not.toContain("sm:contents");
       expect(main.contains(name!)).toBe(true);
       expect(main.contains(badge!)).toBe(true);
       expect(main.contains(chips!)).toBe(true);
@@ -1328,14 +1327,9 @@ describe("EntryListItem", () => {
       expect(name!.compareDocumentPosition(badge!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(badge!.compareDocumentPosition(chips!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(feedback!.compareDocumentPosition(time!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      // 桌面端视觉顺序（sm:order-*）：订阅名(1) → 标签(2) → 理由(3) → 反馈(4) → 时间(5，贴右)
-      const order = (el: Element) => (el.className.match(/sm:order-(\d)/) || [])[1];
-      expect(order(name!)).toBe("1");
-      expect(order(badge!)).toBe("2");
-      expect(order(chips!)).toBe("3");
-      expect(order(feedback!)).toBe("4");
-      expect(order(time!)).toBe("5");
-      expect(time!.className).toContain("sm:ml-auto");
+      // 桌面端同构：不再用 sm:order-* 把反馈排回左侧，反馈在右组、时间左边，时间不再单独 sm:ml-auto
+      expect(feedback!.className).not.toMatch(/sm:order-/);
+      expect(time!.className).not.toContain("sm:ml-auto");
       expect(time!.className).toContain("shrink-0");
       // 移动端标签只留图标：文字 hidden sm:inline，aria-label / title 补文字
       expect(badge!.getAttribute("aria-label")).toBe("content_type.article");
@@ -1351,6 +1345,68 @@ describe("EntryListItem", () => {
       expect(contentCol.querySelectorAll('[data-content-type-badge="article"]')).toHaveLength(1);
       expect(contentCol.querySelectorAll('[data-testid="entry-reason-chips"]')).toHaveLength(1);
       expect(contentCol.querySelectorAll('[data-testid="entry-feedback-actions"]')).toHaveLength(1);
+    });
+
+    it("一句话摘要在推荐流里放在订阅名那一行下面（标题之前）；原生文章卡仍在标题下面", () => {
+      useEntryBriefStore.setState({
+        language: "zh-CN",
+        featureEnabled: true,
+        items: { [entry.id]: { brief: "放在订阅名下面的一句话", status: "ready" } },
+        pending: {},
+      });
+      try {
+        const { container, unmount } = render(
+          <EntryListItem
+            entry={entry}
+            feed={asideFeed}
+            isSelected={false}
+            onClick={vi.fn()}
+            avatarAside
+          />,
+        );
+        const contentCol = container.querySelector("[data-entry-content-col]")!;
+        const sourceRow = contentCol.querySelector("[data-entry-source-row]")!;
+        const brief = contentCol.querySelector("[data-entry-brief]")!;
+        const title = screen.getByText("Entry title");
+        expect(brief).not.toBeNull();
+        expect(brief.textContent).toContain("放在订阅名下面的一句话");
+        expect(
+          sourceRow.compareDocumentPosition(brief) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        expect(
+          brief.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        // 只在订阅名下面出现一份，标题下面不再重复
+        expect(contentCol.querySelectorAll("[data-entry-brief]")).toHaveLength(1);
+        unmount();
+
+        // 原生文章视图（不传 avatarAside）：维持原样，一句话摘要仍在标题下面
+        const native = render(
+          <EntryListItem
+            entry={entry}
+            feed={feed}
+            isSelected={false}
+            onClick={vi.fn()}
+          />,
+        );
+        const nativeBrief = native.container.querySelector("[data-entry-brief]")!;
+        const nativeSourceRow = native.container.querySelector("[data-entry-source-row]")!;
+        const nativeTitle = screen.getByText("Entry title");
+        expect(nativeBrief).not.toBeNull();
+        expect(
+          nativeSourceRow.compareDocumentPosition(nativeBrief) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        expect(
+          nativeTitle.compareDocumentPosition(nativeBrief) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        native.unmount();
+      } finally {
+        useEntryBriefStore.setState({
+          featureEnabled: false,
+          items: {},
+          pending: {},
+        });
+      }
     });
 
     it("未传 avatarAside：保持原有扁平布局，头像仍在来源行内", () => {

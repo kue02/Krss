@@ -417,7 +417,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
                   {transcriptBadge}
                 </div>
               )}
-              <EntryBriefLine entryId={entry.id} dimmed={entry.read} />
+              {/* 一句话摘要已统一收到头像壳顶行订阅名下面（RecommendAvatarCard），不再放标题下面 */}
               {description && (
                 <p className="mt-1.5 line-clamp-1 text-[13px] leading-relaxed text-muted-foreground/85">
                   {description}
