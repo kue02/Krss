@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/labstack/echo/v4"
@@ -112,8 +113,13 @@ func (h *PluginHandler) LoginVerifyProxy(c echo.Context) error {
 }
 
 func loginVerifyProxyErrorPage(c echo.Context, err error) error {
-	if err == service.ErrPluginLoginVerifySessionExpired {
+	switch {
+	case errors.Is(err, service.ErrPluginLoginVerifySessionExpired):
 		return loginVerifyErrorPage(c, http.StatusGone, "验证会话已过期，请关闭验证窗口重新扫码。")
+	case errors.Is(err, service.ErrPluginDisabled),
+		errors.Is(err, service.ErrPluginCapabilityNotGranted),
+		errors.Is(err, service.ErrPluginCredentialPermissionUndeclared):
+		return loginVerifyErrorPage(c, http.StatusGone, "插件已停用或凭证授权已撤回，请关闭验证窗口后重新扫码。")
 	}
 	return loginVerifyErrorPage(c, http.StatusBadGateway, "安全验证页加载失败，请稍后重试或重新扫码。")
 }
@@ -126,6 +132,7 @@ func writeVerifyProxyResponse(c echo.Context, token string, resp *service.Plugin
 	headers.Set("X-Content-Type-Options", "nosniff")
 	// 验证页 URL 里带会话 token：任何外链请求都不带 Referer，避免泄漏能力地址。
 	headers.Set("Referrer-Policy", "no-referrer")
+	headers.Set("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self'")
 	if resp.Location != "" {
 		rewritten, ok := rewriteVerifyLocation(resp.Location, resp.Origin, prefix)
 		if !ok {
@@ -135,12 +142,16 @@ func writeVerifyProxyResponse(c echo.Context, token string, resp *service.Plugin
 	}
 	contentType := resp.ContentType
 	body := resp.Body
-	if strings.Contains(strings.ToLower(contentType), "text/html") {
+	lowerContentType := strings.ToLower(contentType)
+	if strings.Contains(lowerContentType, "text/html") {
 		if contentType == "" {
 			contentType = "text/html; charset=utf-8"
 		}
 		body = rewriteVerifyBodyURLs(body, prefix, resp.Origin)
 		body = injectPluginVerifyScript(body, prefix, token, resp.Origin, resp.SuccessTexts)
+	} else if strings.Contains(lowerContentType, "text/css") {
+		// 代理回来的样式表里的 url(/...) / 同源绝对地址也要留在验证会话前缀下。
+		body = rewriteVerifyBodyURLs(body, prefix, resp.Origin)
 	}
 	return c.Blob(resp.Status, contentType, body)
 }
@@ -162,6 +173,7 @@ func loginVerifyErrorPage(c echo.Context, status int, message string) error {
 	c.Response().Header().Set("Cache-Control", "no-store")
 	c.Response().Header().Set("Referrer-Policy", "no-referrer")
 	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
+	c.Response().Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self'")
 	return c.HTML(status, html)
 }
 
@@ -220,11 +232,51 @@ func rewriteVerifyBodyURLs(body []byte, prefix, origin string) []byte {
 		return body
 	}
 	s := string(body)
-	// 先替换带协议的绝对地址，再替换协议相对地址；代理前缀本身不含 //host，不会二次命中。
-	for _, target := range []string{"https://" + base.Host, "http://" + base.Host, "//" + base.Host} {
-		s = strings.ReplaceAll(s, target, prefix)
+	// 根相对路径（/foo）在代理前缀页里默认会打到宿主根，必须改写到会话前缀下。
+	// 覆盖 HTML 常见资源/导航属性、srcset、CSS url() 与 meta refresh；先做这一步，
+	// 后面的同源绝对地址替换才不会被根相对规则二次改写（已带 prefix 的地址不再命中）。
+	quotedAttr := regexp.MustCompile(`(?i)(\s(?:src|href|action|poster|data-src|data-href|data-url)\s*=\s*["'])/([^/])`)
+	s = quotedAttr.ReplaceAllString(s, `${1}`+prefix+`/${2}`)
+	unquotedAttr := regexp.MustCompile(`(?i)(\s(?:src|href|action|poster|data-src|data-href|data-url)\s*=\s*)/([^/])`)
+	s = unquotedAttr.ReplaceAllString(s, `${1}`+prefix+`/${2}`)
+	s = rewriteSrcsetAttrs(s, prefix)
+	cssURL := regexp.MustCompile(`(?i)url\(\s*(['"]?)/([^/])`)
+	s = cssURL.ReplaceAllString(s, `url(${1}`+prefix+`/${2}`)
+	metaRefresh := regexp.MustCompile(`(?i)(content\s*=\s*["'][^"']*url=)/([^/])`)
+	s = metaRefresh.ReplaceAllString(s, `${1}`+prefix+`/${2}`)
+
+	// 再替换「同源绝对地址 + 斜杠/路径」与「裸 origin（后接分隔符或结尾）」；保留站外域名
+	// （例如 https://host.evil.example）原样不动，避免出现 prefix.evil.example 这类坏地址。
+	for _, scheme := range []string{"https://", "http://"} {
+		s = strings.ReplaceAll(s, scheme+base.Host+"/", prefix+"/")
 	}
+	s = strings.ReplaceAll(s, "//"+base.Host+"/", prefix+"/")
+	originBoundary := regexp.MustCompile(`(?i)(?:https?:)?//` + regexp.QuoteMeta(base.Host) + `($|[?#"'\s)>])`)
+	s = originBoundary.ReplaceAllString(s, prefix+`/${1}`)
 	return []byte(s)
+}
+
+// rewriteSrcsetAttrs 改写 srcset 属性里的根相对候选地址（如 "/a.png 1x, /b.png 2x"）。
+func rewriteSrcsetAttrs(html, prefix string) string {
+	re := regexp.MustCompile(`(?i)(\s(?:srcset|imagesrcset|data-srcset)\s*=\s*)(["'])([^"']*)(["'])`)
+	return re.ReplaceAllStringFunc(html, func(match string) string {
+		parts := re.FindStringSubmatch(match)
+		if len(parts) != 5 {
+			return match
+		}
+		candidates := strings.Split(parts[3], ",")
+		for i, candidate := range candidates {
+			fields := strings.Fields(strings.TrimSpace(candidate))
+			if len(fields) == 0 {
+				continue
+			}
+			if strings.HasPrefix(fields[0], "/") && !strings.HasPrefix(fields[0], "//") {
+				fields[0] = prefix + fields[0]
+			}
+			candidates[i] = strings.Join(fields, " ")
+		}
+		return parts[1] + parts[2] + strings.Join(candidates, ", ") + parts[4]
+	})
 }
 
 const verifyInjectScriptTemplate = `(function () {
@@ -314,6 +366,92 @@ const verifyInjectScriptTemplate = `(function () {
       for (var i = 1; i < arguments.length; i++) args.push(arguments[i]);
       return WO.apply(window, args);
     };
+  } catch (e) {}
+  function RS(v) {
+    if (typeof v !== "string") return v;
+    return v.split(",").map(function (part) {
+      var bits = part.trim().split(/\s+/);
+      if (bits[0]) bits[0] = M(bits[0]);
+      return bits.join(" ");
+    }).join(", ");
+  }
+  function RC(v) {
+    if (typeof v !== "string") return v;
+    return v.replace(/url\(\s*(['"]?)(\/(?!\/))/gi, function (m, q, s) {
+      return "url(" + q + M(s);
+    });
+  }
+  try {
+    var SA = Element.prototype.setAttribute;
+    if (SA) {
+      Element.prototype.setAttribute = function (name, value) {
+        try {
+          var n = String(name).toLowerCase();
+          if (typeof value === "string") {
+            if (n === "srcset" || n === "imagesrcset" || n === "data-srcset") value = RS(value);
+            else if (n === "src" || n === "href" || n === "action" || n === "poster" || n === "data-src" || n === "data-href" || n === "data-url") value = M(value);
+            else if (n === "style") value = RC(value);
+          }
+        } catch (e) {}
+        return SA.call(this, name, value);
+      };
+    }
+  } catch (e) {}
+  function PP(C, p) {
+    try {
+      if (!C || !C.prototype) return;
+      var d = Object.getOwnPropertyDescriptor(C.prototype, p);
+      if (!d || !d.set || !d.get) return;
+      Object.defineProperty(C.prototype, p, {
+        configurable: true,
+        enumerable: d.enumerable,
+        get: d.get,
+        set: function (v) { return d.set.call(this, typeof v === "string" ? M(v) : v); }
+      });
+    } catch (e) {}
+  }
+  PP(window.HTMLImageElement, "src");
+  PP(window.HTMLScriptElement, "src");
+  PP(window.HTMLSourceElement, "src");
+  PP(window.HTMLLinkElement, "href");
+  PP(window.HTMLIFrameElement, "src");
+  PP(window.HTMLFormElement, "action");
+  PP(window.HTMLAnchorElement, "href");
+  try {
+    var SA2 = Element.prototype.setAttribute;
+    function fixAttr(el, name) {
+      try {
+        var v = el.getAttribute && el.getAttribute(name);
+        if (!v) return;
+        var n = String(name).toLowerCase();
+        var nv = (n === "srcset" || n === "imagesrcset" || n === "data-srcset") ? RS(v)
+          : n === "style" ? RC(v) : M(v);
+        if (nv !== v) SA2.call(el, name, nv);
+      } catch (e) {}
+    }
+    function fixTree(root) {
+      if (!root || root.nodeType !== 1) return;
+      var names = ["src", "href", "action", "poster", "srcset", "data-src", "data-href", "data-url", "style"];
+      for (var i = 0; i < names.length; i++) fixAttr(root, names[i]);
+      var list = root.querySelectorAll ? root.querySelectorAll("[src],[href],[action],[poster],[srcset],[data-src],[data-href],[data-url],[style]") : [];
+      for (var j = 0; j < list.length; j++) {
+        for (var k = 0; k < names.length; k++) fixAttr(list[j], names[k]);
+      }
+    }
+    if (window.MutationObserver) {
+      new MutationObserver(function (mutations) {
+        for (var i = 0; i < mutations.length; i++) {
+          var m = mutations[i];
+          if (m.type === "attributes" && m.attributeName) fixAttr(m.target, m.attributeName);
+          else if (m.addedNodes) {
+            for (var j = 0; j < m.addedNodes.length; j++) fixTree(m.addedNodes[j]);
+          }
+        }
+      }).observe(document.documentElement || document, {
+        childList: true, subtree: true, attributes: true,
+        attributeFilter: ["src", "href", "action", "poster", "srcset", "imagesrcset", "data-src", "data-href", "data-url", "style"]
+      });
+    }
   } catch (e) {}
   document.addEventListener("click", function (e) {
     try {

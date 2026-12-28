@@ -24,6 +24,7 @@ import type { CredentialSiteLabels } from "./settings-schema";
 import { CredentialField } from "./CredentialField";
 import { ActionResultView, parseActionResult } from "./action-result";
 import { QrLoginModal } from "./QrLoginModal";
+import { credentialSiteName } from "./credential-display";
 import type {
   ActionResponse,
   PluginMeta,
@@ -115,6 +116,11 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
   const [actionResults, setActionResults] = useState<Record<string, ActionResponse>>({});
   const [runningAction, setRunningAction] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<SettingsAction | null>(null);
+  const [clearCredentialTarget, setClearCredentialTarget] = useState<{
+    site: string;
+    field: string;
+  } | null>(null);
+  const [clearingCredential, setClearingCredential] = useState(false);
   // 扫码登录动作（qr 结果不占 actionResults 版面，改为宿主通用弹窗渲染，契约 v2 §4.4）
   const [qrAction, setQrAction] = useState<{
     action: SettingsAction;
@@ -308,6 +314,26 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
     [plugin.id, values, invalidate, t, dirty, handleSave, schema, load],
   );
 
+  const confirmClearCredential = useCallback(async () => {
+    if (!clearCredentialTarget) return;
+    const target = clearCredentialTarget;
+    setClearCredentialTarget(null);
+    setClearingCredential(true);
+    try {
+      await savePluginCredential(plugin.id, target.site, { [target.field]: "" });
+      showToast(t("plugins.credential_clear_success"));
+      await load();
+    } catch (error) {
+      showToast(
+        t("plugins.schema_action_failed", {
+          reason: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    } finally {
+      setClearingCredential(false);
+    }
+  }, [clearCredentialTarget, plugin.id, load, t]);
+
   const triggerAction = useCallback(
     (action: SettingsAction) => {
       if (action.confirm) {
@@ -411,6 +437,8 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
             onSelectAccount={(accountId) => void selectCredentialAccount(site, accountId)}
             selectingAccount={selectingAccountSite === site}
             credentialError={credentialError || undefined}
+            onClear={() => setClearCredentialTarget({ site, field: fieldKey })}
+            clearing={clearingCredential}
           />
         </div>
       );
@@ -656,6 +684,22 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
                   {pendingAction.confirm.body && (
                     <p className="text-sm text-muted-foreground">{pendingAction.confirm.body}</p>
                   )}
+                  {pendingAction.clearsCredential && (
+                    <p className="mt-2 text-sm font-medium text-destructive">
+                      {(() => {
+                        const site = pendingAction.clearsCredential;
+                        const count = credentialAccounts[site]?.length ?? 0;
+                        return count > 0
+                          ? t("plugins.schema_clear_credential_warning", {
+                              site: credentialSiteName(site, t),
+                              count,
+                            })
+                          : t("plugins.schema_clear_credential_empty", {
+                              site: credentialSiteName(site, t),
+                            });
+                      })()}
+                    </p>
+                  )}
                 </AlertDialog.Body>
                 <AlertDialog.Footer>
                   <Button variant="ghost" onPress={() => setPendingAction(null)}>
@@ -669,6 +713,55 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
                     }}
                   >
                     {pendingAction.confirm.title}
+                  </Button>
+                </AlertDialog.Footer>
+              </AlertDialog.Dialog>
+            </AlertDialog.Container>
+          </AlertDialog.Backdrop>
+        </AlertDialog>
+      )}
+
+      {clearCredentialTarget && (
+        <AlertDialog isOpen onOpenChange={(next) => !next && setClearCredentialTarget(null)}>
+          <AlertDialog.Backdrop isDismissable isKeyboardDismissDisabled={false}>
+            <AlertDialog.Container>
+              <AlertDialog.Dialog className="max-w-md">
+                <AlertDialog.Header>
+                  <AlertDialog.Heading>
+                    {t("plugins.credential_clear_confirm_title")}
+                  </AlertDialog.Heading>
+                </AlertDialog.Header>
+                <AlertDialog.Body>
+                  {(() => {
+                    const site = clearCredentialTarget.site;
+                    const count = credentialAccounts[site]?.length ?? 0;
+                    if (clearCredentialTarget.field === "cookie") {
+                      return (
+                        <p className="text-sm text-destructive">
+                          {count > 0
+                            ? t("plugins.credential_clear_site_warning", {
+                                site: credentialSiteName(site, t),
+                                count,
+                              })
+                            : t("plugins.credential_clear_site_empty", {
+                                site: credentialSiteName(site, t),
+                              })}
+                        </p>
+                      );
+                    }
+                    return (
+                      <p className="text-sm text-muted-foreground">
+                        {t("plugins.credential_clear_generic")}
+                      </p>
+                    );
+                  })()}
+                </AlertDialog.Body>
+                <AlertDialog.Footer>
+                  <Button variant="ghost" onPress={() => setClearCredentialTarget(null)}>
+                    {t("actions.cancel")}
+                  </Button>
+                  <Button variant="danger" onPress={() => void confirmClearCredential()}>
+                    {t("plugins.credential_clear_confirm")}
                   </Button>
                 </AlertDialog.Footer>
               </AlertDialog.Dialog>

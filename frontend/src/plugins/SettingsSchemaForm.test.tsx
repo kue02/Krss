@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { PluginMeta } from "./types";
 import { SettingsSchemaForm } from "./SettingsSchemaForm";
 
@@ -445,4 +445,110 @@ describe("SettingsSchemaForm（§3.2 通用渲染）", () => {
     expect(screen.getByText("预览")).toBeTruthy();
     expect(mocks.invokePluginAction).not.toHaveBeenCalled();
   });
-});
+
+  it("清除类动作确认框动态提示会删除凭证库中该站点全部账号", async () => {
+    mocks.invokePluginAction.mockResolvedValue({ kind: "toast" });
+    mocks.fetchPluginCredentialBundle.mockResolvedValue({
+      sites: { bilibili: { cookie: "old-cookie" } },
+      accounts: {
+        bilibili: [
+          { site: "bilibili", id: "a1", name: "主号", primary: true },
+          { site: "bilibili", id: "a2", name: "小号", primary: false },
+        ],
+      },
+      selection: {},
+    });
+    render(
+      <SettingsSchemaForm
+        plugin={makePlugin({
+          groups: [
+            {
+              id: "cred",
+              title: "凭证",
+              fields: [
+                { type: "credential", key: "cookie", label: "B 站 Cookie", site: "bilibili", field: "cookie" },
+              ],
+              actions: [
+                {
+                  id: "cookie.clear",
+                  label: "清除",
+                  clearsCredential: "bilibili",
+                  confirm: { title: "清除 B 站 Cookie？", body: "将删除全部账号", danger: true },
+                },
+              ],
+            },
+          ],
+        })}
+      />,
+    );
+    await flushLoad();
+    fireEvent.click(screen.getByText("清除"));
+    expect(await screen.findByText(/schema_clear_credential_warning/)).toBeTruthy();
+    expect(screen.getByText(/schema_clear_credential_warning/).textContent).toContain('"count":2');
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "清除 B 站 Cookie？" }));
+    await waitFor(() =>
+      expect(mocks.savePluginCredential).toHaveBeenCalledWith("rsshub", "bilibili", { cookie: "" }),
+    );
+  });
+
+  it("任意 credential 字段都有清除入口：确认后提交空串清掉该字段", async () => {
+    mocks.fetchPluginCredentialBundle.mockResolvedValue({
+      sites: { openai: { apiKey: "sk-old" } },
+      accounts: { openai: [{ site: "openai", id: "a1", name: "Key 1", primary: true }] },
+      selection: {},
+    });
+    render(
+      <SettingsSchemaForm
+        plugin={makePlugin({
+          groups: [
+            {
+              id: "cred",
+              title: "凭证",
+              fields: [
+                { type: "credential", key: "apiKey", label: "API Key", site: "openai", field: "apiKey" },
+              ],
+            },
+          ],
+        })}
+      />,
+    );
+    await flushLoad();
+    fireEvent.click(screen.getByText("plugins.credential_clear"));
+    expect(await screen.findByText("plugins.credential_clear_generic")).toBeTruthy();
+    fireEvent.click(screen.getByText("plugins.credential_clear_confirm"));
+    await waitFor(() =>
+      expect(mocks.savePluginCredential).toHaveBeenCalledWith("rsshub", "openai", { apiKey: "" }),
+    );
+    expect(mocks.showToast).toHaveBeenCalledWith("plugins.credential_clear_success");
+  });
+
+  it("Cookie 字段的清除确认会提示站点账号数量", async () => {
+    mocks.fetchPluginCredentialBundle.mockResolvedValue({
+      sites: { bilibili: { cookie: "old-cookie" } },
+      accounts: {
+        bilibili: [{ site: "bilibili", id: "a1", name: "主号", primary: true }],
+      },
+      selection: {},
+    });
+    render(
+      <SettingsSchemaForm
+        plugin={makePlugin({
+          groups: [
+            {
+              id: "cred",
+              title: "凭证",
+              fields: [
+                { type: "credential", key: "cookie", label: "B 站 Cookie", site: "bilibili", field: "cookie" },
+              ],
+            },
+          ],
+        })}
+      />,
+    );
+    await flushLoad();
+    fireEvent.click(screen.getByText("plugins.credential_clear"));
+    expect(await screen.findByText(/credential_clear_site_warning/)).toBeTruthy();
+    expect(screen.getByText(/credential_clear_site_warning/).textContent).toContain('"count":1');
+  });
+})

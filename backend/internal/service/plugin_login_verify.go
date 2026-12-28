@@ -208,14 +208,19 @@ func normalizeLoginVerifyDescriptor(desc PluginLoginVerifyDescriptor) (PluginLog
 }
 
 func validVerifyPathAndQuery(raw string) bool {
-	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+	pathPart := raw
+	if i := strings.IndexByte(raw, '?'); i >= 0 {
+		pathPart = raw[:i]
+	}
+	if pathPart == "" || !strings.HasPrefix(pathPart, "/") || strings.HasPrefix(pathPart, "//") {
 		return false
 	}
-	if strings.Contains(raw, "\\") || strings.Contains(raw, "..") {
+	if strings.Contains(pathPart, "\\") || strings.Contains(pathPart, "..") {
 		return false
 	}
-	// 拒绝编码后的点/斜杠（%2e / %2f / %5c），防止上游/gateway 之后二次解码绕开前缀白名单。
-	lower := strings.ToLower(raw)
+	// 拒绝路径里编码后的点/斜杠（%2e / %2f / %5c），防止上游/gateway 之后二次解码绕开前缀白名单。
+	// 查询串允许合法的 %2f（上游常把回调 URL 编进 query），只做控制字符检查。
+	lower := strings.ToLower(pathPart)
 	if strings.Contains(lower, "%2e") || strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") {
 		return false
 	}
@@ -259,6 +264,9 @@ func (s *pluginService) ProxyLoginVerify(ctx context.Context, token, method, pat
 	meta, err := s.pluginMeta(ctx, session.pluginID)
 	if err != nil {
 		return nil, err
+	}
+	if !s.registry.Enabled(session.pluginID) {
+		return nil, ErrPluginDisabled
 	}
 	if err := s.requireCredentialAccess(ctx, meta); err != nil {
 		return nil, err

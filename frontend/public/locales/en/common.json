@@ -2033,7 +2033,16 @@
     "schema_qr_verify_help": "Verification happens inside this embedded page. Once it passes, the old QR code is replaced with a fresh one; scan it to sign in and the credential will be saved automatically.",
     "schema_qr_verify_load_failed": "Failed to load security verification: {{reason}}",
     "schema_qr_resume_failed": "Failed to continue sign-in, please retry",
-    "schema_qr_verify_unsupported": "This plugin version does not support embedded security verification. Please update the plugin and retry."
+    "schema_qr_verify_unsupported": "This plugin version does not support embedded security verification. Please update the plugin and retry.",
+    "credential_clear": "Clear credential",
+    "credential_clear_confirm_title": "Clear saved credential?",
+    "credential_clear_site_warning": "This deletes all {{count}} saved account(s) for {{site}} in the credential library. Favorites sign-in, the player, and other plugins will lose that site login.",
+    "credential_clear_site_empty": "This clears the {{site}} credential saved for this plugin. The credential library has no accounts for this site.",
+    "credential_clear_generic": "This clears the saved credential value for this setting.",
+    "credential_clear_success": "Credential cleared",
+    "credential_clear_confirm": "Clear",
+    "schema_clear_credential_warning": "This also deletes all {{count}} saved account(s) for {{site}} in the credential library. Favorites sign-in, the player, and other plugins will lose that site login.",
+    "schema_clear_credential_empty": "The credential library has no saved accounts for {{site}}; only the plugin selection will be cleared."
   },
   "automation": {
     "title": "Automation",

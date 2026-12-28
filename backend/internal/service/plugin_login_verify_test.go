@@ -107,11 +107,14 @@ func TestPluginLoginVerifySessionAndProxy(t *testing.T) {
 
 	// 路径前缀约束：/account/、/api/ 放行，其它路径拒绝。
 	body := []byte(`{"a":1}`)
-	resp, err = verifySvc.ProxyLoginVerify(ctx, info.Token, http.MethodPost, "/api/v4/unhuman?x=1", http.Header{"Content-Type": []string{"application/json"}}, body)
+	_, err = verifySvc.ProxyLoginVerify(ctx, info.Token, http.MethodPost, "/api/v4/unhuman?x=1", http.Header{"Content-Type": []string{"application/json"}}, body)
 	require.NoError(t, err)
 	reqMap = verifyReq.Params["request"].(map[string]any)
 	require.Equal(t, "POST", reqMap["method"])
 	require.Equal(t, base64.StdEncoding.EncodeToString(body), reqMap["bodyBase64"])
+	// 查询串里合法的 %2F（上游常把回调 URL 编进 query）允许，路径里的编码斜杠仍拒绝。
+	_, err = verifySvc.ProxyLoginVerify(ctx, info.Token, http.MethodGet, "/api/v4/unhuman?next=https%2F%2Fwww.zhihu.com", nil, nil)
+	require.NoError(t, err)
 	_, err = verifySvc.ProxyLoginVerify(ctx, info.Token, http.MethodGet, "/evil/path", nil, nil)
 	require.ErrorIs(t, err, service.ErrInvalid)
 	_, err = verifySvc.ProxyLoginVerify(ctx, info.Token, http.MethodGet, "//evil.com/x", nil, nil)

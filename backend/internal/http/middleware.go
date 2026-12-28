@@ -11,6 +11,19 @@ import (
 	"krss/backend/pkg/logger"
 )
 
+// redactLogPath 对带一次性 token 的插件验证代理路径脱敏，避免日志泄露可复用会话 token。
+func redactLogPath(path string) string {
+	const prefix = "/api/plugin-login-verify/"
+	if strings.HasPrefix(path, prefix) {
+		rest := strings.TrimPrefix(path, prefix)
+		if rest == "" {
+			return path
+		}
+		return prefix + "***"
+	}
+	return path
+}
+
 // AuthCookieName is the name of the authentication cookie.
 const AuthCookieName = "krss_auth"
 
@@ -45,7 +58,7 @@ func RequestLoggerMiddleware() echo.MiddlewareFunc {
 					"resource", resource,
 					"result", result,
 					"method", req.Method,
-					"path", req.URL.Path,
+					"path", redactLogPath(req.URL.Path),
 					"status_code", status,
 					"duration_ms", latency.Milliseconds(),
 					"remote_ip", remoteIP,
@@ -58,7 +71,7 @@ func RequestLoggerMiddleware() echo.MiddlewareFunc {
 					"resource", resource,
 					"result", result,
 					"method", req.Method,
-					"path", req.URL.Path,
+					"path", redactLogPath(req.URL.Path),
 					"status_code", status,
 					"duration_ms", latency.Milliseconds(),
 					"remote_ip", remoteIP,
@@ -71,7 +84,7 @@ func RequestLoggerMiddleware() echo.MiddlewareFunc {
 					"resource", resource,
 					"result", result,
 					"method", req.Method,
-					"path", req.URL.Path,
+					"path", redactLogPath(req.URL.Path),
 					"status_code", status,
 					"duration_ms", latency.Milliseconds(),
 					"remote_ip", remoteIP,

@@ -70,9 +70,6 @@ type CredentialLibraryView struct {
 // credentialAccountsKey 站点账号存储键。沿用旧收藏账号键以兼容已保存的数据。
 const credentialAccountsKey = "favorite.cookie_accounts"
 
-// 兼容旧名（favorite_accounts.go 历史引用）。
-const favoriteCookieAccountsKey = credentialAccountsKey
-
 // cookieAccountID 由 Cookie 内容生成稳定账号 ID（历史口径不变：ck_ + sha1 前 12 位 hex）。
 func cookieAccountID(cookie string) string {
 	sum := sha1.Sum([]byte(cookie))

@@ -49,8 +49,17 @@ vi.mock("@heroui/react", () => {
     Body: Panel,
     Footer: Panel,
   });
+  const Avatar = Object.assign(
+    ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+    {
+      Image: ({ alt, src }: { alt?: string; src?: string }) =>
+        src ? <img alt={alt ?? ""} src={src} /> : null,
+      Fallback: Panel,
+    },
+  );
   return {
     AlertDialog,
+    Avatar,
     Button: ({
       children,
       onPress,
