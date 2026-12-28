@@ -1999,14 +1999,9 @@ export function EditFeedDialog({
   const readingPane = (
     <div className="flex flex-col gap-3 md:gap-3.5">
       <section className={cn(cardClass, "divide-y divide-border/50 px-3.5 py-1 md:px-4")}>
-        {/* 正文打开方式：阅读模式（提取正文）/ RSS 原文（订阅源提供的内容） */}
+        {/* 正文打开方式：阅读模式（提取正文）/ 原文（订阅源提供的内容） */}
         <div className={rowClass}>
-          <div className="min-w-0">
-            <div className={rowLabelClass}>{t("feeds.reader_mode")}</div>
-            <div className="mt-0.5 max-w-[360px] text-xs leading-relaxed text-muted-foreground max-md:max-w-none">
-              {t("feeds.reader_mode_description")}
-            </div>
-          </div>
+          <span className={rowLabelClass}>{t("feeds.reader_mode")}</span>
           <TriStateControl
             value={readerMode}
             onChange={(v) =>
