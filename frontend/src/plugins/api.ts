@@ -486,11 +486,28 @@ export function exportPluginFiles(
   });
 }
 
-/** 市场里的一个官方插件（对应后端 GET /api/plugins/market 的 items）。 */
+/** 插件包里的成员引用：只含插件 id 与可选最低版本；安装按 id 解析到市场插件条目。 */
+export type MarketBundleMember = {
+  id: string;
+  minVersion?: string;
+};
+
+/** 市场里的一个条目：插件或插件包（对应后端 GET /api/plugins/market 的 items）。 */
 export type MarketPlugin = {
   id: string;
+  /** plugin（缺省）/ bundle（插件包）：两者同在发现列表混排 */
+  kind?: "plugin" | "bundle";
+  /** 插件包成员（仅 kind=bundle）；不含下载地址 / 权限 / 凭证 */
+  plugins?: MarketBundleMember[];
+  /** 导入的插件包：来源 URL（移除时用；也用于导入包长期记住来源） */
+  source?: string;
+  /** 导入的插件包（带「导入」标记，可移除） */
+  imported?: boolean;
+  /** 导入的插件包本次拉取失败的原因（保留占位卡片） */
+  error?: string;
   name: string;
   description: string;
+  /** 插件版本；插件包为空 */
   version: string;
   author?: string;
   /** 插件图标名（registry.json 的 icon 字段，如 bell / rss） */
@@ -520,18 +537,40 @@ export type MarketPlugin = {
   updateAvailable: boolean;
 };
 
-function normalizeMarket(data: { plugins?: MarketPlugin[] | null }): MarketPlugin[] {
-  return (data.plugins ?? []).map((it) => ({
+function normalizeMarketItem(it: MarketPlugin): MarketPlugin {
+  return {
     ...it,
+    kind: it.kind === "bundle" ? "bundle" : "plugin",
+    plugins: Array.isArray(it.plugins) ? it.plugins : [],
     installed: it.installed ?? false,
     updateAvailable: it.updateAvailable ?? false,
     platforms: it.platforms ?? {},
-  }));
+  };
+}
+
+function normalizeMarket(data: { plugins?: MarketPlugin[] | null }): MarketPlugin[] {
+  return (data.plugins ?? []).map(normalizeMarketItem);
 }
 
 /** 官方插件市场清单（带本机安装/更新状态）。 */
 export function fetchPluginMarket(): Promise<MarketPlugin[]> {
   return request<{ plugins: MarketPlugin[] }>("/api/plugins/market").then(normalizeMarket);
+}
+
+/** 导入一个插件包链接：后端拉取校验并记住该链接，之后市场清单里以 imported 条目返回。 */
+export function importPluginBundle(rawUrl: string): Promise<MarketPlugin> {
+  return request<{ bundle: MarketPlugin }>("/api/plugins/market/bundles/import", {
+    method: "POST",
+    body: JSON.stringify({ url: rawUrl.trim() }),
+  }).then((data) => normalizeMarketItem(data.bundle));
+}
+
+/** 移除导入的插件包（只删记住的链接与卡片，不动已安装插件）。 */
+export function removeImportedPluginBundle(rawUrl: string): Promise<void> {
+  return request<void>(
+    `/api/plugins/market/bundles/imported?url=${encodeURIComponent(rawUrl)}`,
+    { method: "DELETE" },
+  );
 }
 
 /** 按插件 README 地址按需拉取（后端转 HTML，只允许 raw.githubusercontent.com）。 */

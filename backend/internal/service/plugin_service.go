@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/kue02/krss/sdk/model"
 	"github.com/kue02/krss/sdk/plugin"
@@ -108,6 +109,12 @@ type pluginService struct {
 	market       marketCache
 	// topicURL GitHub topic 发现（P5，社区插件）。空=默认接口；"off"=关闭。
 	topicURL string
+	// bundleRawBase 社区插件包（krss-plugin topic 仓库根 bundle.json）的 raw 基地址。
+	// 空 = 默认 GitHub raw；测试可覆盖。仅用于发现，不用于信任下载。
+	bundleRawBase string
+	// importedMu 保护 importedCache：按 URL 缓存导入插件包的解析结果（成功/失败都缓存短暂）。
+	importedMu    sync.Mutex
+	importedCache map[string]importedBundleCacheEntry
 	// sites 站点共享凭证（契约 v2）：插件按 manifest.credentialSites 声明要读哪些站点。
 	// nil = 没装（该部署不返回站点凭证）。
 	sites SiteCredentialService
@@ -223,6 +230,11 @@ func WithPluginMarket(url string, client *http.Client) PluginServiceOption {
 // WithPluginTopic 覆盖 GitHub topic 发现接口（测试 / 关闭用 "off"）。
 func WithPluginTopic(url string) PluginServiceOption {
 	return func(s *pluginService) { s.topicURL = url }
+}
+
+// WithPluginBundleRawBase 覆盖社区插件包 bundle.json 的 raw 基地址（测试用）。
+func WithPluginBundleRawBase(base string) PluginServiceOption {
+	return func(s *pluginService) { s.bundleRawBase = base }
 }
 
 func NewPluginService(registry *plugin.Registry, plugins repository.PluginRepository, settings repository.SettingsRepository, opts ...PluginServiceOption) PluginService {

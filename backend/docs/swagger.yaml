@@ -1498,6 +1498,16 @@ definitions:
       openedAt:
         type: string
     type: object
+  internal_handler.pluginBundleImportRequest:
+    properties:
+      url:
+        type: string
+    type: object
+  internal_handler.pluginBundleResponse:
+    properties:
+      bundle:
+        $ref: '#/definitions/krss_backend_internal_service.MarketItem'
+    type: object
   internal_handler.pluginCatalogItem:
     properties:
       actions:
@@ -2521,6 +2531,13 @@ definitions:
       qn:
         type: integer
     type: object
+  krss_backend_internal_service.BundleMember:
+    properties:
+      id:
+        type: string
+      minVersion:
+        type: string
+    type: object
   krss_backend_internal_service.ExportFile:
     properties:
       content:
@@ -2809,6 +2826,8 @@ definitions:
         type: string
       description:
         type: string
+      error:
+        type: string
       homepage:
         description: 插件主页（仓库里的插件目录）
         type: string
@@ -2820,9 +2839,17 @@ definitions:
         type: string
       id:
         type: string
+      imported:
+        description: Imported / Error 只用于通过链接导入的插件包：卡片标「导入」，拉取失败时保留占位并可移除。
+        type: boolean
       installed:
         type: boolean
       installedVersion:
+        type: string
+      kind:
+        description: |-
+          Kind 条目类型：plugin（缺省，省略不写）或 bundle（插件包）。
+          插件包与插件同在发现列表里混排，但点开是「文件夹」：成员是 Plugins 里的插件引用。
         type: string
       minHostVersion:
         type: string
@@ -2838,6 +2865,13 @@ definitions:
         additionalProperties:
           $ref: '#/definitions/krss_backend_internal_service.MarketPlatform'
         type: object
+      plugins:
+        description: |-
+          Plugins 插件包的成员引用（仅 kind=bundle）；只含插件 id 与可选 minVersion，
+          不含下载地址 / 权限 / 凭证，解析与安装都走成员插件自己的市场条目。
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.BundleMember'
+        type: array
       readme:
         description: README 原文（旧字段，兼容内联清单）
         type: string
@@ -6444,6 +6478,57 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 官方插件市场清单（带本机安装 / 更新状态）
+      tags:
+      - plugins
+  /api/plugins/market/bundles/import:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        拉取并校验插件包 JSON（GitHub blob 链接自动转 raw），成功后记住该链接；之后 GET /api/plugins/market 会以 imported 条目返回。
+        服务端对链接做 SSRF 守卫。插件包只含插件 id 清单，不含下载地址/权限/凭证。
+      parameters:
+      - description: 插件包链接
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.pluginBundleImportRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.pluginBundleResponse'
+        "400":
+          description: 链接或插件包格式不合法
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "502":
+          description: 拉取失败
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 导入一个插件包链接
+      tags:
+      - plugins
+  /api/plugins/market/bundles/imported:
+    delete:
+      description: 只删除记住的导入链接与发现列表里的导入卡片，不动任何已安装插件。
+      parameters:
+      - description: 导入时使用的插件包链接
+        in: query
+        name: url
+        required: true
+        type: string
+      responses:
+        "204":
+          description: 已移除
+        "400":
+          description: 缺少或不合法的链接
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 移除导入的插件包（?url=）
       tags:
       - plugins
   /api/plugins/market/install:
