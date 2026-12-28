@@ -79,10 +79,10 @@
 宿主语义：
 
 - 用户显式操作（单条已读/未读、批量已读/未读、全部已读及其筛选口径、星标/取消星标、标记读完、感兴趣/不感兴趣置真、取消静音）中，**已映射到当前同步源**的条目才入队 `plugin_sync_outbox`；未映射条目静默不入队。
-- 入队按 `(plugin_id, entry_id)` 去重：`ON CONFLICT DO UPDATE` 以最新动作为准（例如先标未读再标已读，最终只回写已读）。
+- 入队按 `(plugin_id, entry_id, kind)` 分维度排队：`kind ∈ status|star`（`read/unread → status`，`star/unstar → star`）。同一维度内 `ON CONFLICT DO UPDATE` 以最新动作为准（例如先标未读再标已读，最终只回写已读）；同一条目的 status 与 star 两维度互不覆盖，可各保留一条待回写。
 - 入队后去抖（默认 500ms）触发 `FlushOutbox`；每次 `pull` 结束后也会推一轮。`pull` 进行中不并发推送。
 - 每批最多 200 条、最多 20 轮。插件逐条 `accepted` / `failed` 回报：
-  - `accepted`：仅当当前行 `action` 仍等于本次动作时删除；期间用户又改了状态则保留最新意图。
+  - `accepted`：仅当当前行的 `kind` 与 `action` 仍等于本次回报时删除；期间用户又改了状态则保留最新意图，同条目另一维度的行不受影响。
   - `failed` 或调用失败/响应缺失：行保留并累加 `attempts`、记录 `last_error`，等待下次触发重试。
   - 未在 `accepted`/`failed` 中回报的变更按失败处理（记录「插件未回报该条结果」）。
   - 本批没有任何成功删除则停手返回，避免空转；有成功删除则继续下一轮直到清空或失败保留。
@@ -94,7 +94,7 @@
 | `plugin_sync_state` | 每个插件一份游标与最近状态：`cursor`、`last_sync_at`、`last_attempt_at`、`last_error`、`last_warning`、`updated_at`。 |
 | `plugin_sync_feeds` | 远端 feed key ↔ 本地 feed 映射；`feed_id` 全局唯一（一个本地订阅只能归属一个同步源），`ON DELETE CASCADE`。 |
 | `plugin_sync_entries` | 远端 entry key ↔ 本地 entry 映射；与发布者插件绑定，不靠 URL 认条目；`ON DELETE CASCADE`。 |
-| `plugin_sync_outbox` | 待回写状态变更队列（`plugin_id, entry_id, action, created_at, updated_at, attempts, last_error`），主键 `(plugin_id, entry_id)`。 |
+| `plugin_sync_outbox` | 待回写状态变更队列（`plugin_id, entry_id, kind, action, created_at, updated_at, attempts, last_error`），主键 `(plugin_id, entry_id, kind)`；`kind ∈ status|star`（迁移 83 新增，旧行按 action 归入对应 kind）。 |
 
 ## 4. HTTP API（登录态 `/api`）
 
