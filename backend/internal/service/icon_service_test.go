@@ -49,7 +49,7 @@ func (f *feedRepoStub) Create(context.Context, model.Feed) (model.Feed, error) {
 
 func (f *feedRepoStub) GetByID(ctx context.Context, id int64) (model.Feed, error) {
 	if f.getByIDFn == nil {
-		panic("not implemented")
+		return model.Feed{}, errors.New("feed not found")
 	}
 	return f.getByIDFn(ctx, id)
 }

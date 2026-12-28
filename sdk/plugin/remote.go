@@ -438,6 +438,8 @@ type remotePlugin struct {
 	manifestI18n  map[string]map[string]string
 	// manifestTitle 是 manifest 里可选的卡片标题文本引用（审查 P2-10），同样以磁盘为准。
 	manifestTitle json.RawMessage
+	// manifestIcon 是 manifest 里声明的插件图标名（宿主信任边界，以磁盘为准）。
+	manifestIcon string
 }
 
 // APIVersion 外部适配器自报的协议版本（供宿主注册时校验；不属于 plugin.Plugin 主契约）。
@@ -473,6 +475,12 @@ func (p *remotePlugin) WithTitle(title json.RawMessage) *remotePlugin {
 	return p
 }
 
+// WithIcon 把 manifest 里声明的图标名挂到适配器上。
+func (p *remotePlugin) WithIcon(icon string) *remotePlugin {
+	p.manifestIcon = icon
+	return p
+}
+
 // CapabilityKeys 实现 CapabilityDispatcher：插件进程登记了哪些能力 key。
 func (p *remotePlugin) CapabilityKeys() []string { return p.capabilityKeys }
 
@@ -504,6 +512,7 @@ func (p *remotePlugin) Meta() Meta {
 		Name:            p.meta.Name,
 		Description:     p.meta.Description,
 		Version:         p.meta.Version,
+		Icon:            p.manifestIcon,
 		Builtin:         false,
 		Transport:       TransportHTTP,
 		Permissions:     p.manifestPermissions,
@@ -725,6 +734,15 @@ func AttachAreaManifest(p Plugin, areas []AreaContribution, i18n map[string]map[
 func AttachTitle(p Plugin, title json.RawMessage) Plugin {
 	if remote, ok := p.(*remotePlugin); ok {
 		return remote.WithTitle(title)
+	}
+	return p
+}
+
+// AttachIcon 给外部插件适配器挂上 manifest 里声明的图标名。
+// 非外部插件原样返回，不影响。
+func AttachIcon(p Plugin, icon string) Plugin {
+	if remote, ok := p.(*remotePlugin); ok {
+		return remote.WithIcon(icon)
 	}
 	return p
 }

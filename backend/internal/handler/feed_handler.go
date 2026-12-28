@@ -22,6 +22,8 @@ type FeedHandler struct {
 	refreshService service.RefreshService
 	// proxySources 解析「这条订阅实际用哪套代理」（14 批）；nil 时响应里不带 effective
 	proxySources service.ProxySourceService
+	// syncSourceResolver 解析插件托管订阅的同步源展示信息（列表行图标角标用）。
+	syncSourceResolver service.FeedSyncSourceResolver
 }
 
 type createFeedRequest struct {
@@ -178,6 +180,8 @@ type feedResponse struct {
 	IsR18 bool `json:"isR18"`
 	// QualityAutoScore 订阅级自动质量打分三态覆盖（迁移 47）：nil = 跟随全局类型范围。
 	QualityAutoScore *bool `json:"qualityAutoScore,omitempty"`
+	// SyncSource 插件托管订阅的同步源展示信息（插件 id / 显示名 / 图标），供列表行图标角标使用。
+	SyncSource *service.FeedSyncSourceInfo `json:"syncSource,omitempty"`
 }
 
 // feedProxyResponse PATCH /feeds/:id/proxy 的回显：订阅本体 + 这一条**实际生效**的结果
@@ -237,6 +241,12 @@ func NewFeedHandler(service service.FeedService, refreshService service.RefreshS
 		handler.proxySources = proxySources[0]
 	}
 	return handler
+}
+
+// WithFeedSyncSourceResolver 注入同步源展示信息解析器（Feed API 的 syncSource 字段来源）。
+func (h *FeedHandler) WithFeedSyncSourceResolver(resolver service.FeedSyncSourceResolver) *FeedHandler {
+	h.syncSourceResolver = resolver
+	return h
 }
 
 func (h *FeedHandler) RegisterRoutes(g *echo.Group) {
@@ -378,8 +388,29 @@ func (h *FeedHandler) List(c echo.Context) error {
 		return writeServiceError(c, err)
 	}
 	response := make([]feedResponse, 0, len(feeds))
+	pluginFeedIDs := make([]int64, 0)
 	for _, feed := range feeds {
-		response = append(response, toFeedResponse(feed))
+		item := toFeedResponse(feed)
+		response = append(response, item)
+		if feed.SourceType == model.FeedSourcePlugin && h.syncSourceResolver != nil {
+			pluginFeedIDs = append(pluginFeedIDs, feed.ID)
+		}
+	}
+	if len(pluginFeedIDs) > 0 && h.syncSourceResolver != nil {
+		infos := h.syncSourceResolver.FeedSyncSources(c.Request().Context(), pluginFeedIDs)
+		for i := range response {
+			if response[i].SourceType != model.FeedSourcePlugin {
+				continue
+			}
+			feedID, err := strconv.ParseInt(response[i].ID, 10, 64)
+			if err != nil {
+				continue
+			}
+			if info, ok := infos[feedID]; ok {
+				cp := info
+				response[i].SyncSource = &cp
+			}
+		}
 	}
 	return c.JSON(http.StatusOK, response)
 }

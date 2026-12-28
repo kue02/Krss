@@ -712,6 +712,10 @@ definitions:
         type: string
       summaryPromptReminder:
         type: string
+      syncSource:
+        allOf:
+        - $ref: '#/definitions/krss_backend_internal_service.FeedSyncSourceInfo'
+        description: SyncSource 插件托管订阅的同步源展示信息（插件 id / 显示名 / 图标），供列表行图标角标使用。
       title:
         type: string
       type:
@@ -1488,6 +1492,8 @@ definitions:
         type: string
       enabled:
         type: boolean
+      icon:
+        type: string
       id:
         type: string
       lastError:
@@ -1495,6 +1501,12 @@ definitions:
         type: string
       name:
         type: string
+      permissions:
+        description: Permissions 声明式权限/能力词（manifest 为准）；前端据此识别 sync.source 等插件能力，不写死插件
+          id。
+        items:
+          type: string
+        type: array
       sections:
         items:
           $ref: '#/definitions/plugin.SettingsSection'
@@ -2494,6 +2506,15 @@ definitions:
       total:
         type: integer
       updatedAt:
+        type: string
+    type: object
+  krss_backend_internal_service.FeedSyncSourceInfo:
+    properties:
+      icon:
+        type: string
+      label:
+        type: string
+      pluginId:
         type: string
     type: object
   krss_backend_internal_service.ImportResult:

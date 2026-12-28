@@ -295,11 +295,15 @@ func main() {
 		Folders:   folderRepo,
 		Entries:   entryRepo,
 		Refresh:   refreshService,
+		Icons:     iconService,
 	})
 	// builder 原地改的是同一个 *entryService / *refreshService 实例（entryHandler 等早先已持有同一接口），
 	// 这里不需要重新赋值（赋值反被 staticcheck 判为无效）。
 	entryService.WithSyncSourceOutbox(syncSourceService)
 	refreshService.WithSyncSource(syncSourceService)
+	if resolver, ok := syncSourceService.(service.FeedSyncSourceResolver); ok {
+		feedHandler.WithFeedSyncSourceResolver(resolver)
+	}
 	syncSourceHandler := handler.NewSyncSourceHandler(syncSourceService)
 	// Replaces 门禁：声明 core.readability 但未获授权的插件不接管正文抽取链路；
 	// 未声明该替换的既有插件沿用旧行为，不受门禁影响。

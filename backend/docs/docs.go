@@ -8726,6 +8726,14 @@ const docTemplate = `{
                 "summaryPromptReminder": {
                     "type": "string"
                 },
+                "syncSource": {
+                    "description": "SyncSource 插件托管订阅的同步源展示信息（插件 id / 显示名 / 图标），供列表行图标角标使用。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/krss_backend_internal_service.FeedSyncSourceInfo"
+                        }
+                    ]
+                },
                 "title": {
                     "type": "string"
                 },
@@ -9884,6 +9892,9 @@ const docTemplate = `{
                 "enabled": {
                     "type": "boolean"
                 },
+                "icon": {
+                    "type": "string"
+                },
                 "id": {
                     "type": "string"
                 },
@@ -9893,6 +9904,13 @@ const docTemplate = `{
                 },
                 "name": {
                     "type": "string"
+                },
+                "permissions": {
+                    "description": "Permissions 声明式权限/能力词（manifest 为准）；前端据此识别 sync.source 等插件能力，不写死插件 id。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "sections": {
                     "type": "array",
@@ -11388,6 +11406,20 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.FeedSyncSourceInfo": {
+            "type": "object",
+            "properties": {
+                "icon": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "pluginId": {
                     "type": "string"
                 }
             }
