@@ -61,6 +61,19 @@ vi.mock("@/hooks/useProxySources", () => ({
   }),
 }));
 
+// 插件目录（同步源能力声明）：测试桩掉 react-query，按用例给目录内容
+const { mockPluginCatalog } = vi.hoisted(() => ({
+  mockPluginCatalog: vi.fn<() => unknown[]>(() => []),
+}));
+
+vi.mock("@/plugins/usePluginCatalog", () => ({
+  usePluginCatalog: () => ({ data: mockPluginCatalog() }),
+  findPluginById: (
+    plugins: Array<{ id: string }>,
+    pluginId: string | undefined,
+  ) => plugins.find((item) => item.id === pluginId),
+}));
+
 // 改地址用到的几个接口：只覆盖这四个，其余 @/api 导出透传（向导等模块还要真实导出）
 const { mockUpdateFeedUrl, mockGetFeedMergePreview, mockMergeFeed, mockRefreshFeeds } =
   vi.hoisted(() => ({
@@ -116,6 +129,7 @@ function buildFeed(overrides: Partial<Feed> = {}): Feed {
 describe("EditFeedDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockPluginCatalog.mockReturnValue([]);
     mockMutateAsync.mockResolvedValue(undefined);
     mockUseUpdateFeed.mockReturnValue({
       mutateAsync: mockMutateAsync,
@@ -382,5 +396,164 @@ describe("EditFeedDialog", () => {
     expect(
       screen.getByRole("button", { name: "feeds.url_edit_cancel" }),
     ).toBeTruthy();
+  });
+
+  // ---- 同步源托管订阅（plugin 源）：通用字段区 + 单次 PUT + 错误原文回显 ----
+
+  function pluginFixture() {
+    return {
+      id: "miniflux",
+      name: "Miniflux",
+      description: "",
+      version: "1.0.0",
+      builtin: false,
+      transport: "http",
+      enabled: true,
+      actions: [],
+      sections: [],
+      schema: { groups: [] },
+      sync: {
+        feedFields: [
+          {
+            id: "category",
+            label: "分类",
+            type: "select",
+            options: [{ value: "tech", label: "Tech" }],
+          },
+          { id: "note", label: "备注", type: "textarea", default: "默认备注" },
+          { id: "token", label: "Token", type: "password" },
+        ],
+      },
+    };
+  }
+
+  function buildPluginFeed(overrides: Partial<Feed> = {}): Feed {
+    return buildFeed({
+      sourceType: "plugin",
+      syncSource: { pluginId: "miniflux", label: "Miniflux" },
+      syncFields: { category: "tech", note: "已有备注", token: "secret" },
+      ...overrides,
+    });
+  }
+
+  it("plugin 源：额外字段按插件声明渲染；保存单次 PUT 带全量 syncFields，不走合并预览", async () => {
+    mockPluginCatalog.mockReturnValue([pluginFixture()]);
+    render(
+      <EditFeedDialog
+        feed={buildPluginFeed()}
+        open
+        onOpenChange={mockOnOpenChange}
+      />,
+    );
+
+    // 三个声明字段的标签都在；初始值来自订阅当前值
+    expect(screen.getByText("分类")).toBeTruthy();
+    expect(screen.getByText("备注")).toBeTruthy();
+    expect(screen.getByText("Token")).toBeTruthy();
+    expect(
+      screen.getByLabelText("备注"),
+    ).toHaveProperty("value", "已有备注");
+
+    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
+
+    await waitFor(() => {
+      expect(mockMutateAsync).toHaveBeenCalledWith({
+        id: "feed-1",
+        title: "Feed Title",
+        folderId: "folder-1",
+        summaryPromptReminder: "",
+        url: "https://example.com/feed.xml",
+        syncFields: { category: "tech", note: "已有备注", token: "secret" },
+      });
+    });
+    // plugin 源不走本地合并预览 / 单独改地址接口
+    expect(mockGetFeedMergePreview).not.toHaveBeenCalled();
+    expect(mockUpdateFeedUrl).not.toHaveBeenCalled();
+  });
+
+  it("plugin 源：字段缺省值兜底；空串原样回传（清除）", async () => {
+    mockPluginCatalog.mockReturnValue([pluginFixture()]);
+    render(
+      <EditFeedDialog
+        feed={buildPluginFeed({
+          syncFields: { category: "", token: "" },
+        })}
+        open
+        onOpenChange={mockOnOpenChange}
+      />,
+    );
+
+    // 备注缺当前值 → 用插件声明的 default；category/token 空串保留
+    expect(screen.getByLabelText("备注")).toHaveProperty("value", "默认备注");
+
+    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
+
+    await waitFor(() => {
+      expect(mockMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          syncFields: { category: "", note: "默认备注", token: "" },
+        }),
+      );
+    });
+  });
+
+  it("plugin 源：URL 可解锁编辑，新地址随 PUT 一起提交", async () => {
+    mockPluginCatalog.mockReturnValue([pluginFixture()]);
+    render(
+      <EditFeedDialog
+        feed={buildPluginFeed()}
+        open
+        onOpenChange={mockOnOpenChange}
+      />,
+    );
+
+    const input = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
+    expect(input.readOnly).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
+    fireEvent.change(input, { target: { value: "https://new.example.com/rss" } });
+    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
+
+    await waitFor(() => {
+      expect(mockMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: "https://new.example.com/rss",
+        }),
+      );
+    });
+    expect(mockUpdateFeedUrl).not.toHaveBeenCalled();
+  });
+
+  it("plugin 源：后端 / 上游错误原文直接回显，不兜底成通用失败文案", async () => {
+    mockPluginCatalog.mockReturnValue([pluginFixture()]);
+    const { ApiError } = await import("@/api");
+    mockMutateAsync.mockRejectedValueOnce(
+      new ApiError("Miniflux 拒绝请求：分类不存在", 400),
+    );
+    render(
+      <EditFeedDialog
+        feed={buildPluginFeed()}
+        open
+        onOpenChange={mockOnOpenChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Miniflux 拒绝请求：分类不存在"),
+      ).toBeTruthy();
+    });
+    expect(mockOnOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("本地 RSS：插件声明的字段区块不渲染", () => {
+    mockPluginCatalog.mockReturnValue([pluginFixture()]);
+    render(
+      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
+    );
+
+    expect(screen.queryByText("feeds.sync_fields_title")).toBeNull();
+    expect(screen.queryByText("分类")).toBeNull();
   });
 });

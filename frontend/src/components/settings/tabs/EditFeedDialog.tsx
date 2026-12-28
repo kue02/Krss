@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -12,15 +12,19 @@ import { copyToClipboard } from "@/stores/toast-store";
 import { useUpdateFeedProxy, useProxySources } from "@/hooks/useProxySources";
 import { TriStateControl } from "@/components/ui/tri-state-control";
 import { Switch } from "@/components/ui/switch";
+import { TextArea } from "@heroui/react";
+import { Select } from "@/components/ui/select";
 import { ProxyEffectiveLine } from "@/components/settings/ProxyEffectiveLine";
 import {
   GroupLabel,
   SettingRow,
 } from "@/components/settings/settings-primitives";
 import { MCPSubscriptionWizard } from "@/components/settings/tabs/MCPSubscriptionWizard";
+import { usePluginCatalog, findPluginById } from "@/plugins/usePluginCatalog";
 import { cn } from "@/lib/utils";
 import { Copy, Pencil, X } from "lucide-react";
 import type { Feed, ProxyEffective, ProxyMode } from "@/types/api";
+import type { SyncFeedField } from "@/plugins/types";
 import {
   ApiError,
   getFeedMergePreview,
@@ -45,6 +49,12 @@ function isValidFeedUrl(value: string): boolean {
   }
 }
 
+/** 字段出现在编辑弹层：contexts 缺省视为 edit（与 SDK 契约一致）。 */
+function fieldShowsInEdit(field: SyncFeedField): boolean {
+  const contexts = field.contexts ?? ["edit"];
+  return contexts.includes("edit");
+}
+
 interface EditFeedDialogProps {
   feed: Feed | null;
   open: boolean;
@@ -57,7 +67,7 @@ export function EditFeedDialog({
   onOpenChange,
 }: EditFeedDialogProps) {
   const { t } = useTranslation();
-  // 同步源插件托管的订阅：URL 由同步源维护，前端锁成只读（总计划 §2.3）。
+  // 同步源插件托管的订阅：标题 / 地址 / 额外字段都回写同步源，本地只保留展示设置。
   const isPluginSource = feed?.sourceType === "plugin";
   const [title, setTitle] = useState("");
   const [summaryPromptReminder, setSummaryPromptReminder] = useState("");
@@ -81,10 +91,19 @@ export function EditFeedDialog({
   // 14 批：代理覆盖（三态）+ 保存后回显的实际生效结果
   const [proxyMode, setProxyMode] = useState<ProxyMode>("inherit");
   const [effective, setEffective] = useState<ProxyEffective | null>(null);
+  // 同步源额外字段当前值（字段 id → 文本；空串 = 清除）
+  const [syncFieldValues, setSyncFieldValues] = useState<Record<string, string>>({});
   const updateFeed = useUpdateFeed();
   const updateFeedAI = useUpdateFeedAI();
   const updateFeedProxy = useUpdateFeedProxy();
   const queryClient = useQueryClient();
+  // 同步源能力声明：按订阅上的 pluginId 从插件目录取 `sync.feedFields`（通用渲染，不写死字段）
+  const { data: plugins } = usePluginCatalog();
+  const syncFields = useMemo(() => {
+    if (!isPluginSource) return [];
+    const plugin = findPluginById(plugins, feed?.syncSource?.pluginId);
+    return (plugin?.sync?.feedFields ?? []).filter(fieldShowsInEdit);
+  }, [isPluginSource, plugins, feed?.syncSource?.pluginId]);
   // 16-14：MCP 订阅的取数配置走向导编辑模式（AI 栏不另起入口）
   const [mcpWizardOpen, setMcpWizardOpen] = useState(false);
   const isMCPFeed = feed?.sourceType === "mcp";
@@ -109,9 +128,28 @@ export function EditFeedDialog({
       setEffective(null);
       setError(null);
       setMergePreview(null);
+      const values: Record<string, string> = {};
+      for (const [fieldId, fieldValue] of Object.entries(feed.syncFields ?? {})) {
+        values[fieldId] = fieldValue ?? "";
+      }
+      setSyncFieldValues(values);
       /* eslint-enable react-hooks/set-state-in-effect */
     }
   }, [feed]);
+
+  // 额外字段初始值：订阅当前值 > 插件声明缺省值 > 空串（声明字段在目录落地后补齐缺省）
+  useEffect(() => {
+    if (!feed) return;
+    setSyncFieldValues((prev) => {
+      const next: Record<string, string> = { ...prev };
+      for (const field of syncFields) {
+        if (next[field.id] === undefined) {
+          next[field.id] = feed.syncFields?.[field.id] ?? field.default ?? "";
+        }
+      }
+      return next;
+    });
+  }, [syncFields, feed]);
 
   // 没保存过就以一览里的生效结果为准（保存后由 PATCH 的回显覆盖它）
   const shownEffective =
@@ -122,6 +160,55 @@ export function EditFeedDialog({
   // 52-3：名称清空 = 恢复默认名称（后端重新抓一次取 feed 标题，抓不到退可读域名名）。
   // 原先这里直接 `!title.trim()` 拦死，清空后保存按钮点不动。
   const isResetToDefault = open && title.trim() === "";
+
+  // 同步源额外字段控件：类型由插件声明决定，宿主只透传原始文本（不解析 / 不执行内容）。
+  const renderSyncFieldControl = (field: SyncFeedField) => {
+    const value = syncFieldValues[field.id] ?? "";
+    const setValue = (next: string) =>
+      setSyncFieldValues((prev) => ({ ...prev, [field.id]: next }));
+    const inputId = `sync-field-${field.id}`;
+    if (field.type === "textarea") {
+      return (
+        <TextArea
+          id={inputId}
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          placeholder={field.placeholder}
+          rows={3}
+          className="w-full text-sm"
+        />
+      );
+    }
+    if (field.type === "select") {
+      return (
+        <Select
+          ariaLabel={field.label}
+          value={value}
+          onChange={setValue}
+          options={(field.options ?? []).map((option) => ({
+            value: option.value,
+            label: option.label,
+          }))}
+          placeholder={field.placeholder}
+        />
+      );
+    }
+    return (
+      <input
+        id={inputId}
+        type={field.type === "password" ? "password" : "text"}
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        placeholder={field.placeholder}
+        autoComplete="off"
+        className={cn(
+          "w-full rounded-field border border-border bg-background px-3 py-2 text-sm",
+          "focus:outline-none focus:ring-2 focus:ring-primary/50",
+          "placeholder:text-muted-foreground",
+        )}
+      />
+    );
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -137,9 +224,24 @@ export function EditFeedDialog({
 
     setSubmitting(true);
     try {
-      // 改地址：先把地址这类“特殊”改动落地。撞车先挂起走内联「确认合并」；
-      // 地址失败则其它字段一个都不写，避免“部分保存成功却提示更新失败”的误导。
-      if (urlChanged) {
+      // 同步源托管订阅：不走本地合并预览，单次 PUT 把标题 / 地址 / 额外字段一起回写同步源；
+      // 远端拒绝（含重复地址 / 嵌套规则等）时后端原样带 message，这里直接回显，不弹合并。
+      if (isPluginSource) {
+        const syncFieldMap: Record<string, string> = {};
+        for (const field of syncFields) {
+          syncFieldMap[field.id] = syncFieldValues[field.id] ?? "";
+        }
+        await updateFeed.mutateAsync({
+          id: feed.id,
+          title: title.trim(),
+          folderId: feed.folderId,
+          summaryPromptReminder,
+          url: trimmedUrl,
+          syncFields: syncFieldMap,
+        });
+      } else if (urlChanged) {
+        // 本地 RSS：改地址先撞车探测，命中走内联「确认合并」；
+        // 地址失败则其它字段一个都不写，避免“部分保存成功却提示更新失败”的误导。
         let preview: FeedMergePreview | null = null;
         try {
           preview = await getFeedMergePreview(feed.id, trimmedUrl);
@@ -172,14 +274,15 @@ export function EditFeedDialog({
           }
           return;
         }
+      } else {
+        await updateFeed.mutateAsync({
+          id: feed.id,
+          title: title.trim(),
+          folderId: feed.folderId,
+          summaryPromptReminder,
+        });
       }
 
-      await updateFeed.mutateAsync({
-        id: feed.id,
-        title: title.trim(),
-        folderId: feed.folderId,
-        summaryPromptReminder,
-      });
       await updateFeedAI.mutateAsync({
         id: feed.id,
         autoTranslate,
@@ -207,8 +310,14 @@ export function EditFeedDialog({
         void queryClient.invalidateQueries({ queryKey: ["unreadCounts"] });
       }
       onOpenChange(false);
-    } catch {
-      setError(t("feeds.update_failed"));
+    } catch (err) {
+      // 同步源托管订阅：远端 / 上游拒绝的原文（如「Miniflux 拒绝请求：…」）直接回显；
+      // 本地 RSS 仍走通用兜底文案。
+      if (isPluginSource && err instanceof ApiError && err.message) {
+        setError(err.message);
+      } else {
+        setError(t("feeds.update_failed"));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -384,41 +493,33 @@ export function EditFeedDialog({
                   <Copy className="size-4" />
                 </button>
               )}
-              {/* 「修改」与「复制」并排、同款方形图标按钮：点它切换地址可编辑；同步源订阅锁只读 */}
-              {!isPluginSource && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (urlEditing) {
-                      // 退出编辑：把输入框复位回已保存的地址
-                      setUrl(feed?.url ?? "");
-                      setUrlEditing(false);
-                    } else {
-                      setUrlEditing(true);
-                    }
-                  }}
-                  title={urlEditing ? t("feeds.url_edit_cancel") : t("feeds.url_edit")}
-                  aria-label={urlEditing ? t("feeds.url_edit_cancel") : t("feeds.url_edit")}
-                  className={cn(
-                    "flex size-9 shrink-0 items-center justify-center rounded-[var(--radius)]",
-                    "border border-border bg-background text-muted-foreground",
-                    "transition-colors hover:bg-secondary hover:text-foreground",
-                  )}
-                >
-                  {urlEditing ? <X className="size-4" /> : <Pencil className="size-4" />}
-                </button>
-              )}
+              {/* 「修改」与「复制」并排、同款方形图标按钮：点它切换地址可编辑（默认只读展示） */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (urlEditing) {
+                    // 退出编辑：把输入框复位回已保存的地址
+                    setUrl(feed?.url ?? "");
+                    setUrlEditing(false);
+                  } else {
+                    setUrlEditing(true);
+                  }
+                }}
+                title={urlEditing ? t("feeds.url_edit_cancel") : t("feeds.url_edit")}
+                aria-label={urlEditing ? t("feeds.url_edit_cancel") : t("feeds.url_edit")}
+                className={cn(
+                  "flex size-9 shrink-0 items-center justify-center rounded-[var(--radius)]",
+                  "border border-border bg-background text-muted-foreground",
+                  "transition-colors hover:bg-secondary hover:text-foreground",
+                )}
+              >
+                {urlEditing ? <X className="size-4" /> : <Pencil className="size-4" />}
+              </button>
             </div>
-            {isPluginSource ? (
+            {urlEditing && (
               <p className="text-xs text-muted-foreground">
-                {t("feeds.sync_source_managed_hint")}
+                {t("feeds.url_change_hint")}
               </p>
-            ) : (
-              urlEditing && (
-                <p className="text-xs text-muted-foreground">
-                  {t("feeds.url_change_hint")}
-                </p>
-              )
             )}
           </div>
           {/* 16-14：MCP 订阅的取数配置入口（连接/工具 + 编辑按钮，进向导编辑模式） */}
@@ -449,6 +550,29 @@ export function EditFeedDialog({
                     })
                   : null}
               </div>
+            </div>
+          )}
+          {/* 同步源额外字段：声明来自插件 manifest 的 sync.feedFields，宿主通用渲染、原样回传 */}
+          {isPluginSource && syncFields.length > 0 && (
+            <div className="space-y-3">
+              <GroupLabel>{t("feeds.sync_fields_title")}</GroupLabel>
+              {syncFields.map((field) => (
+                <div key={field.id} className="space-y-1">
+                  <label
+                    htmlFor={`sync-field-${field.id}`}
+                    className="block text-sm font-medium text-foreground"
+                  >
+                    {field.label}
+                    {field.required && <span className="text-destructive"> *</span>}
+                  </label>
+                  {renderSyncFieldControl(field)}
+                  {field.help && (
+                    <p className="text-[11px] text-muted-foreground/70">
+                      {field.help}
+                    </p>
+                  )}
+                </div>
+              ))}
             </div>
           )}
           <div className="space-y-2">

@@ -37,12 +37,16 @@ export function useUpdateFeed() {
       folderId?: string;
       summaryPromptReminder?: string;
       sortOrder?: number;
+      url?: string;
+      syncFields?: Record<string, string>;
     }) =>
       updateFeed(payload.id, {
         title: payload.title,
         folderId: payload.folderId,
         summaryPromptReminder: payload.summaryPromptReminder,
         sortOrder: payload.sortOrder,
+        url: payload.url,
+        syncFields: payload.syncFields,
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["feeds"] });

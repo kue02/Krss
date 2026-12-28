@@ -1,12 +1,16 @@
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { isRefreshInProgress, refreshFeeds } from "@/api";
+import {
+  ApiError,
+  isRefreshInProgress,
+  moveFeedToFolder,
+  refreshFeeds,
+} from "@/api";
 import { showToast } from "@/stores/toast-store";
 import {
   useDeleteFeed,
   useFeeds,
-  useUpdateFeed,
   useUpdateFeedType,
 } from "@/hooks/useFeeds";
 import { useFolders } from "@/hooks/useFolders";
@@ -29,8 +33,7 @@ export function useFeedMenuActions(): Required<FeedMenuActions> & {
   const queryClient = useQueryClient();
   const { data: allFeeds = [] } = useFeeds();
   const { data: folders = [] } = useFolders();
-  const { mutate: deleteFeed } = useDeleteFeed();
-  const { mutate: updateFeed } = useUpdateFeed();
+  const { mutateAsync: deleteFeed } = useDeleteFeed();
   const { mutate: updateFeedType } = useUpdateFeedType();
   const openForFeed = useEditingFeedStore((state) => state.openForFeed);
 
@@ -43,31 +46,49 @@ export function useFeedMenuActions(): Required<FeedMenuActions> & {
   );
 
   const handleDeleteFeed = useCallback(
-    (feedId: string) => {
-      deleteFeed(feedId);
+    async (feedId: string) => {
+      try {
+        await deleteFeed(feedId);
+      } catch (err) {
+        // 同步源远端拒绝删除（规则 / 远端分类冲突等）时回显后端原文；失败条目保留本地。
+        showToast(
+          err instanceof ApiError && err.message
+            ? err.message
+            : t("feeds.delete_failed"),
+        );
+      }
     },
-    [deleteFeed],
+    [deleteFeed, t],
   );
 
   const handleMoveToFolder = useCallback(
-    (feedId: string, folderId: string | null) => {
+    async (feedId: string, folderId: string | null) => {
       const feed = allFeeds.find((item) => item.id === feedId);
       if (!feed) return;
 
-      if (folderId !== null) {
+      // 本地订阅要求目标文件夹同类型；同步源托管订阅跳过类型校验（远端自己判分类 / 嵌套）。
+      if (folderId !== null && feed.sourceType !== "plugin") {
         const folder = folders.find((item) => item.id === folderId);
         if (!folder || folder.type !== feed.type) {
           return;
         }
       }
 
-      updateFeed({
-        id: feedId,
-        title: feed.title,
-        folderId: folderId ?? undefined,
-      });
+      try {
+        await moveFeedToFolder(feedId, folderId);
+        queryClient.invalidateQueries({ queryKey: ["feeds"] });
+        queryClient.invalidateQueries({ queryKey: ["folders"] });
+        queryClient.invalidateQueries({ queryKey: ["unreadCounts"] });
+      } catch (err) {
+        // 远端拒绝移动（嵌套文件夹 / 根目录 / 分类不符等）时回显后端原文。
+        showToast(
+          err instanceof ApiError && err.message
+            ? err.message
+            : t("feeds.move_failed"),
+        );
+      }
     },
-    [allFeeds, folders, updateFeed],
+    [allFeeds, folders, queryClient, t],
   );
 
   const handleChangeFeedType = useCallback(
