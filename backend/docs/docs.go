@@ -3111,6 +3111,31 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/sync-source/add-policy": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync-source"
+                ],
+                "summary": "新增订阅路由策略（当前是否把新增订阅先交给同步源插件创建；active=false 即走本地 RSS/MCP）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.SyncSourceAddPolicy"
+                        }
+                    },
+                    "409": {
+                        "description": "多个同步源插件同时开启自动新增订阅",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/sync-source/status": {
             "get": {
                 "produces": [
@@ -8726,6 +8751,13 @@ const docTemplate = `{
                 "summaryPromptReminder": {
                     "type": "string"
                 },
+                "syncFields": {
+                    "description": "SyncFields 托管订阅额外字段 id → 原始文本值（宿主不解析内容）。",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
                 "syncSource": {
                     "description": "SyncSource 插件托管订阅的同步源展示信息（插件 id / 显示名 / 图标），供列表行图标角标使用。",
                     "allOf": [
@@ -9929,6 +9961,14 @@ const docTemplate = `{
                 "source": {
                     "type": "string"
                 },
+                "sync": {
+                    "description": "Sync 同步源通用订阅能力声明（manifest \"sync\" 段）：订阅写操作、额外字段、文件夹约束、新增路由。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.SyncCapabilities"
+                        }
+                    ]
+                },
                 "tier": {
                     "description": "Tier / Source 插件来源（builtin / official / thirdparty / community / local）",
                     "type": "string"
@@ -10990,8 +11030,19 @@ const docTemplate = `{
                 "summaryPromptReminder": {
                     "type": "string"
                 },
+                "syncFields": {
+                    "description": "SyncFields 可选：托管订阅额外字段整体覆盖；nil = 不改，非 nil（含空 map）= 回传覆盖。",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
                 "title": {
                     "description": "Title 允许留空：空 = 「恢复默认名称」（52-3，服务端重抓取取名，不是 400）。",
+                    "type": "string"
+                },
+                "url": {
+                    "description": "URL 可选：只托管订阅允许改地址；nil = 不改。",
                     "type": "string"
                 }
             }
@@ -12512,6 +12563,38 @@ const docTemplate = `{
                 },
                 "version": {
                     "type": "integer"
+                }
+            }
+        },
+        "krss_backend_internal_service.SyncSourceAddPolicy": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "allowNestedFolders": {
+                    "type": "boolean"
+                },
+                "feedFields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.SyncFeedField"
+                    }
+                },
+                "feedOperations": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "pluginId": {
+                    "type": "string"
+                },
+                "pluginName": {
+                    "type": "string"
+                },
+                "unavailableReason": {
+                    "type": "string"
                 }
             }
         },
@@ -14090,6 +14173,86 @@ const docTemplate = `{
                 "SurfaceViewToolbar",
                 "SurfaceEntryDetailFooter"
             ]
+        },
+        "plugin.SyncCapabilities": {
+            "type": "object",
+            "properties": {
+                "allowNestedFolders": {
+                    "description": "AllowNestedFolders 是否允许把托管订阅放进嵌套文件夹（有父级的文件夹）。\nnil / true = 允许（旧行为）；false = 拒绝并提示，新增订阅也受此约束。",
+                    "type": "boolean"
+                },
+                "feedFields": {
+                    "description": "FeedFields 插件额外订阅字段声明：宿主在订阅编辑弹层通用渲染，保存时原样回传插件。",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.SyncFeedField"
+                    }
+                },
+                "feedOperations": {
+                    "description": "FeedOperations 支持的订阅变更操作：create / update / delete。\n缺省 = 不支持任何写操作（旧插件只读行为不变）。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "newFeed": {
+                    "description": "NewFeed 新增订阅路由声明：开启后宿主把新增订阅先交给本插件创建（作为 plugin 托管订阅）。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.SyncNewFeedPolicy"
+                        }
+                    ]
+                }
+            }
+        },
+        "plugin.SyncFeedField": {
+            "type": "object",
+            "properties": {
+                "contexts": {
+                    "description": "Contexts 字段出现的位置：edit / create；缺省 = [\"edit\"]。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "default": {
+                    "type": "string"
+                },
+                "help": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "options": {
+                    "description": "type=select 时的候选值",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.Option"
+                    }
+                },
+                "placeholder": {
+                    "type": "string"
+                },
+                "required": {
+                    "type": "boolean"
+                },
+                "type": {
+                    "description": "text | textarea | select | password",
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.SyncNewFeedPolicy": {
+            "type": "object",
+            "properties": {
+                "enabledSettingKey": {
+                    "type": "string"
+                }
+            }
         },
         "plugin.Text": {
             "type": "object",
