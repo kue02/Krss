@@ -119,11 +119,14 @@ type SyncPushRequest struct {
 }
 
 // SyncPushFailure 一条回写失败。Retryable 仅表示是否值得马上重试，宿主都会保留待重试。
+// Code 可选：与 SyncError.Code 使用同一套通用取值；not_found 表示远端条目已不存在，
+// 宿主据此清理该远端 key 的映射并继续处理同一本地条目的其它别名，不把缺口拖成重试风暴。
 type SyncPushFailure struct {
 	EntryKey  string `json:"entryKey"`
 	Action    string `json:"action"`
 	Error     string `json:"error"`
 	Retryable bool   `json:"retryable"`
+	Code      string `json:"code,omitempty"`
 }
 
 // SyncPushResult 一次 push 调用的结果：逐条回报接受与失败，不得把失败吞成成功。

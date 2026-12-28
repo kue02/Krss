@@ -452,14 +452,6 @@ type syncFeedAccum struct {
 	iconURL    string
 }
 
-type syncStateApply struct {
-	entryID    int64
-	read       bool
-	starred    bool
-	curRead    bool
-	curStarred bool
-}
-
 // runSync 一轮完整同步（调用方已持有单飞标志）。
 func (s *syncSourceService) runSync(ctx context.Context, pluginID string) (SyncRunSummary, error) {
 	summary := SyncRunSummary{Ran: true, New: map[int64]int{}, Updated: map[int64]int{}}
@@ -497,8 +489,19 @@ func (s *syncSourceService) runSync(ctx context.Context, pluginID string) (SyncR
 		return a
 	}
 
+	// 同步开始前快照已有映射（remote key → 本地 entry id）：用于区分「既有别名刷新」与
+	// 「本轮新挂到既有本地 entry 的别名」，避免跨页重复条目被误判成新别名。
+	priorLinks, err := s.deps.Sync.ListEntryLinks(ctx, pluginID)
+	if err != nil {
+		return summary, err
+	}
+	priorLink := make(map[string]int64, len(priorLinks))
+	for _, link := range priorLinks {
+		priorLink[link.RemoteEntryKey] = link.EntryID
+	}
+
 	iconHashes := s.localRemoteIconHashes(ctx, pluginID)
-	nextCursor, pullErr := s.pullLoop(ctx, pluginID, invoker, state.Cursor, iconHashes, warn, acc)
+	nextCursor, pullErr := s.pullLoop(ctx, pluginID, invoker, state.Cursor, iconHashes, warn, acc, priorLink)
 	// 已入库的条目无论本轮最终成败都要走完后处理（记录刷新结果、规则、质量、图标）。
 	s.postProcessTouched(ctx, touched, &summary)
 	if pullErr != nil {
@@ -534,6 +537,7 @@ func (s *syncSourceService) pullLoop(
 	iconHashes map[string]string,
 	warn func(string, ...interface{}),
 	acc func(int64) *syncFeedAccum,
+	priorLink map[string]int64,
 ) (string, error) {
 	cursor := startCursor
 	for round := 0; round < syncSourceMaxPulls; round++ {
@@ -562,7 +566,7 @@ func (s *syncSourceService) pullLoop(
 				return "", err
 			}
 		}
-		if err := s.ingestEntries(ctx, pluginID, pull.Entries, warn, acc); err != nil {
+		if err := s.ingestEntries(ctx, pluginID, pull.Entries, warn, acc, priorLink); err != nil {
 			return "", err
 		}
 		if pull.Done {
@@ -617,13 +621,14 @@ func parseSyncTime(raw string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// ingestEntries 把一页远端条目入库：映射/收养、墓碑、入库管道、远端状态应用。
+// ingestEntries 把一页远端条目入库：映射/收养、墓碑、入库管道、按本地 entry 聚合远端状态应用。
 func (s *syncSourceService) ingestEntries(
 	ctx context.Context,
 	pluginID string,
 	entries []plugin.SyncEntry,
 	warn func(string, ...interface{}),
 	acc func(int64) *syncFeedAccum,
+	priorLink map[string]int64,
 ) error {
 	if len(entries) == 0 {
 		return nil
@@ -637,7 +642,19 @@ func (s *syncSourceService) ingestEntries(
 		feedLinkByKey[link.RemoteFeedKey] = link
 	}
 	now := nowRFC3339()
-	applies := make([]syncStateApply, 0, len(entries))
+
+	priorEntryIDs := make(map[int64]bool, len(priorLink))
+	for _, eid := range priorLink {
+		priorEntryIDs[eid] = true
+	}
+
+	// entry 聚合状态：newAlias 表示本轮有新别名挂到「同步前已有映射」的本地 entry。
+	type entryState struct {
+		entryID  int64
+		newAlias bool
+	}
+	states := make([]entryState, 0, len(entries))
+	stateIndex := make(map[int64]int)
 
 	for _, remote := range entries {
 		key := strings.TrimSpace(remote.Key)
@@ -726,19 +743,10 @@ func (s *syncSourceService) ingestEntries(
 			}
 		}
 
-		existingLink, err := s.deps.Sync.GetEntryLinkByEntryID(ctx, pluginID, targetEntryID)
-		if err != nil {
+		// 多对一：不再因同一本地 entry 已有其它远端映射而跳过；直接 upsert 映射并记录本次远端状态。
+		newAlias := priorEntryIDs[targetEntryID] && priorLink[key] != targetEntryID
+		if err := s.deps.Sync.UpsertEntryLink(ctx, pluginID, key, targetEntryID, feed.ID, remote.Read, remote.Starred, now); err != nil {
 			return err
-		}
-		if existingLink != nil && existingLink.RemoteEntryKey != key {
-			// 同一本地条目已被另一远端 key 映射（重复条目）：不覆盖已有映射。
-			warn("条目 %s 与已映射的远端条目 %s 指向同一本地条目，已跳过映射", key, existingLink.RemoteEntryKey)
-			continue
-		}
-		if existingLink == nil || existingLink.RemoteEntryKey != key {
-			if err := s.deps.Sync.UpsertEntryLink(ctx, pluginID, key, targetEntryID, feed.ID, now); err != nil {
-				return err
-			}
 		}
 
 		accum := acc(feed.ID)
@@ -749,43 +757,82 @@ func (s *syncSourceService) ingestEntries(
 		} else if !entryContentEqual(*oldEntry, entry) {
 			accum.updatedCnt++
 		}
-		curRead, curStarred := false, false
-		if oldEntry != nil {
-			curRead = oldEntry.Read
-			curStarred = oldEntry.Starred
+
+		if idx, ok := stateIndex[targetEntryID]; ok {
+			states[idx].newAlias = states[idx].newAlias || newAlias
+		} else {
+			stateIndex[targetEntryID] = len(states)
+			states = append(states, entryState{entryID: targetEntryID, newAlias: newAlias})
 		}
-		applies = append(applies, syncStateApply{
-			entryID:    targetEntryID,
-			read:       remote.Read,
-			starred:    remote.Starred,
-			curRead:    curRead,
-			curStarred: curStarred,
-		})
 	}
 
-	// 远端 read/starred 应用：有 pending outbox 的条目不回声（用户本地意图优先）。
-	if len(applies) == 0 {
+	// 远端 read/starred 聚合应用：有 pending outbox 的条目不回声（用户本地意图优先）。
+	if len(states) == 0 {
 		return nil
 	}
-	ids := make([]int64, 0, len(applies))
-	for _, a := range applies {
-		ids = append(ids, a.entryID)
+	ids := make([]int64, 0, len(states))
+	for _, st := range states {
+		ids = append(ids, st.entryID)
 	}
 	pending, err := s.deps.Sync.PendingOutboxEntryIDs(ctx, pluginID, ids)
 	if err != nil {
 		return err
 	}
-	for _, a := range applies {
-		if pending[a.entryID] {
+
+	for _, st := range states {
+		links, err := s.deps.Sync.ListEntryLinksByEntryID(ctx, pluginID, st.entryID)
+		if err != nil {
+			return err
+		}
+		if len(links) == 0 || pending[st.entryID] {
 			continue
 		}
-		if a.read != a.curRead {
-			if err := s.deps.Entries.UpdateReadStatus(ctx, a.entryID, a.read); err != nil {
+		// 读：所有别名都已读才算已读；星标：任一别名星标即星标。
+		aggRead := true
+		aggStar := false
+		for _, l := range links {
+			aggRead = aggRead && l.RemoteRead
+			aggStar = aggStar || l.RemoteStarred
+		}
+		local, err := s.deps.Entries.GetByID(ctx, st.entryID)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("读取本地条目 %d 失败: %w", st.entryID, err)
+		}
+
+		if st.newAlias {
+			// 新别名加入既有映射的本地 entry：以本地当前状态为准，不被新别名覆盖；
+			// 聚合与本地不一致的维度入队本地状态 outbox，由 flush 扇出到全部别名收敛（自愈路径）。
+			if aggRead != local.Read {
+				action := plugin.SyncActionUnread
+				if local.Read {
+					action = plugin.SyncActionRead
+				}
+				if _, err := s.deps.Sync.EnqueueOutbox(ctx, pluginID, st.entryID, action, now); err != nil {
+					return err
+				}
+			}
+			if aggStar != local.Starred {
+				action := plugin.SyncActionUnstar
+				if local.Starred {
+					action = plugin.SyncActionStar
+				}
+				if _, err := s.deps.Sync.EnqueueOutbox(ctx, pluginID, st.entryID, action, now); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+
+		if aggRead != local.Read {
+			if err := s.deps.Entries.UpdateReadStatus(ctx, st.entryID, aggRead); err != nil {
 				return fmt.Errorf("应用远端已读状态失败: %w", err)
 			}
 		}
-		if a.starred != a.curStarred {
-			if err := s.deps.Entries.UpdateStarredStatus(ctx, a.entryID, a.starred); err != nil {
+		if aggStar != local.Starred {
+			if err := s.deps.Entries.UpdateStarredStatus(ctx, st.entryID, aggStar); err != nil {
 				return fmt.Errorf("应用远端星标状态失败: %w", err)
 			}
 		}
@@ -1276,22 +1323,46 @@ func (s *syncSourceService) flushOutboxNow(ctx context.Context, pluginID string)
 		if len(items) == 0 {
 			return nil
 		}
+
+		// 每个父 outbox 行展开全部别名；(EntryKey, Action) 复合键归类，status / star 互不串维度。
+		type pushOutcome struct {
+			item    repository.PluginSyncOutboxItem
+			aliases []string
+		}
+		outcomes := make([]pushOutcome, 0, len(items))
 		changes := make([]plugin.SyncChange, 0, len(items))
-		// 同一远端 EntryKey 可能对应两条 change（status + star），归类必须用 (EntryKey, Action) 复合键，
-		// 不能只用 EntryKey，否则 Accepted/Failed/未回报会互相串维度。
-		byKey := make(map[outboxPushKey]repository.PluginSyncOutboxItem, len(items))
+		seenChange := make(map[outboxPushKey]bool, len(items))
+
 		for _, item := range items {
-			if strings.TrimSpace(item.RemoteEntryKey) == "" {
-				// 映射已不存在的悬挂行：直接清理。
+			aliases, err := s.deps.Sync.ListEntryLinksByEntryID(ctx, pluginID, item.EntryID)
+			if err != nil {
+				return err
+			}
+			if len(aliases) == 0 {
+				// 全部别名映射已不存在（悬挂 outbox）：清理父行。
 				_ = s.deps.Sync.DeleteOutbox(ctx, pluginID, item.EntryID)
 				continue
 			}
-			changes = append(changes, plugin.SyncChange{EntryKey: item.RemoteEntryKey, Action: item.Action})
-			byKey[outboxPushKey{entryKey: item.RemoteEntryKey, action: item.Action}] = item
+			aliasKeys := make([]string, 0, len(aliases))
+			seenAlias := make(map[string]bool, len(aliases))
+			for _, a := range aliases {
+				if seenAlias[a.RemoteEntryKey] {
+					continue
+				}
+				seenAlias[a.RemoteEntryKey] = true
+				aliasKeys = append(aliasKeys, a.RemoteEntryKey)
+				key := outboxPushKey{entryKey: a.RemoteEntryKey, action: item.Action}
+				if !seenChange[key] {
+					seenChange[key] = true
+					changes = append(changes, plugin.SyncChange{EntryKey: a.RemoteEntryKey, Action: item.Action})
+				}
+			}
+			outcomes = append(outcomes, pushOutcome{item: item, aliases: aliasKeys})
 		}
 		if len(changes) == 0 {
 			continue
 		}
+
 		payload, err := json.Marshal(plugin.SyncRequest{Op: plugin.SyncOpPush, Changes: changes})
 		if err != nil {
 			return err
@@ -1300,68 +1371,94 @@ func (s *syncSourceService) flushOutboxNow(ctx context.Context, pluginID string)
 		result, err := invoker.InvokeCapability(pushCtx, pluginID, plugin.CapabilityKeySyncSource, payload)
 		cancel()
 		if err != nil {
-			for _, ch := range changes {
-				item := byKey[outboxPushKey{entryKey: ch.EntryKey, action: ch.Action}]
-				_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, ch.Action, item.Kind, err.Error())
+			// 调用层失败：每个父行记一次失败并保留；不删任何映射/父行。
+			for _, oc := range outcomes {
+				_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, oc.item.EntryID, oc.item.Action, oc.item.Kind, err.Error())
 			}
 			return fmt.Errorf("同步源 push 调用失败: %w", err)
 		}
 		var resp plugin.SyncResponse
 		if len(result.Payload) > 0 {
 			if err := json.Unmarshal(result.Payload, &resp); err != nil {
-				for _, ch := range changes {
-					item := byKey[outboxPushKey{entryKey: ch.EntryKey, action: ch.Action}]
-					_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, ch.Action, item.Kind, "push 响应解析失败")
+				for _, oc := range outcomes {
+					_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, oc.item.EntryID, oc.item.Action, oc.item.Kind, "push 响应解析失败")
 				}
 				return fmt.Errorf("同步源 push 响应解析失败: %w", err)
 			}
 		}
 		if resp.Push == nil {
-			for _, ch := range changes {
-				item := byKey[outboxPushKey{entryKey: ch.EntryKey, action: ch.Action}]
-				_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, ch.Action, item.Kind, "push 响应缺少 push 字段")
+			for _, oc := range outcomes {
+				_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, oc.item.EntryID, oc.item.Action, oc.item.Kind, "push 响应缺少 push 字段")
 			}
 			return errors.New("同步源 push 响应缺少 push 字段")
 		}
-		handled := make(map[outboxPushKey]bool, len(changes))
-		deleted := 0
-		for _, accepted := range resp.Push.Accepted {
-			key := outboxPushKey{entryKey: accepted.EntryKey, action: accepted.Action}
-			item, ok := byKey[key]
-			if !ok {
-				continue
-			}
-			handled[key] = true
-			ok, err := s.deps.Sync.MarkOutboxAccepted(ctx, pluginID, item.EntryID, accepted.Action, item.Kind)
-			if err != nil {
-				return err
-			}
-			if ok {
-				deleted++
-			}
+
+		accepted := make(map[outboxPushKey]bool)
+		notFound := make(map[outboxPushKey]bool)
+		failed := make(map[outboxPushKey]string)
+		for _, acceptedChange := range resp.Push.Accepted {
+			accepted[outboxPushKey{entryKey: acceptedChange.EntryKey, action: acceptedChange.Action}] = true
 		}
-		for _, failed := range resp.Push.Failed {
-			key := outboxPushKey{entryKey: failed.EntryKey, action: failed.Action}
-			item, ok := byKey[key]
-			if !ok {
+		for _, f := range resp.Push.Failed {
+			key := outboxPushKey{entryKey: f.EntryKey, action: f.Action}
+			if strings.TrimSpace(f.Code) == plugin.SyncErrorCodeNotFound {
+				notFound[key] = true
 				continue
 			}
-			handled[key] = true
-			errMsg := strings.TrimSpace(failed.Error)
+			errMsg := strings.TrimSpace(f.Error)
 			if errMsg == "" {
 				errMsg = "插件回报失败"
 			}
-			if err := s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, failed.Action, item.Kind, errMsg); err != nil {
-				return err
-			}
+			failed[key] = errMsg
 		}
+		// 插件未回报的 change 按失败处理。
 		for _, ch := range changes {
 			key := outboxPushKey{entryKey: ch.EntryKey, action: ch.Action}
-			if handled[key] {
+			if accepted[key] || notFound[key] {
 				continue
 			}
-			item := byKey[key]
-			_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, ch.Action, item.Kind, "插件未回报该条结果")
+			if _, ok := failed[key]; !ok {
+				failed[key] = "插件未回报该条结果"
+			}
+		}
+
+		deleted := 0
+		for _, oc := range outcomes {
+			converged := true
+			var errMsgs []string
+			for _, alias := range oc.aliases {
+				key := outboxPushKey{entryKey: alias, action: oc.item.Action}
+				switch {
+				case accepted[key]:
+					_ = s.deps.Sync.MarkEntryLinkRemoteState(ctx, pluginID, alias, oc.item.Action)
+				case notFound[key]:
+					// 远端条目已删除：清理该别名映射，视为该别名已收敛；其它别名继续。
+					_ = s.deps.Sync.DeleteEntryLink(ctx, pluginID, alias)
+				default:
+					converged = false
+					if msg, ok := failed[key]; ok {
+						errMsgs = append(errMsgs, alias+": "+msg)
+					}
+				}
+			}
+			if converged {
+				ok, err := s.deps.Sync.MarkOutboxAccepted(ctx, pluginID, oc.item.EntryID, oc.item.Action, oc.item.Kind)
+				if err != nil {
+					return err
+				}
+				if ok {
+					deleted++
+				}
+				continue
+			}
+			// 还有未收敛别名：保留父 outbox，记一次失败；不删其它别名映射，也不动其它维度行。
+			msg := strings.Join(errMsgs, "; ")
+			if msg == "" {
+				msg = "插件回报失败"
+			}
+			if err := s.deps.Sync.RecordOutboxFailure(ctx, pluginID, oc.item.EntryID, oc.item.Action, oc.item.Kind, msg); err != nil {
+				return err
+			}
 		}
 		if deleted == 0 {
 			// 这一批没有成功删除任何行：停手，等下次触发重试，避免空转。

@@ -1426,8 +1426,9 @@ func runMigrations(db *sql.DB) error {
 			entry_id         INTEGER NOT NULL,
 			feed_id          INTEGER NOT NULL,
 			created_at       TEXT NOT NULL,
+			remote_read      INTEGER NOT NULL DEFAULT 0,
+			remote_starred   INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (plugin_id, remote_entry_key),
-			UNIQUE (entry_id),
 			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE,
 			FOREIGN KEY (feed_id) REFERENCES feeds(id) ON DELETE CASCADE
 		)
@@ -1436,6 +1437,9 @@ func runMigrations(db *sql.DB) error {
 	}
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_plugin_sync_entries_plugin_feed ON plugin_sync_entries(plugin_id, feed_id)`); err != nil {
 		return fmt.Errorf("create plugin_sync_entries index: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_plugin_sync_entries_plugin_entry ON plugin_sync_entries(plugin_id, entry_id)`); err != nil {
+		return fmt.Errorf("create plugin_sync_entries entry index: %w", err)
 	}
 	if _, err := db.Exec(`
 		CREATE TABLE IF NOT EXISTS plugin_sync_outbox (
@@ -1488,6 +1492,100 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("add feeds.sync_fields column: %w", err)
 	}
 
+	// Migration 85: 同步条目映射改为通用多对一（同一本地 entry 可被同一插件多个远端 entry key 映射）。
+	// 重建 plugin_sync_entries：去掉 UNIQUE(entry_id)，新增 remote_read/remote_starred（各别名最近一次已知远端状态，
+	// 从 entries.read/starred 回填），保留级联外键，补 (plugin_id, entry_id) 索引。
+	// 检测到 remote_read 列已存在则整体跳过（幂等）；清空游标只发生在真正重建的那一次。
+	if err := migrateSyncEntriesMultiAlias(db); err != nil {
+		return fmt.Errorf("migrate sync entries multi alias: %w", err)
+	}
+
+	return nil
+}
+
+// migrateSyncEntriesMultiAlias 重建 plugin_sync_entries 支持多对一映射（见 Migration 85 注释）。
+// 已迁移库（remote_read 列存在）直接返回；旧库在事务内重建并回填远端状态，同时一次性清空同步游标，
+// 让下次同步对当前数据做首轮全量拉取，补建历史被跳过的重复映射。
+func migrateSyncEntriesMultiAlias(db *sql.DB) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info('plugin_sync_entries')`)
+	if err != nil {
+		return fmt.Errorf("inspect sync entries columns: %w", err)
+	}
+	hasRemoteState := false
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan sync entries column: %w", err)
+		}
+		if name == "remote_read" {
+			hasRemoteState = true
+		}
+	}
+	rows.Close()
+	if hasRemoteState {
+		return nil
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin sync entries multi-alias migration: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`
+		CREATE TABLE plugin_sync_entries_new (
+			plugin_id        TEXT NOT NULL,
+			remote_entry_key TEXT NOT NULL,
+			entry_id         INTEGER NOT NULL,
+			feed_id          INTEGER NOT NULL,
+			created_at       TEXT NOT NULL,
+			remote_read      INTEGER NOT NULL DEFAULT 0,
+			remote_starred   INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (plugin_id, remote_entry_key),
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE,
+			FOREIGN KEY (feed_id) REFERENCES feeds(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create sync_entries_new table: %w", err)
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO plugin_sync_entries_new
+			(plugin_id, remote_entry_key, entry_id, feed_id, created_at, remote_read, remote_starred)
+		SELECT m.plugin_id, m.remote_entry_key, m.entry_id, m.feed_id, m.created_at,
+			COALESCE(e.read, 0), COALESCE(e.starred, 0)
+		FROM plugin_sync_entries m
+		LEFT JOIN entries e ON e.id = m.entry_id
+	`); err != nil {
+		return fmt.Errorf("copy sync entries rows: %w", err)
+	}
+	// 旧表索引随表删除；先显式 DROP 已知索引，避免重建后的索引名冲突。
+	if _, err := tx.Exec(`DROP INDEX IF EXISTS idx_plugin_sync_entries_plugin_feed`); err != nil {
+		return fmt.Errorf("drop old sync_entries feed index: %w", err)
+	}
+	if _, err := tx.Exec(`DROP INDEX IF EXISTS idx_plugin_sync_entries_plugin_entry`); err != nil {
+		return fmt.Errorf("drop old sync_entries entry index: %w", err)
+	}
+	if _, err := tx.Exec(`DROP TABLE plugin_sync_entries`); err != nil {
+		return fmt.Errorf("drop old sync_entries table: %w", err)
+	}
+	if _, err := tx.Exec(`ALTER TABLE plugin_sync_entries_new RENAME TO plugin_sync_entries`); err != nil {
+		return fmt.Errorf("rename sync_entries_new: %w", err)
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_plugin_sync_entries_plugin_feed ON plugin_sync_entries(plugin_id, feed_id)`); err != nil {
+		return fmt.Errorf("recreate sync_entries feed index: %w", err)
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_plugin_sync_entries_plugin_entry ON plugin_sync_entries(plugin_id, entry_id)`); err != nil {
+		return fmt.Errorf("recreate sync_entries entry index: %w", err)
+	}
+	// 一次性清空游标：让下次同步做首轮全量拉取，补建历史被唯一约束跳过的重复 key 映射并自愈。
+	// 仅在本次真正重建表的分支执行；已迁移库重复 Migrate/重启不会再清空游标。
+	if _, err := tx.Exec(`UPDATE plugin_sync_state SET cursor = ''`); err != nil {
+		return fmt.Errorf("reset sync state cursor: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit sync entries multi-alias migration: %w", err)
+	}
 	return nil
 }
 

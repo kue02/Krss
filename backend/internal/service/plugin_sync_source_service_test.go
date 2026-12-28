@@ -454,7 +454,7 @@ func TestSyncSource_IngestEntries_AdoptTombstonePipelineAndRemoteState(t *testin
 
 	// 用户对 e1 有 pending outbox（unread）：远端 read=true 不得覆盖本地，也不得回声清掉 outbox。
 	// EnqueueOutbox 要求条目已映射到同步源，先写映射（后续同步会复用同一映射）。
-	require.NoError(t, env.syncRepo.UpsertEntryLink(ctx, syncTestPluginID, "e1", adoptHashID, feed.ID, time.Now().UTC().Format(time.RFC3339)))
+	require.NoError(t, env.syncRepo.UpsertEntryLink(ctx, syncTestPluginID, "e1", adoptHashID, feed.ID, false, false, time.Now().UTC().Format(time.RFC3339)))
 	ok, err := env.syncRepo.EnqueueOutbox(ctx, syncTestPluginID, adoptHashID, plugin.SyncActionUnread, time.Now().UTC().Format(time.RFC3339))
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -683,7 +683,7 @@ func TestSyncSource_Outbox_UserActionsDedupeLatestPartialAcceptFailure(t *testin
 	require.Len(t, items, 1)
 	require.Equal(t, "e2", items[0].RemoteEntryKey)
 	require.Equal(t, plugin.SyncActionRead, items[0].Action)
-	require.Equal(t, "again", items[0].LastError)
+	require.Equal(t, "e2: again", items[0].LastError)
 	require.Equal(t, 2, items[0].Attempts)
 
 	// 调用失败：行保留，attempts 累加。

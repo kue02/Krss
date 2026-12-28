@@ -184,3 +184,94 @@ func TestMigration84AddsFeedSyncFields(t *testing.T) {
 
 	require.NoError(t, db.Migrate(conn))
 }
+
+// Migration 85: 同步条目映射改为多对一（去掉 UNIQUE(entry_id)，加 remote_read/remote_starred 并回填）。
+// 模拟 84 旧库升级：旧行保留、状态回填、同 entry 可挂多个远端 key、级联删除、首次重建清空游标；
+// 二次 Migrate 幂等，不再重复清空游标。
+func TestMigrate_SyncEntriesMultiAliasUpgrade(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { conn.Close() })
+
+	_, err = conn.Exec(`INSERT INTO feeds (id, title, url, created_at, updated_at) VALUES (10, 'f', 'https://example.com/f', 'now', 'now')`)
+	require.NoError(t, err)
+	// entry 20 已读+星标，entry 21 未读未星标：用于回填校验。
+	_, err = conn.Exec(`INSERT INTO entries (id, feed_id, hash, url, read, starred, created_at, updated_at) VALUES
+		(20, 10, 'h1', 'https://example.com/1', 1, 1, 'now', 'now'),
+		(21, 10, 'h2', 'https://example.com/2', 0, 0, 'now', 'now')`)
+	require.NoError(t, err)
+	_, err = conn.Exec(`INSERT INTO plugin_sync_state (plugin_id, cursor, last_sync_at, last_attempt_at, last_error, last_warning, updated_at)
+		VALUES ('mf', 'old-cursor', 'now', 'now', '', '', 'now')`)
+	require.NoError(t, err)
+
+	// 退回 84 旧 schema：UNIQUE(entry_id)，无 remote_read/remote_starred 列。
+	_, err = conn.Exec(`DROP TABLE plugin_sync_entries`)
+	require.NoError(t, err)
+	_, err = conn.Exec(`
+		CREATE TABLE plugin_sync_entries (
+			plugin_id        TEXT NOT NULL,
+			remote_entry_key TEXT NOT NULL,
+			entry_id         INTEGER NOT NULL,
+			feed_id          INTEGER NOT NULL,
+			created_at       TEXT NOT NULL,
+			PRIMARY KEY (plugin_id, remote_entry_key),
+			UNIQUE (entry_id),
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE,
+			FOREIGN KEY (feed_id) REFERENCES feeds(id) ON DELETE CASCADE
+		)`)
+	require.NoError(t, err)
+	_, err = conn.Exec(`INSERT INTO plugin_sync_entries (plugin_id, remote_entry_key, entry_id, feed_id, created_at) VALUES
+		('mf', 're1', 20, 10, 'now'),
+		('mf', 're2', 21, 10, 'now')`)
+	require.NoError(t, err)
+	_, err = conn.Exec(`PRAGMA user_version = 84`)
+	require.NoError(t, err)
+
+	// 升级到 85。
+	require.NoError(t, db.Migrate(conn))
+
+	var version int
+	require.NoError(t, conn.QueryRow(`PRAGMA user_version`).Scan(&version))
+	require.Equal(t, db.SchemaVersion, version)
+
+	// 旧行保留，远端状态从 entries 回填。
+	var read1, star1, read2, star2 int
+	require.NoError(t, conn.QueryRow(`SELECT remote_read, remote_starred FROM plugin_sync_entries WHERE remote_entry_key = 're1'`).Scan(&read1, &star1))
+	require.Equal(t, 1, read1)
+	require.Equal(t, 1, star1)
+	require.NoError(t, conn.QueryRow(`SELECT remote_read, remote_starred FROM plugin_sync_entries WHERE remote_entry_key = 're2'`).Scan(&read2, &star2))
+	require.Equal(t, 0, read2)
+	require.Equal(t, 0, star2)
+
+	// 首次重建清空游标（一次性首轮全量拉取）。
+	var cursor string
+	require.NoError(t, conn.QueryRow(`SELECT cursor FROM plugin_sync_state WHERE plugin_id = 'mf'`).Scan(&cursor))
+	require.Equal(t, "", cursor)
+
+	// 多对一：同 entry 再挂一个远端 key 不再撞 UNIQUE(entry_id)。
+	_, err = conn.Exec(`INSERT INTO plugin_sync_entries (plugin_id, remote_entry_key, entry_id, feed_id, created_at, remote_read, remote_starred)
+		VALUES ('mf', 're3', 20, 10, 'now', 1, 1)`)
+	require.NoError(t, err)
+	var aliases int
+	require.NoError(t, conn.QueryRow(`SELECT COUNT(*) FROM plugin_sync_entries WHERE entry_id = 20`).Scan(&aliases))
+	require.Equal(t, 2, aliases)
+
+	// 二次 Migrate 幂等：游标不再被清空（先写入一个保留值再迁移）。
+	_, err = conn.Exec(`UPDATE plugin_sync_state SET cursor = 'keep-me' WHERE plugin_id = 'mf'`)
+	require.NoError(t, err)
+	require.NoError(t, db.Migrate(conn))
+	require.NoError(t, conn.QueryRow(`SELECT cursor FROM plugin_sync_state WHERE plugin_id = 'mf'`).Scan(&cursor))
+	require.Equal(t, "keep-me", cursor, "已迁移库重复 Migrate 不得再次清空游标")
+
+	// 级联：删除 feed 10，映射与 outbox 一并清掉。
+	_, err = conn.Exec(`INSERT INTO plugin_sync_outbox (plugin_id, entry_id, kind, action, created_at, updated_at) VALUES
+		('mf', 20, 'status', 'read', 'now', 'now')`)
+	require.NoError(t, err)
+	_, err = conn.Exec(`DELETE FROM feeds WHERE id = 10`)
+	require.NoError(t, err)
+	var entryLinks, outboxRows int
+	require.NoError(t, conn.QueryRow(`SELECT COUNT(*) FROM plugin_sync_entries`).Scan(&entryLinks))
+	require.Equal(t, 0, entryLinks)
+	require.NoError(t, conn.QueryRow(`SELECT COUNT(*) FROM plugin_sync_outbox`).Scan(&outboxRows))
+	require.Equal(t, 0, outboxRows)
+}
