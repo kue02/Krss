@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { showToast } from "@/stores/toast-store";
 import { exportPluginFiles, invokePluginAction } from "./api";
+import { openAreaView } from "./areaHostStore";
+import { parseActionResult } from "./action-result";
 import type {
   PluginContribution,
   PluginInvokeResult,
@@ -67,6 +69,14 @@ export function useInvokePluginAction(contribution: PluginContribution) {
       // hostOps 失败时后端回执里带逐条 errors；优先播报失败原因，避免同时弹插件成功文案。
       if (hostErrors.length > 0) {
         showToast(hostErrors.join("；"));
+      } else if (result.kind === "dialog") {
+        // 旧轨右键 / 工具栏动作返回 dialog：菜单一点就卸载，挂在触发方身上的弹窗会跟着消失。
+        // 压进全局结果模态框（App 顶层 AreaHost 容器），结果页不会随菜单一起卸载。
+        openAreaView({
+          kind: "result",
+          plugin,
+          response: parseActionResult(result),
+        });
       } else if (message) {
         showToast(message);
       }

@@ -44,6 +44,32 @@ describe("parseActionResult（§4.2 kind 分派 + 回退）", () => {
     expect(result).toEqual({ kind: "dialog", title: "注意", body: "正文", danger: true });
   });
 
+  it("dialog 携带 copy 时保留；空串/非字符串回落为 undefined", () => {
+    const withCopy = parseActionResult({
+      kind: "dialog",
+      payload: { title: "注意", body: "正文", copy: "https://e.x/share/abc" },
+    });
+    expect(withCopy).toEqual({
+      kind: "dialog",
+      title: "注意",
+      body: "正文",
+      danger: false,
+      copy: "https://e.x/share/abc",
+    });
+
+    const blank = parseActionResult({
+      kind: "dialog",
+      payload: { title: "注意", body: "正文", copy: "" },
+    });
+    expect(blank).toEqual({ kind: "dialog", title: "注意", body: "正文", danger: false, copy: undefined });
+
+    const nonString = parseActionResult({
+      kind: "dialog",
+      payload: { title: "注意", body: "正文", copy: 42 },
+    });
+    expect(nonString).toEqual({ kind: "dialog", title: "注意", body: "正文", danger: false, copy: undefined });
+  });
+
   it("qr：保留 redirect（风控安全验证跳转）", () => {
     const result = parseActionResult({
       kind: "qr",

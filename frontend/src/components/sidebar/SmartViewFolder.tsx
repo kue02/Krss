@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ListBox, Skeleton } from "@heroui/react";
-import { Pencil, RefreshCw, Share2, Trash2 } from "lucide-react";
+import { Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { Ripple } from "m3-ripple";
 import { cn } from "@/lib/utils";
 import {
@@ -19,11 +19,11 @@ import { ViewIcon } from "@/components/automation/ViewIcon";
 import { useCategoryState } from "@/hooks/useCategoryState";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { getViewMatchedFeeds } from "@/api";
-import { useShareLinkDialogStore } from "@/stores/share-link-dialog-store";
 import type { FilterRule, ViewMatchedFeed } from "@/types/filters";
 import type { ContentType, Feed, FeedSyncSource, Folder } from "@/types/api";
 import { FeedItem } from "./FeedItem";
 import { feedItemStyles, sidebarItemIconStyles } from "./styles";
+import { PluginSlot } from "@/plugins/PluginSlot";
 
 /**
  * 把后端返回的「匹配订阅」合并进侧栏已有的 Feed 元数据（标题/地址/图标等）。
@@ -125,15 +125,6 @@ export function SmartViewFolder({
     [data, feeds],
   );
 
-  /** 生成这个智能文件夹（保存的筛选视图）的只读分享链接 */
-  const handleShare = () => {
-    useShareLinkDialogStore.getState().openShareLinkDialog({
-      targetType: "smart_folder",
-      targetId: view.id,
-      targetName: view.name,
-    });
-  };
-
   return (
     <div>
       <ContextMenu>
@@ -193,10 +184,12 @@ export function SmartViewFolder({
             <Pencil className="size-4 shrink-0 text-muted-foreground" />
             {t("actions.edit")}
           </ContextMenuItem>
-          <ContextMenuItem onClick={handleShare}>
-            <Share2 className="size-4 shrink-0 text-muted-foreground" />
-            {t("actions.share")}
-          </ContextMenuItem>
+          {/* 插件贡献项：挂在删除组之上；宿主不再内置分享入口 */}
+          <PluginSlot
+            surface="filter.contextmenu"
+            variant="menu"
+            selection={{ filterId: view.id }}
+          />
           <ContextMenuSeparator />
           <ContextMenuItem
             className="text-destructive focus:text-destructive"

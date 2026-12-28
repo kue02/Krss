@@ -159,6 +159,7 @@ export type PluginSelection = {
   entryIds?: string[];
   feedIds?: string[];
   filterId?: string;
+  folderId?: string;
   viewId?: string;
   textRange?: { start: number; end: number; text: string };
 };
@@ -225,6 +226,11 @@ export type PluginContribution = {
    * 声明了 page 的贡献渲染成沙箱 iframe 面板（见 PluginPanel），不带 action。
    */
   page?: string;
+  /**
+   * 富页面（settings.section 带 page）容器的建议高度（px）；缺省由宿主回落通用值。
+   * 只对带 page 的贡献有意义。
+   */
+  height?: number;
   /**
    * 主机后缀匹配（如 bilibili.com / youtube.com）：前端按当前条目 URL 的 host 过滤；
    * 空 = 不限制。只对带 page 的富面板有意义。
@@ -632,7 +638,7 @@ export type HostOp =
 export type ActionResponse =
   | { kind: "toast"; message: string; level?: "success" | "error" | "info" }
   | { kind: "inline"; message: string; level?: "success" | "error" | "info" }
-  | { kind: "dialog"; title: string; body: string; danger?: boolean }
+  | { kind: "dialog"; title: string; body: string; danger?: boolean; copy?: string }
   | {
       kind: "qr";
       /** 二维码图片（data URL 或图床 URL）；兼容旧字段 `url`（宿主解析时回退） */

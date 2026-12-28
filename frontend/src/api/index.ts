@@ -111,10 +111,6 @@ import type {
   FavoriteSyncResponse,
   SiteCredential,
 } from "@/types/favorites";
-import type {
-  CreateShareLinkPayload,
-  ShareLink,
-} from "@/types/share";
 
 // 登录 token 存 localStorage（键名见 LS_KEYS.authToken）
 const TOKEN_SPEC = LS_KEYS.authToken;
@@ -2491,25 +2487,6 @@ export async function createMCPOutboundToken(): Promise<MCPOutboundTokenResponse
 
 export async function revokeMCPOutboundToken(): Promise<void> {
   return request<void>("/api/mcp/outbound/token", { method: "DELETE" });
-}
-
-// ---------------------------------------------------------------------------
-// 只读分享链接（issue #26）：公开端点不走登录态，这里只是管理接口
-// ---------------------------------------------------------------------------
-
-export async function listShareLinks(): Promise<ShareLink[]> {
-  return request<ShareLink[]>("/api/share-links");
-}
-
-export async function createShareLink(payload: CreateShareLinkPayload): Promise<ShareLink> {
-  return request<ShareLink>("/api/share-links", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function deleteShareLink(id: string): Promise<void> {
-  return request<void>(`/api/share-links/${id}`, { method: "DELETE" });
 }
 
 // ---------------------------------------------------------------------------

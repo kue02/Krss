@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   invokePluginAction: vi.fn(),
   exportPluginFiles: vi.fn(),
   showToast: vi.fn(),
+  openAreaView: vi.fn(),
 }));
 
 vi.mock("@/plugins/api", () => ({
@@ -17,6 +18,14 @@ vi.mock("@/plugins/api", () => ({
 
 vi.mock("@/stores/toast-store", () => ({
   showToast: mocks.showToast,
+}));
+
+vi.mock("./areaHostStore", () => ({
+  openAreaView: mocks.openAreaView,
+}));
+
+vi.mock("./action-result", () => ({
+  parseActionResult: vi.fn((result: unknown) => ({ parsed: result })),
 }));
 
 const contribution: PluginContribution = {
@@ -83,6 +92,27 @@ describe("useInvokePluginAction", () => {
     await waitFor(() =>
       expect(mocks.showToast).toHaveBeenCalledWith("已翻译 2 条"),
     );
+  });
+
+  it("dialog 结果压进全局结果模态框（kind=result），无 message 时不弹空 toast", async () => {
+    const dialogResult: PluginInvokeResult = {
+      kind: "dialog",
+      message: "",
+      payload: { title: "只读链接", body: "正文", copy: "https://e.x/abc" },
+    };
+    mocks.invokePluginAction.mockResolvedValue(dialogResult);
+    const { result } = setup();
+
+    await act(async () => {
+      await result.current.mutateAsync({ selection });
+    });
+
+    expect(mocks.openAreaView).toHaveBeenCalledWith({
+      kind: "result",
+      plugin: "demo",
+      response: { parsed: dialogResult },
+    });
+    expect(mocks.showToast).not.toHaveBeenCalled();
   });
 
   it("refresh 里的 feeds → invalidateQueries({queryKey:[\"feeds\"]})", async () => {

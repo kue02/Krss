@@ -46,7 +46,6 @@ import {
   SYNC_SOURCE_KIND,
 } from "@/plugins/SyncSourcePluginSection";
 import { PluginSlot } from "@/plugins/PluginSlot";
-import { ShareLinksSection } from "@/components/settings/tabs/ShareLinksSection";
 import { PluginGrantsPanel } from "@/plugins/PluginGrantsPanel";
 import {
   PluginRemoteAccessSection,
@@ -468,22 +467,29 @@ function PluginSettingsPages({ plugin }: { plugin: PluginMeta }) {
 
   return (
     <div className="space-y-3">
-      {pages.map((item) => (
-        <div key={item.id} className="space-y-2">
-          {item.label && (
-            <div className="text-sm font-medium">{item.label}</div>
-          )}
-          <div className="h-[420px] w-full overflow-hidden rounded-lg border border-border/60">
-            <SandboxFrame
-              pluginId={plugin.id}
-              page={item.page}
-              title={item.label || plugin.name}
-              permissions={item.permissions}
-              className="h-full w-full"
-            />
+      {pages.map((item) => {
+        // 富页面高度：优先用贡献声明的 height（px），缺省回落 420；夹到 240–720 区间防异常值
+        const pageHeight = Math.min(720, Math.max(240, item.height ?? 420));
+        return (
+          <div key={item.id} className="space-y-2">
+            {item.label && (
+              <div className="text-sm font-medium">{item.label}</div>
+            )}
+            <div
+              className="w-full overflow-hidden rounded-lg border border-border/60"
+              style={{ height: pageHeight }}
+            >
+              <SandboxFrame
+                pluginId={plugin.id}
+                page={item.page}
+                title={item.label || plugin.name}
+                permissions={item.permissions}
+                className="h-full w-full"
+              />
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
       <p className="text-[11px] text-muted-foreground/70">
         {t("plugins.settings_page_hint")}
       </p>
@@ -1112,11 +1118,6 @@ export function PluginsSettings() {
         <div className="px-3 py-2">
           {tab === "installed" ? (
             <>
-              {/* 内置能力卡片：只读分享链接（宿主提供路由 / 频控 / DB，不是外部插件） */}
-              <div className="mb-3">
-                <ShareLinksSection />
-              </div>
-
               <AppCommandsBlock />
 
               {listError && pendingUninstall === null && (

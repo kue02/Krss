@@ -34,10 +34,6 @@ const mocks = vi.hoisted(() => ({
   fetchSyncSourceStatus: vi.fn(),
   fetchSyncSourceManagedCounts: vi.fn(() => Promise.resolve({})),
   convertAllSyncSourceFeedsToLocal: vi.fn(),
-// 内置只读分享卡片（ShareLinksSection）走的宿主接口
-  listShareLinks: vi.fn(() => Promise.resolve([])),
-  createShareLink: vi.fn(() => Promise.resolve({})),
-  deleteShareLink: vi.fn(() => Promise.resolve()),
   listFilters: vi.fn(() => Promise.resolve([])),
   listFolders: vi.fn(() => Promise.resolve([])),
   fetchRemoteAccess: vi.fn(),
@@ -111,7 +107,7 @@ vi.mock("@/plugins/useContributions", () => ({
 }));
 
 /**
- * 内置分享卡片从 @/api 拉分享链接 / 筛选视图 / 文件夹；这里打桩返回空清单，
+ * 插件卡片从 @/api 拉清单；这里打桩返回空清单，
  * 避免测试里搭 QueryClientProvider 或打真实接口。ApiError 保留给授权竞态用例。
  */
 vi.mock("@/api", () => ({
@@ -126,9 +122,6 @@ vi.mock("@/api", () => ({
       this.resetAt = resetAt;
     }
   },
-  listShareLinks: mocks.listShareLinks,
-  createShareLink: mocks.createShareLink,
-  deleteShareLink: mocks.deleteShareLink,
   listFilters: mocks.listFilters,
   listFolders: mocks.listFolders,
 }));
@@ -285,24 +278,6 @@ describe("设置 → 插件（55-8）", () => {
 
     const toggle = cardSwitch("demo") as HTMLInputElement;
     expect(toggle.checked).toBe(false);
-  });
-
-  it("已安装页签顶部渲染内置只读分享卡片：空列表也在，发现页不出现", async () => {
-    mocks.fetchPlugins.mockResolvedValue([]);
-    render(<PluginsSettings />);
-
-    const card = await screen.findByTestId("share-links-builtin");
-    expect(within(card).getByText("share_links.title")).toBeTruthy();
-    expect(within(card).getByText("plugins.builtin")).toBeTruthy();
-    expect(within(card).getByText("share_links.hint")).toBeTruthy();
-
-    // 位于已安装页签内容最顶部：容器第一个子节点就包住这张卡片
-    const installedContainer = card.closest("div.px-3.py-2");
-    expect(installedContainer?.firstElementChild?.contains(card)).toBe(true);
-
-    // 切到发现页签：内置卡片不出现
-    fireEvent.click(screen.getByText("plugins.tab_discover"));
-    expect(screen.queryByTestId("share-links-builtin")).toBeNull();
   });
 
   it("勾开关即落库：以 (id, true) 调 PATCH，随后卡片变「已启用」", async () => {
@@ -662,6 +637,35 @@ describe("设置 → 插件（55-8）", () => {
     expect(iframe?.getAttribute("src")).toContain(
       "/api/plugins/demo/ui/settings.html",
     );
+    // 未声明 height 时容器回落通用高度 420px
+    expect(iframe?.parentElement?.style.height).toBe("420px");
+  });
+
+  it("settings.section 贡献声明 height 时，iframe 容器按该高度渲染", async () => {
+    mocks.fetchPlugins.mockResolvedValue([plugin({ enabled: true })]);
+    mocks.useContributions.mockImplementation((surface: string) =>
+      surface === "settings.section"
+        ? [
+            {
+              plugin: "demo",
+              id: "demo-page",
+              surface: "settings.section",
+              action: "",
+              label: "插件自定义设置",
+              selection: "none",
+              page: "settings.html",
+              permissions: ["settings"],
+              height: 500,
+            },
+          ]
+        : [],
+    );
+    const { container } = render(<PluginsSettings />);
+    await screen.findByText("Demo 插件");
+
+    await screen.findByText("插件自定义设置");
+    const iframe = container.querySelector("iframe");
+    expect(iframe?.parentElement?.style.height).toBe("500px");
   });
 
   it("app.command 有贡献时渲染命令区，没有时不出现", async () => {

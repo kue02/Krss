@@ -3,12 +3,27 @@ import { render, screen, cleanup, fireEvent, within } from "@testing-library/rea
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { SmartViewFolder, resolveMatchedFeeds } from "./SmartViewFolder";
-import { useShareLinkDialogStore } from "@/stores/share-link-dialog-store";
 import type { FilterRule } from "@/types/filters";
 import type { Feed } from "@/types/api";
 
 const { getViewMatchedFeedsMock } = vi.hoisted(() => ({
   getViewMatchedFeedsMock: vi.fn(),
+}));
+
+// 插件插槽打桩：记录传入的 surface / selection，验证挂点与上下文透传
+const { pluginSlotCalls } = vi.hoisted(() => ({
+  pluginSlotCalls: [] as Array<{ surface: string; variant: string; selection: Record<string, unknown> }>,
+}));
+
+vi.mock("@/plugins/PluginSlot", () => ({
+  PluginSlot: (props: {
+    surface: string;
+    variant: string;
+    selection: Record<string, unknown>;
+  }) => {
+    pluginSlotCalls.push(props);
+    return <div data-testid="plugin-slot" data-surface={props.surface} />;
+  },
 }));
 
 vi.mock("@/api", () => ({
@@ -114,23 +129,22 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  useShareLinkDialogStore.getState().closeShareLinkDialog();
+  pluginSlotCalls.length = 0;
 });
 
 describe("SmartViewFolder", () => {
-  it("分享：打开全局对话框并带入智能文件夹预设", () => {
+  it("插件插槽挂到 filter.contextmenu，并把 filterId 带进 selection；无宿主分享项", () => {
     const view = makeView({ id: "view-share" });
     renderFolder(view);
 
-    fireEvent.click(screen.getByText("actions.share"));
-
-    const state = useShareLinkDialogStore.getState();
-    expect(state.open).toBe(true);
-    expect(state.preset).toEqual({
-      targetType: "smart_folder",
-      targetId: "view-share",
-      targetName: view.name,
+    expect(pluginSlotCalls).toHaveLength(1);
+    expect(pluginSlotCalls[0]).toMatchObject({
+      surface: "filter.contextmenu",
+      variant: "menu",
+      selection: { filterId: "view-share" },
     });
+    // 旧宿主分享入口已移除
+    expect(screen.queryByText("actions.share")).toBeNull();
   });
 
   it("折叠时不请求；展开后才按 view.id 拉取并渲染动态匹配的订阅名", async () => {

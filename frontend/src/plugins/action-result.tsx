@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert } from "@heroui/react";
+import { Alert, Button } from "@heroui/react";
 import { invokePluginAction, savePluginCredential } from "./api";
-import { showToast } from "@/stores/toast-store";
+import { copyToClipboard, showToast } from "@/stores/toast-store";
 import { writeOrDownload } from "./useInvokePluginAction";
 import { isSafeHref, isSafeImageSrc } from "./areas";
 import type {
@@ -55,6 +55,7 @@ export function parseActionResult(result: PluginInvokeResult): ActionResponse {
         title: strOr(payload.title, ""),
         body: strOr(payload.body, message),
         danger: payload.danger === true,
+        copy: optStr(payload.copy),
       };
     case "qr":
       return {
@@ -154,7 +155,14 @@ function ActionResultBody({
     case "inline":
       return <InlineResult message={response.message} level={response.level} />;
     case "dialog":
-      return <DialogResult title={response.title} body={response.body} danger={response.danger} />;
+      return (
+        <DialogResult
+          title={response.title}
+          body={response.body}
+          danger={response.danger}
+          copy={response.copy}
+        />
+      );
     case "qr":
       return <QrResult plugin={plugin} response={response} />;
     case "preview":
@@ -221,11 +229,20 @@ function DialogResult({
   title,
   body,
   danger,
+  copy,
 }: {
   title: string;
   body: string;
   danger?: boolean;
+  copy?: string;
 }) {
+  const { t } = useTranslation();
+
+  const handleCopy = () => {
+    if (!copy) return;
+    void copyToClipboard(copy, t("actions.copy"), t("actions.copy_failed"));
+  };
+
   return (
     <div
       className={`space-y-1 rounded-lg border p-3 ${danger ? "border-destructive/50 bg-destructive/5" : "border-border bg-surface"}`}
@@ -236,6 +253,18 @@ function DialogResult({
         </div>
       )}
       {body && <p className="whitespace-pre-wrap text-xs text-muted-foreground">{body}</p>}
+      {copy && (
+        <div className="flex justify-end pt-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={t("actions.copy")}
+            onPress={handleCopy}
+          >
+            {t("actions.copy")}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

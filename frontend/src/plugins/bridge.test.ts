@@ -183,6 +183,9 @@ describe("createPluginBridge", () => {
     expect(message.payload.pluginId).toBe("annotate");
     expect(message.payload.permissions).toEqual(["data", "entries:read"]);
     expect(message.payload.locale).toBe("zh");
+    // 宿主站点源（origin）随 init 下发；非浏览器环境回落空串
+    expect(message.payload.baseUrl).toBe(window.location.origin);
+    expect(typeof message.payload.baseUrl).toBe("string");
     // 主题是可序列化的「变量名 → 值」，插件据此跟宿主同一个配色
     expect(message.payload.theme["--foreground"]).toBe("#111111");
     expect(message.payload.theme["--background"]).toBe("#fafafa");

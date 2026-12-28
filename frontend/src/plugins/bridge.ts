@@ -349,6 +349,8 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
       permissions: [...granted],
       locale,
       theme: getThemeVars(),
+      // 宿主站点源（origin）：插件据此拼自己需要的绝对地址；非浏览器环境（SSR/测试）回落空串
+      baseUrl: typeof window !== "undefined" ? window.location.origin : "",
       ...(entry ? { entry } : {}),
       ...(feed ? { feed } : {}),
       ...(view ? { view } : {}),

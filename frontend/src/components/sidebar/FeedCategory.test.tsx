@@ -25,7 +25,21 @@ vi.mock("@/stores/filter-editor-store", () => ({
   openFilterEditorForFolder: vi.fn(),
 }));
 
-import { useShareLinkDialogStore } from "@/stores/share-link-dialog-store";
+// 插件插槽打桩：记录传入的 surface / selection，验证挂点与上下文透传
+const { pluginSlotCalls } = vi.hoisted(() => ({
+  pluginSlotCalls: [] as Array<{ surface: string; variant: string; selection: Record<string, unknown> }>,
+}));
+
+vi.mock("@/plugins/PluginSlot", () => ({
+  PluginSlot: (props: {
+    surface: string;
+    variant: string;
+    selection: Record<string, unknown>;
+  }) => {
+    pluginSlotCalls.push(props);
+    return <div data-testid="plugin-slot" data-surface={props.surface} />;
+  },
+}));
 
 // 用真实 setState 复刻 useCategoryState 的展开开关（跳过 localStorage / 服务端同步）
 vi.mock("@/hooks/useCategoryState", async () => {
@@ -89,7 +103,7 @@ function renderCategory(
 
 afterEach(() => {
   cleanup();
-  useShareLinkDialogStore.getState().closeShareLinkDialog();
+  pluginSlotCalls.length = 0;
 });
 
 describe("FeedCategory", () => {
@@ -115,18 +129,17 @@ describe("FeedCategory", () => {
     expect(await screen.findByTestId("folder-child")).toBeTruthy();
   });
 
-  it("分享：打开全局对话框并带入文件夹预设", () => {
+  it("插件插槽挂到 folder.contextmenu，并把 folderId 带进 selection；无宿主分享项", () => {
     renderCategory({ name: "周刊" });
 
-    fireEvent.click(screen.getByText("actions.share"));
-
-    const state = useShareLinkDialogStore.getState();
-    expect(state.open).toBe(true);
-    expect(state.preset).toEqual({
-      targetType: "folder",
-      targetId: "folder-1",
-      targetName: "周刊",
+    expect(pluginSlotCalls).toHaveLength(1);
+    expect(pluginSlotCalls[0]).toMatchObject({
+      surface: "folder.contextmenu",
+      variant: "menu",
+      selection: { folderId: "folder-1" },
     });
+    // 旧宿主分享入口已移除
+    expect(screen.queryByText("actions.share")).toBeNull();
   });
 
   it("点行内空白处（外层行）切换选中，触发 onSelect 且不展开", () => {

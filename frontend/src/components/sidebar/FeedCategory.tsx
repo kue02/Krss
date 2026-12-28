@@ -21,7 +21,6 @@ import {
   ListFilter,
   Pencil,
   RefreshCw,
-  Share2,
   Tags,
   Trash2,
 } from "lucide-react";
@@ -30,12 +29,12 @@ import { useCategoryState } from "@/hooks/useCategoryState";
 import { Ripple } from "m3-ripple";
 import { feedItemStyles, sidebarItemIconStyles } from "./styles";
 import { openFilterEditorForFolder } from "@/stores/filter-editor-store";
-import { useShareLinkDialogStore } from "@/stores/share-link-dialog-store";
 import type { FilterRule } from "@/types/filters";
 import { contentTypeMeta } from "@/lib/content-type-meta";
 import { ContentTypeBadge } from "@/components/ui/content-type-badge";
 import type { ContentType, Folder } from "@/types/api";
 import { useSidebarDndOptional } from "./sidebar-dnd";
+import { PluginSlot } from "@/plugins/PluginSlot";
 
 /** 12-19：文件夹右键「更改类型」子菜单的图标 —— 与中栏切换器/订阅右键共用同一份 `contentTypeMeta`（11-6 抽的） */
 function ContentTypeIcon({ type }: { type: ContentType }) {
@@ -170,15 +169,6 @@ export function FeedCategory({
     openFilterEditorForFolder({ id: folderId, name }, rules, t("automation.rule_merged_note"));
   };
 
-  /** 生成这个文件夹的只读分享链接 */
-  const handleShare = () => {
-    useShareLinkDialogStore.getState().openShareLinkDialog({
-      targetType: "folder",
-      targetId: folderId,
-      targetName: name,
-    });
-  };
-
   return (
     <div className={depth > 0 ? "ml-4 border-l border-border/50 pl-1" : undefined}>
       {/* Category header */}
@@ -254,10 +244,6 @@ export function FeedCategory({
             <ListFilter className="size-4 shrink-0 text-muted-foreground" />
             {t("automation.rule_from_folder")}
           </ContextMenuItem>
-          <ContextMenuItem onClick={handleShare}>
-            <Share2 className="size-4 shrink-0 text-muted-foreground" />
-            {t("actions.share")}
-          </ContextMenuItem>
           {onRename && (
             <ContextMenuItem onClick={() => onRename(folderId)}>
               <Pencil className="size-4 shrink-0 text-muted-foreground" />
@@ -332,6 +318,12 @@ export function FeedCategory({
               </ContextMenuSubContent>
             </ContextMenuSub>
           )}
+          {/* 插件贡献项：挂在删除组之上；宿主不再内置分享入口 */}
+          <PluginSlot
+            surface="folder.contextmenu"
+            variant="menu"
+            selection={{ folderId }}
+          />
           {onDelete && (
             <>
               {/* 删除是破坏性操作：单独一组，避免误点 */}
