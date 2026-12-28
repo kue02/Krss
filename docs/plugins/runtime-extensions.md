@@ -98,7 +98,7 @@ type ProviderProvider interface {
 
 ### 选择与生效
 
-- 宿主在设置页按 `kind` 列出当前可用 Provider，用户选择后落库：设置键 `plugin.provider.<kind>`，值为 `ProviderRef` JSON（`{kind, pluginId, id}`）。
+- 宿主把 Provider 选择收进对应插件卡片内部（如已安装插件页中具备 `sync.source` 权限的卡片内由宿主通用渲染同步源状态/当前同步源选择，不写死具体插件）；用户选择后落库：设置键 `plugin.provider.<kind>`，值为 `ProviderRef` JSON（`{kind, pluginId, id}`）。当某 `kind` 仅有一个可用 Provider 时自动生效，不需要用户选择。
 - 生效解析时校验选中项仍在当前可用清单里；插件停用 / 卸载 / 重载后它的 Provider 消失，选中项随之回落安全值（空），不保留指向死进程的引用。
 - 未接设置仓储时只读当前清单，不落选择。
 
