@@ -4,6 +4,7 @@ import { Button, Chip } from "@heroui/react";
 import { showToast } from "@/stores/toast-store";
 import { fetchSyncSourceStatus, triggerSyncSourceSync } from "./api";
 import type { SyncSourceStatus } from "./api";
+import { PluginIcon } from "./icons";
 
 /** 同步中状态的轮询间隔（与后台任务面板同口径，秒级即可）。 */
 const POLL_INTERVAL_MS = 1500;
@@ -24,11 +25,21 @@ function formatTime(value: string, fallback: string): string {
 /**
  * 同步源状态区（总计划 §2.7）。
  *
- * 挂在 Provider 选择区下：展示当前生效同步源的上次同步 / 尝试 / 错误 / 警告 /
- * 待推送变更数与同步中指示；「立即同步」手动触发一轮，随后轮询状态直到同步结束。
+ * 挂在声明了 `sync.source` 权限的插件卡片内：展示当前生效同步源的上次同步 / 尝试 /
+ * 错误 / 警告 / 待推送变更数与同步中指示；「立即同步」手动触发一轮，随后轮询状态直到同步结束。
  * 未配置 / 未启用 / 未授权时给出原因与去插件页授权的引导。
+ *
+ * `icon` / `name` 可选：传入后在标题行前置插件图标与显示名；缺省保持旧行为。
  */
-export function SyncSourceStatusPanel() {
+export function SyncSourceStatusPanel({
+  icon,
+  name,
+}: {
+  /** 当前同步源插件图标名（可选） */
+  icon?: string;
+  /** 当前同步源插件显示名（可选） */
+  name?: string;
+} = {}) {
   const { t } = useTranslation();
   const [status, setStatus] = useState<SyncSourceStatus | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -150,6 +161,12 @@ export function SyncSourceStatusPanel() {
       className="space-y-2 rounded-lg border border-border/60 bg-card px-3 py-2.5"
     >
       <div className="flex items-center gap-2">
+        {icon && <PluginIcon name={icon} className="size-3.5 shrink-0" />}
+        {name && (
+          <span className="truncate text-xs font-medium text-foreground">
+            {name}
+          </span>
+        )}
         <span className="text-xs font-medium text-foreground">
           {t("plugins.sync_title")}
         </span>

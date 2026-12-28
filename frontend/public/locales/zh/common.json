@@ -1204,6 +1204,7 @@
     "url_edit_cancel": "取消修改",
     "sync_source_badge": "同步源",
     "sync_source_managed_hint": "同步源订阅请在同步源中管理",
+    "sync_source_tooltip": "同步源：{{name}}",
     "url_conflict_title": "该地址已被占用",
     "url_conflict_body": "该地址已被订阅「{{target}}」（{{targetCount}} 篇）使用。是否把当前订阅「{{source}}」（{{sourceCount}} 篇）合并过去？合并后当前订阅会删除，文章和星标都会保留。",
     "url_merge_confirm": "确认合并",
@@ -1931,7 +1932,9 @@
     "sync_already_running": "正在同步中",
     "sync_trigger_failed": "触发同步失败",
     "sync_finished_ok": "同步完成",
-    "sync_finished_with_error": "同步结束（含错误）"
+    "sync_finished_with_error": "同步结束（含错误）",
+    "sync_source_active": "当前同步源",
+    "sync_source_set_active": "设为当前同步源"
   },
   "automation": {
     "title": "自动化",

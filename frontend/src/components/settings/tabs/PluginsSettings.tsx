@@ -4,21 +4,16 @@ import { useTranslation } from "react-i18next";
 import { AlertDialog, Button, Chip, Dropdown, Label, Modal, Tabs } from "@heroui/react";
 import type { Components } from "hast-util-to-jsx-runtime";
 import {
-  AtSign,
-  Bell,
-  BookOpenText,
   Compass,
   Download,
   ExternalLink,
-  MessageCircle,
-  MessagesSquare,
+  MonitorPlay,
   MoreHorizontal,
   Package,
   Puzzle,
   Rss,
   Search,
   Upload,
-  MonitorPlay,
 } from "lucide-react";
 import {
   fetchPluginGrants,
@@ -46,10 +41,14 @@ import {
   type PluginGrants,
 } from "@/plugins/grants";
 import type { PluginMeta, PluginSection } from "@/plugins/types";
+import { PLUGIN_ICONS, isPluginIconName } from "@/plugins/icon-names";
 import { PluginFieldControl } from "@/plugins/fields";
 import { SettingsSchemaForm } from "@/plugins/SettingsSchemaForm";
 import { PluginTasksPanel } from "@/plugins/PluginTasksPanel";
-import { ProvidersSection } from "@/plugins/ProvidersSection";
+import {
+  SyncSourcePluginSection,
+  SYNC_SOURCE_KIND,
+} from "@/plugins/SyncSourcePluginSection";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { PluginGrantsPanel } from "@/plugins/PluginGrantsPanel";
 import { refreshPluginAreas, usePluginAreas } from "@/plugins/useAreas";
@@ -67,22 +66,21 @@ import { ApiError } from "@/api";
 
 /**
  * 插件图标按 manifest 声明的 icon **名字**映射（不再按插件 id 硬编码）：
- * 插件写 `icon: "bell"` 就命中这里，认不出的（含社区/第三方插件）统一回落 Puzzle。
+ * 名字命中宿主白名单 `PLUGIN_ICONS` 就用对应图标；认不出的（含社区/第三方插件）
+ * 统一回落 Puzzle。`rss-icon` / `youtube` 是老清单写过的历史别名，单独兼容。
  */
-const ICON_NAMES: Record<string, ComponentType<{ className?: string }>> = {
-  bell: Bell,
-  rss: Rss,
-  "messages-square": MessagesSquare,
-  youtube: MonitorPlay,
-  "message-circle": MessageCircle,
-  "at-sign": AtSign,
-  "book-open-text": BookOpenText,
+const LEGACY_ICON_ALIASES: Record<string, ComponentType<{ className?: string }>> = {
   "rss-icon": Rss,
-  puzzle: Puzzle,
+  youtube: MonitorPlay,
 };
 
 function pluginIcon(icon?: string): ComponentType<{ className?: string }> {
-  return (icon ? ICON_NAMES[icon] : undefined) ?? Puzzle;
+  if (icon) {
+    if (isPluginIconName(icon)) return PLUGIN_ICONS[icon];
+    const alias = LEGACY_ICON_ALIASES[icon];
+    if (alias) return alias;
+  }
+  return Puzzle;
 }
 
 /**
@@ -1128,13 +1126,6 @@ export function PluginsSettings() {
             <>
               <AppCommandsBlock />
 
-              <div className="mt-2">
-                <p className="px-1.5 pb-1 text-[10.5px] font-medium text-muted-foreground">
-                  {t("plugins.providers_title")}
-                </p>
-                <ProvidersSection />
-              </div>
-
               {listError && pendingUninstall === null && (
                 <p role="alert" className="px-1.5 pb-1 pt-2 text-xs text-destructive">
                   {listError}
@@ -1252,6 +1243,10 @@ export function PluginsSettings() {
                           <PluginSettingsPanel plugin={plugin} />
                         )}
                         <PluginTasksPanel pluginId={plugin.id} />
+                        {/* 同步源区块收进插件卡片内部：停用插件也按 permissions 渲染并给原因引导 */}
+                        {plugin.permissions?.includes(SYNC_SOURCE_KIND) && (
+                          <SyncSourcePluginSection plugin={plugin} />
+                        )}
                       </div>
                     );
                   })}

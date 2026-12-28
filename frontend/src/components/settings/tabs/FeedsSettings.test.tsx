@@ -35,10 +35,14 @@ vi.mock("react-i18next", () => ({
         "feeds.edit": "编辑",
         "feeds.sync_source_badge": "同步源",
         "feeds.sync_source_managed_hint": "同步源订阅请在同步源中管理",
+        "feeds.sync_source_tooltip": "同步源：{{name}}",
       };
       let text = map[key] ?? key;
       if (params && typeof params.count !== "undefined") {
         text = text.replace("{{count}}", String(params.count));
+      }
+      if (params && typeof params.name !== "undefined") {
+        text = text.replace("{{name}}", String(params.name));
       }
       return text;
     },
@@ -255,6 +259,7 @@ describe("FeedsSettings 订阅源设置", () => {
         title: "Miniflux 订阅",
         url: "https://reader.example.com/feed.xml",
         sourceType: "plugin",
+        syncSource: { pluginId: "miniflux", label: "Miniflux", icon: "miniflux" },
       }),
     ];
     render(<FeedsSettings />);
@@ -264,7 +269,12 @@ describe("FeedsSettings 订阅源设置", () => {
     const managedRow = rows.find((row) =>
       row.textContent?.includes("Miniflux 订阅"),
     )!;
-    expect(within(managedRow).getByText("同步源")).toBeTruthy();
+    // 同步源改成图标右下角小角标：悬浮 / 读屏显示「同步源：Miniflux」，不再有文字徽标
+    const badge = managedRow.querySelector('[data-slot="sync-source-badge"]');
+    expect(badge).toBeTruthy();
+    expect(badge?.getAttribute("aria-label")).toBe("同步源：Miniflux");
+    expect(badge?.getAttribute("title")).toBe("同步源：Miniflux");
+    expect(within(managedRow).queryByText("同步源")).toBeNull();
 
     const managedCheckbox = within(managedRow).getAllByRole(
       "button",

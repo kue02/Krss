@@ -7,7 +7,7 @@
  * 字段与操作符的取值必须与后端白名单一致（internal/model/filter.go）。
  */
 
-import type { ContentType } from "@/types/api";
+import type { ContentType, FeedSyncSource } from "@/types/api";
 
 /**
  * 作用范围：all 全部 / folder 文件夹 / feed 订阅 / view 按视图（选一个保存的筛选视图作为范围，
@@ -242,6 +242,8 @@ export interface ViewMatchedFeed {
   feedId: string;
   feedTitle: string;
   count: number;
+  /** 同步源标记（后端可选下发；优先用本地 Feed 元数据） */
+  syncSource?: FeedSyncSource;
 }
 
 export interface ViewMatchedFeedsResponse {

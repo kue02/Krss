@@ -6,7 +6,6 @@ import { Button } from "@heroui/react";
 import { useFeeds } from "@/hooks/useFeeds";
 import { deleteFeeds, refreshAllFeeds, ApiError } from "@/api";
 import { cn } from "@/lib/utils";
-import { apiUrl } from "@/lib/server-url";
 import {
   formatDate,
   formatDateTime,
@@ -15,6 +14,7 @@ import {
 } from "@/lib/table-utils";
 import { EditFeedDialog } from "./EditFeedDialog";
 import type { Feed } from "@/types/api";
+import { FeedIconWithSyncSourceBadge } from "@/components/feed/FeedIconWithSyncSourceBadge";
 
 type SortField = "title" | "createdAt" | "updatedAt";
 type SortDirection = "asc" | "desc";
@@ -421,40 +421,19 @@ export function FeedsSettings() {
                       </td>
                       <td className="max-w-[200px] px-3 py-2">
                         <div className="flex items-center gap-2">
-                          {feed.iconPath ? (
-                            <img
-                              src={apiUrl(`/icons/${feed.iconPath}`)}
-                              alt=""
-                              className="size-4 shrink-0 rounded-[var(--ui-icon-radius,4px)] object-contain"
-                            />
-                          ) : (
-                            <div className="flex size-4 shrink-0 items-center justify-center rounded bg-secondary text-muted-foreground">
-                              <svg
-                                className="size-3"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                              >
-                                <path
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                  strokeWidth={1.5}
-                                  d="M6 5c7.18 0 13 5.82 13 13M6 11a7 7 0 017 7m-6 0a1 1 0 11-2 0 1 1 0 012 0z"
-                                />
-                              </svg>
-                            </div>
-                          )}
+                          <FeedIconWithSyncSourceBadge
+                            iconPath={feed.iconPath}
+                            syncSource={feed.syncSource}
+                            className="size-4 shrink-0 items-center justify-center rounded bg-secondary"
+                            imageClassName="size-4 rounded-[var(--ui-icon-radius,4px)] object-contain"
+                            placeholderClassName="size-3 text-muted-foreground"
+                          />
                           <span
                             className="truncate font-medium"
                             title={feed.title}
                           >
                             {feed.title}
                           </span>
-                          {isManaged && (
-                            <span className="shrink-0 rounded border border-border/60 bg-secondary/60 px-1.5 py-px text-[10px] leading-4 text-muted-foreground">
-                              {t("feeds.sync_source_badge")}
-                            </span>
-                          )}
                         </div>
                       </td>
                       <td className="hidden sm:table-cell px-3 py-2 text-muted-foreground">

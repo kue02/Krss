@@ -1204,6 +1204,7 @@
     "url_edit_cancel": "Cancel edit",
     "sync_source_badge": "Sync source",
     "sync_source_managed_hint": "This feed is managed by its sync source",
+    "sync_source_tooltip": "Sync source: {{name}}",
     "url_conflict_title": "Address already in use",
     "url_conflict_body": "This URL is already used by “{{target}}” ({{targetCount}} articles). Merge the current feed “{{source}}” ({{sourceCount}} articles) into it? The current feed will be removed; its articles and stars are kept.",
     "url_merge_confirm": "Merge",
@@ -1931,7 +1932,9 @@
     "sync_already_running": "Sync already running",
     "sync_trigger_failed": "Failed to trigger sync",
     "sync_finished_ok": "Sync finished",
-    "sync_finished_with_error": "Sync finished with errors"
+    "sync_finished_with_error": "Sync finished with errors",
+    "sync_source_active": "Current sync source",
+    "sync_source_set_active": "Set as current sync source"
   },
   "automation": {
     "title": "Automation",

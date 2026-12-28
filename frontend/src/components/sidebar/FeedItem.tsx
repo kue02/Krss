@@ -1,7 +1,6 @@
-import { useState, useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { Ripple } from "m3-ripple";
 import { cn } from "@/lib/utils";
-import { apiUrl } from "@/lib/server-url";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -12,8 +11,9 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { RssIcon, ErrorIcon } from "@/components/ui/icons";
+import { ErrorIcon } from "@/components/ui/icons";
 import { FeedContextMenuItems } from "@/components/feed/FeedContextMenuItems";
+import { FeedIconWithSyncSourceBadge } from "@/components/feed/FeedIconWithSyncSourceBadge";
 import { ContentTypeBadge } from "@/components/ui/content-type-badge";
 import { ListBox, Label, Description } from "@heroui/react";
 import { useContextMenu } from "@/hooks/useContextMenu";
@@ -23,6 +23,7 @@ import { describeRefreshError } from "@/lib/refresh-error";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { feedItemStyles, sidebarItemIconStyles, feedIconImageStyles } from "./styles";
 import type { ContentType, Feed, Folder } from "@/types/api";
+import type { FeedSyncSource } from "@/types/api";
 import { useSidebarDndOptional } from "./sidebar-dnd";
 
 interface FeedItemProps {
@@ -51,6 +52,8 @@ interface FeedItemProps {
   contentType?: ContentType;
   /** 取数方式；`plugin` = 同步源插件托管，行内标「同步源」且只读 */
   sourceType?: Feed["sourceType"];
+  /** 同步源标记：存在时在图标右下角叠小图标角标（替代旧的名称旁文字徽标） */
+  syncSource?: FeedSyncSource;
   /** 推荐视图第一栏：行尾显示所属视图/类型标签（订阅来自各视图，避免看不出归属） */
   showTypeBadge?: boolean;
   onRefresh?: (feedId: string) => void;
@@ -111,6 +114,7 @@ export function FeedItem({
   folderId,
   contentType,
   sourceType,
+  syncSource,
   showTypeBadge = false,
   onRefresh,
   onEdit,
@@ -124,7 +128,6 @@ export function FeedItem({
     () => resolveFeedSiteUrl({ siteUrl, url: feedUrl }),
     [siteUrl, feedUrl],
   );
-  const [iconError, setIconError] = useState(false);
   // 第一栏订阅外观（用户 11-12）：「名称 + @源站」时把主站域名挂在名字后面，悬浮/点击直接去主页
   const feedAppearance = useUISettingKey("sidebarFeedAppearance");
   const siteHost = useMemo(() => {
@@ -136,7 +139,6 @@ export function FeedItem({
     }
   }, [feedAppearance, siteUrlResolved]);
   const hasError = !!errorMessage;
-  const isPluginSource = sourceType === "plugin";
   // 51 批 2：RSSHub 失败分类的错误串翻译成人话（其余原样）
   const errorTooltip = useMemo(
     () => describeRefreshError(errorMessage, t),
@@ -192,19 +194,13 @@ export function FeedItem({
               hasError && "text-red-500 dark:text-red-400",
             )}
           >
-            <span className={sidebarItemIconStyles}>
-              {iconPath && !iconError ? (
-                <img
-                  src={apiUrl(`/icons/${iconPath}`)}
-                  alt=""
-                  className={feedIconImageStyles}
-                  onError={() => setIconError(true)}
-                />
-              ) : (
-                // 无图标时占位图标要与 favicon 同尺寸（16px），否则这一行的名称会比其他行偏一点
-                <RssIcon className="size-4 text-muted-foreground" />
-              )}
-            </span>
+            <FeedIconWithSyncSourceBadge
+              iconPath={iconPath}
+              syncSource={syncSource}
+              className={sidebarItemIconStyles}
+              imageClassName={feedIconImageStyles}
+              placeholderClassName="size-4 text-muted-foreground"
+            />
             {/* 订阅名；「名称 + @源站」外观下把主站域名挂在后面（用户 11-12），
                 悬浮变色、点击直接开主页，点它不要连带选中这个订阅（stopPropagation） */}
             {asListBoxItem ? (
@@ -213,14 +209,6 @@ export function FeedItem({
                   <Label className="max-w-full truncate text-[0.8125rem] leading-4 font-medium">
                     {name}
                   </Label>
-                  {isPluginSource && (
-                    <span
-                      data-slot="sync-source-badge"
-                      className="shrink-0 rounded-full bg-secondary/70 px-1.5 py-0.5 text-[0.625rem] font-medium leading-none text-muted-foreground"
-                    >
-                      {t("feeds.sync_source_badge")}
-                    </span>
-                  )}
                 </span>
                 {siteHost && (
                   <Description className="max-w-full truncate text-[0.7rem]">
@@ -243,14 +231,6 @@ export function FeedItem({
             ) : (
               <span className="flex min-w-0 items-center gap-1.5">
                 <span className="min-w-0 truncate">{name}</span>
-                {isPluginSource && (
-                  <span
-                    data-slot="sync-source-badge"
-                    className="shrink-0 rounded-full bg-secondary/70 px-1.5 py-0.5 text-[0.625rem] font-medium leading-none text-muted-foreground"
-                  >
-                    {t("feeds.sync_source_badge")}
-                  </span>
-                )}
               </span>
             )}
             {!asListBoxItem && siteHost && (
@@ -310,6 +290,7 @@ export function FeedItem({
             siteUrl,
             type: "article",
             sourceType,
+            syncSource,
             createdAt: "",
             updatedAt: "",
           }}
@@ -402,19 +383,13 @@ export function FeedItem({
               hasError && "text-red-500 dark:text-red-400",
             )}
           >
-            <span className={sidebarItemIconStyles}>
-              {iconPath && !iconError ? (
-                <img
-                  src={apiUrl(`/icons/${iconPath}`)}
-                  alt=""
-                  className={feedIconImageStyles}
-                  onError={() => setIconError(true)}
-                />
-              ) : (
-                // 无图标时占位图标要与 favicon 同尺寸（16px），否则这一行的名称会比其他行偏一点
-                <RssIcon className="size-4 text-muted-foreground" />
-              )}
-            </span>
+            <FeedIconWithSyncSourceBadge
+              iconPath={iconPath}
+              syncSource={syncSource}
+              className={sidebarItemIconStyles}
+              imageClassName={feedIconImageStyles}
+              placeholderClassName="size-4 text-muted-foreground"
+            />
             {/* 订阅名；「名称 + @源站」外观下把主站域名挂在后面（用户 11-12），
                 悬浮变色、点击直接开主页，点它不要连带选中这个订阅（stopPropagation） */}
             <span className="min-w-0 truncate">{name}</span>

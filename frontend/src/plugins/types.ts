@@ -61,6 +61,8 @@ export interface PluginMeta {
   tier?: string;
   /** 来源别名（后端可能以 source 字段回传，取 tier 优先、source 兜底） */
   source?: string;
+  /** 插件声明的权限词（如 ["sync.source"]）；宿主据此在卡片内挂对应通用区块 */
+  permissions?: string[];
   /** 契约 v2：插件声明要读的站点（如 ["bilibili"]），设置页据此渲染站点凭证输入框 */
   credentialSites?: string[];
   actions: PluginActionMeta[];
@@ -634,6 +636,8 @@ export interface PluginProvider {
   pluginId: string;
   id: string;
   label: string;
+  /** 该 Provider 对应的图标名（manifest 声明，走 PLUGIN_ICONS 映射），可选 */
+  icon?: string;
   fields?: unknown[];
   caps?: string[];
   order: number;
