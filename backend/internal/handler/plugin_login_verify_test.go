@@ -94,7 +94,7 @@ func TestRewriteVerifyBodyURLs(t *testing.T) {
 
 func TestInjectPluginVerifyScriptPatchesLocationAndPostsToken(t *testing.T) {
 	body := []byte(`<html><head><meta charset="utf-8"></head><body>ok</body></html>`)
-	out := string(injectPluginVerifyScript(body, "/api/plugin-login-verify/tok", "tok", "https://www.zhihu.com", []string{"验证成功"}))
+	out := string(injectPluginVerifyScript(body, "/api/plugin-login-verify/tok", "tok", "https://www.zhihu.com", "/account/unhuman?type=unhuman", []string{"验证成功"}))
 	require.Contains(t, out, "Location.prototype.replace")
 	require.Contains(t, out, "Element.prototype.setAttribute")
 	require.Contains(t, out, "MutationObserver")
@@ -102,6 +102,8 @@ func TestInjectPluginVerifyScriptPatchesLocationAndPostsToken(t *testing.T) {
 	require.Contains(t, out, "Object.defineProperty(window, \"localStorage\"")
 	require.Contains(t, out, "Object.getOwnPropertyDescriptor(DC, \"cookie\")")
 	require.Contains(t, out, "CP.slice(P.length)")
+	require.Contains(t, out, `E = "/account/unhuman?type=unhuman"`)
+	require.Contains(t, out, "history.replaceState(history.state, \"\", EN + location.hash)")
 	require.NotContains(t, out, "var HP = history.pushState")
 	require.Contains(t, out, "Location.prototype.assign")
 	require.Contains(t, out, `"krss-login-verified"`)
@@ -110,7 +112,7 @@ func TestInjectPluginVerifyScriptPatchesLocationAndPostsToken(t *testing.T) {
 	require.Less(t, strings.Index(out, "<head>"), strings.Index(out, "Location.prototype.replace"))
 	require.Less(t, strings.Index(out, "Location.prototype.replace"), strings.Index(out, "<meta charset"))
 	// token 中的特殊字符不会破坏脚本字面量。
-	escaped := string(injectPluginVerifyScript(body, "/p", `x"</script>`, "https://www.zhihu.com", nil))
+	escaped := string(injectPluginVerifyScript(body, "/p", `x"</script>`, "https://www.zhihu.com", "/", nil))
 	require.NotContains(t, escaped, `T="x"</script>"`)
 	require.Contains(t, escaped, `\u003c/script\u003e`)
 }
@@ -233,7 +235,7 @@ func TestVerifyProxyAllowedOriginsRewriting(t *testing.T) {
 	require.Contains(t, body, `src="`+prefix+`/_o/1/load.js"`)
 	require.Contains(t, body, `href="`+prefix+`/_o/1/account/unhuman"`)
 
-	html := string(injectPluginVerifyScript([]byte(`<html><head></head></html>`), prefix, "tok", main, nil, captcha))
+	html := string(injectPluginVerifyScript([]byte(`<html><head></head></html>`), prefix, "tok", main, "/account/unhuman", nil, captcha))
 	require.Contains(t, html, `"https://captcha.zhihu.com"`)
 	require.Contains(t, html, `ORIGB.push(oi === 0 ? P : P + "/_o/" + oi)`)
 }

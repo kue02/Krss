@@ -64,6 +64,7 @@ type PluginLoginVerifyProxyResponse struct {
 	Body         []byte
 	Origin       string
 	Origins      []string
+	EntryPath    string
 	SuccessTexts []string
 }
 
@@ -391,6 +392,7 @@ func (s *pluginService) ProxyLoginVerify(ctx context.Context, token, method, pat
 		Body:         respBody,
 		Origin:       upstreamOrigin,
 		Origins:      allOrigins,
+		EntryPath:    desc.EntryPath,
 		SuccessTexts: desc.SuccessTexts,
 	}, nil
 }
