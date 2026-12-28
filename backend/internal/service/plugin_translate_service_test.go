@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -81,6 +82,26 @@ func TestTranslateFreeTextsChannelsMixed_BatchKeepsEmptySlots(t *testing.T) {
 	require.Equal(t, "plugin:deepl.deepl", used)
 	require.Equal(t, []string{"one", "three"}, got, "空文本不送给插件")
 	require.Equal(t, []string{"一", "", "三"}, out)
+}
+
+func TestNewPluginCapabilityTextTranslator_InvokesTranslateCapability(t *testing.T) {
+	var gotPluginID, gotKey string
+	var gotReq plugin.TranslateRequest
+	tr := NewPluginCapabilityTextTranslator(func(_ context.Context, pluginID, key string, payload json.RawMessage) (plugin.CapabilityResult, error) {
+		gotPluginID, gotKey = pluginID, key
+		require.NoError(t, json.Unmarshal(payload, &gotReq))
+		out, err := json.Marshal(plugin.TranslateResponse{Texts: []string{"你好"}})
+		require.NoError(t, err)
+		return plugin.CapabilityResult{Payload: out}, nil
+	})
+	res, err := tr(context.Background(), "deepl", "deepl", plugin.TranslateRequest{Texts: []string{"hello"}, TargetLang: "zh-CN"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"你好"}, res.Texts)
+	require.Equal(t, "deepl", gotPluginID)
+	require.Equal(t, plugin.PermissionTranslateText, gotKey, "经通用能力派发 translate.text")
+	require.Equal(t, "deepl", gotReq.ProviderID, "providerId 由通道解析后注入请求")
+	require.Equal(t, []string{"hello"}, gotReq.Texts)
+	require.Equal(t, "zh-CN", gotReq.TargetLang)
 }
 
 func TestTranslateViaPluginChannel_RejectsLengthMismatch(t *testing.T) {

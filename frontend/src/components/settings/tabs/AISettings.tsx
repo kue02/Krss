@@ -685,7 +685,9 @@ export function AISettings() {
       (provider) =>
         provider.pluginId === pluginId && provider.id === providerId,
     );
-    return found ? `${found.label}（插件）` : channel;
+    return found
+      ? t("ai_settings.translate_channel_plugin", { label: found.label })
+      : channel;
   };
   const channelLabel = (channel: string) =>
     channel === "google"
