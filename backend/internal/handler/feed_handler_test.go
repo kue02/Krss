@@ -134,6 +134,46 @@ func TestFeedHandler_List_Success(t *testing.T) {
 	require.Equal(t, "Feed 1", resp[0].Title)
 }
 
+type fakeFeedSyncSourceResolver struct {
+	infos map[int64]service.FeedSyncSourceInfo
+}
+
+func (f fakeFeedSyncSourceResolver) FeedSyncSources(_ context.Context, _ []int64) map[int64]service.FeedSyncSourceInfo {
+	return f.infos
+}
+
+func TestFeedHandler_List_IncludesSyncSourceForPluginFeeds(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockService := mock.NewMockFeedService(ctrl)
+	mockRefreshService := mock.NewMockRefreshService(ctrl)
+	h := handler.NewFeedHandlerHelper(mockService, mockRefreshService).WithFeedSyncSourceResolver(fakeFeedSyncSourceResolver{
+		infos: map[int64]service.FeedSyncSourceInfo{
+			2: {PluginID: "miniflux", Label: "Miniflux", Icon: "miniflux"},
+		},
+	})
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodGet, "/feeds", nil)
+	c, rec := newTestContext(e, req)
+	feeds := []model.Feed{
+		{ID: 1, Title: "RSS", URL: "https://example.com/1", SourceType: model.FeedSourceRSS},
+		{ID: 2, Title: "Managed", URL: "https://example.com/2", SourceType: model.FeedSourcePlugin},
+	}
+	mockService.EXPECT().List(gomock.Any(), gomock.Any()).Return(feeds, nil)
+
+	require.NoError(t, h.List(c))
+	var resp []handler.FeedResponse
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Len(t, resp, 2)
+	require.Nil(t, resp[0].SyncSource)
+	require.NotNil(t, resp[1].SyncSource)
+	require.Equal(t, "miniflux", resp[1].SyncSource.PluginID)
+	require.Equal(t, "Miniflux", resp[1].SyncSource.Label)
+	require.Equal(t, "miniflux", resp[1].SyncSource.Icon)
+}
+
 func TestFeedHandler_Update_Success(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
