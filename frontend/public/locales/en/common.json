@@ -1598,7 +1598,7 @@
     "swipe_action_flat": "Flat",
     "swipe_action_circle": "Circle",
     "swipe_mode": "Swipe between entries",
-    "swipe_mode_hint": "Choose how to switch between entries in the body: swipe left/right (left = previous, right = next) or pull down/up past the top/bottom edge (down = previous, up = next). Works in every view.",
+    "swipe_mode_hint": "Choose how to switch between entries in the body: swipe left/right (left = next, right = previous) or pull down/up past the top/bottom edge (down = previous, up = next). Works in every view.",
     "swipe_mode_horizontal": "Left / right",
     "swipe_mode_vertical": "Up / down",
     "collapsed_summary": "Sidebar views · Long-press menu · Swipe buttons · Entry swipe"

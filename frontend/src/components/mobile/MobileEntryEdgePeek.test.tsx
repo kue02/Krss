@@ -35,7 +35,12 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
+import { entriesInfiniteQueryKey } from "@/lib/entries-query-key";
 import { MobileEntryEdgePeek } from "./MobileEntryEdgePeek";
+import {
+  registerMobileEntryList,
+  resetMobileEntryListRegistration,
+} from "./mobile-entry-neighbors";
 import { MobileEntryPagerContext } from "./mobile-entry-pager-context";
 import {
   getMobileEntrySwitchDirection,
@@ -170,10 +175,14 @@ beforeEach(() => {
     { id: "feed-1", title: "少数派" },
     { id: "feed-2", title: "阮一峰" },
   ];
+  registerMobileEntryList(
+    entriesInfiniteQueryKey({ contentType: "article", unreadOnly: false }),
+  );
   vi.spyOn(performance, "now").mockImplementation(() => now);
 });
 
 afterEach(() => {
+  resetMobileEntryListRegistration();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });

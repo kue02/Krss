@@ -162,8 +162,8 @@ function findBlockingOverlay(): Element | null {
 /**
  * 移动端详情页 · 左右 / 上下滑动切换上下篇（无级跟手）。
  *
- * 轨道里按 `[下一篇, 当前篇, 上一篇]`（左→右）并排挂载真实正文页（存在的才挂），
- * 整轨用 `translate3d` 平移：左滑露出右侧的上一篇，右滑露出左侧的下一篇；拖动中直接改
+ * 轨道里按 `[上一篇, 当前篇, 下一篇]`（左→右）并排挂载真实正文页（存在的才挂），
+ * 整轨用 `translate3d` 平移：左滑露出右侧的下一篇，右滑露出左侧的上一篇；拖动中直接改
  * track 的 style，1:1 跟手、不经过 React 帧；拖动中邻页原样可见，没有间隙、缩放或吸附刻度。
  * 到达首/尾继续拖时整页带阻尼位移、露出 `bg-background` 空白，松手回弹。松手超过阈值
  * 或轻扫后播放短过渡，结束后 `selectEntry` 更新选中与 URL；提交期间锁新手势，重排后
@@ -174,7 +174,7 @@ function findBlockingOverlay(): Element | null {
  * `pageActive=false` 门控全部自动副作用。
  *
  * 滑动切篇模式由 `mobileEntrySwipeMode` 决定：默认 `horizontal` 左右滑动切篇
- * （左滑上一篇、右滑下一篇）；`vertical` 时左右滑动切篇关闭（交给页边预览上下滑动切篇，
+ * （左滑下一篇、右滑上一篇）；`vertical` 时左右滑动切篇关闭（交给页边预览上下滑动切篇，
  * 邻页仍需挂载以供 `requestSiblingSwitch` 上下转场）。
  *
  * 手势按起手 localX 分区：仅传入 onBack 的文章正文启用左 15% 跟手返回区
@@ -203,15 +203,15 @@ export function MobileEntryPager({
   const previousId = neighbors?.previous?.id;
   const nextId = neighbors?.next?.id;
 
-  // 轨道页序（左→右）：下一篇、当前篇、上一篇。左滑露右侧 = previous，右滑露左侧 = next。
+  // 轨道页序（左→右）：上一篇、当前篇、下一篇。左滑露右侧 = next，右滑露左侧 = previous。
   // 两种滑动手势模式都要挂邻页：横向模式用于左右跟手，纵向模式用于页边预览的上下转场。
   const pages = useMemo(() => {
     const list: string[] = [];
-    if (nextId) list.push(nextId);
-    list.push(entryId);
     if (previousId) list.push(previousId);
+    list.push(entryId);
+    if (nextId) list.push(nextId);
     return list;
-  }, [nextId, entryId, previousId]);
+  }, [previousId, entryId, nextId]);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -464,8 +464,8 @@ export function MobileEntryPager({
     const finishCommit = (direction: SwipeDirection, targetId: string) => {
       const width = measureWidth();
       const base = currentBaseOffset(width);
-      // 新页序 [next?, current, prev?]：next 在左（track 右移 +width 居中），prev 在右（-width）
-      const targetOffset = base + (direction === "next" ? width : -width);
+      // 轨道页序 [prev?, current, next?]：next 在右（track 左移 -width 居中），prev 在左（+width）
+      const targetOffset = base + (direction === "next" ? -width : width);
       if (latestRef.current.noMotion) {
         applyOffset(targetOffset, "none");
         markArrived(targetId);
@@ -657,8 +657,8 @@ export function MobileEntryPager({
         return;
       }
 
-      // 新方向语义：左滑 = 上一篇，右滑 = 下一篇
-      const direction: SwipeDirection = dx < 0 ? "previous" : "next";
+      // 方向语义：左滑（dx<0）露出右侧 = 下一篇，右滑（dx>0）露出左侧 = 上一篇
+      const direction: SwipeDirection = dx < 0 ? "next" : "previous";
       const hasNeighbor =
         direction === "next"
           ? Boolean(latestRef.current.nextId)
@@ -719,7 +719,7 @@ export function MobileEntryPager({
         }
         return;
       }
-      const direction: SwipeDirection = dx < 0 ? "previous" : "next";
+      const direction: SwipeDirection = dx < 0 ? "next" : "previous";
       const targetId =
         direction === "next"
           ? latestRef.current.nextId
@@ -766,8 +766,8 @@ export function MobileEntryPager({
   }, [measureWidth, applyOffset, markArrived, horizontalSwipeEnabled]);
 
   /**
-   * 页边预览松手切上下篇：方向语义不变（上一篇从顶落下 / 下一篇从底升起），与新横向
-   * 页序（`[next?, current, prev?]`）无关——按目标页相对当前页的列差临时横向对齐到
+   * 页边预览松手切上下篇：方向语义不变（下拉上一篇从顶落下 / 上拉下一篇从底升起），与横向
+   * 页序（`[prev?, current, next?]`）无关——按目标页相对当前页的列差临时横向对齐到
    * 中心，再只随 Y 整屏过渡；结束后 selectEntry 并标记「滑入」。
    */
   const requestSiblingSwitch = useCallback(
@@ -806,7 +806,7 @@ export function MobileEntryPager({
         return true;
       }
       const width = widthRef.current || measureWidth();
-      // 按当前页序把目标页横向偏移到中心（new page order: next 在左、prev 在右；列差公式通用）
+      // 按当前页序把目标页横向偏移到中心（page order: prev 在左、next 在右；列差公式通用）
       const centerDelta = (currentIndex - targetIndex) * width;
       const enterFrom = direction === "previous" ? "-100%" : "100%";
       const exitTo = direction === "previous" ? "100%" : "-100%";

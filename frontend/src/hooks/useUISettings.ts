@@ -376,7 +376,7 @@ interface UISettings {
   mobileSwipeActionStyle: "flat" | "circle";
   /**
    * 移动端正文页滑动切篇的手势模式（所有视图正文生效）：
-   *  - horizontal = 左右滑动（默认）：左滑上一篇、右滑下一篇
+   *  - horizontal = 左右滑动（默认）：左滑下一篇、右滑上一篇
    *  - vertical   = 上下滑动：在页边下拉上一篇、上拉下一篇
    */
   mobileEntrySwipeMode: "horizontal" | "vertical";

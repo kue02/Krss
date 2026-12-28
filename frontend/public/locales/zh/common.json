@@ -1598,7 +1598,7 @@
     "swipe_action_flat": "扁平",
     "swipe_action_circle": "圆形",
     "swipe_mode": "滑动切换上下篇",
-    "swipe_mode_hint": "选择正文页用哪种手势切换上一篇 / 下一篇：左右滑动（左滑上一篇、右滑下一篇）或上下滑动（页边下拉上一篇、上拉下一篇）；所有视图的正文都生效",
+    "swipe_mode_hint": "选择正文页用哪种手势切换上一篇 / 下一篇：左右滑动（左滑下一篇、右滑上一篇）或上下滑动（页边下拉上一篇、上拉下一篇）；所有视图的正文都生效",
     "swipe_mode_horizontal": "左右滑动",
     "swipe_mode_vertical": "上下滑动",
     "collapsed_summary": "侧栏视图 · 长按菜单 · 滑动按钮 · 滑动切篇"
