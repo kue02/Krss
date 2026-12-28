@@ -128,7 +128,7 @@
   .icon-btn:hover{background:var(--hover);color:var(--ink)}
   .main-scroll{flex:1;min-height:0;overflow-y:auto;padding:18px 20px 22px;display:flex;flex-direction:column;gap:14px}
   .pane{display:flex;flex-direction:column;gap:14px}
-  .main-foot{
+  .main-foot{display:none;
     flex:none;min-height:60px;padding:12px 20px;display:flex;align-items:center;justify-content:flex-end;gap:8px;
     border-top:1px solid var(--line-2);background:var(--canvas);
   }
@@ -147,7 +147,7 @@
   .row-label{font-size:13.5px;font-weight:500;color:var(--ink);line-height:1.4}
   .row-desc{font-size:12px;line-height:1.55;color:var(--muted);margin-top:3px;max-width:360px}
   .row-main{min-width:0}
-  .field{display:flex;flex-direction:column;gap:6px}
+  .field{display:flex;flex-direction:column;gap:6px;position:relative}
   .field + .field{margin-top:14px}
   .field-label{font-size:12.5px;font-weight:600;color:var(--ink-3);letter-spacing:.005em}
   .input{
@@ -241,7 +241,7 @@
   .phone .tri button{padding:0 8px;font-size:11.5px}
   .phone .url-btn{padding:0 11px}
   .phone .url-btn.icon{width:38px}
-  .m-foot{
+  .m-foot{display:none;
     flex:none;display:flex;align-items:center;gap:8px;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));
     border-top:1px solid var(--line-2);background:var(--paper);
   }
@@ -256,6 +256,23 @@
   .stat-label{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);letter-spacing:.01em;white-space:nowrap}
   .stat-value{margin-top:4px;font-size:14px;font-weight:600;color:var(--ink);line-height:1.25;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .dot{width:6px;height:6px;border-radius:50%;background:#22a06b;display:inline-block;flex:none}
+  .stat-value .dot{margin-right:6px;vertical-align:middle}
+  .main-head .save-state{margin-right:auto;margin-left:8px;font-size:11.5px;color:var(--muted)}
+  .m-head .save-state{font-size:11px;color:var(--muted);margin-left:6px}
+  .folder-menu{position:absolute;top:46px;left:0;right:0;z-index:5;background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 22px rgba(9,9,11,.12);padding:4px}
+  .folder-opt{padding:6px 10px 6px calc(10px + var(--depth,0)*14px);font-size:12.5px;color:var(--ink-2);border-radius:7px}
+  .folder-opt.is-selected{background:var(--soft);font-weight:600;color:var(--ink)}
+  .plugin-head{display:flex;align-items:center;gap:8px;min-width:0}
+  .plugin-icon{width:24px;height:24px;border-radius:7px;border:1px solid var(--line);display:inline-flex;align-items:center;justify-content:center;font-size:12px;background:var(--soft)}
+  .plugin-row{padding:11px 2px;border-top:1px solid var(--line-2);font-size:13px;color:var(--ink-2)}
+  .plugin-sandbox{margin:4px 0 8px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .plugin-sandbox-head{padding:8px 10px;font-size:12px;font-weight:600;background:var(--soft);border-bottom:1px solid var(--line-2)}
+  .plugin-sandbox-body{padding:10px;font-size:12px;color:var(--muted);height:120px;display:flex;align-items:center;justify-content:center}
+  .plugin-empty-card{border-style:dashed;text-align:center;padding:22px 16px;display:flex;flex-direction:column;align-items:center;gap:7px}
+  .plugin-empty-icon{width:34px;height:34px;border-radius:10px;background:var(--soft);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:16px}
+  .plugin-empty-title{font-size:13px;font-weight:600;color:var(--ink)}
+  .phone .m-tab .ico{display:none}
+  .phone .m-tab{font-size:11.5px;padding:0 2px;gap:0}
   .bars{display:flex;align-items:flex-end;gap:3px;height:26px;width:72px;margin-top:3px}
   .bars span{flex:1;border-radius:2px 2px 1px 1px;background:var(--ink);opacity:.82;min-height:2px}
   .bars span:last-child{opacity:1}
@@ -306,7 +323,7 @@
 
   <!-- ======================= OVERVIEW ======================= -->
   <section class="note" data-board="overview">
-    <p class="kicker">KRSS × TONE UI · DESIGN SKETCH · 2026-12-28（二期：统计条 / 名字+文件夹 / 规则）</p>
+    <p class="kicker">KRSS × TONE UI · DESIGN SKETCH · 2026-12-28（三期：层级文件夹 / 即时保存 / 来自插件）</p>
     <h1>编辑订阅弹窗重构 · 左身份栏 + 分区导航 + 右侧卡片</h1>
     <p class="lead">
       排版参考 <b>Feeder 的「编辑订阅」</b>（图一入口：订阅 / 条目的右键菜单「编辑订阅」；图二：左侧订阅身份与分区导航、右侧单分区卡片内容）。
@@ -319,13 +336,13 @@
         <ul class="rule-list">
           <li><b>双栏壳 800×680：</b>左栏 200px 固定（暖灰底 + 右侧发丝线），承载「编辑订阅」眉题、订阅身份块与 4 个分区导航；右栏 600px 是标题栏 + 独立滚动内容 + 常驻操作条。</li>
           <li><b>身份块 = 既有的订阅头像 / 名称 / 域名：</b>用 <code>FeedAvatar</code>（38px 白底圆角盒）+ 当前编辑中的标题（输入时实时联动）+ 从 <code>siteUrl || url</code> 推导的域名。</li>
-          <li><b>分区切换不是新功能：</b>只是把现有的一长串表单拆成 5 个可切换分区（常规 / 规则 / AI / 阅读 / 网络），所有 state 留在弹窗顶层，跨分区编辑汇总一次保存。</li>
-          <li><b>单焦点与常驻操作：</b>顶部右侧只有关闭 X；右下角固定「取消 / 保存」两个现有按钮，切到任何分区都在原位。</li>
-          <li><b>移动端全屏：</b>390×844 下变成全屏壳：顶栏（编辑订阅 + 关闭）→ 身份块 → 横向分段导航 → 滚动卡片 → 底部 42px 操作条；控件均 ≥ 36–44px 触控。</li>
+          <li><b>分区切换不是新功能：</b>只是把现有的一长串表单拆成 6 个可切换分区（常规 / 规则 / AI / 阅读 / 网络 / 来自插件），所有 state 留在弹窗顶层，跨分区编辑汇总一次保存。</li>
+          <li><b>单焦点与常驻操作：</b>顶部右侧只有关闭 X；普通态不再有底部「取消 / 保存」footer：字段即时保存，标题栏仅显示轻量「保存中… / 已保存」反馈；冲突态「取消 / 确认合并」放入内联冲突卡片。</li>
+          <li><b>移动端全屏：</b>390×844 下变成全屏壳：顶栏（编辑订阅 + 关闭）→ 身份块 → 横向 6 项分段导航（可隐藏图标）→ 滚动卡片（无底部操作条）；控件均 ≥ 36–44px 触控。</li>
         </ul>
         <div class="anat">
-          <div class="anat-box railw"><b>左栏 200</b>编辑订阅<br>身份块（38 头像 / 名称 / 域名）<br>导航 4 项（32px 行）</div>
-          <div class="anat-box mainw"><b>右栏 600</b>标题栏 56（分区名 + X）<br>滚动内容：卡片 14px 圆角，14px 间距<br>操作条 60（取消 / 保存）</div>
+          <div class="anat-box railw"><b>左栏 200</b>编辑订阅<br>身份块（38 头像 / 名称 / 域名）<br>导航 6 项（32px 行）</div>
+          <div class="anat-box mainw"><b>右栏 600</b>标题栏 56（分区名 + X）<br>滚动内容：卡片 14px 圆角，14px 间距<br>无普通操作条（即时保存）</div>
         </div>
         <h2 class="sect-title" style="margin-top:22px">分区 → 既有功能映射</h2>
         <ul class="rule-list">
@@ -417,6 +434,10 @@
             <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
             <span>网络</span>
           </button>
+          <button type="button" class="nav-btn" data-nav="plugins" data-title="来自插件">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"/></svg>
+            <span>来自插件</span>
+          </button>
         </nav>
         <div class="rail-spacer"></div>
       </aside>
@@ -424,6 +445,7 @@
       <section class="main">
         <header class="main-head">
           <h2 data-section-title>常规</h2>
+          <span class="save-state" aria-live="polite">已保存</span>
           <button type="button" class="icon-btn" aria-label="关闭" title="关闭">
             <svg class="ico" style="width:17px;height:17px" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
           </button>
@@ -434,8 +456,8 @@
           <div class="pane" data-pane="general">
             <div class="stats" role="group" aria-label="订阅统计">
               <div class="stat-cell">
-                <div class="stat-label"><span class="dot"></span>最新帖子</div>
-                <div class="stat-value">3 小时前</div>
+                <div class="stat-label">最新帖子</div>
+                <div class="stat-value"><span class="dot"></span>3 小时前</div>
               </div>
               <div class="stat-cell">
                 <div class="stat-label">文章 / 天</div>
@@ -459,6 +481,13 @@
                 <div class="field">
                   <label class="field-label" for="d-feed-folder">文件夹</label>
                   <div class="select" id="d-feed-folder" role="button" tabindex="0"><span>技术</span><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></div>
+                  <div class="folder-menu" role="listbox" aria-label="文件夹选项">
+                    <div class="folder-opt">无文件夹</div>
+                    <div class="folder-opt is-selected" style="--depth:0">技术</div>
+                    <div class="folder-opt" style="--depth:1">前端</div>
+                    <div class="folder-opt" style="--depth:2">框架</div>
+                    <div class="folder-opt" style="--depth:0">生活</div>
+                  </div>
                 </div>
               </div>
               <div class="field">
@@ -530,7 +559,7 @@
                 <div class="rule-desc">标题 或 正文 包含「赞助」「广告」 <span class="arr">→</span> 标记为已读</div>
               </div>
             </section>
-            <p class="hint rules-live-hint">规则即时生效，不需要点「保存」；名字、文件夹等字段仍点右下角保存。</p>
+            <p class="hint rules-live-hint">规则即时生效，不需要保存；名字、文件夹等字段也会自动保存。</p>
           </div>
 
           <!-- AI -->
@@ -598,12 +627,28 @@
               </div>
             </section>
           </div>
-        </div>
 
-        <footer class="main-foot">
-          <button type="button" class="btn ghost">取消</button>
-          <button type="button" class="btn primary">保存</button>
-        </footer>
+          <!-- 来自插件 -->
+          <div class="pane" data-pane="plugins" hidden>
+            <section class="card flush">
+              <button type="button" class="card-title-row rule-inherit-row" style="padding-top:4px" aria-expanded="true">
+                <span class="plugin-head"><span class="plugin-icon">❖</span><span class="card-title">示例插件</span><span class="count-pill">2</span></span>
+                <svg class="ico" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>
+              </button>
+              <div class="plugin-row">统一贡献 · 订阅外观设置（AreaEntry · settings · feedIds: [当前订阅]）</div>
+              <div class="plugin-sandbox">
+                <div class="plugin-sandbox-head">插件自定义编辑页 · SandboxFrame（host:init feed）</div>
+                <div class="plugin-sandbox-body">稳定高度 240–280px · 内部滚动</div>
+              </div>
+            </section>
+            <section class="card plugin-empty-card">
+              <div class="plugin-empty-icon">❖</div>
+              <div class="plugin-empty-title">还没有插件提供编辑订阅设置</div>
+              <p class="hint">安装并启用带有编辑订阅设置的插件后，会按插件显示在这里。</p>
+            </section>
+          </div>
+        </div>
+        <!-- 三期：无普通 footer，字段即时保存；仅标题栏显示保存反馈 -->
       </section>
     </div>
   </div>
@@ -613,6 +658,7 @@
     <div class="phone modal" data-modal="mobile">
       <div class="m-head">
         <span class="m-eyebrow">编辑订阅</span>
+        <span class="save-state" aria-live="polite">已保存</span>
         <button type="button" class="icon-btn" aria-label="关闭" title="关闭">
           <svg class="ico" style="width:17px;height:17px" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
@@ -647,14 +693,18 @@
           <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
           <span>网络</span>
         </button>
+        <button type="button" class="m-tab" data-nav="plugins" data-title="来自插件">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"/></svg>
+          <span>来自插件</span>
+        </button>
       </div>
 
       <div class="m-scroll">
         <div class="pane" data-pane="general">
           <section class="card stats-m" aria-label="订阅统计">
             <div class="stat-cell">
-              <div class="stat-label"><span class="dot"></span>最新帖子</div>
-              <div class="stat-value">3 小时前</div>
+              <div class="stat-label">最新帖子</div>
+              <div class="stat-value"><span class="dot"></span>3 小时前</div>
             </div>
             <div class="stat-cell">
               <div class="stat-label">文章 / 天</div>
@@ -677,6 +727,13 @@
             <div class="field">
               <label class="field-label" for="m-feed-folder">文件夹</label>
               <div class="select" id="m-feed-folder" role="button" tabindex="0"><span>技术</span><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></div>
+              <div class="folder-menu" style="position:static;margin-top:6px" role="listbox" aria-label="文件夹选项">
+                <div class="folder-opt">无文件夹</div>
+                <div class="folder-opt is-selected" style="--depth:0">技术</div>
+                <div class="folder-opt" style="--depth:1">前端</div>
+                <div class="folder-opt" style="--depth:2">框架</div>
+                <div class="folder-opt" style="--depth:0">生活</div>
+              </div>
             </div>
             <div class="field">
               <label class="field-label" for="m-feed-url">订阅源地址</label>
@@ -732,7 +789,7 @@
               <div class="rule-desc">标题 或 正文 包含「赞助」「广告」 → 标记为已读</div>
             </div>
           </section>
-          <p class="hint rules-live-hint">规则即时生效，不需要点「保存」。</p>
+          <p class="hint rules-live-hint">规则即时生效，不需要保存；其它字段会自动保存。</p>
         </div>
 
         <div class="pane" data-pane="ai" hidden>
@@ -785,12 +842,27 @@
             </div>
           </section>
         </div>
-      </div>
 
-      <div class="m-foot">
-        <button type="button" class="btn ghost">取消</button>
-        <button type="button" class="btn primary">保存</button>
+        <div class="pane" data-pane="plugins" hidden>
+          <section class="card flush">
+            <button type="button" class="card-title-row rule-inherit-row" style="padding-top:4px" aria-expanded="true">
+              <span class="plugin-head"><span class="plugin-icon">❖</span><span class="card-title">示例插件</span><span class="count-pill">2</span></span>
+              <svg class="ico" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>
+            </button>
+            <div class="plugin-row">统一贡献 · 订阅外观设置（AreaEntry · settings · feedIds）</div>
+            <div class="plugin-sandbox">
+              <div class="plugin-sandbox-head">插件自定义编辑页 · SandboxFrame</div>
+              <div class="plugin-sandbox-body">稳定高度 · 内部滚动</div>
+            </div>
+          </section>
+          <section class="card plugin-empty-card">
+            <div class="plugin-empty-icon">❖</div>
+            <div class="plugin-empty-title">还没有插件提供编辑订阅设置</div>
+            <p class="hint">安装并启用带有编辑订阅设置的插件后，会按插件显示在这里。</p>
+          </section>
+        </div>
       </div>
+      <!-- 三期：无普通 footer，字段即时保存；仅标题栏显示保存反馈 -->
     </div>
   </div>
 </div>

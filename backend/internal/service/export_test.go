@@ -147,9 +147,12 @@ var ResolvePluginEntry = resolvePluginEntry
 var SandboxExecAvailable = sandboxExecAvailable
 
 // WriteSandboxProfileForTest 生成插件沙箱 profile（测试 seam：直接给插件目录与数据目录；
-// remoteAccess 控制是否走远程访问放宽档）。
-func WriteSandboxProfileForTest(pluginDir, dataDir string, remoteAccess bool) (string, error) {
+// remoteAccess 控制是否走远程访问放宽档，可选 apiBase 用于验证宿主回环 API 端口精确放行）。
+func WriteSandboxProfileForTest(pluginDir, dataDir string, remoteAccess bool, apiBase ...string) (string, error) {
 	h := &PluginHost{dataDir: dataDir}
+	if len(apiBase) > 0 {
+		h.apiBase = apiBase[0]
+	}
 	return h.writeSandboxProfile(pluginDir, remoteAccess)
 }
 

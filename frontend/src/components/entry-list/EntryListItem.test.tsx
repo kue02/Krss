@@ -9,6 +9,12 @@ import { useFilterEditorStore } from "@/stores/filter-editor-store";
 import { useEntryBriefStore } from "@/stores/entry-brief-store";
 import type { Entry, Feed } from "@/types/api";
 
+// 组件测试只关心代理 URL 的拼装与列表渲染；鉴权/并发调度在 use-authed-image 单测里覆盖，
+// 这里把 hook 收成 identity，避免 jsdom 里 `new Image()` 不触发 onload 导致 src 为空。
+vi.mock("@/lib/use-authed-image", () => ({
+  useAuthedImageUrl: (src?: string) => src,
+}));
+
 // 部分 mock：保留真实实现，只把 extractContentMedia 换成可断言的 spy。
 // 用来验证「article 视图不再无条件解析正文 HTML」（社交视图仍会调用）。
 vi.mock("@/lib/extract-content-media", async (importOriginal) => {

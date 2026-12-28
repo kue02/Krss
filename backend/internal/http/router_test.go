@@ -89,6 +89,7 @@ func TestNewRouter_RegistersRoutes(t *testing.T) {
 		authService,
 		"",
 		true,
+		nil,
 	)
 
 	require.NotNil(t, e)
@@ -186,6 +187,7 @@ func TestNewRouter_SwaggerDisabled(t *testing.T) {
 		authService,
 		"",
 		false,
+		nil,
 	)
 
 	require.NotNil(t, e)
@@ -268,6 +270,7 @@ func TestNewRouter_LogoutRouteIsPublic(t *testing.T) {
 		authService,
 		"",
 		false,
+		nil,
 	)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
@@ -363,6 +366,7 @@ func TestNewRouter_UpdateCheckRequiresAuth(t *testing.T) {
 		authService,
 		"",
 		false,
+		nil,
 	)
 
 	for _, path := range []string{"/api/update/check", "/api/feeds/1/stats"} {

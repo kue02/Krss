@@ -41,7 +41,10 @@ import type { PluginMeta, PluginSection } from "@/plugins/types";
 import { PluginFieldControl } from "@/plugins/fields";
 import { SettingsSchemaForm } from "@/plugins/SettingsSchemaForm";
 import { PluginTasksPanel } from "@/plugins/PluginTasksPanel";
-import { ProvidersSection } from "@/plugins/ProvidersSection";
+import {
+  SyncSourcePluginSection,
+  SYNC_SOURCE_KIND,
+} from "@/plugins/SyncSourcePluginSection";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { PluginGrantsPanel } from "@/plugins/PluginGrantsPanel";
 import { pluginIcon } from "@/plugins/plugin-icon";
@@ -54,6 +57,8 @@ import {
   useContributions,
 } from "@/plugins/useContributions";
 import { PLUGIN_VIEWS_QUERY_KEY } from "@/plugins/usePluginViews";
+import { SYNC_ADD_POLICY_QUERY_KEY } from "@/plugins/syncSourceKeys";
+import { PLUGIN_CATALOG_QUERY_KEY } from "@/plugins/usePluginCatalog";
 import { queryClient } from "@/lib/queryClient";
 import { parseHtml } from "@/lib/parse-html";
 import { HeroSwitch } from "@/components/ui/hero-switch";
@@ -860,12 +865,14 @@ export function PluginsSettings() {
     }
   }, [refreshMarket, t]);
 
-  // 启停后统一失效贡献表 / 视图清单 / 区域仓。
+  // 启停后统一失效贡献表 / 视图清单 / 区域仓 / 新增订阅路由策略。
   const invalidateAfterChange = useCallback(() => {
     void queryClient.invalidateQueries({
       queryKey: PLUGIN_CONTRIBUTIONS_QUERY_KEY,
     });
     void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: SYNC_ADD_POLICY_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_QUERY_KEY });
     void refreshPluginAreas();
   }, []);
 
@@ -1102,13 +1109,6 @@ export function PluginsSettings() {
             <>
               <AppCommandsBlock />
 
-              <div className="mt-2">
-                <p className="px-1.5 pb-1 text-[10.5px] font-medium text-muted-foreground">
-                  {t("plugins.providers_title")}
-                </p>
-                <ProvidersSection />
-              </div>
-
               {listError && pendingUninstall === null && (
                 <p role="alert" className="px-1.5 pb-1 pt-2 text-xs text-destructive">
                   {listError}
@@ -1226,6 +1226,10 @@ export function PluginsSettings() {
                           <PluginSettingsPanel plugin={plugin} />
                         )}
                         <PluginTasksPanel pluginId={plugin.id} />
+                        {/* 同步源区块收进插件卡片内部：停用插件也按 permissions 渲染并给原因引导 */}
+                        {plugin.permissions?.includes(SYNC_SOURCE_KIND) && (
+                          <SyncSourcePluginSection plugin={plugin} />
+                        )}
                       </div>
                     );
                   })}

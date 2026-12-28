@@ -4,8 +4,10 @@ package service
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -78,23 +80,30 @@ func (h *PluginHost) writeSandboxProfile(pluginDir string, remoteAccess bool) (s
 	b.WriteString("; 重新放行插件自身目录（含 .home / tmp / socket / settings.json）\n")
 	fmt.Fprintf(&b, "(allow file-read* file-write* (subpath %q))\n", realPluginDir)
 
+	// 网络：普通插件封回环出站（仅精确放行宿主自身 HTTP API 端口）与任意 TCP 入站；
+	// 远程访问隧道插件不封回环出站（KRSS_PLUGIN_API / 本地 metrics / 本地监听都要用）；
+	// 公网直连保留（bark 推送、B 站/知乎扫码登录等官方插件直接用 net/http，不走宿主 /net）。
 	if remoteAccess {
 		// 远程访问隧道插件：回环出站（KRSS_PLUGIN_API / 本地 metrics）、回环入站与本地绑定放行；
-		// 自身 plugin.sock 的 Unix socket 照旧放行。fork 拒绝与文件隔离保持不变。
+		// fork 拒绝与文件隔离保持不变。allow default 已允许回环出站，这里无需再写 allow。
 		b.WriteString("; 远程访问插件：放行回环出站 / 回环入站 / 本地地址绑定（隧道与本地 metrics 监听）\n")
 		b.WriteString("(allow network-outbound (remote ip \"localhost:*\"))\n")
+	} else {
+		b.WriteString("(deny network-outbound (remote ip \"localhost:*\"))\n")
+		if hostPort := hostAPILoopbackPort(h.apiBase); hostPort != "" {
+			// 普通插件：只放行宿主自身 HTTP API 的精确回环端口（插件走 KRSS_PLUGIN_API 回调
+			// /api/plugins/<自己>/{data,net}，入站由 token 中间件限制只能访问自己）；其它回环端口仍然拒绝。
+			b.WriteString("; 唯一例外：宿主自身 HTTP API 的回环端口（插件回调 /data、/net，token 限制只能访问自己）。\n")
+			fmt.Fprintf(&b, "(allow network-outbound (remote ip \"localhost:%s\"))\n", hostPort)
+		}
+	}
+	b.WriteString("(deny network-inbound)\n")
+	if remoteAccess {
 		b.WriteString("(allow network-inbound (local ip \"localhost:*\"))\n")
 		b.WriteString("(allow network-bind (local ip \"localhost:*\"))\n")
-		fmt.Fprintf(&b, "(allow network-inbound (local unix-socket (path %q)))\n", socketPath)
-		fmt.Fprintf(&b, "(allow network-outbound (remote unix-socket (path %q)))\n", socketPath)
-	} else {
-		b.WriteString("; 网络：封回环出站与任意 TCP 入站，只放行宿主 <-> 插件自身 plugin.sock 的 Unix socket；\n")
-		b.WriteString("; 公网直连保留（bark 推送、B 站/知乎扫码登录等官方插件直接用 net/http，不走宿主 /net）。\n")
-		b.WriteString("(deny network-outbound (remote ip \"localhost:*\"))\n")
-		b.WriteString("(deny network-inbound)\n")
-		fmt.Fprintf(&b, "(allow network-inbound (local unix-socket (path %q)))\n", socketPath)
-		fmt.Fprintf(&b, "(allow network-outbound (remote unix-socket (path %q)))\n", socketPath)
 	}
+	fmt.Fprintf(&b, "(allow network-inbound (local unix-socket (path %q)))\n", socketPath)
+	fmt.Fprintf(&b, "(allow network-outbound (remote unix-socket (path %q)))\n", socketPath)
 	b.WriteString("; 禁止派生子进程（Go runtime 线程不受影响）\n")
 	b.WriteString("(deny process-fork)\n")
 
@@ -106,6 +115,25 @@ func (h *PluginHost) writeSandboxProfile(pluginDir string, remoteAccess bool) (s
 }
 
 // evalRealPath 解析符号链接后的真实绝对路径；解析失败时退回原路径。
+// hostAPILoopbackPort 从宿主 API 基址里取回环端口；仅 http + localhost/127.0.0.1/::1 才放行，
+// 非回环地址不做额外规则（seatbelt 默认允许公网/非回环直连）。解析失败返回空串。
+func hostAPILoopbackPort(apiBase string) string {
+	u, err := url.Parse(strings.TrimSpace(apiBase))
+	if err != nil || u.Scheme != "http" {
+		return ""
+	}
+	host := u.Hostname()
+	if host != "localhost" && host != "127.0.0.1" && host != "::1" {
+		return ""
+	}
+	port := u.Port()
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
 func evalRealPath(p string) string {
 	if resolved, err := filepath.EvalSymlinks(p); err == nil {
 		return resolved

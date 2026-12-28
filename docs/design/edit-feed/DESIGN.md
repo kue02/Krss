@@ -116,3 +116,64 @@ k 在原「编辑订阅」弹窗基础上追加三项：
 - 后端测试：repository 统计口径（空 feed、跨 28 天边界、周桶旧→新、未读不计入/只算发布）、service 透传与 1 位小数、handler 200/404/未授权；`make gen` 重生成 mock、`swag init` 重生成文档。
 - 前端测试：`EditFeedDialog.test.tsx` 增加 stats 渲染与占位、文件夹选项过滤与保存 payload、规则分区列表/开关/新建/打开编辑、继承规则折叠、抽屉打开时 Dialog 不关闭、移动端 tab 数量。mock `getFeedStats` / `useUnreadCounts` / `useFolders` / `useFilters`。
 - 验收：ego-browser 桌面 1440×900 + 移动 390×844 实测（含规则抽屉叠加不误关、启停生效、保存名字+文件夹、统计数字与库中一致）；impeccable detect `[]`；全量门禁。
+
+---
+
+# 三期增量（2026-12-28 · 基于二期 `8a45d0d9`）
+
+k 的三期要求（全部在编辑订阅弹窗内）：
+
+1. **文件夹下拉完整层级**：列出与订阅同 `feed.type` 的全部文件夹，按 `parentId` 构树保留任意深度父子层级（跨 type/孤儿父级当根、防环、防重复），兄弟按 `sortOrder` 升序再按 `name.localeCompare` 稳定排序；首项仍「无文件夹 / No folder」；选项按 `depth` 缩进，trigger 选中值仍只显示文件夹名；同名不同层级靠 value 区分；桌面/移动一致。
+2. **最新帖子绿点 + 删除普通 footer / 全部即时保存**：
+   - 「最新帖子」绿点从标签前移到值行相对时间前（`● 3 小时前`），标签保持「最新帖子」不动；无数据 `—` 不显示绿点。
+   - 删除桌面/移动底部普通态「取消 / 保存」footer；冲突态「取消 / 确认合并」放进内联冲突卡片；标题栏/顶部显示轻量非按钮保存反馈（`保存中…` / 短暂 `已保存`，aria-live polite），失败走顶部错误条。
+   - 即时保存：文件夹 change 立即 `PATCH /feeds/:id/folder`（乐观更新，失败回滚 + 错误条）；名字 blur/Enter 保存（trim，未变不发请求，空标题由后端回默认名并同步输入框）；摘要提示词 600ms 防抖 + blur/关闭/卸载 flush，超 2000 字符不请求并内联报错；名字/提示词都走 `PUT /feeds/:id` 且携带当前已保存 title/folderId（不传 summaryPromptReminder 以外的覆盖字段），PUT 串行/读最新 savedRef 防并发互相覆盖；AI/阅读开关 change 立即 `PATCH /feeds/:id/ai` 只发变更字段；代理模式立即 `PATCH /feeds/:id/proxy` 用返回 effective 同步并 pending 禁用控件防竞态；URL 保持铅笔编辑，编辑态 Enter/blur/确认图标提交，取消 X 用 onMouseDown preventDefault 防误提交，先校验格式再 merge preview，冲突内联卡片；规则分区即时保存保留；MCP 向导不动。
+   - `useEffect([feed])` 改为只在打开/切换 `feed.id` 初始化；feeds 查询刷新不重置草稿、不跳回 general 分区。
+   - 规则分区旧文案「右下角保存」等全部改即时/自动保存口径，中英同步。
+3. **底部新增「来自插件 / From plugins」下拉页签**：
+   - 桌面左导航在「网络」后追加第 6 项（名称严格「来自插件 / From plugins」）；移动分段 tab 第 6 项，390 宽容纳且不溢出（移动端可隐藏图标只留文字，规则数量角标保留）。图标 `Puzzle`。
+   - 内容按插件分组、可折叠（下拉）分组：组头 = 插件图标 + 插件显示名（`fetchPlugins` 查询，查不到/失败回退 pluginId）+ 可选条目数 + Chevron；默认展开，组内按 order/id 稳定排序；button `aria-expanded`/`aria-controls`。
+   - 空态：虚线卡片 + Puzzle 图标 +「还没有插件提供编辑订阅设置」+「安装并启用带有编辑订阅设置的插件后，会按插件显示在这里。」中英同步。
+   - 通用宿主机制，不写单插件特判，按 pluginId 合并两类贡献：① 统一 area 渲染：`sdk/plugin` 新增 `AreaFeedEdit = "feed.edit"`（加入 `Areas` 与 `unifiedAreas`），前端 `areas.ts` 的 `AreaName`/`UNIFIED_AREAS` 同步；组内用既有 `AreaEntry`（variant `"settings"`，`block` 可用 block）渲染，`selection={{ feedIds: [String(feed.id)] }}`，order 排序。② 插件自定义沙箱页：`SurfaceFeedEdit Surface = "feed.edit"` 加入 `Surfaces` / 前端 `SURFACES`；registry `isPanelSurface` 允许它（仍要求 `ui:custom` 与安全相对 page 路径；仅接受 page，非 page 的 feed.edit 贡献 warn 丢弃）；组内渲染 `SandboxFrame`，`SandboxFrame` 新增可选 `feed` prop，`createPluginBridge` 的 `host:init` 新增可选 `feed: { id, title?, url?, type? }`（仅传入时出现，不改已有协议字段）；弹窗内沙箱容器稳定高度约 240–280px、内部滚动、带标题/aria。
+   - 测试：sdk `go test ./...` + 后端 `make test`；后端 unified area/manifest 接受 feed.edit、旧轨 page 仅 ui:custom、安全 page、非 page 丢弃；前端分组/折叠/空态/两类合并/feedIds selection/order/插件名回退/bridge+SandboxFrame host:init feed 有无两态；i18n zh/en 同步。
+
+---
+
+# 文件夹批量设置改版 + 保存前确认（2026-12-28 · 子树 `feat/folder-overrides-redesign-20261228`，基线 main `180880fb`）
+
+k 要求：侧栏文件夹右键「批量设置订阅」弹窗统一到 EditFeedDialog 语言（桌面双栏 800×560、移动全屏），保留 Save/Cancel 提交型批量语义，并增加保存前的二次确认层与按当前真实订阅数据计算的变更明细。
+
+## 1. 主弹窗（`FolderOverridesDialog.tsx`）
+
+- 桌面外壳：`w-[800px] max-w-[calc(100vw-32px)] h-[560px] max-h-[calc(100dvh-40px)] rounded-3xl border border-border/70 bg-background shadow-nf-md`；左栏 200px（`bg-secondary/40`，Folder 图标框 + 文件夹名 + 订阅数 + 两项导航 `AI` / `阅读与网络`），右栏 header h-14（分区标题 + `aria-live` 保存状态 + 关闭 X）、滚动内容区、底部右对齐「取消 / 保存」。
+- 内容：AI 一张卡（`订阅级覆盖`：自动翻译 / 自动摘要 / 自动质量打分）；阅读与网络两张卡（正文打开方式 + R18；代理：不修改/跟随上级/走代理/直连）。多档控件为新增 `PillChoiceGroup`（独立 `ui/pill-choice-group.tsx`，不覆盖既有 `segmented-control.tsx`）：`rounded-full border border-border p-0.5` 药丸，active `bg-item-active`，`aria-pressed`，窄屏可换行。
+- 移动端（`<768px`）：全屏 `!inset-0 ... h-dvh w-full max-w-none rounded-none border-0`，`safe-area-inset` 容器；顶部标题+关闭、身份块、两等宽 segmented tab（`role=tablist/tab`、`aria-selected`）、滚动内容、底部固定操作条（取消 92px、保存 flex-1、高 42px）。
+- 提交语义：默认全部「不修改」；全不修改或空文件夹禁用保存；`open` 变化时重置分区/档位/错误/确认层。提交仍走 `useUpdateFeedsOverrides`（六字段 payload：keep=undefined、global=null、on=true、off=false），但只发送实际变化的 `feedIds`。
+- 完整数据范围：Sidebar 传入 `allFeeds.filter(feed => feed.folderId === bulkOverridesFolderId)`（不是按当前视图/推荐计数过滤后的 `feeds`），避免「推荐」视图下丢订阅、算错变更明细。
+
+## 2. 变更计算（`folder-overrides-diff.ts` 纯函数）
+
+`computeFolderOverridesDiff(feeds, selection)` 按字段顺序 自动翻译 → 自动摘要 → 自动质量打分 → 正文打开方式 → R18 → 代理：
+
+- AI 三项 / 正文打开方式：当前 `null/undefined` 都等价「跟随全局」；目标 global=`null`、on=`true`、off=`false`；语义相等则跳过。
+- R18：`feed.isR18 === true` 为开，`undefined/false` 为关；目标 on/off 与当前相同则跳过。
+- 代理：当前 `feed.proxyMode ?? "inherit"`（`undefined` 等价 `inherit`）；当前可能为 `smart`，显示「智能 → X」；目标 inherit/proxy/direct 与当前相同则跳过。
+- 只统计至少一个选中字段会变化的订阅 → `changed`、`changedIds`；`hasCustom` 仅看**被改变字段**中当前值非默认（AI/正文显式 true/false、R18 true、代理非 inherit）；分组为 `hasCustom`（已有自定义的订阅）与 `other`（其他将改变设置的订阅）。
+- i18n key 复用/补齐（zh/en 同步）：`feeds.auto_translate/auto_summary/quality_auto_score/reader_mode/r18_content`、`feeds.follow_global/on/off/reader_mode_on/off`、`proxy.override_label/follow_parent/use_proxy/direct/smart` 及 11 个 `feeds.folder_overrides_*` 新 key。
+
+## 3. 保存前确认层
+
+- 主「保存」不再调用 `mutateAsync`，只 `setConfirmOpen(true)`；确认层为第二层 `<Dialog>` 叠在主弹窗之上：桌面 560px 宽（`max-w-[calc(100vw-32px)]`）、最大高 `calc(100dvh-40px)`，移动全屏 + safe-area。
+- 头部 FolderCog 图标框 + 「确认批量设置」+ 摘要「将改变 X 个订阅（共 Y 个订阅，其余不会变化）」；列表 `overflow-y-auto`，按「已有自定义的订阅」/「其他将改变设置的订阅」分组（空组不显示）；每行左 `FeedAvatar` + 可截断标题 + 「已有自定义」徽标，下方逐条字段 diff：字段名 + 冒号、旧值 muted、`ArrowRight` SVG、新值 `font-medium`。
+- X=0：显示「所有订阅已是所选设置」，确认按钮禁用，只能返回；返回后保留主弹窗档位。
+- 确认按钮提交 `diff.changedIds`；成功关闭确认层与主弹窗；部分失败/抛错关闭确认层、保留主弹窗与档位、显示原有错误条，可再次保存重试；`onOpenChange(false)` 只在全部成功后调用。
+- 确认层打开时主弹窗的 Esc / 遮罩 / `onOpenChange(false)` 被守卫拦住；确认层关闭只收起确认层。
+- 顺带修复 `useUpdateFeedsOverrides` 的 `hasAiChange` 未包含 `isR18` 的既有缺陷：仅选 R18 时会静默成功但无请求；修正后只改 R18 也发 AI 请求（请求体只带 `isR18`，其它字段缺省=后端保持原值）。
+
+## 4. 测试与验收
+
+- 纯函数：`folder-overrides-diff.test.ts` 7 例（null/undefined 语义、smart、R18、部分字段、0 变化、已有自定义、字段顺序）。
+- 组件：`FolderOverridesDialog.test.tsx` 16 例（分区/默认禁用/回未选/先确认不提交/摘要与分组/avatar/diff/排除相同项/只提交 changedIds/六字段 payload/tab 保留/取消/0 变化禁用/打开重置/空 feeds/部分失败与抛错/Esc 与遮罩守卫/取消/移动全屏与 safe-area）。
+- Hook：`useFeeds.overrides.test.tsx` 6 例（含仅改 R18 发 AI 请求且不带其它字段）。
+- 门禁：`bun run test` 354 文件 / 3703 用例通过；`bunx tsc -b --force` 0；改动文件 eslint 0 errors；`impeccable detect --json --changed` → `[]`；zh/en i18n 2675/2675 对称。
+- ego 实测（隔离预览后端 18640 / 前端 15640，隔离库 `/tmp/krss-folder-overrides-preview/data`）：桌面 1440×900 主弹窗 800×560 无横向溢出、切换阅读与网络；保存先弹确认层（560px，8 项跨组含「已有自定义」徽标与 diff），未确认不落库；取消确认回主弹窗保留档位且无请求；确认后真实请求（后端日志 8 条 overrides updated、DB autoTranslate/readerMode 更新，Jason 无变化未提交）；重复设置同值显示 0 变化且确认禁用；仅选 R18 确认后真实更新 7 条且其它字段保持；推荐视图下仍显示文件夹全部 9 个订阅；移动 390×844 从侧栏 Sheet 长按菜单打开全屏主弹窗与确认层（390×844 无溢出、safe-area、底部按钮可点、确认后关闭）。截图：`impl-shots/folder-overrides-{desktop-1440,reading-1440,mobile-390,confirm-desktop,confirm-mobile}.png`。

@@ -236,6 +236,21 @@ func (mr *MockFeedServiceMockRecorder) UpdateAIOverrides(ctx, id, autoTranslate,
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateAIOverrides", reflect.TypeOf((*MockFeedService)(nil).UpdateAIOverrides), ctx, id, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore)
 }
 
+// UpdateFeed mocks base method.
+func (m *MockFeedService) UpdateFeed(ctx context.Context, input service.FeedUpdateInput) (model.Feed, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateFeed", ctx, input)
+	ret0, _ := ret[0].(model.Feed)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateFeed indicates an expected call of UpdateFeed.
+func (mr *MockFeedServiceMockRecorder) UpdateFeed(ctx, input any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateFeed", reflect.TypeOf((*MockFeedService)(nil).UpdateFeed), ctx, input)
+}
+
 // UpdateMCPConfig mocks base method.
 func (m *MockFeedService) UpdateMCPConfig(ctx context.Context, id int64, input service.MCPFeedAddInput) (model.Feed, error) {
 	m.ctrl.T.Helper()
@@ -349,4 +364,18 @@ func (m *MockFeedService) WithReadingDecisionScorer(scorer service.ReadingDecisi
 func (mr *MockFeedServiceMockRecorder) WithReadingDecisionScorer(scorer any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithReadingDecisionScorer", reflect.TypeOf((*MockFeedService)(nil).WithReadingDecisionScorer), scorer)
+}
+
+// WithSyncSourceFeedGateway mocks base method.
+func (m *MockFeedService) WithSyncSourceFeedGateway(gateway service.SyncSourceFeedGateway) service.FeedService {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithSyncSourceFeedGateway", gateway)
+	ret0, _ := ret[0].(service.FeedService)
+	return ret0
+}
+
+// WithSyncSourceFeedGateway indicates an expected call of WithSyncSourceFeedGateway.
+func (mr *MockFeedServiceMockRecorder) WithSyncSourceFeedGateway(gateway any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithSyncSourceFeedGateway", reflect.TypeOf((*MockFeedService)(nil).WithSyncSourceFeedGateway), gateway)
 }

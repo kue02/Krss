@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import { EditFeedDialog } from "./EditFeedDialog";
 import { ApiError } from "@/api";
@@ -10,51 +17,51 @@ import type {
   UnreadCountsResponse,
 } from "@/types/api";
 import type { FilterRule } from "@/types/filters";
+import type { AreaContribution } from "@/plugins/areas";
+import type { PluginContribution, PluginMeta } from "@/plugins/types";
 
-const { mockMutateAsync, mockOnOpenChange, mockUseUpdateFeed } = vi.hoisted(
-  () => ({
-    mockMutateAsync: vi.fn(),
-    mockOnOpenChange: vi.fn(),
-    mockUseUpdateFeed: vi.fn(),
-  }),
-);
-
-const { mockUpdateFeedAI } = vi.hoisted(() => ({
-  mockUpdateFeedAI: vi.fn(),
-}));
-
-const {
-  mockOpenEditRule,
-  mockOpenFilterEditorForFeed,
-  mockUpdateFilter,
-  mockFilterEditorState,
-  mockFilterPending,
-  mockDialogHandlers,
-  mockFolders,
-  mockStats,
-  mockUnread,
-  mockRules,
-} = vi.hoisted(() => ({
-  mockOpenEditRule: vi.fn(),
-  mockOpenFilterEditorForFeed: vi.fn(),
-  mockUpdateFilter: vi.fn(),
-  mockFilterEditorState: { open: false },
-  mockFilterPending: { current: false },
-  mockDialogHandlers: {
+const mocks = vi.hoisted(() => ({
+  updateFeed: vi.fn(),
+  moveFeed: vi.fn(),
+  updateFeedAI: vi.fn(),
+  updateFeedProxy: vi.fn(),
+  updateFeedUrl: vi.fn(),
+  getFeedMergePreview: vi.fn(),
+  mergeFeed: vi.fn(),
+  refreshFeeds: vi.fn(),
+  invalidateQueries: vi.fn(),
+  onOpenChange: vi.fn(),
+  updateFilter: vi.fn(),
+  openEditRule: vi.fn(),
+  openFilterEditorForFeed: vi.fn(),
+  filterEditorState: { open: false },
+  filterPending: { current: false },
+  folders: { current: [] as Folder[] },
+  stats: { current: undefined as FeedStats | undefined },
+  unread: { current: { counts: {} } as UnreadCountsResponse | undefined },
+  rules: { current: [] as FilterRule[] },
+  areaContribs: { current: [] as AreaContribution[] },
+  surfaceContribs: { current: [] as PluginContribution[] },
+  fetchPlugins: vi.fn(),
+  dialogHandlers: {
     onInteractOutside: undefined as
       | ((event: { preventDefault: () => void }) => void)
       | undefined,
     onEscapeKeyDown: undefined as ((event: KeyboardEvent) => void) | undefined,
   },
-  mockFolders: { current: [] as Folder[] },
-  mockStats: { current: undefined as FeedStats | undefined },
-  mockUnread: { current: { counts: {} } as UnreadCountsResponse | undefined },
-  mockRules: { current: [] as FilterRule[] },
 }));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string, params?: Record<string, string | number>) => {
+      if (key === "feeds.edit_plugins_count") return `${params?.count} 项`;
+      if (key === "feeds.edit_plugins_custom_title") return `${params?.name} 自定义设置`;
+      if (key === "feeds.summary_prompt_reminder_count") {
+        return `${params?.count} / ${params?.max}`;
+      }
+      if (key === "feeds.summary_prompt_reminder_too_long") {
+        return `${key}:${params?.max}`;
+      }
       if (
         params &&
         typeof params.count !== "undefined" &&
@@ -67,31 +74,40 @@ vi.mock("react-i18next", () => ({
       }
       return key;
     },
+    i18n: { language: "zh" },
   }),
 }));
 
 vi.mock("@/hooks/useFeeds", () => ({
-  useUpdateFeed: mockUseUpdateFeed,
-  useUpdateFeedAI: () => ({ mutateAsync: mockUpdateFeedAI, isPending: false }),
+  useUpdateFeed: () => ({
+    mutateAsync: mocks.updateFeed,
+    isPending: false,
+  }),
+  useUpdateFeedAI: () => ({
+    mutateAsync: mocks.updateFeedAI,
+    isPending: false,
+  }),
+  useMoveFeedToFolder: () => ({
+    mutateAsync: mocks.moveFeed,
+    isPending: false,
+  }),
 }));
 
-// 16-14：编辑页里挂了向导（用 folders + queryClient），测试里桩掉；
-// 二期：文件夹下拉、统计条、规则分区、未读数也统一走可配置桩
 vi.mock("@/hooks/useFolders", () => ({
-  useFolders: () => ({ data: mockFolders.current }),
+  useFolders: () => ({ data: mocks.folders.current }),
 }));
 vi.mock("@/hooks/useFeedStats", () => ({
-  useFeedStats: () => ({ data: mockStats.current }),
+  useFeedStats: () => ({ data: mocks.stats.current }),
 }));
 vi.mock("@/hooks/useEntries", () => ({
-  useUnreadCounts: () => ({ data: mockUnread.current }),
+  useUnreadCounts: () => ({ data: mocks.unread.current }),
 }));
 vi.mock("@/hooks/useFilters", () => ({
-  useFilters: () => ({ data: mockRules.current, isLoading: false }),
+  useFilters: () => ({ data: mocks.rules.current, isLoading: false }),
   useFilterMutations: () => ({
     update: {
-      mutateAsync: mockUpdateFilter,
-      isPending: mockFilterPending.current,
+      mutateAsync: mocks.updateFilter,
+      isPending: mocks.filterPending.current,
     },
   }),
 }));
@@ -99,52 +115,36 @@ vi.mock("@/stores/filter-editor-store", () => ({
   useFilterEditorStore: (
     selector: (state: {
       open: boolean;
-      openEdit: typeof mockOpenEditRule;
+      openEdit: typeof mocks.openEditRule;
     }) => unknown,
-  ) => selector({ open: mockFilterEditorState.open, openEdit: mockOpenEditRule }),
-  openFilterEditorForFeed: mockOpenFilterEditorForFeed,
+  ) => selector({ open: mocks.filterEditorState.open, openEdit: mocks.openEditRule }),
+  openFilterEditorForFeed: mocks.openFilterEditorForFeed,
 }));
 
-// 16-14：编辑页里挂了向导（保存后让 feeds 失效），测试里只桩 useQueryClient，其余透传
 vi.mock("@tanstack/react-query", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tanstack/react-query")>();
   return {
     ...actual,
-    useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+    useQueryClient: () => ({ invalidateQueries: mocks.invalidateQueries }),
   };
 });
-
-// 14 批：弹窗里新增了代理覆盖（三态 + 生效结果）——这些用例只关心标题/提示词/AI 三态，
-// 所以把代理那两个 hook 换成不连后端的桩。
-const { mockUpdateFeedProxy } = vi.hoisted(() => ({
-  mockUpdateFeedProxy: vi.fn(),
-}));
 
 vi.mock("@/hooks/useProxySources", () => ({
   useProxySources: () => ({ data: undefined }),
   useUpdateFeedProxy: () => ({
-    mutateAsync: mockUpdateFeedProxy,
+    mutateAsync: mocks.updateFeedProxy,
     isPending: false,
   }),
 }));
-
-// 改地址用到的几个接口：只覆盖这四个，其余 @/api 导出透传（向导等模块还要真实导出）
-const { mockUpdateFeedUrl, mockGetFeedMergePreview, mockMergeFeed, mockRefreshFeeds } =
-  vi.hoisted(() => ({
-    mockUpdateFeedUrl: vi.fn(),
-    mockGetFeedMergePreview: vi.fn(),
-    mockMergeFeed: vi.fn(),
-    mockRefreshFeeds: vi.fn(),
-  }));
 
 vi.mock("@/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api")>();
   return {
     ...actual,
-    updateFeedUrl: mockUpdateFeedUrl,
-    getFeedMergePreview: mockGetFeedMergePreview,
-    mergeFeed: mockMergeFeed,
-    refreshFeeds: mockRefreshFeeds,
+    updateFeedUrl: mocks.updateFeedUrl,
+    getFeedMergePreview: mocks.getFeedMergePreview,
+    mergeFeed: mocks.mergeFeed,
+    refreshFeeds: mocks.refreshFeeds,
   };
 });
 
@@ -161,11 +161,10 @@ vi.mock("@/components/ui/dialog", () => ({
     onInteractOutside?: (event: { preventDefault: () => void }) => void;
     onEscapeKeyDown?: (event: KeyboardEvent) => void;
   }) => {
-    mockDialogHandlers.onInteractOutside = onInteractOutside;
-    mockDialogHandlers.onEscapeKeyDown = onEscapeKeyDown;
+    mocks.dialogHandlers.onInteractOutside = onInteractOutside;
+    mocks.dialogHandlers.onEscapeKeyDown = onEscapeKeyDown;
     return <div className={className}>{children}</div>;
   },
-  // MCPSubscriptionWizard 也走这个 dialog mock，需要 DialogHeader
   DialogHeader: ({
     children,
     className,
@@ -174,6 +173,63 @@ vi.mock("@/components/ui/dialog", () => ({
     className?: string;
   }) => <div className={className}>{children}</div>,
   DialogTitle: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
+
+vi.mock("@/plugins/useAreas", () => ({
+  useAreaContributions: (area: string) =>
+    area === "feed.edit" ? mocks.areaContribs.current : [],
+}));
+vi.mock("@/plugins/useContributions", () => ({
+  useContributions: (surface: string) =>
+    surface === "feed.edit" ? mocks.surfaceContribs.current : [],
+}));
+vi.mock("@/plugins/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/plugins/api")>();
+  return {
+    ...actual,
+    fetchPlugins: mocks.fetchPlugins,
+  };
+});
+vi.mock("@/plugins/AreaHost", () => ({
+  AreaEntry: ({
+    contribution,
+    selection,
+    variant,
+  }: {
+    contribution: AreaContribution;
+    selection: { feedIds?: string[] };
+    variant: string;
+  }) => (
+    <div
+      data-testid={`mock-area-${contribution.id}`}
+      data-variant={variant}
+      data-contribution-variant={contribution.variant ?? ""}
+      data-feed-ids={JSON.stringify(selection.feedIds)}
+    >
+      {String(contribution.title)}
+    </div>
+  ),
+}));
+vi.mock("@/plugins/SandboxFrame", () => ({
+  SandboxFrame: (props: {
+    pluginId: string;
+    page?: string;
+    title: string;
+    permissions?: readonly string[];
+    feed?: Record<string, unknown>;
+    locale?: string;
+    className?: string;
+  }) => (
+    <div
+      data-testid={`mock-sandbox-${props.pluginId}`}
+      data-page={props.page}
+      data-title={props.title}
+      data-feed={JSON.stringify(props.feed ?? null)}
+      data-permissions={JSON.stringify(props.permissions ?? [])}
+      data-locale={props.locale}
+      className={props.className}
+    />
+  ),
 }));
 
 function buildFeed(overrides: Partial<Feed> = {}): Feed {
@@ -187,17 +243,6 @@ function buildFeed(overrides: Partial<Feed> = {}): Feed {
     updatedAt: "2026-01-01T00:00:00Z",
     ...overrides,
   };
-}
-
-/** 点击左侧/顶部的分区导航（桌面端是普通按钮，无障碍名 = 文案 key）。 */
-function goToSection(key: string) {
-  fireEvent.click(screen.getByRole("button", { name: key }));
-}
-
-function goToRulesSection() {
-  fireEvent.click(
-    screen.getByRole("button", { name: /feeds\.edit_section_rules/ }),
-  );
 }
 
 function buildFolder(overrides: Partial<Folder> = {}): Folder {
@@ -230,6 +275,33 @@ function buildRule(overrides: Partial<FilterRule> = {}): FilterRule {
   };
 }
 
+function buildPluginMeta(overrides: Partial<PluginMeta> & { id: string; name: string }): PluginMeta {
+  return {
+    description: "",
+    version: "0.1.0",
+    builtin: false,
+    transport: "http",
+    enabled: true,
+    actions: [],
+    sections: [],
+    ...overrides,
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function goToSection(key: string) {
+  fireEvent.click(screen.getByRole("button", { name: key }));
+}
+
 /** HeroUI Select：react-aria 在 jsdom 里要 pointerdown + mousedown + click 才展开弹层。 */
 async function openSelect(ariaLabel: string) {
   const trigger = screen.getByRole("button", {
@@ -240,274 +312,785 @@ async function openSelect(ariaLabel: string) {
   fireEvent.click(trigger);
 }
 
-describe("EditFeedDialog", () => {
+function renderDialog(feed: Feed | null = buildFeed(), open = true) {
+  return render(
+    <EditFeedDialog
+      feed={feed}
+      open={open}
+      onOpenChange={mocks.onOpenChange}
+    />,
+  );
+}
+
+describe("EditFeedDialog（三期：即时保存 / 层级文件夹 / 来自插件）", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockMutateAsync.mockResolvedValue(undefined);
-    mockUpdateFeedAI.mockResolvedValue(undefined);
-    mockUseUpdateFeed.mockReturnValue({
-      mutateAsync: mockMutateAsync,
-      isPending: false,
+    mocks.updateFeed.mockImplementation(async (payload: {
+      id: string;
+      title?: string;
+      folderId?: string;
+      summaryPromptReminder?: string;
+    }) =>
+      buildFeed({
+        id: payload.id,
+        title: payload.title || "默认标题",
+        folderId: payload.folderId ?? "folder-1",
+        summaryPromptReminder: payload.summaryPromptReminder ?? "",
+      }),
+    );
+    mocks.moveFeed.mockResolvedValue(undefined);
+    mocks.updateFeedAI.mockResolvedValue(undefined);
+    mocks.updateFeedProxy.mockResolvedValue({
+      feed: { id: "feed-1", proxyMode: "proxy" },
+      effective: { mode: "proxy", source: "feed" },
     });
-    mockUpdateFilter.mockResolvedValue(undefined);
-    mockFilterEditorState.open = false;
-    mockFilterPending.current = false;
-    mockDialogHandlers.onInteractOutside = undefined;
-    mockDialogHandlers.onEscapeKeyDown = undefined;
-    mockFolders.current = [];
-    mockStats.current = undefined;
-    mockUnread.current = { counts: {} };
-    mockRules.current = [];
-    // 代理覆盖的 PATCH：回显里带实际生效结果（弹窗保存时要读它）
-    mockUpdateFeedProxy.mockResolvedValue({
-      feed: { id: "feed-1" },
-      effective: { mode: "direct", source: "global" },
-    });
-    // 改地址相关接口默认桩：无撞车
-    mockUpdateFeedUrl.mockResolvedValue(undefined);
-    mockMergeFeed.mockResolvedValue({
+    mocks.updateFeedUrl.mockResolvedValue(undefined);
+    mocks.mergeFeed.mockResolvedValue({
       targetId: "feed-2",
       movedEntries: 1,
       dedupedEntries: 0,
     });
-    mockRefreshFeeds.mockResolvedValue(undefined);
-    mockGetFeedMergePreview.mockResolvedValue({
+    mocks.refreshFeeds.mockResolvedValue(undefined);
+    mocks.getFeedMergePreview.mockResolvedValue({
       source: { id: "feed-1", title: "Feed Title", entries: 1, starred: 0 },
       target: null,
     });
+    mocks.updateFilter.mockResolvedValue(undefined);
+    mocks.filterEditorState.open = false;
+    mocks.filterPending.current = false;
+    mocks.dialogHandlers.onInteractOutside = undefined;
+    mocks.dialogHandlers.onEscapeKeyDown = undefined;
+    mocks.folders.current = [];
+    mocks.stats.current = undefined;
+    mocks.unread.current = { counts: {} };
+    mocks.rules.current = [];
+    mocks.areaContribs.current = [];
+    mocks.surfaceContribs.current = [];
+    // 默认永挂起：只有需要插件显示名/失败回退的用例才解析它，避免后台微任务触发 act 警告
+    mocks.fetchPlugins.mockReturnValue(new Promise<PluginMeta[]>(() => {}));
   });
 
-  it("会带上代理三态，并在保存后回显生效结果", async () => {
-    render(
-      <EditFeedDialog
-        feed={buildFeed({ proxyMode: "direct" })}
-        open
-        onOpenChange={mockOnOpenChange}
-      />,
-    );
+  it("普通表单没有底部保存/取消按钮，也不因提交表单触发整单保存", () => {
+    renderDialog();
 
-    goToSection("feeds.edit_section_network");
-
-    // 三态初始档位跟着 feed.proxyMode 走（direct → 选中「直连」那一档）
-    const directButton = screen.getByRole("button", { name: "proxy.direct" });
-    expect(directButton.className).toContain("bg-item-active");
-
-    // 切成「走代理」再保存：PATCH 收到的 mode 必须是 proxy
-    fireEvent.click(screen.getByRole("button", { name: "proxy.use_proxy" }));
-    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
-
-    await waitFor(() => {
-      expect(mockUpdateFeedProxy).toHaveBeenCalledWith({
-        id: "feed-1",
-        override: { mode: "proxy" },
-      });
-    });
-    // 服务端回显的生效结果直接显示在行上
-    await waitFor(() => {
-      expect(
-        screen.getByText("proxy.result_direct · proxy.from_global"),
-      ).not.toBeNull();
-    });
+    expect(screen.queryByRole("button", { name: "actions.save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "actions.cancel" })).toBeNull();
+    expect(mocks.updateFeed).not.toHaveBeenCalled();
+    expect(mocks.moveFeed).not.toHaveBeenCalled();
   });
 
-  it("会回填 feed 标题和摘要自定义提示词", () => {
-    render(
-      <EditFeedDialog
-        feed={buildFeed({ summaryPromptReminder: "关注核心结论" })}
-        open
-        onOpenChange={mockOnOpenChange}
-      />,
-    );
+  it("最新帖子绿点位于值行相对时间前；无数据时显示 — 且不显示绿点", () => {
+    mocks.stats.current = {
+      latestEntryAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+      entriesPerDay: 12.4,
+      weeklyCounts: [3, 6, 9, 12],
+    };
+    const { unmount } = renderDialog();
 
-    expect(screen.getByLabelText("feeds.feed_title")).toHaveProperty(
-      "value",
-      "Feed Title",
-    );
-    goToSection("feeds.edit_section_ai");
-    expect(
-      screen.getByLabelText("feeds.summary_prompt_reminder"),
-    ).toHaveProperty("value", "关注核心结论");
+    const label = screen.getByText("feeds.edit_stats_latest");
+    expect(label.parentElement?.querySelector(".bg-success")).toBeNull();
+    const cell = label.parentElement?.parentElement as HTMLElement;
+    const dot = cell.querySelector(".bg-success");
+    expect(dot).not.toBeNull();
+    expect(dot?.parentElement?.firstElementChild).toBe(dot);
+    expect(dot?.parentElement?.textContent).toBe("add_feed.hours_ago");
+    expect(cell.textContent).toContain("feeds.edit_stats_latest");
+    expect(cell.textContent).toContain("add_feed.hours_ago");
+
+    unmount();
+    mocks.stats.current = {
+      latestEntryAt: null,
+      entriesPerDay: 0,
+      weeklyCounts: [0, 0, 0, 0],
+    };
+    renderDialog();
+    const emptyLabel = screen.getByText("feeds.edit_stats_latest");
+    const emptyCell = emptyLabel.parentElement?.parentElement as HTMLElement;
+    expect(emptyCell.querySelector(".bg-success")).toBeNull();
+    expect(emptyCell.textContent).toContain("feeds.edit_stats_no_data");
   });
 
-  it("保存时会提交摘要自定义提示词", async () => {
-    render(
-      <EditFeedDialog
-        feed={buildFeed({ summaryPromptReminder: "旧提示" })}
-        open
-        onOpenChange={mockOnOpenChange}
-      />,
-    );
+  it("标题失焦即时 PUT：trim 后未变不请求；带当前已保存 folderId 且不传 summaryPromptReminder", async () => {
+    renderDialog();
+    const input = screen.getByLabelText("feeds.feed_title") as HTMLInputElement;
 
-    fireEvent.change(screen.getByLabelText("feeds.feed_title"), {
-      target: { value: "新标题" },
-    });
-    goToSection("feeds.edit_section_ai");
-    fireEvent.change(screen.getByLabelText("feeds.summary_prompt_reminder"), {
-      target: { value: "优先概括关键数据" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
+    fireEvent.change(input, { target: { value: "  Feed Title  " } });
+    fireEvent.blur(input);
+    expect(mocks.updateFeed).not.toHaveBeenCalled();
+    expect(input.value).toBe("Feed Title");
 
+    fireEvent.change(input, { target: { value: "  新标题  " } });
+    fireEvent.blur(input);
     await waitFor(() => {
-      expect(mockMutateAsync).toHaveBeenCalledWith({
+      expect(mocks.updateFeed).toHaveBeenCalledWith({
         id: "feed-1",
         title: "新标题",
         folderId: "folder-1",
-        summaryPromptReminder: "优先概括关键数据",
       });
     });
-    expect(mockOnOpenChange).toHaveBeenCalledWith(false);
+    expect(mocks.onOpenChange).not.toHaveBeenCalled();
   });
 
-  it("超出长度限制时会禁用保存", () => {
-    render(
-      <EditFeedDialog
-        feed={buildFeed()}
-        open
-        onOpenChange={mockOnOpenChange}
-      />,
-    );
+  it("标题按 Enter 即时保存，连续 Enter 不重复提交", async () => {
+    renderDialog();
+    const input = screen.getByLabelText("feeds.feed_title") as HTMLInputElement;
 
+    fireEvent.change(input, { target: { value: "回车标题" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenCalledTimes(1);
+    });
+    expect(mocks.updateFeed).toHaveBeenCalledWith({
+      id: "feed-1",
+      title: "回车标题",
+      folderId: "folder-1",
+    });
+  });
+
+  it("标题清空保存后同步后端回填的默认名；失败保留草稿并显示顶部错误条", async () => {
+    mocks.updateFeed.mockResolvedValueOnce(
+      buildFeed({ title: "example.com", folderId: "folder-1" }),
+    );
+    renderDialog();
+    const input = screen.getByLabelText("feeds.feed_title") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "   " } });
+    fireEvent.blur(input);
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenCalledWith({
+        id: "feed-1",
+        title: "",
+        folderId: "folder-1",
+      });
+    });
+    await waitFor(() => expect(input.value).toBe("example.com"));
+
+    mocks.updateFeed.mockRejectedValueOnce(new Error("boom"));
+    fireEvent.change(input, { target: { value: "失败草稿" } });
+    fireEvent.blur(input);
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toBe("feeds.update_failed");
+    });
+    expect(input.value).toBe("失败草稿");
+  });
+
+  it("标题保存中显示 保存中…，成功后短暂显示 已保存（aria-live polite），无保存按钮", async () => {
+    const pending = deferred<Feed>();
+    mocks.updateFeed.mockReturnValueOnce(pending.promise);
+    renderDialog();
+    const input = screen.getByLabelText("feeds.feed_title");
+    fireEvent.change(input, { target: { value: "保存反馈" } });
+    fireEvent.blur(input);
+    await waitFor(() => {
+      expect(screen.getByText("feeds.edit_save_state_saving")).toBeTruthy();
+    });
+    const live = screen.getByText("feeds.edit_save_state_saving");
+    expect(live.getAttribute("aria-live")).toBe("polite");
+    pending.resolve(buildFeed({ title: "保存反馈" }));
+    await waitFor(() => {
+      expect(screen.getByText("feeds.edit_save_state_saved")).toBeTruthy();
+    });
+    expect(screen.queryByRole("button", { name: "actions.save" })).toBeNull();
+  });
+
+  it("摘要提示词防抖 600ms 保存，PUT 带当前已保存 title/folderId；服务端归一值同步回输入框", async () => {
+    mocks.updateFeed.mockResolvedValueOnce(
+      buildFeed({ summaryPromptReminder: "归一后的提示" }),
+    );
+    renderDialog();
+    goToSection("feeds.edit_section_ai");
+    const textarea = screen.getByLabelText(
+      "feeds.summary_prompt_reminder",
+    ) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "  关注核心  " } });
+    expect(mocks.updateFeed).not.toHaveBeenCalled();
+    await waitFor(
+      () => {
+        expect(mocks.updateFeed).toHaveBeenCalledWith({
+          id: "feed-1",
+          title: "Feed Title",
+          folderId: "folder-1",
+          summaryPromptReminder: "  关注核心  ",
+        });
+      },
+      { timeout: 1500 },
+    );
+    await waitFor(() => expect(textarea.value).toBe("归一后的提示"));
+  });
+
+  it("摘要提示词失焦立即 flush；超过 2000 字符不发请求并内联报错", async () => {
+    renderDialog();
+    goToSection("feeds.edit_section_ai");
+    const textarea = screen.getByLabelText("feeds.summary_prompt_reminder");
+
+    fireEvent.change(textarea, { target: { value: "失焦即存" } });
+    fireEvent.blur(textarea);
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenCalledWith({
+        id: "feed-1",
+        title: "Feed Title",
+        folderId: "folder-1",
+        summaryPromptReminder: "失焦即存",
+      });
+    });
+
+    mocks.updateFeed.mockClear();
+    fireEvent.change(textarea, { target: { value: "a".repeat(2001) } });
+    expect(screen.getByText("feeds.summary_prompt_reminder_too_long:2000")).toBeTruthy();
+    fireEvent.blur(textarea);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(mocks.updateFeed).not.toHaveBeenCalled();
+  });
+
+  it("摘要提示词关闭/卸载时 flush 未保存草稿", async () => {
+    const { unmount } = renderDialog();
+    goToSection("feeds.edit_section_ai");
+    const textarea = screen.getByLabelText("feeds.summary_prompt_reminder");
+    fireEvent.change(textarea, { target: { value: "关闭前草稿" } });
+    fireEvent.click(screen.getByRole("button", { name: "entry.close" }));
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenCalledWith({
+        id: "feed-1",
+        title: "Feed Title",
+        folderId: "folder-1",
+        summaryPromptReminder: "关闭前草稿",
+      });
+    });
+    expect(mocks.onOpenChange).toHaveBeenCalledWith(false);
+    unmount();
+  });
+
+  it("卸载时也会 flush 摘要提示词防抖草稿", async () => {
+    const { unmount } = renderDialog();
     goToSection("feeds.edit_section_ai");
     fireEvent.change(screen.getByLabelText("feeds.summary_prompt_reminder"), {
-      target: { value: "a".repeat(2001) },
+      target: { value: "卸载前草稿" },
     });
-
-    expect(
-      screen.getByText("feeds.summary_prompt_reminder_too_long:2000"),
-    ).not.toBeNull();
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "actions.save",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
-  });
-
-  it("MCP 订阅多一块取数配置入口；RSS 订阅没有（16-14）", () => {
-    const { rerender } = render(
-      <EditFeedDialog
-        feed={buildFeed({
-          sourceType: "mcp",
-          mcpConfig: {
-            serverId: "s1",
-            kind: "tool",
-            toolName: "search",
-            mapping: {},
-          },
-        })}
-        open
-        onOpenChange={mockOnOpenChange}
-      />,
-    );
-
-    expect(screen.getByText("feeds.mcp_config_title")).toBeTruthy();
-    expect(screen.getByText("feeds.mcp_config_edit")).toBeTruthy();
-
-    rerender(
-      <EditFeedDialog
-        feed={buildFeed()}
-        open
-        onOpenChange={mockOnOpenChange}
-      />,
-    );
-    expect(screen.queryByText("feeds.mcp_config_title")).toBeNull();
-  });
-
-  it("改订阅地址：保存时 PATCH 新地址并立即用新地址刷新一次", async () => {
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
-    fireEvent.change(screen.getByLabelText("feeds.feed_url"), {
-      target: { value: "https://new.example.com/rss" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
-
+    unmount();
     await waitFor(() => {
-      expect(mockGetFeedMergePreview).toHaveBeenCalledWith(
+      expect(mocks.updateFeed).toHaveBeenCalledWith({
+        id: "feed-1",
+        title: "Feed Title",
+        folderId: "folder-1",
+        summaryPromptReminder: "卸载前草稿",
+      });
+    });
+  });
+
+  it("卸载时同时 flush 标题草稿与摘要提示词草稿（串行，标题不丢）", async () => {
+    const { unmount } = renderDialog();
+    const titleInput = screen.getByLabelText("feeds.feed_title");
+    fireEvent.change(titleInput, { target: { value: "卸载前标题" } });
+    goToSection("feeds.edit_section_ai");
+    fireEvent.change(screen.getByLabelText("feeds.summary_prompt_reminder"), {
+      target: { value: "卸载前提示" },
+    });
+    unmount();
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenLastCalledWith({
+        id: "feed-1",
+        title: "卸载前标题",
+        folderId: "folder-1",
+        summaryPromptReminder: "卸载前提示",
+      });
+    });
+  });
+
+  it("AI PATCH 与标题 PUT 共用串行队列，互不并发覆盖", async () => {
+    const titlePending = deferred<Feed>();
+    mocks.updateFeed.mockReturnValueOnce(titlePending.promise);
+    renderDialog(buildFeed({ autoTranslate: null, isR18: false }));
+    const titleInput = screen.getByLabelText("feeds.feed_title");
+    fireEvent.change(titleInput, { target: { value: "队列标题" } });
+    fireEvent.blur(titleInput);
+    await waitFor(() => expect(mocks.updateFeed).toHaveBeenCalledTimes(1));
+
+    goToSection("feeds.edit_section_ai");
+    fireEvent.click(
+      within(screen.getByText("feeds.auto_translate").parentElement!).getByRole(
+        "button",
+        { name: "feeds.on" },
+      ),
+    );
+    // 标题 PUT 未完成前，AI 整行写必须在队列里等待，不能并发读旧行覆盖
+    expect(mocks.updateFeedAI).not.toHaveBeenCalled();
+    titlePending.resolve(buildFeed({ title: "队列标题" }));
+    await waitFor(() =>
+      expect(mocks.updateFeedAI).toHaveBeenCalledWith({
+        id: "feed-1",
+        autoTranslate: true,
+      }),
+    );
+  });
+
+  it("连续切换多个 AI 字段按顺序执行，前一笔完成才发下一笔", async () => {
+    const first = deferred<void>();
+    mocks.updateFeedAI.mockReturnValueOnce(first.promise);
+    renderDialog(buildFeed({ autoTranslate: null, autoSummary: null }));
+    goToSection("feeds.edit_section_ai");
+    fireEvent.click(
+      within(screen.getByText("feeds.auto_translate").parentElement!).getByRole(
+        "button",
+        { name: "feeds.on" },
+      ),
+    );
+    fireEvent.click(
+      within(screen.getByText("feeds.auto_summary").parentElement!).getByRole(
+        "button",
+        { name: "feeds.off" },
+      ),
+    );
+    await waitFor(() =>
+      expect(mocks.updateFeedAI).toHaveBeenCalledWith({
+        id: "feed-1",
+        autoTranslate: true,
+      }),
+    );
+    expect(mocks.updateFeedAI).toHaveBeenCalledTimes(1);
+    first.resolve();
+    await waitFor(() =>
+      expect(mocks.updateFeedAI).toHaveBeenCalledWith({
+        id: "feed-1",
+        autoSummary: false,
+      }),
+    );
+    expect(mocks.updateFeedAI).toHaveBeenCalledTimes(2);
+  });
+
+  it("名字与提示词 PUT 串行执行，提示词执行时读最新 savedRef，避免互相覆盖", async () => {
+    mocks.updateFeed.mockImplementation(async (payload: {
+      id: string;
+      title?: string;
+      folderId?: string;
+      summaryPromptReminder?: string;
+    }) =>
+      buildFeed({
+        id: payload.id,
+        title: payload.title || "默认标题",
+        folderId: payload.folderId ?? "folder-1",
+        summaryPromptReminder: payload.summaryPromptReminder ?? "",
+      }),
+    );
+    const titlePending = deferred<Feed>();
+    mocks.updateFeed.mockReturnValueOnce(titlePending.promise);
+    renderDialog();
+    const titleInput = screen.getByLabelText("feeds.feed_title");
+    fireEvent.change(titleInput, { target: { value: "串行标题" } });
+    fireEvent.blur(titleInput);
+    await waitFor(() => expect(mocks.updateFeed).toHaveBeenCalledTimes(1));
+
+    goToSection("feeds.edit_section_ai");
+    const textarea = screen.getByLabelText("feeds.summary_prompt_reminder");
+    fireEvent.change(textarea, { target: { value: "串行提示" } });
+    fireEvent.blur(textarea);
+    // 第一笔 PUT 未完成前，提示词 PUT 在队列里等待
+    expect(mocks.updateFeed).toHaveBeenCalledTimes(1);
+
+    titlePending.resolve(buildFeed({ title: "串行标题" }));
+    await waitFor(() => expect(mocks.updateFeed).toHaveBeenCalledTimes(2));
+    expect(mocks.updateFeed).toHaveBeenLastCalledWith({
+      id: "feed-1",
+      title: "串行标题",
+      folderId: "folder-1",
+      summaryPromptReminder: "串行提示",
+    });
+  });
+
+  it("文件夹下拉列出同 type 完整层级并缩进；选中/清空立即 PATCH 且乐观更新", async () => {
+    mocks.folders.current = [
+      buildFolder({ id: "root", name: "技术", sortOrder: 0 }),
+      buildFolder({ id: "child", name: "前端", parentId: "root", sortOrder: 0 }),
+      buildFolder({ id: "grand", name: "框架", parentId: "child", sortOrder: 0 }),
+      buildFolder({ id: "video", name: "视频", type: "video" }),
+    ];
+    renderDialog(buildFeed({ folderId: "root" }));
+
+    await openSelect("feeds.edit_folder_label");
+    expect(await screen.findByRole("option", { name: "feeds.no_folder" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "技术" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "前端" })).toBeTruthy();
+    const grandOption = screen.getByRole("option", { name: "框架" });
+    expect(screen.queryByRole("option", { name: "视频" })).toBeNull();
+    const indented = grandOption.querySelector<HTMLElement>(
+      'span[style*="padding-left"]',
+    );
+    expect(indented?.style.paddingLeft).toBe("28px");
+
+    fireEvent.click(grandOption);
+    await waitFor(() => {
+      expect(mocks.moveFeed).toHaveBeenCalledWith({
+        id: "feed-1",
+        folderId: "grand",
+      });
+    });
+    expect(mocks.updateFeed).not.toHaveBeenCalled();
+
+    mocks.moveFeed.mockClear();
+    await openSelect("feeds.edit_folder_label");
+    fireEvent.click(
+      await screen.findByRole("option", { name: "feeds.no_folder" }),
+    );
+    await waitFor(() => {
+      expect(mocks.moveFeed).toHaveBeenCalledWith({
+        id: "feed-1",
+        folderId: null,
+      });
+    });
+  });
+
+  it("文件夹同名不同层级在真实 Select 中按 value 区分，选子级 PATCH 到子级", async () => {
+    mocks.folders.current = [
+      buildFolder({ id: "parent", name: "专题", sortOrder: 0 }),
+      buildFolder({ id: "child", name: "专题", parentId: "parent", sortOrder: 0 }),
+    ];
+    renderDialog(buildFeed({ folderId: "parent" }));
+    await openSelect("feeds.edit_folder_label");
+    const options = await screen.findAllByRole("option", { name: "专题" });
+    expect(options).toHaveLength(2);
+    expect(
+      options[1]!.querySelector<HTMLElement>('span[style*="padding-left"]')?.style
+        .paddingLeft,
+    ).toBe("14px");
+    fireEvent.click(options[1]!);
+    await waitFor(() => {
+      expect(mocks.moveFeed).toHaveBeenCalledWith({
+        id: "feed-1",
+        folderId: "child",
+      });
+    });
+  });
+
+  it("文件夹 PATCH 失败回滚到已保存值并显示错误条；queue 保证后一个标题 PUT 带最新 folderId", async () => {
+    mocks.folders.current = [
+      buildFolder({ id: "folder-1", name: "技术" }),
+      buildFolder({ id: "folder-2", name: "前端" }),
+    ];
+    renderDialog(buildFeed({ folderId: "folder-1" }));
+
+    mocks.moveFeed.mockRejectedValueOnce(new Error("fail"));
+    await openSelect("feeds.edit_folder_label");
+    fireEvent.click(await screen.findByRole("option", { name: "前端" }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toBe("feeds.update_failed");
+    });
+    const trigger = screen.getByRole("button", {
+      name: /feeds\.edit_folder_label/,
+    });
+    expect(trigger.textContent).toContain("技术");
+
+    // 文件夹 PATCH 未完成时标题失焦，标题 PUT 入队并在执行时读取最新 savedRef.folderId
+    mocks.moveFeed.mockClear();
+    const movePending = deferred<void>();
+    mocks.moveFeed.mockReturnValueOnce(movePending.promise);
+    await openSelect("feeds.edit_folder_label");
+    fireEvent.click(await screen.findByRole("option", { name: "前端" }));
+    const titleInput = screen.getByLabelText("feeds.feed_title");
+    fireEvent.change(titleInput, { target: { value: "换文件夹后标题" } });
+    fireEvent.blur(titleInput);
+    expect(mocks.updateFeed).not.toHaveBeenCalled();
+    movePending.resolve();
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenCalledWith({
+        id: "feed-1",
+        title: "换文件夹后标题",
+        folderId: "folder-2",
+      });
+    });
+  });
+
+  it("AI / 阅读开关即时 PATCH 只发变更字段；失败回滚 + 错误条", async () => {
+    renderDialog(
+      buildFeed({
+        autoTranslate: null,
+        autoSummary: null,
+        qualityAutoScore: null,
+        readerMode: null,
+        isR18: false,
+      }),
+    );
+    goToSection("feeds.edit_section_ai");
+
+    fireEvent.click(
+      within(screen.getByText("feeds.auto_translate").parentElement!).getByRole(
+        "button",
+        { name: "feeds.on" },
+      ),
+    );
+    await waitFor(() =>
+      expect(mocks.updateFeedAI).toHaveBeenCalledWith({
+        id: "feed-1",
+        autoTranslate: true,
+      }),
+    );
+    fireEvent.click(
+      within(screen.getByText("feeds.auto_summary").parentElement!).getByRole(
+        "button",
+        { name: "feeds.off" },
+      ),
+    );
+    await waitFor(() =>
+      expect(mocks.updateFeedAI).toHaveBeenCalledWith({
+        id: "feed-1",
+        autoSummary: false,
+      }),
+    );
+    fireEvent.click(
+      within(
+        screen.getByText("feeds.quality_auto_score").parentElement!,
+      ).getByRole("button", { name: "feeds.off" }),
+    );
+    await waitFor(() =>
+      expect(mocks.updateFeedAI).toHaveBeenCalledWith({
+        id: "feed-1",
+        qualityAutoScore: false,
+      }),
+    );
+
+    goToSection("feeds.edit_section_reading");
+    fireEvent.click(
+      within(screen.getByText("feeds.reader_mode").parentElement!).getByRole(
+        "button",
+        { name: "feeds.reader_mode_on" },
+      ),
+    );
+    await waitFor(() =>
+      expect(mocks.updateFeedAI).toHaveBeenCalledWith({
+        id: "feed-1",
+        readerMode: true,
+      }),
+    );
+    fireEvent.click(screen.getByRole("switch", { name: "feeds.r18_content" }));
+    await waitFor(() =>
+      expect(mocks.updateFeedAI).toHaveBeenCalledWith({
+        id: "feed-1",
+        isR18: true,
+      }),
+    );
+
+    // 失败回滚：自动翻译从 true 切到 false，失败后回到 true
+    goToSection("feeds.edit_section_ai");
+    const translateRow = screen.getByText("feeds.auto_translate").parentElement!;
+    const pending = deferred<void>();
+    mocks.updateFeedAI.mockReturnValueOnce(pending.promise);
+    fireEvent.click(
+      within(translateRow).getByRole("button", { name: "feeds.off" }),
+    );
+    expect(
+      within(translateRow).getByRole("button", { name: "feeds.off" }).className,
+    ).toContain("bg-item-active");
+    pending.reject(new Error("fail"));
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toBe("feeds.update_failed");
+    });
+    expect(
+      within(translateRow).getByRole("button", { name: "feeds.on" }).className,
+    ).toContain("bg-item-active");
+  });
+
+  it("代理模式即时 PATCH，pending 时禁用三态防竞态，成功后回显 effective，失败回滚", async () => {
+    renderDialog(buildFeed({ proxyMode: "direct" }));
+    goToSection("feeds.edit_section_network");
+    const proxyRow = screen.getByText("proxy.override_label").parentElement!;
+    const buttons = within(proxyRow).getAllByRole("button");
+
+    const pending = deferred<{
+      feed: { id: string; proxyMode: string };
+      effective: { mode: string; source: string };
+    }>();
+    mocks.updateFeedProxy.mockReturnValueOnce(pending.promise);
+    fireEvent.click(
+      within(proxyRow).getByRole("button", { name: "proxy.use_proxy" }),
+    );
+    expect(mocks.updateFeedProxy).toHaveBeenCalledWith({
+      id: "feed-1",
+      override: { mode: "proxy" },
+    });
+    for (const button of buttons) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    }
+    // pending 时再点其它档位被拦
+    fireEvent.click(
+      within(proxyRow).getByRole("button", { name: "proxy.follow_parent" }),
+    );
+    expect(mocks.updateFeedProxy).toHaveBeenCalledTimes(1);
+
+    pending.resolve({
+      feed: { id: "feed-1", proxyMode: "proxy" },
+      effective: { mode: "proxy", source: "feed" },
+    });
+    await waitFor(() => {
+      expect(
+        within(proxyRow).getByRole("button", { name: "proxy.use_proxy" })
+          .className,
+      ).toContain("bg-item-active");
+    });
+    expect(
+      screen.getByText((_, element) =>
+        Boolean(
+          element?.getAttribute("data-slot") === "proxy-effective" &&
+            element.getAttribute("data-mode") === "proxy",
+        ),
+      ),
+    ).toBeTruthy();
+
+    // 失败回滚：从 proxy 切 direct 失败后回到 proxy
+    mocks.updateFeedProxy.mockRejectedValueOnce(new Error("fail"));
+    fireEvent.click(
+      within(proxyRow).getByRole("button", { name: "proxy.direct" }),
+    );
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toBe("feeds.update_failed");
+    });
+    expect(
+      within(proxyRow).getByRole("button", { name: "proxy.use_proxy" })
+        .className,
+    ).toContain("bg-item-active");
+    for (const button of buttons) {
+      expect((button as HTMLButtonElement).disabled).toBe(false);
+    }
+  });
+
+  it("URL 编辑态：Enter / blur / 确认图标提交，成功退出编辑并刷新订阅，不再关闭弹窗", async () => {
+    renderDialog();
+    const editButton = screen.getByRole("button", { name: "feeds.url_edit" });
+    fireEvent.click(editButton);
+    const input = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
+    expect(input.readOnly).toBe(false);
+
+    fireEvent.change(input, { target: { value: "https://new.example.com/rss" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => {
+      expect(mocks.getFeedMergePreview).toHaveBeenCalledWith(
         "feed-1",
         "https://new.example.com/rss",
       );
     });
     await waitFor(() => {
-      expect(mockUpdateFeedUrl).toHaveBeenCalledWith(
+      expect(mocks.updateFeedUrl).toHaveBeenCalledWith(
         "feed-1",
         "https://new.example.com/rss",
       );
     });
-    expect(mockRefreshFeeds).toHaveBeenCalledWith(["feed-1"], true);
-    expect(mockOnOpenChange).toHaveBeenCalledWith(false);
-  });
-
-  it("地址未改动时不调用改地址接口", async () => {
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
-
-    await waitFor(() => {
-      expect(mockMutateAsync).toHaveBeenCalled();
+    expect(mocks.refreshFeeds).toHaveBeenCalledWith(["feed-1"], true);
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["feeds"],
     });
-    expect(mockGetFeedMergePreview).not.toHaveBeenCalled();
-    expect(mockUpdateFeedUrl).not.toHaveBeenCalled();
-    expect(mockRefreshFeeds).not.toHaveBeenCalled();
+    expect(mocks.onOpenChange).not.toHaveBeenCalledWith(false);
+    await waitFor(() => expect(input.readOnly).toBe(true));
+    expect(screen.getByRole("button", { name: "feeds.url_edit" })).toBeTruthy();
+
+    // blur 提交另一条地址
+    mocks.getFeedMergePreview.mockClear();
+    mocks.updateFeedUrl.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
+    fireEvent.change(input, { target: { value: "https://blur.example.com/rss" } });
+    fireEvent.blur(input);
+    await waitFor(() => {
+      expect(mocks.updateFeedUrl).toHaveBeenCalledWith(
+        "feed-1",
+        "https://blur.example.com/rss",
+      );
+    });
+    await waitFor(() => expect(input.readOnly).toBe(true));
+
+    // 确认图标提交
+    mocks.updateFeedUrl.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
+    fireEvent.change(input, { target: { value: "https://check.example.com/rss" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "feeds.url_edit_confirm" }),
+    );
+    await waitFor(() => {
+      expect(mocks.updateFeedUrl).toHaveBeenCalledWith(
+        "feed-1",
+        "https://check.example.com/rss",
+      );
+    });
   });
 
-  it("地址不合法时不提交，并提示地址无效", async () => {
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
+  it("URL 取消修改不触发失焦提交并复位原地址；非法地址内联报错且不发请求", async () => {
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
+    const input = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "https://cancel.example.com/rss" } });
+    const cancel = screen.getByRole("button", { name: "feeds.url_edit_cancel" });
+    fireEvent.mouseDown(cancel);
+    fireEvent.click(cancel);
+    expect(mocks.getFeedMergePreview).not.toHaveBeenCalled();
+    expect(mocks.updateFeedUrl).not.toHaveBeenCalled();
+    expect(input.value).toBe("https://example.com/feed.xml");
+    expect(input.readOnly).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
-    fireEvent.change(screen.getByLabelText("feeds.feed_url"), {
-      target: { value: "not-a-url" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
-
+    fireEvent.change(input, { target: { value: "not-a-url" } });
+    fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => {
       expect(screen.getByText("feeds.url_invalid")).toBeTruthy();
     });
-    expect(mockMutateAsync).not.toHaveBeenCalled();
-    expect(mockUpdateFeedUrl).not.toHaveBeenCalled();
+    expect(mocks.getFeedMergePreview).not.toHaveBeenCalled();
+    expect(mocks.updateFeedUrl).not.toHaveBeenCalled();
+    expect(input.readOnly).toBe(false);
   });
 
-  it("地址撞到别的订阅：显示内联确认合并，确认后合并过去", async () => {
-    mockGetFeedMergePreview.mockResolvedValueOnce({
+  it("URL 冲突显示内联卡片，取消/确认合并在卡片内；取消复位地址退出编辑", async () => {
+    mocks.getFeedMergePreview.mockResolvedValueOnce({
       source: { id: "feed-1", title: "Feed Title", entries: 3, starred: 1 },
       target: { id: "feed-2", title: "Other Feed", entries: 5, starred: 2 },
     });
-
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
+    renderDialog();
     fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
-    fireEvent.change(screen.getByLabelText("feeds.feed_url"), {
-      target: { value: "https://taken.example.com/rss" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
-
+    const input = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "https://taken.example.com/rss" } });
+    fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => {
       expect(screen.getByText("feeds.url_conflict_title")).toBeTruthy();
     });
-    // 撞车时还没写库
-    expect(mockUpdateFeedUrl).not.toHaveBeenCalled();
+    expect(mocks.updateFeedUrl).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "actions.save" })).toBeNull();
+    const cancel = screen.getByRole("button", { name: "actions.cancel" });
+    const confirm = screen.getByRole("button", {
+      name: "feeds.url_merge_confirm",
+    });
+    // 取消 / 确认合并按钮与冲突标题在同一张内联卡片里
+    expect(screen.getByText("feeds.url_conflict_title").closest("div"))
+      .toBe(cancel.closest("div")?.parentElement ?? null);
+    expect(cancel.closest("div")).toBe(confirm.closest("div"));
 
+    fireEvent.click(cancel);
+    await waitFor(() => {
+      expect(screen.queryByText("feeds.url_conflict_title")).toBeNull();
+    });
+    const afterInput = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
+    expect(afterInput.value).toBe("https://example.com/feed.xml");
+    expect(afterInput.readOnly).toBe(true);
+    expect(screen.getByRole("button", { name: "feeds.url_edit" })).toBeTruthy();
+  });
+
+  it("URL 冲突确认合并：卡片内按钮触发 mergeFeed 并关闭弹窗", async () => {
+    mocks.getFeedMergePreview.mockResolvedValueOnce({
+      source: { id: "feed-1", title: "Feed Title", entries: 3, starred: 1 },
+      target: { id: "feed-2", title: "Other Feed", entries: 5, starred: 2 },
+    });
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
+    const input = screen.getByLabelText("feeds.feed_url");
+    fireEvent.change(input, { target: { value: "https://taken.example.com/rss" } });
+    fireEvent.blur(input);
+    await waitFor(() => {
+      expect(screen.getByText("feeds.url_conflict_title")).toBeTruthy();
+    });
     fireEvent.click(
       screen.getByRole("button", { name: "feeds.url_merge_confirm" }),
     );
-
     await waitFor(() => {
-      expect(mockMergeFeed).toHaveBeenCalledWith("feed-1", "feed-2");
+      expect(mocks.mergeFeed).toHaveBeenCalledWith("feed-1", "feed-2");
     });
-    expect(mockOnOpenChange).toHaveBeenCalledWith(false);
+    expect(mocks.onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("改地址 PATCH 返回 409 时二次探测并转内联合并", async () => {
-    mockGetFeedMergePreview
+  it("URL PATCH 返回 409 时二次探测并转内联冲突卡片", async () => {
+    mocks.getFeedMergePreview
       .mockResolvedValueOnce({
         source: { id: "feed-1", title: "Feed Title", entries: 3, starred: 1 },
         target: null,
@@ -516,294 +1099,148 @@ describe("EditFeedDialog", () => {
         source: { id: "feed-1", title: "Feed Title", entries: 3, starred: 1 },
         target: { id: "feed-2", title: "Other Feed", entries: 5, starred: 2 },
       });
-    mockUpdateFeedUrl.mockRejectedValueOnce(new ApiError("conflict", 409));
-
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
+    mocks.updateFeedUrl.mockRejectedValueOnce(new ApiError("conflict", 409));
+    renderDialog();
     fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
-    fireEvent.change(screen.getByLabelText("feeds.feed_url"), {
-      target: { value: "https://taken.example.com/rss" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
-
+    const input = screen.getByLabelText("feeds.feed_url");
+    fireEvent.change(input, { target: { value: "https://race.example.com/rss" } });
+    fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => {
       expect(screen.getByText("feeds.url_conflict_title")).toBeTruthy();
     });
-    expect(mockGetFeedMergePreview).toHaveBeenCalledTimes(2);
-    expect(mockMergeFeed).not.toHaveBeenCalled();
-    expect(mockMutateAsync).not.toHaveBeenCalled();
+    expect(mocks.getFeedMergePreview).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "feeds.url_merge_confirm" })).toBeTruthy();
   });
 
-  it("确认合并双击只发一次合并请求", async () => {
-    let resolveMerge: ((value: unknown) => void) | undefined;
-    mockMergeFeed.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveMerge = resolve;
-        }),
-    );
-    mockGetFeedMergePreview.mockResolvedValueOnce({
+  it("URL PATCH 409 二次探测仍无目标时退回通用冲突提示并保留编辑态", async () => {
+    mocks.getFeedMergePreview.mockResolvedValue({
       source: { id: "feed-1", title: "Feed Title", entries: 3, starred: 1 },
-      target: { id: "feed-2", title: "Other Feed", entries: 5, starred: 2 },
+      target: null,
     });
-
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
+    mocks.updateFeedUrl.mockRejectedValueOnce(new ApiError("conflict", 409));
+    renderDialog();
     fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
-    fireEvent.change(screen.getByLabelText("feeds.feed_url"), {
-      target: { value: "https://taken.example.com/rss" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
-    await waitFor(() => {
-      expect(screen.getByText("feeds.url_conflict_title")).toBeTruthy();
-    });
-
-    const confirm = screen.getByRole("button", {
-      name: "feeds.url_merge_confirm",
-    });
-    fireEvent.click(confirm);
-    fireEvent.click(confirm);
-    expect(mockMergeFeed).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      resolveMerge?.({
-        targetId: "feed-2",
-        movedEntries: 1,
-        dedupedEntries: 0,
-      });
-    });
-    await waitFor(() => {
-      expect(mockOnOpenChange).toHaveBeenCalledWith(false);
-    });
-  });
-
-  it("地址默认只读展示，点「修改」后才可编辑并显示下面的说明", () => {
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
     const input = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
-    expect(input.readOnly).toBe(true);
-    expect(screen.queryByText("feeds.url_change_hint")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
-
-    expect(
-      (screen.getByLabelText("feeds.feed_url") as HTMLInputElement).readOnly,
-    ).toBe(false);
-    expect(screen.getByText("feeds.url_change_hint")).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "feeds.url_edit_cancel" }),
-    ).toBeTruthy();
-  });
-
-  it("点「取消修改」会把地址复位回已保存值并退出编辑态", () => {
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
-    fireEvent.change(screen.getByLabelText("feeds.feed_url"), {
-      target: { value: "https://dirty.example.com/rss" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit_cancel" }));
-
-    const input = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
-    expect(input.value).toBe("https://example.com/feed.xml");
-    expect(input.readOnly).toBe(true);
-    expect(screen.queryByText("feeds.url_change_hint")).toBeNull();
-    expect(screen.getByRole("button", { name: "feeds.url_edit" })).toBeTruthy();
-  });
-
-  it("分区导航可切换，只渲染当前分区的字段", () => {
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
-    // 默认在常规：有标题/地址，没有 AI/阅读/网络字段
-    expect(screen.getByLabelText("feeds.feed_title")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "feeds.on" })).toBeNull();
-
-    goToSection("feeds.edit_section_ai");
-    expect(screen.queryByLabelText("feeds.feed_title")).toBeNull();
-    expect(
-      screen.getByLabelText("feeds.summary_prompt_reminder"),
-    ).toBeTruthy();
-    expect(screen.getByText("feeds.overrides_group")).toBeTruthy();
-
-    goToSection("feeds.edit_section_reading");
-    expect(screen.getByText("feeds.reader_mode")).toBeTruthy();
-    expect(screen.getByText("feeds.r18_content")).toBeTruthy();
-
-    goToSection("feeds.edit_section_network");
-    expect(screen.getByText("proxy.override_label")).toBeTruthy();
-
-    goToSection("feeds.edit_section_general");
-    expect(screen.getByLabelText("feeds.feed_title")).toBeTruthy();
-  });
-
-  it("跨分区编辑汇总一次提交", async () => {
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
-    fireEvent.change(screen.getByLabelText("feeds.feed_title"), {
-      target: { value: "跨区新标题" },
-    });
-
-    goToSection("feeds.edit_section_ai");
-    fireEvent.change(screen.getByLabelText("feeds.summary_prompt_reminder"), {
-      target: { value: "跨区提示词" },
-    });
-    // 覆盖行按顺序：自动翻译 / 自动摘要 / 自动质量打分（每行 3 个按钮，取第一行「开」）
-    const onButtons = screen.getAllByRole("button", { name: "feeds.on" });
-    const firstOn = onButtons[0];
-    expect(firstOn).toBeTruthy();
-    if (firstOn) fireEvent.click(firstOn);
-
-    goToSection("feeds.edit_section_reading");
-    fireEvent.click(screen.getByRole("button", { name: "feeds.reader_mode_on" }));
-    fireEvent.click(screen.getByRole("switch", { name: "feeds.r18_content" }));
-
-    goToSection("feeds.edit_section_network");
-    fireEvent.click(screen.getByRole("button", { name: "proxy.use_proxy" }));
-
-    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
-
+    fireEvent.change(input, { target: { value: "https://race.example.com/rss" } });
+    fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => {
-      expect(mockMutateAsync).toHaveBeenCalledWith({
-        id: "feed-1",
-        title: "跨区新标题",
-        folderId: "folder-1",
-        summaryPromptReminder: "跨区提示词",
-      });
+      expect(screen.getByRole("alert").textContent).toBe("feeds.url_conflict_hint");
     });
-    expect(mockUpdateFeedAI).toHaveBeenCalledWith({
-      id: "feed-1",
-      autoTranslate: true,
-      autoSummary: null,
-      qualityAutoScore: null,
-      readerMode: true,
-      isR18: true,
-    });
-    expect(mockUpdateFeedProxy).toHaveBeenCalledWith({
-      id: "feed-1",
-      override: { mode: "proxy" },
-    });
+    expect(screen.queryByText("feeds.url_conflict_title")).toBeNull();
+    expect(input.readOnly).toBe(false);
+    expect(input.value).toBe("https://race.example.com/rss");
   });
 
-  it("右上关闭按钮会调用 onOpenChange(false)", () => {
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "entry.close" }));
-    expect(mockOnOpenChange).toHaveBeenCalledWith(false);
+  it("URL 保存失败保留编辑态与草稿并显示错误条", async () => {
+    mocks.updateFeedUrl.mockRejectedValueOnce(new Error("boom"));
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
+    const input = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "https://fail.example.com/rss" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toBe("feeds.update_failed");
+    });
+    expect(input.readOnly).toBe(false);
+    expect(input.value).toBe("https://fail.example.com/rss");
+    expect(screen.getByRole("button", { name: "feeds.url_edit_cancel" })).toBeTruthy();
   });
 
-  it("身份栏显示域名，并随标题输入实时联动", () => {
-    render(
+  it("feeds 刷新（同 feed.id）不重置草稿和当前分区；切换 feed.id 才重新初始化", () => {
+    const firstFeed = buildFeed();
+    const { rerender } = renderDialog(firstFeed);
+    goToSection("feeds.edit_section_ai");
+    const textarea = screen.getByLabelText("feeds.summary_prompt_reminder");
+    fireEvent.change(textarea, { target: { value: "未保存草稿" } });
+
+    rerender(
       <EditFeedDialog
-        feed={buildFeed({ title: "小众软件", siteUrl: "https://www.appinn.com/" })}
+        feed={buildFeed({ title: "服务端刷新后的标题" })}
         open
-        onOpenChange={mockOnOpenChange}
+        onOpenChange={mocks.onOpenChange}
       />,
     );
-
-    expect(screen.getByText("appinn.com")).toBeTruthy();
-
-    fireEvent.change(screen.getByLabelText("feeds.feed_title"), {
-      target: { value: "新订阅名" },
-    });
-    // 输入框的可访问值 + 左栏身份标题都跟着变成新标题
-    expect(
-      (screen.getByLabelText("feeds.feed_title") as HTMLInputElement).value,
-    ).toBe("新订阅名");
-    expect(screen.getByText("新订阅名")).toBeTruthy();
-  });
-
-  it("冲突态显示确认卡、禁用分区切换，取消后回到表单并复位地址", async () => {
-    mockGetFeedMergePreview.mockResolvedValueOnce({
-      source: { id: "feed-1", title: "Feed Title", entries: 3, starred: 1 },
-      target: { id: "feed-2", title: "Other Feed", entries: 5, starred: 2 },
-    });
-
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
+    expect(screen.getByLabelText("feeds.summary_prompt_reminder")).toHaveProperty(
+      "value",
+      "未保存草稿",
     );
-
-    fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
-    fireEvent.change(screen.getByLabelText("feeds.feed_url"), {
-      target: { value: "https://taken.example.com/rss" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
-
-    await waitFor(() => {
-      expect(screen.getByText("feeds.url_conflict_title")).toBeTruthy();
-    });
-    // 冲突态：分区导航禁用、保存按钮换成确认合并
     expect(
-      (
-        screen.getByRole("button", {
-          name: "feeds.edit_section_ai",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
-    expect(
-      (
-        screen.getByRole("button", {
-          name: /feeds\.edit_section_rules/,
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
-    expect(
-      screen.getByRole("button", { name: "feeds.url_merge_confirm" }),
-    ).toBeTruthy();
+      screen
+        .getByRole("button", { name: "feeds.edit_section_ai" })
+        .getAttribute("aria-current"),
+    ).toBe("true");
 
-    // 取消合并：回到常规表单，地址复位回原值
-    fireEvent.click(screen.getByRole("button", { name: "actions.cancel" }));
-
-    await waitFor(() => {
-      expect(screen.queryByText("feeds.url_conflict_title")).toBeNull();
-    });
-    const input = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
-    expect(input.value).toBe("https://example.com/feed.xml");
-    expect(input.readOnly).toBe(true);
+    rerender(
+      <EditFeedDialog
+        feed={buildFeed({ id: "feed-2", title: "第二个订阅" })}
+        open
+        onOpenChange={mocks.onOpenChange}
+      />,
+    );
+    expect(
+      screen
+        .getByRole("button", { name: "feeds.edit_section_general" })
+        .getAttribute("aria-current"),
+    ).toBe("true");
+    expect(screen.getByLabelText("feeds.feed_title")).toHaveProperty(
+      "value",
+      "第二个订阅",
+    );
   });
 
-  it("移动端（窄屏）渲染全屏壳与角色为 tab 的分段导航", () => {
+  it("规则分区保留即时启停，旧保存文案已替换为自动保存口径", async () => {
+    mocks.rules.current = [buildRule()];
+    renderDialog();
+    goToRuleSection();
+    expect(screen.getByText("feeds.edit_rules_live_hint")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "actions.save" })).toBeNull();
+    const toggle = screen.getByRole("switch", {
+      name: "feeds.edit_rules_toggle_aria",
+    });
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(mocks.updateFilter).toHaveBeenCalledWith({
+        id: "rule-1",
+        payload: expect.objectContaining({
+          name: "只看评测",
+          enabled: false,
+          position: 0,
+        }),
+      });
+    });
+  });
+
+  it("移动端 390 宽有 6 个等宽 tab（无图标、规则角标保留），没有底部 footer", () => {
     const originalWidth = window.innerWidth;
     Object.defineProperty(window, "innerWidth", {
       writable: true,
       configurable: true,
       value: 390,
     });
+    mocks.rules.current = [buildRule()];
     try {
-      render(
-        <EditFeedDialog
-          feed={buildFeed()}
-          open
-          onOpenChange={mockOnOpenChange}
-        />,
-      );
-
+      renderDialog();
       const tabs = screen.getAllByRole("tab");
-      expect(tabs.length).toBe(5);
-      expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
-      expect(tabs[1]?.textContent).toContain("feeds.edit_section_rules");
+      expect(tabs).toHaveLength(6);
+      expect(tabs.map((tab) => tab.textContent)).toContain(
+        "feeds.edit_section_plugins",
+      );
+      for (const tab of tabs) {
+        expect(tab.querySelector("svg")).toBeNull();
+        expect(tab.className).toContain("flex-1");
+        // 英文「From plugins」可换行不截断
+        expect(tab.className).toContain("whitespace-normal");
+        expect(tab.className).toContain("min-h-8");
+        expect(tab.firstElementChild?.className).not.toContain("truncate");
+      }
+      expect(within(tabs[1]!).getByText("1")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "actions.save" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "actions.cancel" })).toBeNull();
 
-      fireEvent.click(screen.getByRole("tab", { name: "feeds.edit_section_ai" }));
-      expect(
-        screen.getByLabelText("feeds.summary_prompt_reminder"),
-      ).toBeTruthy();
-      expect(
-        screen.getByRole("button", { name: "actions.save" }),
-      ).toBeTruthy();
-      expect(screen.getByRole("button", { name: "entry.close" })).toBeTruthy();
+      fireEvent.click(
+        screen.getByRole("tab", { name: "feeds.edit_section_plugins" }),
+      );
+      expect(screen.getByTestId("feed-plugins-empty")).toBeTruthy();
     } finally {
       Object.defineProperty(window, "innerWidth", {
         writable: true,
@@ -813,446 +1250,668 @@ describe("EditFeedDialog", () => {
     }
   });
 
-  it("常规分区顶部渲染统计条：四格数值、未读数、四周柱图 title/aria-label", () => {
-    mockStats.current = {
-      latestEntryAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
-      entriesPerDay: 12.4,
-      weeklyCounts: [3, 6, 9, 12],
-    };
-    mockUnread.current = { counts: { "feed-1": 27 } };
-
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
-    expect(screen.getByTestId("feed-stats-desktop")).toBeTruthy();
-    expect(screen.queryByTestId("feed-stats-mobile")).toBeNull();
-    expect(screen.getByText("feeds.edit_stats_latest")).toBeTruthy();
-    expect(screen.getByText("feeds.edit_stats_per_day")).toBeTruthy();
-    expect(screen.getByText("feeds.edit_stats_unread")).toBeTruthy();
-    expect(screen.getByText("feeds.edit_stats_weekly")).toBeTruthy();
-    // 最新帖子相对时间（formatRelativeTime 走 i18n key 桩）
-    expect(screen.getByText("add_feed.hours_ago")).toBeTruthy();
-    expect(screen.getByText("12.4")).toBeTruthy();
-    expect(screen.getByText("feeds.edit_stats_unread_count")).toBeTruthy();
-
-    const chart = screen.getByRole("img", {
-      name: "feeds.edit_stats_weekly_aria",
-    });
-    const bars = chart.querySelectorAll<HTMLSpanElement>("span[title]");
-    expect(bars).toHaveLength(4);
-    // 旧→新：前三根是 N 周前，最后一根是本周；最大值为 12 → 22px
-    expect(bars[0]?.getAttribute("title")).toBe("feeds.edit_stats_week_ago");
-    expect(bars[2]?.getAttribute("title")).toBe("feeds.edit_stats_week_ago");
-    expect(bars[3]?.getAttribute("title")).toBe("feeds.edit_stats_this_week");
-    expect(bars[3]?.style.height).toBe("22px");
-    expect(bars[0]?.style.height).toBe("6px");
-  });
-
-  it("统计条加载/失败占位：值显示 —，柱图仍是 4 根 2px 矮柱", () => {
-    mockStats.current = undefined;
-    mockUnread.current = undefined;
-
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
-    expect(screen.getAllByText("feeds.edit_stats_no_data")).toHaveLength(3);
-    const chart = screen.getByRole("img", {
-      name: "feeds.edit_stats_weekly",
-    });
-    const bars = chart.querySelectorAll<HTMLSpanElement>("span[title]");
-    expect(bars).toHaveLength(4);
-    for (const bar of bars) {
-      expect(bar.style.height).toBe("2px");
-    }
-  });
-
-  it("无条目统计：最新帖子 —、日均 0.0、四周全 0 仍显示 4 根 2px 矮柱", () => {
-    mockStats.current = {
-      latestEntryAt: null,
-      entriesPerDay: 0,
-      weeklyCounts: [0, 0, 0, 0],
-    };
-    mockUnread.current = { counts: {} };
-
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
-    expect(screen.getByText("feeds.edit_stats_no_data")).toBeTruthy();
-    expect(screen.getByText("0.0")).toBeTruthy();
-    const chart = screen.getByRole("img", {
-      name: "feeds.edit_stats_weekly_aria",
-    });
-    const bars = chart.querySelectorAll<HTMLSpanElement>("span[title]");
-    expect(bars).toHaveLength(4);
-    for (const bar of bars) {
-      expect(bar.style.height).toBe("2px");
-    }
-  });
-
-  it("文件夹下拉只列同内容类型文件夹，改选后随保存提交 folderId", async () => {
-    mockFolders.current = [
-      buildFolder({ id: "folder-1", name: "技术", type: "article" }),
-      buildFolder({ id: "folder-3", name: "子文件夹", type: "article", parentId: "folder-1" }),
-      buildFolder({ id: "folder-video", name: "视频", type: "video" }),
+  it("来自插件空态：虚线卡片 + 图标 + 严格中英文案；只有非 page 贡献也视为空", async () => {
+    mocks.surfaceContribs.current = [
+      {
+        plugin: "only-action",
+        id: "no-page",
+        surface: "feed.edit",
+        action: "noop",
+        label: "无页面",
+        selection: "none",
+      },
     ];
+    renderDialog();
+    goToSection("feeds.edit_section_plugins");
+    await waitFor(() => expect(mocks.fetchPlugins).toHaveBeenCalled());
+    const empty = screen.getByTestId("feed-plugins-empty");
+    expect(empty.className).toContain("border-dashed");
+    expect(empty.querySelector("svg")).not.toBeNull();
+    expect(within(empty).getByText("feeds.edit_plugins_empty_title")).toBeTruthy();
+    expect(within(empty).getByText("feeds.edit_plugins_empty_desc")).toBeTruthy();
+    expect(screen.queryByText("only-action")).toBeNull();
+  });
 
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
-    await openSelect("feeds.edit_folder_label");
-    expect(await screen.findByRole("option", { name: "子文件夹" })).toBeTruthy();
-    expect(screen.getByRole("option", { name: "feeds.no_folder" })).toBeTruthy();
-    // 其他内容类型的文件夹不出现在选项里
-    expect(screen.queryByRole("option", { name: "视频" })).toBeNull();
-
-    fireEvent.click(screen.getByRole("option", { name: "子文件夹" }));
-    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
+  it("来自插件：按 pluginId 合并统一 area 与沙箱 page，order/id 排序、selection feedIds、feed 上下文、折叠展开", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      buildPluginMeta({ id: "bili", name: "B 站", icon: "bell" }),
+    ]);
+    mocks.areaContribs.current = [
+      {
+        id: "bili:area-2",
+        plugin: "bili",
+        area: "feed.edit",
+        title: "设置 A",
+        order: 2,
+      },
+      {
+        id: "bili:area-1",
+        plugin: "bili",
+        area: "feed.edit",
+        title: "设置 B",
+        order: 1,
+        variant: "block",
+      } as unknown as AreaContribution,
+      {
+        id: "other:area",
+        plugin: "other-plugin",
+        area: "feed.edit",
+        title: "其它设置",
+        order: 0,
+      },
+    ];
+    mocks.surfaceContribs.current = [
+      {
+        plugin: "bili",
+        id: "bili-page",
+        surface: "feed.edit",
+        action: "",
+        label: "B 站自定义",
+        page: "index.html",
+        selection: "none",
+        order: 1.5,
+        permissions: ["data"],
+      },
+      {
+        plugin: "bili",
+        id: "bili-no-page",
+        surface: "feed.edit",
+        action: "noop",
+        label: "无页面",
+        selection: "none",
+        order: 0,
+      },
+    ];
+    renderDialog(buildFeed({ title: "当前订阅", url: "https://feed.example.com/rss" }));
+    goToSection("feeds.edit_section_plugins");
 
     await waitFor(() => {
-      expect(mockMutateAsync).toHaveBeenCalledWith({
+      expect(screen.getByText("B 站")).toBeTruthy();
+    });
+    const biliSection = document.querySelector<HTMLElement>(
+      'section[data-plugin-id="bili"]',
+    );
+    expect(biliSection).not.toBeNull();
+    const groupButton = within(biliSection!).getByRole("button", {
+      name: /B 站/,
+    });
+    expect(groupButton.textContent).toContain("3 项");
+    expect(groupButton.getAttribute("aria-expanded")).toBe("true");
+    const panelId = groupButton.getAttribute("aria-controls");
+    expect(panelId).toBeTruthy();
+    expect(biliSection!.querySelector(`#${panelId}`)).not.toBeNull();
+    expect(within(biliSection!).getByText("B 站")).toBeTruthy();
+    expect(biliSection!.querySelector("svg")).not.toBeNull();
+
+    // 组内 order/id 排序：area-1(1) → bili-page(1.5) → area-2(2)；非 page 的 surface 不渲染
+    const entryNodes = Array.from(
+      biliSection!.querySelectorAll<HTMLElement>(
+        '[data-testid^="feed-plugin-area-"], [data-testid^="feed-plugin-surface-"]',
+      ),
+    );
+    expect(entryNodes.map((node) => node.getAttribute("data-testid"))).toEqual([
+      "feed-plugin-area-bili:area-1",
+      "feed-plugin-surface-bili-page",
+      "feed-plugin-area-bili:area-2",
+    ]);
+    expect(screen.queryByTestId("feed-plugin-surface-bili-no-page")).toBeNull();
+
+    // 统一 area：AreaEntry 传 settings/block 与 feedIds selection
+    const area1 = screen.getByTestId("mock-area-bili:area-1");
+    expect(area1.getAttribute("data-variant")).toBe("block");
+    expect(area1.getAttribute("data-feed-ids")).toBe('["feed-1"]');
+    const area2 = screen.getByTestId("mock-area-bili:area-2");
+    expect(area2.getAttribute("data-variant")).toBe("settings");
+    expect(area2.getAttribute("data-feed-ids")).toBe('["feed-1"]');
+
+    // 沙箱页：page/title/permissions/feed 上下文 + 稳定高度容器 + aria
+    const sandbox = screen.getByTestId("mock-sandbox-bili");
+    expect(sandbox.getAttribute("data-page")).toBe("index.html");
+    expect(sandbox.getAttribute("data-title")).toBe("B 站自定义");
+    expect(sandbox.getAttribute("data-permissions")).toBe('["data"]');
+    const feedContext = JSON.parse(sandbox.getAttribute("data-feed") ?? "null");
+    expect(feedContext).toEqual({
+      id: "feed-1",
+      title: "当前订阅",
+      url: "https://feed.example.com/rss",
+      type: "article",
+    });
+    const region = screen.getByRole("region", { name: "B 站自定义" });
+    expect(region.querySelector(".h-\\[260px\\]")).not.toBeNull();
+
+    // 另一个插件的显示名回退 pluginId
+    const otherSection = document.querySelector<HTMLElement>(
+      'section[data-plugin-id="other-plugin"]',
+    );
+    expect(within(otherSection!).getByText("other-plugin")).toBeTruthy();
+    expect(within(otherSection!).getByText("1 项")).toBeTruthy();
+    expect(
+      within(otherSection!).getByTestId("mock-area-other:area"),
+    ).toBeTruthy();
+
+    // 默认展开，点击组头折叠，再点展开
+    fireEvent.click(groupButton);
+    expect(groupButton.getAttribute("aria-expanded")).toBe("false");
+    expect(biliSection!.querySelector(`#${panelId}`)).toBeNull();
+    expect(screen.queryByTestId("mock-area-bili:area-1")).toBeNull();
+    fireEvent.click(groupButton);
+    expect(groupButton.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("mock-area-bili:area-1")).toBeTruthy();
+  });
+
+  it("来自插件：surface 按 matchSpec/feedIds/hosts/types 过滤后再分组计数，area 按 selection 过滤并保留 entry 形态", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      buildPluginMeta({ id: "range", name: "范围插件" }),
+    ]);
+    mocks.areaContribs.current = [
+      {
+        id: "range:entry",
+        plugin: "range",
+        area: "feed.edit",
+        title: "整行入口",
+        selection: "single",
+        variant: "entry",
+      },
+      {
+        id: "range:hidden",
+        plugin: "range",
+        area: "feed.edit",
+        title: "隐藏项",
+        visible: false,
+      },
+    ];
+    mocks.surfaceContribs.current = [
+      {
+        plugin: "range",
+        id: "ok",
+        surface: "feed.edit",
+        action: "",
+        label: "命中页",
+        page: "index.html",
+        selection: "none",
+        order: 2,
+        matchSpec: {
+          feedIds: [1],
+          hosts: ["example.com"],
+          types: ["article"],
+        },
+      },
+      {
+        plugin: "range",
+        id: "wrong-feed",
+        surface: "feed.edit",
+        action: "",
+        label: "错订阅",
+        page: "index.html",
+        selection: "none",
+        order: 0,
+        matchSpec: { feedIds: [999] },
+      },
+      {
+        plugin: "range",
+        id: "wrong-host",
+        surface: "feed.edit",
+        action: "",
+        label: "错主机",
+        page: "index.html",
+        selection: "none",
+        order: 0,
+        matchSpec: { hosts: ["other.com"] },
+      },
+      {
+        plugin: "range",
+        id: "wrong-type",
+        surface: "feed.edit",
+        action: "",
+        label: "错类型",
+        page: "index.html",
+        selection: "none",
+        order: 0,
+        matchSpec: { types: ["video"] },
+      },
+    ];
+    renderDialog(buildFeed({ id: "1" }));
+    goToSection("feeds.edit_section_plugins");
+    await waitFor(() => expect(screen.getByText("范围插件")).toBeTruthy());
+
+    const section = document.querySelector<HTMLElement>(
+      'section[data-plugin-id="range"]',
+    )!;
+    const groupButton = within(section).getByRole("button", {
+      name: /范围插件/,
+    });
+    // 1 个命中 area + 1 个命中 surface；隐藏/不命中项不渲染、不计数
+    expect(groupButton.textContent).toContain("2 项");
+    expect(screen.getByTestId("feed-plugin-area-range:entry")).toBeTruthy();
+    expect(screen.getByTestId("feed-plugin-surface-ok")).toBeTruthy();
+    expect(screen.queryByTestId("feed-plugin-area-range:hidden")).toBeNull();
+    expect(screen.queryByTestId("feed-plugin-surface-wrong-feed")).toBeNull();
+    expect(screen.queryByTestId("feed-plugin-surface-wrong-host")).toBeNull();
+    expect(screen.queryByTestId("feed-plugin-surface-wrong-type")).toBeNull();
+
+    const area = screen.getByTestId("mock-area-range:entry");
+    expect(area.getAttribute("data-variant")).toBe("settings");
+    // 入口形态由 contribution.variant 保留（AreaEntry 内部渲染），未被宿主强转丢失
+    expect(area.getAttribute("data-contribution-variant")).toBe("entry");
+    expect(area.getAttribute("data-feed-ids")).toBe('["1"]');
+  });
+
+  it("来自插件：同 order 同 id 时按 kind 兜底排序，且插件分组 aria-controls 不会因清洗撞名", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      buildPluginMeta({ id: "a.b", name: "点插件" }),
+      buildPluginMeta({ id: "a-b", name: "横线插件" }),
+    ]);
+    mocks.areaContribs.current = [
+      {
+        id: "tie",
+        plugin: "a.b",
+        area: "feed.edit",
+        title: "同序区",
+        order: 1,
+      },
+      { id: "a-b:entry", plugin: "a-b", area: "feed.edit", title: "横线入口" },
+    ];
+    mocks.surfaceContribs.current = [
+      {
+        plugin: "a.b",
+        id: "tie",
+        surface: "feed.edit",
+        action: "",
+        label: "同序页",
+        page: "index.html",
+        selection: "none",
+        order: 1,
+      },
+    ];
+    renderDialog();
+    goToSection("feeds.edit_section_plugins");
+    await waitFor(() => expect(screen.getByText("点插件")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("横线插件")).toBeTruthy());
+    const tieSection = document.querySelector<HTMLElement>(
+      'section[data-plugin-id="a.b"]',
+    )!;
+    const nodes = Array.from(
+      tieSection.querySelectorAll<HTMLElement>(
+        '[data-testid^="feed-plugin-area-"], [data-testid^="feed-plugin-surface-"]',
+      ),
+    );
+    expect(nodes.map((node) => node.getAttribute("data-testid"))).toEqual([
+      "feed-plugin-area-tie",
+      "feed-plugin-surface-tie",
+    ]);
+
+    // 两个 pluginId 清洗后同为 a-b：分组索引参与 id，aria-controls 仍唯一且各自指向自己的面板
+    const btnA = within(tieSection).getByRole("button", { name: /点插件/ });
+    const panelA = btnA.getAttribute("aria-controls")!;
+    expect(tieSection.querySelector(`#${panelA}`)).not.toBeNull();
+    const otherSection = document.querySelector<HTMLElement>(
+      'section[data-plugin-id="a-b"]',
+    )!;
+    const btnB = within(otherSection).getByRole("button", { name: /横线插件/ });
+    const panelB = btnB.getAttribute("aria-controls")!;
+    expect(panelB).not.toBe(panelA);
+    expect(otherSection.querySelector(`#${panelB}`)).not.toBeNull();
+  });
+
+  it("fetchPlugins 失败时插件分组名回退 pluginId，且沙箱页仍按插件显示", async () => {
+    mocks.fetchPlugins.mockRejectedValueOnce(new Error("offline"));
+    mocks.surfaceContribs.current = [
+      {
+        plugin: "ghost-plugin",
+        id: "ghost-page",
+        surface: "feed.edit",
+        action: "",
+        label: "幽灵设置",
+        page: "index.html",
+        selection: "none",
+      },
+    ];
+    renderDialog();
+    goToSection("feeds.edit_section_plugins");
+    await waitFor(() => {
+      expect(screen.getByText("ghost-plugin")).toBeTruthy();
+    });
+    expect(screen.getByTestId("mock-sandbox-ghost-plugin")).toBeTruthy();
+    const ghostButton = screen.getByRole("button", { name: /ghost-plugin/ });
+    expect(ghostButton).toBeTruthy();
+    // 回退名 + 插件元信息缺失时仍渲染默认图标
+    expect(ghostButton.querySelector("svg")).not.toBeNull();
+  });
+});
+
+function goToRuleSection() {
+  fireEvent.click(
+    screen.getByRole("button", { name: /feeds\.edit_section_rules/ }),
+  );
+}
+
+function buildSyncPlugin(overrides: Partial<PluginMeta> = {}): PluginMeta {
+  return buildPluginMeta({
+    id: "miniflux",
+    name: "Miniflux 适配",
+    enabled: true,
+    sync: {
+      feedOperations: ["create", "update", "delete"],
+      feedFields: [
+        {
+          id: "category",
+          label: "分类",
+          type: "select",
+          options: [
+            { value: "tech", label: "Tech" },
+            { value: "news", label: "News" },
+          ],
+          contexts: ["create", "edit"],
+        },
+        {
+          id: "note",
+          label: "备注",
+          type: "textarea",
+          default: "默认备注",
+        },
+        { id: "token", label: "Token", type: "password" },
+      ],
+    },
+    ...overrides,
+  });
+}
+
+function buildPluginFeed(overrides: Partial<Feed> = {}): Feed {
+  return buildFeed({
+    sourceType: "plugin",
+    syncSource: { pluginId: "miniflux", label: "Miniflux" },
+    syncFields: { category: "tech", note: "已有备注", token: "secret" },
+    ...overrides,
+  });
+}
+
+describe("EditFeedDialog 同步源字段（合入主树即时保存）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.updateFeed.mockImplementation(async (payload: {
+      id: string;
+      title?: string;
+      folderId?: string;
+      summaryPromptReminder?: string;
+    }) =>
+      buildFeed({
+        id: payload.id,
+        title: payload.title || "默认标题",
+        folderId: payload.folderId ?? "folder-1",
+        summaryPromptReminder: payload.summaryPromptReminder ?? "",
+      }),
+    );
+    mocks.updateFeedUrl.mockResolvedValue(undefined);
+    mocks.refreshFeeds.mockResolvedValue(undefined);
+    mocks.getFeedMergePreview.mockResolvedValue({
+      source: { id: "feed-1", title: "Feed Title", entries: 1, starred: 0 },
+      target: null,
+    });
+    mocks.folders.current = [buildFolder()];
+    mocks.rules.current = [];
+    mocks.areaContribs.current = [];
+    mocks.surfaceContribs.current = [];
+    mocks.fetchPlugins.mockResolvedValue([buildSyncPlugin()]);
+  });
+
+  it("plugin 源：按插件声明渲染字段和当前值/缺省值；修改失焦单次 PUT 带全量 syncFields，不走合并预览", async () => {
+    mocks.updateFeed.mockImplementationOnce(async (payload: Record<string, unknown>) =>
+      buildPluginFeed({
+        title: payload.title as string,
+        folderId: payload.folderId as string,
+        summaryPromptReminder: payload.summaryPromptReminder as string,
+        url: payload.url as string,
+        syncFields: payload.syncFields as Record<string, string>,
+      }),
+    );
+    renderDialog(buildPluginFeed());
+
+    await waitFor(() => expect(screen.getByText("备注")).toBeTruthy());
+    expect(screen.getByText("分类")).toBeTruthy();
+    expect(screen.getByText("Token")).toBeTruthy();
+    expect(screen.getByLabelText("备注")).toHaveProperty("value", "已有备注");
+
+    const note = screen.getByLabelText("备注") as HTMLTextAreaElement;
+    fireEvent.change(note, { target: { value: "用户改的备注" } });
+    fireEvent.blur(note);
+
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenCalledWith({
         id: "feed-1",
         title: "Feed Title",
-        folderId: "folder-3",
+        folderId: "folder-1",
         summaryPromptReminder: "",
-      });
-    });
-  });
-
-  it("选「无文件夹」保存时清空 folderId（传 undefined，让后端把 folder_id 置空）", async () => {
-    mockFolders.current = [
-      buildFolder({ id: "folder-1", name: "技术", type: "article" }),
-    ];
-
-    render(
-      <EditFeedDialog
-        feed={buildFeed({ folderId: "folder-1" })}
-        open
-        onOpenChange={mockOnOpenChange}
-      />,
-    );
-
-    await openSelect("feeds.edit_folder_label");
-    fireEvent.click(
-      await screen.findByRole("option", { name: "feeds.no_folder" }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
-
-    await waitFor(() => {
-      expect(mockMutateAsync).toHaveBeenCalledWith({
-        id: "feed-1",
-        title: "Feed Title",
-        folderId: undefined,
-        summaryPromptReminder: "",
-      });
-    });
-  });
-
-  it("规则分区：直接规则列表 + 命中/最近命中/停用标注 + 继承规则（文件夹祖先链 / 全部）", () => {
-    mockFolders.current = [
-      buildFolder({ id: "folder-parent", name: "技术", type: "article" }),
-      buildFolder({
-        id: "folder-1",
-        name: "子分类",
-        type: "article",
-        parentId: "folder-parent",
-      }),
-      buildFolder({ id: "folder-other", name: "视频", type: "video" }),
-    ];
-    mockRules.current = [
-      buildRule({
-        id: "rule-1",
-        name: "只看评测",
-        position: 1,
-        scopeIds: ["feed-1", "feed-2"],
-        contentTypes: ["article"],
-        icon: "builtin:star",
-        matchCount: 128,
-      }),
-      buildRule({
-        id: "rule-2",
-        name: "跳过快讯",
-        enabled: false,
-        position: 2,
-        lastMatchedAt: undefined,
-      }),
-      buildRule({
-        id: "rule-view",
-        name: "视图规则",
-        kind: "view",
-      }),
-      buildRule({
-        id: "rule-other-feed",
-        name: "别人的规则",
-        scopeId: "feed-2",
-      }),
-      buildRule({
-        id: "rule-folder-parent",
-        name: "过滤广告与推广",
-        scopeType: "folder",
-        scopeId: "folder-parent",
-      }),
-      buildRule({
-        id: "rule-all",
-        name: "全局规则",
-        scopeType: "all",
-        scopeId: undefined,
-      }),
-      buildRule({
-        id: "rule-folder-unrelated",
-        name: "无关规则",
-        scopeType: "folder",
-        scopeId: "folder-other",
-      }),
-    ];
-
-    render(
-      <EditFeedDialog
-        feed={buildFeed({ type: "article", folderId: "folder-1" })}
-        open
-        onOpenChange={mockOnOpenChange}
-      />,
-    );
-
-    // 桌面导航规则项带直接规则数角标（2）
-    const rulesNav = screen.getByRole("button", {
-      name: /feeds\.edit_section_rules/,
-    });
-    expect(rulesNav.textContent).toContain("2");
-
-    goToRulesSection();
-
-    // 直接规则：列表 + 摘要 + 命中 + 最近命中/停用
-    expect(screen.getByText("只看评测")).toBeTruthy();
-    expect(screen.getByText("跳过快讯")).toBeTruthy();
-    expect(screen.queryByText("视图规则")).toBeNull();
-    expect(screen.queryByText("别人的规则")).toBeNull();
-    expect(screen.queryByText("无关规则")).toBeNull();
-    expect(screen.getAllByText("automation.hits")).toHaveLength(2);
-    expect(screen.getByText("automation.last_matched")).toBeTruthy();
-    expect(screen.getByText("automation.never_matched")).toBeTruthy();
-    expect(screen.getByText("feeds.edit_rules_disabled")).toBeTruthy();
-    expect(screen.getAllByText(/automation.op_contains/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("automation.action_mute").length).toBeGreaterThan(0);
-
-    // 继承规则卡：默认展开，文件夹范围（祖先链命中）+ 全部订阅；不显示开关
-    expect(screen.getByText("feeds.edit_rules_inherited")).toBeTruthy();
-    expect(screen.getByText("过滤广告与推广")).toBeTruthy();
-    expect(screen.getByText("全局规则")).toBeTruthy();
-    expect(screen.getByText("feeds.edit_rules_scope_folder")).toBeTruthy();
-    expect(screen.getByText("feeds.edit_rules_scope_all")).toBeTruthy();
-    expect(screen.getAllByRole("switch")).toHaveLength(2);
-    expect(screen.getByText("feeds.edit_rules_live_hint")).toBeTruthy();
-
-    // 新建规则：复用 openFilterEditorForFeed（带 mergeNote）
-    fireEvent.click(screen.getByRole("button", { name: "feeds.edit_rules_new" }));
-    expect(mockOpenFilterEditorForFeed).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "feed-1", folderId: "folder-1" }),
-      mockRules.current,
-      "automation.rule_merged_note",
-    );
-
-    // 点规则名 / 铅笔：打开同一规则抽屉
-    fireEvent.click(screen.getByText("只看评测"));
-    expect(mockOpenEditRule).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "rule-1" }),
-    );
-    mockOpenEditRule.mockClear();
-    const editButtons = screen.getAllByRole("button", {
-      name: "automation.edit",
-    });
-    expect(editButtons.length).toBeGreaterThanOrEqual(3);
-    fireEvent.click(editButtons[1]!);
-    expect(mockOpenEditRule).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "rule-2" }),
-    );
-  });
-
-  it("规则行内开关提交与 AutomationSettings 等价的完整 payload（含 scopeIds/contentTypes/icon）", async () => {
-    const rule = buildRule({
-      id: "rule-1",
-      name: "只看评测",
-      position: 3,
-      scopeIds: ["feed-1", "feed-2"],
-      contentTypes: ["article", "video"],
-      icon: "builtin:star",
-    });
-    mockRules.current = [rule];
-
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
-    goToRulesSection();
-    const switches = screen.getAllByRole("switch");
-    expect(switches).toHaveLength(1);
-    await act(async () => {
-      fireEvent.click(switches[0]!);
-    });
-
-    await waitFor(() => {
-      expect(mockUpdateFilter).toHaveBeenCalledWith({
-        id: "rule-1",
-        payload: {
-          name: "只看评测",
-          enabled: false,
-          position: 3,
-          kind: "rule",
-          scopeType: "feed",
-          scopeId: "feed-1",
-          scopeIds: ["feed-1", "feed-2"],
-          contentTypes: ["article", "video"],
-          icon: "builtin:star",
-          conditions: rule.conditions,
-          actions: rule.actions,
+        url: "https://example.com/feed.xml",
+        syncFields: {
+          category: "tech",
+          note: "用户改的备注",
+          token: "secret",
         },
       });
     });
+    expect(mocks.getFeedMergePreview).not.toHaveBeenCalled();
+    expect(mocks.updateFeedUrl).not.toHaveBeenCalled();
   });
 
-  it("规则开关 mutation pending 时禁用并拦下重复点击", () => {
-    mockRules.current = [buildRule()];
-    mockFilterPending.current = true;
-
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
+  it("plugin 源：缺失字段用声明缺省值兜底，空串原样回传", async () => {
+    renderDialog(
+      buildPluginFeed({ syncFields: { category: "", token: "" } }),
     );
+    await waitFor(() => expect(screen.getByText("备注")).toBeTruthy());
+    const note = screen.getByLabelText("备注") as HTMLTextAreaElement;
+    expect(note.value).toBe("默认备注");
 
-    goToRulesSection();
-    const toggle = screen.getByRole("switch");
-    fireEvent.click(toggle);
-    expect(mockUpdateFilter).not.toHaveBeenCalled();
-  });
+    const token = screen.getByLabelText("Token") as HTMLInputElement;
+    fireEvent.change(token, { target: { value: "new-secret" } });
+    fireEvent.blur(token);
 
-  it("无直接规则时显示空状态并引导新建", () => {
-    mockRules.current = [];
-
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
-    goToSection("feeds.edit_section_rules");
-    expect(screen.getByText("automation.empty")).toBeTruthy();
-    expect(screen.getByText("feeds.edit_rules_empty")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "feeds.edit_rules_new" })).toBeTruthy();
-    expect(screen.queryByText("feeds.edit_rules_inherited")).toBeNull();
-    // 0 条规则时导航不显示角标
-    expect(
-      screen.getByRole("button", { name: "feeds.edit_section_rules" }).textContent,
-    ).toBe("feeds.edit_section_rules");
-  });
-
-  it("继承规则卡可折叠/展开", () => {
-    mockRules.current = [
-      buildRule({ id: "rule-all", name: "全局规则", scopeType: "all", scopeId: undefined }),
-    ];
-
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
-    goToRulesSection();
-    const header = screen.getByRole("button", {
-      name: /feeds\.edit_rules_inherited/,
-    });
-    expect(header.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("全局规则")).toBeTruthy();
-
-    fireEvent.click(header);
-    expect(header.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("全局规则")).toBeNull();
-
-    fireEvent.click(header);
-    expect(header.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("全局规则")).toBeTruthy();
-  });
-
-  it("规则抽屉打开时：外部点击与 Esc 都不关闭编辑订阅弹窗（保留 alertdialog 判断）", () => {
-    mockFilterEditorState.open = true;
-
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
-    const outsideEvent = { preventDefault: vi.fn() };
-    mockDialogHandlers.onInteractOutside?.(outsideEvent);
-    expect(outsideEvent.preventDefault).toHaveBeenCalledTimes(1);
-
-    const escapeEvent = { preventDefault: vi.fn() } as unknown as KeyboardEvent;
-    mockDialogHandlers.onEscapeKeyDown?.(escapeEvent);
-    expect(escapeEvent.preventDefault).toHaveBeenCalledTimes(1);
-  });
-
-  it("规则抽屉未打开时：外部点击/普通 Esc 正常关闭；有 alertdialog 时 Esc 仍被拦住", () => {
-    mockFilterEditorState.open = false;
-
-    render(
-      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
-    );
-
-    const outsideEvent = { preventDefault: vi.fn() };
-    mockDialogHandlers.onInteractOutside?.(outsideEvent);
-    expect(outsideEvent.preventDefault).not.toHaveBeenCalled();
-
-    const escEvent = { preventDefault: vi.fn() } as unknown as KeyboardEvent;
-    mockDialogHandlers.onEscapeKeyDown?.(escEvent);
-    expect(escEvent.preventDefault).not.toHaveBeenCalled();
-
-    const alertDialog = document.createElement("div");
-    alertDialog.setAttribute("role", "alertdialog");
-    document.body.appendChild(alertDialog);
-    try {
-      const escWithAlert = { preventDefault: vi.fn() } as unknown as KeyboardEvent;
-      mockDialogHandlers.onEscapeKeyDown?.(escWithAlert);
-      expect(escWithAlert.preventDefault).toHaveBeenCalledTimes(1);
-    } finally {
-      alertDialog.remove();
-    }
-  });
-
-  it("移动端：2×2 统计白卡、5 个分段 tab 等宽且规则带 10px 小角标", () => {
-    const originalWidth = window.innerWidth;
-    Object.defineProperty(window, "innerWidth", {
-      writable: true,
-      configurable: true,
-      value: 390,
-    });
-    mockStats.current = {
-      latestEntryAt: null,
-      entriesPerDay: 12.4,
-      weeklyCounts: [1, 2, 3, 4],
-    };
-    mockUnread.current = { counts: { "feed-1": 27 } };
-    mockRules.current = [buildRule(), buildRule({ id: "rule-2", name: "第二条", position: 2 })];
-    try {
-      render(
-        <EditFeedDialog
-          feed={buildFeed()}
-          open
-          onOpenChange={mockOnOpenChange}
-        />,
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          syncFields: {
+            category: "",
+            note: "默认备注",
+            token: "new-secret",
+          },
+        }),
       );
+    });
+  });
 
-      expect(screen.getByTestId("feed-stats-mobile")).toBeTruthy();
-      expect(screen.queryByTestId("feed-stats-desktop")).toBeNull();
+  it("已修改的 syncFields 字段不被后台最新值覆盖；未改字段跟随最新，保存带两者当前值", async () => {
+    const { rerender } = render(
+      <EditFeedDialog
+        feed={buildPluginFeed()}
+        open
+        onOpenChange={mocks.onOpenChange}
+      />,
+    );
+    await waitFor(() => expect(screen.getByLabelText("备注")).toBeTruthy());
 
-      const tabs = screen.getAllByRole("tab");
-      expect(tabs).toHaveLength(5);
-      expect(tabs[1]?.textContent).toContain("feeds.edit_section_rules");
-      expect(tabs[1]?.textContent).toContain("2");
+    const note = screen.getByLabelText("备注") as HTMLTextAreaElement;
+    fireEvent.change(note, { target: { value: "用户改的备注" } });
 
-      fireEvent.click(tabs[1]!);
-      expect(screen.getByText("只看评测")).toBeTruthy();
-      expect(screen.getByText("feeds.edit_rules_live_hint")).toBeTruthy();
-    } finally {
-      Object.defineProperty(window, "innerWidth", {
-        writable: true,
-        configurable: true,
-        value: originalWidth,
+    rerender(
+      <EditFeedDialog
+        feed={buildPluginFeed({
+          syncFields: {
+            category: "tech",
+            note: "远端新备注",
+            token: "new-secret",
+          },
+        })}
+        open
+        onOpenChange={mocks.onOpenChange}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText("Token") as HTMLInputElement).value,
+      ).toBe("new-secret");
+    });
+    expect((screen.getByLabelText("备注") as HTMLTextAreaElement).value).toBe(
+      "用户改的备注",
+    );
+
+    fireEvent.blur(screen.getByLabelText("备注"));
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          syncFields: {
+            category: "tech",
+            note: "用户改的备注",
+            token: "new-secret",
+          },
+        }),
+      );
+    });
+  });
+
+  it("plugin 源：URL 可解锁编辑，走 updateFeedUrl，不走本地合并预览", async () => {
+    renderDialog(buildPluginFeed());
+    await waitFor(() => expect(screen.getByText("分类")).toBeTruthy());
+
+    const input = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
+    expect(input.readOnly).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
+    fireEvent.change(input, { target: { value: "https://new.example.com/rss" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "feeds.url_edit_confirm" }),
+    );
+
+    await waitFor(() => {
+      expect(mocks.updateFeedUrl).toHaveBeenCalledWith(
+        "feed-1",
+        "https://new.example.com/rss",
+      );
+    });
+    expect(mocks.getFeedMergePreview).not.toHaveBeenCalled();
+    expect(mocks.updateFeed).not.toHaveBeenCalled();
+  });
+
+  it("plugin 源：后端/上游错误原文直接回显，不兜底成通用失败文案", async () => {
+    mocks.updateFeedUrl.mockRejectedValueOnce(
+      new ApiError("Miniflux 拒绝请求：分类不存在", 400),
+    );
+    renderDialog(buildPluginFeed());
+    await waitFor(() => expect(screen.getByText("分类")).toBeTruthy());
+
+    const input = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
+    fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
+    fireEvent.change(input, { target: { value: "https://new.example.com/rss" } });
+    fireEvent.blur(input);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Miniflux 拒绝请求：分类不存在"),
+      ).toBeTruthy();
+    });
+    expect(mocks.onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("plugin 源停用：远端字段只读保留并提示插件名；本地摘要提示仍可保存且不带 url/syncFields", async () => {
+    mocks.fetchPlugins.mockResolvedValue([buildSyncPlugin({ enabled: false })]);
+    renderDialog(
+      buildPluginFeed({ summaryPromptReminder: "旧提示" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("feeds.sync_plugin_paused_edit_hint"),
+      ).toBeTruthy(),
+    );
+
+    const title = screen.getByLabelText("feeds.feed_title") as HTMLInputElement;
+    expect(title.readOnly).toBe(true);
+    const url = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
+    expect(url.readOnly).toBe(true);
+    const editUrl = screen.getByRole("button", {
+      name: "feeds.sync_plugin_fields_locked",
+    }) as HTMLButtonElement;
+    expect(editUrl.disabled).toBe(true);
+    const note = screen.getByLabelText("备注") as HTMLTextAreaElement;
+    expect(note.disabled).toBe(true);
+    expect(note.value).toBe("已有备注");
+
+    goToSection("feeds.edit_section_ai");
+    const prompt = screen.getByLabelText(
+      "feeds.summary_prompt_reminder",
+    ) as HTMLTextAreaElement;
+    fireEvent.change(prompt, {
+      target: { value: "停用期间仍可保存的本地提示" },
+    });
+    fireEvent.blur(prompt);
+
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenCalledWith({
+        id: "feed-1",
+        title: "Feed Title",
+        folderId: "folder-1",
+        summaryPromptReminder: "停用期间仍可保存的本地提示",
       });
-    }
+    });
+    const payload = mocks.updateFeed.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(payload).not.toHaveProperty("url");
+    expect(payload).not.toHaveProperty("syncFields");
+  });
+
+  it("plugin 源：select 字段变更后立即提交全量 syncFields", async () => {
+    renderDialog(buildPluginFeed());
+    await waitFor(() => expect(screen.getByText("分类")).toBeTruthy());
+
+    await openSelect("分类");
+    fireEvent.click(await screen.findByRole("option", { name: "News" }));
+
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          syncFields: {
+            category: "news",
+            note: "已有备注",
+            token: "secret",
+          },
+        }),
+      );
+    });
+  });
+
+  it("通用长表单：多个声明字段都在可滚动的编辑弹层主体内", async () => {
+    const longFields = Array.from({ length: 12 }, (_, index) => ({
+      id: `field_${index + 1}`,
+      label: `字段 ${index + 1}`,
+      type: "textarea" as const,
+      default: `默认值 ${index + 1}`,
+    }));
+    mocks.fetchPlugins.mockResolvedValue([
+      buildPluginMeta({
+        id: "long-form-source",
+        name: "Long Form Source",
+        sync: { feedFields: longFields },
+      }),
+    ]);
+    renderDialog(
+      buildFeed({
+        sourceType: "plugin",
+        syncSource: { pluginId: "long-form-source", label: "Long Form Source" },
+        syncFields: {},
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByText(/^字段 \d+$/)).toHaveLength(12),
+    );
+    const scroll = screen.getByTestId("edit-feed-scroll");
+    expect(scroll.className).toContain("overflow-y-auto");
+    expect(scroll.className).toContain("min-h-0");
+    expect(scroll.className).toContain("flex-1");
+  });
+
+  it("本地 RSS：插件声明的字段区块不渲染", async () => {
+    renderDialog(buildFeed());
+    await waitFor(() => expect(mocks.fetchPlugins).toHaveBeenCalled());
+    expect(screen.queryByText("feeds.sync_fields_title")).toBeNull();
+    expect(screen.queryByText("分类")).toBeNull();
   });
 });
