@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +36,9 @@ type PluginLoginVerifyDescriptor struct {
 	Params map[string]any `json:"params,omitempty"`
 	// Origin 验证页同源站点（如 https://www.zhihu.com）；代理只访问该 origin 下的路径。
 	Origin string `json:"origin"`
+	// AllowedOrigins 除 Origin 外允许验证页调用的同站源（如 https://captcha.zhihu.com）。
+	// 页面里的请求若指向这些源，宿主会把请求映射到验证会话的 /_o/<i>/ 子前缀并转发给插件。
+	AllowedOrigins []string `json:"allowedOrigins,omitempty"`
 	// EntryPath 初始验证页路径（含查询串，如 /account/unhuman?type=S6E3V1）；空 = "/"。
 	EntryPath string `json:"entryPath,omitempty"`
 	// AllowedPathPrefixes 允许代理的路径前缀；空 = 该 origin 整站（仅按 origin + 前缀双约束）。
@@ -59,6 +63,7 @@ type PluginLoginVerifyProxyResponse struct {
 	Location     string
 	Body         []byte
 	Origin       string
+	Origins      []string
 	SuccessTexts []string
 }
 
@@ -173,6 +178,28 @@ func normalizeLoginVerifyDescriptor(desc PluginLoginVerifyDescriptor) (PluginLog
 		return PluginLoginVerifyDescriptor{}, fmt.Errorf("%w: login verify origin is invalid", ErrInvalid)
 	}
 	desc.Origin = parsed.Scheme + "://" + parsed.Host
+	allowedOrigins := make([]string, 0, len(desc.AllowedOrigins))
+	seenOrigins := map[string]bool{strings.ToLower(desc.Origin): true}
+	for _, raw := range desc.AllowedOrigins {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		parsedAllowed, err := url.Parse(raw)
+		if err != nil || (parsedAllowed.Scheme != "http" && parsedAllowed.Scheme != "https") || parsedAllowed.Host == "" {
+			return PluginLoginVerifyDescriptor{}, fmt.Errorf("%w: login verify allowed origin is invalid", ErrInvalid)
+		}
+		if parsedAllowed.Path != "" && parsedAllowed.Path != "/" || parsedAllowed.RawQuery != "" || parsedAllowed.Fragment != "" || parsedAllowed.User != nil {
+			return PluginLoginVerifyDescriptor{}, fmt.Errorf("%w: login verify allowed origin is invalid", ErrInvalid)
+		}
+		canonical := parsedAllowed.Scheme + "://" + parsedAllowed.Host
+		if seenOrigins[strings.ToLower(canonical)] {
+			continue
+		}
+		seenOrigins[strings.ToLower(canonical)] = true
+		allowedOrigins = append(allowedOrigins, canonical)
+	}
+	desc.AllowedOrigins = allowedOrigins
 	entry := strings.TrimSpace(desc.EntryPath)
 	if entry == "" {
 		entry = "/"
@@ -281,7 +308,17 @@ func (s *pluginService) ProxyLoginVerify(ctx context.Context, token, method, pat
 	if !validVerifyPathAndQuery(pathAndQuery) {
 		return nil, fmt.Errorf("%w: login verify path is invalid", ErrInvalid)
 	}
-	path := pathAndQuery
+	allOrigins := append([]string{desc.Origin}, desc.AllowedOrigins...)
+	upstreamOrigin := desc.Origin
+	upstreamPathAndQuery := pathAndQuery
+	if rest, idx, ok := parseVerifyOriginProxyPath(pathAndQuery); ok {
+		if idx < 1 || idx >= len(allOrigins) {
+			return nil, fmt.Errorf("%w: login verify origin is not allowed", ErrInvalid)
+		}
+		upstreamOrigin = allOrigins[idx]
+		upstreamPathAndQuery = rest
+	}
+	path := upstreamPathAndQuery
 	if i := strings.IndexByte(path, '?'); i >= 0 {
 		path = path[:i]
 	}
@@ -314,7 +351,7 @@ func (s *pluginService) ProxyLoginVerify(ctx context.Context, token, method, pat
 		params[key] = value
 	}
 	params["request"] = map[string]any{
-		"url":        desc.Origin + pathAndQuery,
+		"url":        upstreamOrigin + upstreamPathAndQuery,
 		"method":     method,
 		"headers":    cleanHeaders,
 		"bodyBase64": base64.StdEncoding.EncodeToString(body),
@@ -352,9 +389,29 @@ func (s *pluginService) ProxyLoginVerify(ctx context.Context, token, method, pat
 		ContentType:  wire.ContentType,
 		Location:     wire.Location,
 		Body:         respBody,
-		Origin:       desc.Origin,
+		Origin:       upstreamOrigin,
+		Origins:      allOrigins,
 		SuccessTexts: desc.SuccessTexts,
 	}, nil
+}
+
+// parseVerifyOriginProxyPath 解析验证页子资源代理路径 /_o/<index>/<upstream-path>。
+// index 是 Origin + AllowedOrigins 合并列表里的下标（0 是主 Origin，不写前缀；额外源从 1 开始）。
+func parseVerifyOriginProxyPath(raw string) (rest string, index int, ok bool) {
+	const marker = "/_o/"
+	if !strings.HasPrefix(raw, marker) {
+		return "", 0, false
+	}
+	remaining := raw[len(marker):]
+	slash := strings.IndexByte(remaining, '/')
+	if slash <= 0 {
+		return "", 0, false
+	}
+	index, err := strconv.Atoi(remaining[:slash])
+	if err != nil || index < 0 {
+		return "", 0, false
+	}
+	return remaining[slash:], index, true
 }
 
 func verifyPathPrefixAllowed(path string, prefixes []string) bool {

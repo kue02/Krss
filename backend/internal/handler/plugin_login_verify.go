@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/labstack/echo/v4"
@@ -127,6 +128,13 @@ func loginVerifyProxyErrorPage(c echo.Context, err error) error {
 
 func writeVerifyProxyResponse(c echo.Context, token string, resp *service.PluginLoginVerifyProxyResponse) error {
 	prefix := "/api/plugin-login-verify/" + url.PathEscape(token)
+	mainOrigin := resp.Origin
+	var extraOrigins []string
+	if len(resp.Origins) > 0 {
+		mainOrigin = resp.Origins[0]
+		extraOrigins = resp.Origins[1:]
+	}
+	verifyOrigins := newVerifyProxyOrigins(prefix, mainOrigin, extraOrigins)
 	headers := c.Response().Header()
 	setVerifyCORSHeaders(c)
 	headers.Set("Cache-Control", "no-store")
@@ -135,7 +143,7 @@ func writeVerifyProxyResponse(c echo.Context, token string, resp *service.Plugin
 	headers.Set("Referrer-Policy", "no-referrer")
 	headers.Set("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self'")
 	if resp.Location != "" {
-		rewritten, ok := rewriteVerifyLocation(resp.Location, resp.Origin, prefix)
+		rewritten, ok := rewriteVerifyLocationFor(resp.Location, prefix, verifyOrigins, resp.Origin)
 		if !ok {
 			return loginVerifyErrorPage(c, http.StatusBadGateway, "安全验证页尝试跳转到站外，已阻止。请关闭验证窗口后重新扫码。")
 		}
@@ -148,16 +156,16 @@ func writeVerifyProxyResponse(c echo.Context, token string, resp *service.Plugin
 		if contentType == "" {
 			contentType = "text/html; charset=utf-8"
 		}
-		body = rewriteVerifyBodyURLs(body, prefix, resp.Origin)
-		body = injectPluginVerifyScript(body, prefix, token, resp.Origin, resp.SuccessTexts)
+		body = rewriteVerifyBodyURLsFor(body, prefix, verifyOrigins, resp.Origin)
+		body = injectPluginVerifyScript(body, prefix, token, mainOrigin, resp.SuccessTexts, extraOrigins...)
 	} else if strings.Contains(lowerContentType, "text/css") {
 		// 代理回来的样式表里的 url(/...) / 同源绝对地址也要留在验证会话前缀下。
-		body = rewriteVerifyBodyURLs(body, prefix, resp.Origin)
+		body = rewriteVerifyBodyURLsFor(body, prefix, verifyOrigins, resp.Origin)
 	} else if strings.Contains(lowerContentType, "application/json") || strings.Contains(lowerContentType, "+json") {
 		// 上游 403 等 JSON 里的 redirect / next 也常带同源绝对 URL（知乎风控返回
 		// {"error":{"redirect":"https:\/\/www.zhihu.com\/account\/unhuman?..."}}），
 		// 前端脚本会直接 location.href = redirect；不改写就会跳出代理会话。
-		body = rewriteVerifyJSONBody(body, prefix, resp.Origin)
+		body = rewriteVerifyJSONBodyFor(body, prefix, verifyOrigins, resp.Origin)
 	}
 	return c.Blob(resp.Status, contentType, body)
 }
@@ -192,32 +200,102 @@ func loginVerifyErrorPage(c echo.Context, status int, message string) error {
 	return c.HTML(status, html)
 }
 
-// rewriteVerifyLocation 把上游同源重定向改写到当前验证会话的代理前缀下。
+// verifyProxyOrigins 是验证会话可代理的源列表及其代理子前缀。
+// 下标 0 是主 Origin，映射到 /api/plugin-login-verify/<token>；其余源映射到 .../_o/<i>。
+type verifyProxyOrigins struct {
+	origins []string
+	bases   []string
+}
+
+func newVerifyProxyOrigins(prefix, mainOrigin string, extraOrigins []string) verifyProxyOrigins {
+	origins := make([]string, 0, 1+len(extraOrigins))
+	origins = append(origins, mainOrigin)
+	origins = append(origins, extraOrigins...)
+	bases := make([]string, len(origins))
+	for i := range origins {
+		if i == 0 {
+			bases[i] = prefix
+		} else {
+			bases[i] = prefix + "/_o/" + strconv.Itoa(i)
+		}
+	}
+	return verifyProxyOrigins{origins: origins, bases: bases}
+}
+
+// baseForURL 按 host（优先 scheme 相同）找允许源的代理前缀。
+func (m verifyProxyOrigins) baseForURL(scheme, host string) (string, bool) {
+	if host == "" {
+		return "", false
+	}
+	for i, origin := range m.origins {
+		u, err := url.Parse(origin)
+		if err != nil || !strings.EqualFold(u.Host, host) {
+			continue
+		}
+		if scheme != "" && !strings.EqualFold(u.Scheme, scheme) {
+			continue
+		}
+		return m.bases[i], true
+	}
+	for i, origin := range m.origins {
+		u, err := url.Parse(origin)
+		if err == nil && strings.EqualFold(u.Host, host) {
+			return m.bases[i], true
+		}
+	}
+	return "", false
+}
+
+func (m verifyProxyOrigins) baseForTarget(targetOrigin string) string {
+	u, err := url.Parse(strings.TrimSpace(targetOrigin))
+	if err == nil && u.Host != "" {
+		if base, ok := m.baseForURL(u.Scheme, u.Host); ok {
+			return base
+		}
+	}
+	return ""
+}
+
+func (m verifyProxyOrigins) isProxyPath(path string) bool {
+	for _, base := range m.bases {
+		if path == base || strings.HasPrefix(path, base+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// rewriteVerifyLocation 把上游重定向改写到当前验证会话的代理前缀下。
 // 站外地址返回 ok=false（调用方阻止跳转，防止把带 token 的验证会话带出去）。
-func rewriteVerifyLocation(location, origin, prefix string) (string, bool) {
+func rewriteVerifyLocation(location, origin, prefix string, extraOrigins ...string) (string, bool) {
+	om := newVerifyProxyOrigins(prefix, origin, extraOrigins)
+	return rewriteVerifyLocationFor(location, prefix, om, origin)
+}
+
+func rewriteVerifyLocationFor(location, prefix string, om verifyProxyOrigins, targetOrigin string) (string, bool) {
 	location = strings.TrimSpace(location)
 	if location == "" {
 		return "", true
 	}
 	if strings.HasPrefix(location, "/") && !strings.HasPrefix(location, "//") {
-		return prefix + location, true
-	}
-	base, err := url.Parse(origin)
-	if err != nil || base.Host == "" {
-		return "", false
+		base := om.baseForTarget(targetOrigin)
+		if base == "" {
+			return "", false
+		}
+		return base + location, true
 	}
 	target, err := url.Parse(location)
 	if err != nil || target.Host == "" || target.User != nil {
 		return "", false
 	}
-	// 只允许 http / https（含协议相对 //host/...），且主机必须与验证页同源。
-	if target.Scheme == "" && !strings.HasPrefix(location, "//") {
-		return "", false
-	}
 	if target.Scheme != "" && target.Scheme != "http" && target.Scheme != "https" {
 		return "", false
 	}
-	if !strings.EqualFold(target.Host, base.Host) {
+	if target.Scheme == "" && !strings.HasPrefix(location, "//") {
+		return "", false
+	}
+	base, ok := om.baseForURL(target.Scheme, target.Host)
+	if !ok {
 		return "", false
 	}
 	path := target.EscapedPath()
@@ -231,48 +309,59 @@ func rewriteVerifyLocation(location, origin, prefix string) (string, bool) {
 	if target.Fragment != "" {
 		rest += "#" + target.EscapedFragment()
 	}
-	return prefix + rest, true
+	return base + rest, true
 }
 
-// rewriteVerifyBodyURLs 把上游 HTML 里指向自身 origin 的绝对 URL（https://host、http://host、
-// //host）改写到当前会话代理前缀下。
-//
-// 为什么要改正文而不只改请求拦截：像知乎安全验证页会用内联脚本 window.location.replace('http://host/...')
-// 或 <meta http-equiv="refresh"> 做整页跳转，脚本拦截（fetch/XHR/anchor）覆盖不到 location 赋值，
-// 一旦跳出代理前缀，验证会话 cookie 与后续请求就带不回宿主了。改写同源绝对地址后，跳转仍留在
-// 代理会话里，由宿主统一转发给插件上游。
-func rewriteVerifyBodyURLs(body []byte, prefix, origin string) []byte {
-	base, err := url.Parse(strings.TrimSpace(origin))
-	if err != nil || base.Host == "" {
+// rewriteVerifyBodyURLs 把上游 HTML/CSS 里指向主源或允许子源的根相对/绝对 URL 改写到代理前缀下。
+func rewriteVerifyBodyURLs(body []byte, prefix, origin string, extraOrigins ...string) []byte {
+	om := newVerifyProxyOrigins(prefix, origin, extraOrigins)
+	return rewriteVerifyBodyURLsFor(body, prefix, om, origin)
+}
+
+func rewriteVerifyBodyURLsFor(body []byte, prefix string, om verifyProxyOrigins, targetOrigin string) []byte {
+	if len(om.origins) == 0 {
 		return body
 	}
-	s := string(body)
-	// 根相对路径（/foo）在代理前缀页里默认会打到宿主根，必须改写到会话前缀下。
-	// 覆盖 HTML 常见资源/导航属性、srcset、CSS url() 与 meta refresh；先做这一步，
-	// 后面的同源绝对地址替换才不会被根相对规则二次改写（已带 prefix 的地址不再命中）。
-	quotedAttr := regexp.MustCompile(`(?i)(\s(?:src|href|action|poster|data-src|data-href|data-url)\s*=\s*["'])/([^/])`)
-	s = quotedAttr.ReplaceAllString(s, `${1}`+prefix+`/${2}`)
-	unquotedAttr := regexp.MustCompile(`(?i)(\s(?:src|href|action|poster|data-src|data-href|data-url)\s*=\s*)/([^/])`)
-	s = unquotedAttr.ReplaceAllString(s, `${1}`+prefix+`/${2}`)
-	s = rewriteSrcsetAttrs(s, prefix)
-	cssURL := regexp.MustCompile(`(?i)url\(\s*(['"]?)/([^/])`)
-	s = cssURL.ReplaceAllString(s, `url(${1}`+prefix+`/${2}`)
-	metaRefresh := regexp.MustCompile(`(?i)(content\s*=\s*["'][^"']*url=)/([^/])`)
-	s = metaRefresh.ReplaceAllString(s, `${1}`+prefix+`/${2}`)
-
-	// 再替换「同源绝对地址 + 斜杠/路径」与「裸 origin（后接分隔符或结尾）」；保留站外域名
-	// （例如 https://host.evil.example）原样不动，避免出现 prefix.evil.example 这类坏地址。
-	for _, scheme := range []string{"https://", "http://"} {
-		s = strings.ReplaceAll(s, scheme+base.Host+"/", prefix+"/")
+	basePrefix := om.baseForTarget(targetOrigin)
+	if basePrefix == "" {
+		basePrefix = prefix
 	}
-	s = strings.ReplaceAll(s, "//"+base.Host+"/", prefix+"/")
-	originBoundary := regexp.MustCompile(`(?i)(?:https?:)?//` + regexp.QuoteMeta(base.Host) + `($|[?#"'\s)>])`)
-	s = originBoundary.ReplaceAllString(s, prefix+`/${1}`)
+	s := string(body)
+	// 根相对路径（/foo）在代理前缀页里默认会打到宿主根，必须改写到当前验证源的代理前缀下。
+	quotedAttr := regexp.MustCompile(`(?i)(\s(?:src|href|action|poster|data-src|data-href|data-url)\s*=\s*["'])/([^/])`)
+	s = quotedAttr.ReplaceAllString(s, `${1}`+basePrefix+`/${2}`)
+	unquotedAttr := regexp.MustCompile(`(?i)(\s(?:src|href|action|poster|data-src|data-href|data-url)\s*=\s*)/([^/])`)
+	s = unquotedAttr.ReplaceAllString(s, `${1}`+basePrefix+`/${2}`)
+	s = rewriteSrcsetAttrs(s, basePrefix)
+	cssURL := regexp.MustCompile(`(?i)url\(\s*(['"]?)/([^/])`)
+	s = cssURL.ReplaceAllString(s, `url(${1}`+basePrefix+`/${2}`)
+	metaRefresh := regexp.MustCompile(`(?i)(content\s*=\s*["'][^"']*url=)/([^/])`)
+	s = metaRefresh.ReplaceAllString(s, `${1}`+basePrefix+`/${2}`)
+
+	// 替换每个允许源的绝对地址（https://host/、http://host/、//host/）与裸 origin。
+	for i, origin := range om.origins {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" {
+			continue
+		}
+		base := om.bases[i]
+		for _, scheme := range []string{"https://", "http://"} {
+			s = strings.ReplaceAll(s, scheme+u.Host+"/", base+"/")
+		}
+		s = strings.ReplaceAll(s, "//"+u.Host+"/", base+"/")
+		originBoundary := regexp.MustCompile(`(?i)(?:https?:)?//` + regexp.QuoteMeta(u.Host) + `($|[?#"'\s)>])`)
+		s = originBoundary.ReplaceAllString(s, base+`/${1}`)
+	}
 	return []byte(s)
 }
 
 // rewriteVerifyJSONBody 递归改写 JSON 响应里的字符串 URL，使其留在验证会话前缀下。
-func rewriteVerifyJSONBody(body []byte, prefix, origin string) []byte {
+func rewriteVerifyJSONBody(body []byte, prefix, origin string, extraOrigins ...string) []byte {
+	om := newVerifyProxyOrigins(prefix, origin, extraOrigins)
+	return rewriteVerifyJSONBodyFor(body, prefix, om, origin)
+}
+
+func rewriteVerifyJSONBodyFor(body []byte, prefix string, om verifyProxyOrigins, targetOrigin string) []byte {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
 		return body
@@ -281,25 +370,25 @@ func rewriteVerifyJSONBody(body []byte, prefix, origin string) []byte {
 	if err := json.Unmarshal(trimmed, &v); err != nil {
 		return body
 	}
-	out, err := json.Marshal(rewriteVerifyJSONValue(v, prefix, origin))
+	out, err := json.Marshal(rewriteVerifyJSONValue(v, prefix, om, targetOrigin))
 	if err != nil {
 		return body
 	}
 	return out
 }
 
-func rewriteVerifyJSONValue(v any, prefix, origin string) any {
+func rewriteVerifyJSONValue(v any, prefix string, om verifyProxyOrigins, targetOrigin string) any {
 	switch t := v.(type) {
 	case string:
-		return rewriteVerifyJSONString(t, prefix, origin)
+		return rewriteVerifyJSONStringFor(t, prefix, om, targetOrigin)
 	case []any:
 		for i := range t {
-			t[i] = rewriteVerifyJSONValue(t[i], prefix, origin)
+			t[i] = rewriteVerifyJSONValue(t[i], prefix, om, targetOrigin)
 		}
 		return t
 	case map[string]any:
 		for k, val := range t {
-			t[k] = rewriteVerifyJSONValue(val, prefix, origin)
+			t[k] = rewriteVerifyJSONValue(val, prefix, om, targetOrigin)
 		}
 		return t
 	default:
@@ -307,36 +396,51 @@ func rewriteVerifyJSONValue(v any, prefix, origin string) any {
 	}
 }
 
-func rewriteVerifyJSONString(raw, prefix, origin string) string {
+func rewriteVerifyJSONString(raw, prefix, origin string, extraOrigins ...string) string {
+	om := newVerifyProxyOrigins(prefix, origin, extraOrigins)
+	return rewriteVerifyJSONStringFor(raw, prefix, om, origin)
+}
+
+func rewriteVerifyJSONStringFor(raw, prefix string, om verifyProxyOrigins, targetOrigin string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return raw
 	}
-	base, err := url.Parse(strings.TrimSpace(origin))
-	if err != nil || base.Host == "" {
-		return raw
+	for i, origin := range om.origins {
+		base := om.bases[i]
+		parsed, err := url.Parse(origin)
+		if err != nil || parsed.Host == "" {
+			continue
+		}
+		altScheme := "http"
+		if parsed.Scheme == "http" {
+			altScheme = "https"
+		}
+		variants := []string{
+			parsed.Scheme + "://" + parsed.Host,
+			altScheme + "://" + parsed.Host,
+			"//" + parsed.Host,
+		}
+		for _, prefixURL := range variants {
+			if s == prefixURL {
+				return base + "/"
+			}
+			if strings.HasPrefix(s, prefixURL+"/") {
+				return base + s[len(prefixURL):]
+			}
+		}
 	}
-	otherScheme := "http://"
-	if base.Scheme == "http" {
-		otherScheme = "https://"
-	}
-	switch {
-	case s == origin || s == otherScheme+base.Host:
-		return prefix + "/"
-	case strings.HasPrefix(s, "https://"+base.Host+"/"):
-		return prefix + s[len("https://"+base.Host):]
-	case strings.HasPrefix(s, "http://"+base.Host+"/"):
-		return prefix + s[len("http://"+base.Host):]
-	case strings.HasPrefix(s, "//"+base.Host+"/"):
-		return prefix + s[len("//"+base.Host):]
-	case strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "//"):
-		if strings.HasPrefix(s, prefix+"/") || s == prefix {
+	if strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "//") {
+		if om.isProxyPath(s) {
 			return raw
 		}
-		return prefix + s
-	default:
-		return raw
+		base := om.baseForTarget(targetOrigin)
+		if base == "" {
+			base = prefix
+		}
+		return base + s
 	}
+	return raw
 }
 
 // rewriteSrcsetAttrs 改写 srcset 属性里的根相对候选地址（如 "/a.png 1x, /b.png 2x"）。
@@ -364,8 +468,8 @@ func rewriteSrcsetAttrs(html, prefix string) string {
 
 const verifyInjectScriptTemplate = `(function () {
   var P = "__PREFIX__", T = "__TOKEN__", O = "__ORIGIN__", S = __TEXTS__;
-  var H = O.replace(/^https?:\/\//, "");
-  var O2 = O.indexOf("https:") === 0 ? "http:" + O.slice(6) : O;
+  var ORIGS = __ORIGINS__, ORIGB = [];
+  for (var oi = 0; oi < ORIGS.length; oi++) ORIGB.push(oi === 0 ? P : P + "/_o/" + oi);
   // 把地址栏路径还原成上游原始路径（去掉代理前缀），让上游 SPA 路由（如 React Router
   // 的 catch-all）读到 /account/unhuman 而不是 /api/plugin-login-verify/<token>/account/unhuman，
   // 否则它会反复 window.location = pathname+search 造成整页重载死循环。页面内请求与
@@ -408,11 +512,19 @@ const verifyInjectScriptTemplate = `(function () {
   function M(u) {
     if (typeof u !== "string" || !u) return u;
     try {
-      if (u.indexOf(O + "/") === 0) return P + u.slice(O.length);
-      if (u.indexOf(O2 + "/") === 0) return P + u.slice(O2.length);
-      if (u === O || u === O2) return P + "/";
-      if (u.indexOf("//" + H) === 0) return P + u.slice(2 + H.length);
-      if (u.charAt(0) === "/" && u.indexOf("//") !== 0 && u.indexOf(P + "/") !== 0 && u !== P) return P + u;
+      for (var oi = 0; oi < ORIGS.length; oi++) {
+        var o = ORIGS[oi], h = o.replace(/^https?:\/\//, ""), b = ORIGB[oi];
+        var o2 = o.indexOf("https:") === 0 ? "http:" + o.slice(6) : o;
+        if (u.indexOf(o + "/") === 0) return b + u.slice(o.length);
+        if (u.indexOf(o2 + "/") === 0) return b + u.slice(o2.length);
+        if (u === o || u === o2) return b + "/";
+        if (u.indexOf("//" + h + "/") === 0) return b + u.slice(2 + h.length);
+        if (u === "//" + h) return b + "/";
+      }
+      if (u.charAt(0) === "/" && u.indexOf("//") !== 0) {
+        if (u === P || u.indexOf(P + "/") === 0) return u;
+        return P + u;
+      }
     } catch (e) {}
     return u;
   }
@@ -605,18 +717,21 @@ const verifyInjectScriptTemplate = `(function () {
 // 站点无关：只依赖会话里的 origin / 代理前缀 / token / 成功文案。脚本把目标站点的 fetch、
 // XHR、sendBeacon、history 与 a/form 导航改写到当前会话代理前缀下，检测到成功文案后用
 // postMessage 通知宿主弹窗自动续扫二维码。
-func injectPluginVerifyScript(body []byte, prefix, token, origin string, successTexts []string) []byte {
+func injectPluginVerifyScript(body []byte, prefix, token, origin string, successTexts []string, extraOrigins ...string) []byte {
 	if len(successTexts) == 0 {
 		successTexts = []string{"验证成功", "验证通过"}
 	}
+	origins := append([]string{origin}, extraOrigins...)
 	prefixLiteral, _ := json.Marshal(prefix)
 	tokenLiteral, _ := json.Marshal(token)
 	originLiteral, _ := json.Marshal(origin)
+	originsLiteral, _ := json.Marshal(origins)
 	textsLiteral, _ := json.Marshal(successTexts)
 	scriptBody := strings.NewReplacer(
 		`"__PREFIX__"`, string(prefixLiteral),
 		`"__TOKEN__"`, string(tokenLiteral),
 		`"__ORIGIN__"`, string(originLiteral),
+		`__ORIGINS__`, string(originsLiteral),
 		`__TEXTS__`, string(textsLiteral),
 	).Replace(verifyInjectScriptTemplate)
 	script := "<script>" + scriptBody + "</script>"
