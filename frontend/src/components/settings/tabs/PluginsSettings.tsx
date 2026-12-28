@@ -47,6 +47,10 @@ import {
 } from "@/plugins/SyncSourcePluginSection";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { PluginGrantsPanel } from "@/plugins/PluginGrantsPanel";
+import {
+  PluginRemoteAccessSection,
+  REMOTE_ACCESS_PERMISSION,
+} from "@/plugins/PluginRemoteAccessSection";
 import { pluginIcon } from "@/plugins/plugin-icon";
 import { PluginConsentDialog } from "@/plugins/PluginConsentDialog";
 import { refreshPluginAreas, usePluginAreas } from "@/plugins/useAreas";
@@ -1219,6 +1223,12 @@ export function PluginsSettings() {
                         {/* 授权开关（K0 · F3）：声明 ≠ 授权，逐条开/关；没声明任何能力就整块不出现 */}
                         {/* key=plugin.id:epoch：换插件时整块重挂；权限确认允许后 epoch+1 重挂，摘要立刻变全开 */}
                         <PluginGrantsPanel key={`${plugin.id}:${grantsEpoch}`} pluginId={plugin.id} />
+
+                        {/* 远程访问区块：停用插件也渲染，以便看到 disabled / unauthorized 状态；
+                            启停、授权、schema 表单仍由卡片既有区块负责，这里不重复 */}
+                        {plugin.permissions?.includes(REMOTE_ACCESS_PERMISSION) && (
+                          <PluginRemoteAccessSection plugin={plugin} />
+                        )}
 
                         {/* 选项：启用且有设置段时直接接在分组内，用一条分隔线与卡头分开；
                             段自身的标题/说明就是这组选项的标签，不再另加小标题或底色面板 */}

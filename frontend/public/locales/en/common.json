@@ -329,8 +329,7 @@
     "proxy_memory_dialog_count": "{{count}} domains",
     "export_dir": "Export folder",
     "export_dir_description": "Plugin exports are written here; leave empty to download in the browser.",
-    "export_dir_placeholder": "/Users/you/Obsidian/Vault/Inbox",
-    "remote_access": "Remote access"
+    "export_dir_placeholder": "/Users/you/Obsidian/Vault/Inbox"
   },
   "theme": {
     "system": "Follow System",
@@ -2870,7 +2869,6 @@
   },
   "remote_access": {
     "title": "Remote access",
-    "description": "Expose this Krss instance to the public internet or your Tailnet through tunnel plugins — no public IP required.",
     "state_running": "Running",
     "state_starting": "Starting",
     "state_needs_login": "Waiting for login",
@@ -2886,12 +2884,6 @@
     "copy": "Copy link",
     "qr_title": "Scan to open",
     "qr_hint": "Scan this code with a phone or another device to open the URL.",
-    "empty_title": "No remote-access plugin yet",
-    "empty_desc": "Install a tunnel plugin here to expose this Krss instance to the public internet or your Tailnet.",
-    "empty_action": "Go to plugins",
-    "toggle_label": "Enable {{name}}",
-    "load_failed": "Failed to load the remote-access list",
-    "toggle_failed": "Failed to toggle: {{reason}}",
-    "consent_failed": "Authorization failed: {{reason}}"
+    "load_failed": "Failed to load the remote-access list"
   }
 }

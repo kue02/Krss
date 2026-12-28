@@ -58,16 +58,6 @@ const TAB_ICONS: Record<SettingsTab, React.ReactNode> = {
       />
     </svg>
   ),
-  "remote-access": (
-    <svg {...iconProps}>
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={1.5}
-        d="M6 4.2 2 8l4 3.8M18 12.2l4 3.8-4 3.8M4 8.5h10a3 3 0 010 6H8M20 15.5H10a3 3 0 010-6h6"
-      />
-    </svg>
-  ),
   ai: (
     <svg {...iconProps}>
       <path
