@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v4"
 
@@ -25,6 +27,8 @@ func NewSyncSourceHandler(svc service.SyncSourceService) *SyncSourceHandler {
 func (h *SyncSourceHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/sync-source/status", h.Status)
 	g.POST("/sync-source/sync", h.Sync)
+	// 轻量订阅元数据同步（按需）：只刷新分类/订阅清单与规则字段，不拉条目/不推进游标。
+	g.POST("/sync-source/sync-feeds", h.SyncFeeds)
 	g.GET("/sync-source/add-policy", h.AddPolicy)
 	// 宿主原生转换能力：单条 / 按同步源插件批量 / 各插件托管数量统计。
 	g.GET("/sync-source/managed-counts", h.ManagedCounts)
@@ -34,6 +38,15 @@ func (h *SyncSourceHandler) RegisterRoutes(g *echo.Group) {
 
 type syncSourceSyncResponse struct {
 	Started bool `json:"started"`
+}
+
+// syncSourceFeedsResponse POST /api/sync-source/sync-feeds 的响应：
+// Synced=true 表示本次请求完成（或加入完成）了一次轻量元数据同步；
+// false 时 Reason 为 busy / cooldown / in_progress / unsupported / error（不阻塞调用方）。
+type syncSourceFeedsResponse struct {
+	Synced          bool   `json:"synced"`
+	LastFeedsSyncAt string `json:"lastFeedsSyncAt"`
+	Reason          string `json:"reason,omitempty"`
 }
 
 type syncSourceManagedCountsResponse struct {
@@ -92,6 +105,31 @@ func (h *SyncSourceHandler) Sync(c echo.Context) error {
 		return writeServiceError(c, err)
 	}
 	return c.JSON(http.StatusOK, syncSourceSyncResponse{Started: started})
+}
+
+// SyncFeeds godoc
+// @Summary 按需轻量同步订阅元数据（只拉分类+订阅清单与规则字段；不拉条目、不推进游标、不推 outbox）
+// @Description 立即触发一次 op=feeds 轻量元数据同步并短等待完成（服务端上限约 8 秒）。已有整轮同步/转换/outbox 在跑、
+// @Description 刚同步过处于短 cooldown、或插件未声明 sync.metadataSync 时直接返回 synced=false 与 reason，不阻塞。
+// @Tags sync-source
+// @Produce json
+// @Success 200 {object} syncSourceFeedsResponse
+// @Failure 400 {object} errorResponse "未配置同步源"
+// @Failure 409 {object} errorResponse "同步源插件未启用 / 未获授权 sync.source / 未注册 sync.source 能力"
+// @Router /api/sync-source/sync-feeds [post]
+func (h *SyncSourceHandler) SyncFeeds(c echo.Context) error {
+	ctx, cancel := context.WithTimeout(c.Request().Context(), 8*time.Second)
+	defer cancel()
+	result, err := h.service.SyncFeedsNow(ctx)
+	if err != nil {
+		logger.Warn("sync source metadata sync failed", "module", "handler", "action", "sync_feeds", "resource", "sync_source", "result", "failed", "error", err)
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, syncSourceFeedsResponse{
+		Synced:          result.Synced,
+		LastFeedsSyncAt: result.LastFeedsSyncAt,
+		Reason:          result.Reason,
+	})
 }
 
 // ManagedCounts godoc

@@ -837,15 +837,20 @@ type fakeRegistrySyncPlugin struct {
 	label        string
 	capability   bool
 	withProvider bool
+	metadataSync bool
 }
 
 func (p fakeRegistrySyncPlugin) Meta() plugin.Meta {
-	return plugin.Meta{
+	meta := plugin.Meta{
 		ID:          p.id,
 		Name:        p.label,
 		Version:     "0.1.0",
 		Permissions: []string{plugin.PermissionSyncSource},
 	}
+	if p.metadataSync {
+		meta.Sync = &plugin.SyncCapabilities{MetadataSync: true}
+	}
+	return meta
 }
 func (fakeRegistrySyncPlugin) Actions() []plugin.Action                   { return nil }
 func (fakeRegistrySyncPlugin) SettingsSections() []plugin.SettingsSection { return nil }

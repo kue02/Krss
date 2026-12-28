@@ -1959,6 +1959,15 @@ definitions:
       pluginId:
         type: string
     type: object
+  internal_handler.syncSourceFeedsResponse:
+    properties:
+      lastFeedsSyncAt:
+        type: string
+      reason:
+        type: string
+      synced:
+        type: boolean
+    type: object
   internal_handler.syncSourceManagedCountsResponse:
     properties:
       counts:
@@ -3329,6 +3338,11 @@ definitions:
         type: string
       lastError:
         type: string
+      lastFeedsError:
+        type: string
+      lastFeedsSyncAt:
+        description: LastFeedsSyncAt / LastFeedsError 轻量订阅元数据同步的独立状态（不覆盖上面整轮同步字段）。
+        type: string
       lastSyncAt:
         type: string
       lastWarning:
@@ -4438,6 +4452,11 @@ definitions:
         items:
           type: string
         type: array
+      metadataSync:
+        description: |-
+          MetadataSync 是否支持轻量订阅元数据同步（op=feeds）：只返回完整订阅清单（含 Fields），
+          不返回条目、不推进游标。缺省 false：旧插件不做轻量轮询/按需元数据刷新，自动回退跳过、不报错。
+        type: boolean
       newFeed:
         allOf:
         - $ref: '#/definitions/plugin.SyncNewFeedPolicy'
@@ -6775,6 +6794,29 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 立即同步（异步触发一轮同步源拉取；已在跑时 started=false）
+      tags:
+      - sync-source
+  /api/sync-source/sync-feeds:
+    post:
+      description: |-
+        立即触发一次 op=feeds 轻量元数据同步并短等待完成（服务端上限约 8 秒）。已有整轮同步/转换/outbox 在跑、
+        刚同步过处于短 cooldown、或插件未声明 sync.metadataSync 时直接返回 synced=false 与 reason，不阻塞。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.syncSourceFeedsResponse'
+        "400":
+          description: 未配置同步源
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "409":
+          description: 同步源插件未启用 / 未获授权 sync.source / 未注册 sync.source 能力
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 按需轻量同步订阅元数据（只拉分类+订阅清单与规则字段；不拉条目、不推进游标、不推 outbox）
       tags:
       - sync-source
   /api/update/apply:

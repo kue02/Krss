@@ -64,6 +64,29 @@
 - **远端状态应用**：`read`/`starred` 在入库后应用，但若该本地条目存在 pending outbox（用户有尚未回写成功的本地意图），跳过应用、不回显、不清 outbox。
 - 远端缺失 `key` / `url` 的条目、缺 `url`/`key` 的订阅、重复 key 等只跳过并记入 `lastWarning`，不拖垮整轮；单轮 warning 最多保留 50 条。
 
+### feeds（轻量订阅元数据同步，可选能力）
+
+插件在 `plugin.json` 的 `sync` 段显式声明 `"metadataSync": true`（SDK `SyncCapabilities.MetadataSync`）后，宿主才会发这个 op；未声明的旧插件自动回退跳过（不报错、不影响整轮 `pull`/`push`）。宿主轻量轮询与「打开编辑弹层/窗口回前台」按需刷新都走它。
+
+宿主入参：
+
+```json
+{ "op": "feeds", "iconHashes": { "remote-feed-id": "<宿主已落盘图标内容 hash>" } }
+```
+
+插件出参：
+
+```json
+{ "op": "feeds", "feeds": { "feeds": [ { "key": "remote-feed-id", "url": "https://example.com/feed.xml", "title": "Title", "folder": "Tech", "fields": { "rewrite_rules": "..." } } ] } }
+```
+
+宿主语义（SDK 0.1.6 起）：
+
+- **只对账订阅元数据**：复用 `reconcileFeeds`（含 detached exclusion 跳过不复活、URL 冲突/其它插件映射冲突跳过、远端缺失删除本地并清映射、文件夹按名复用/新建、`fields` 非 nil 整体覆盖 `feeds.sync_fields` 等与 `pull.replaceFeeds` 相同的完整清单对账语义）。不调用条目接口、不写 `plugin_sync_entries`、不消费/推进 `cursor`、不推/不 flush `plugin_sync_outbox`。
+- **完整性契约**：`feeds.feeds` 必须是显式数组（远端没有订阅时返回 `[]`，不能缺省或 `null`）；宿主只在收到显式非 nil 数组时才进入对账，缺字段/`null`/插件错误一律视为异常响应并跳过，不删本地任何订阅。插件拉取分类或订阅清单任一步失败时必须返回错误，不能退化成空清单。
+- **独立状态**：成功只推进 `plugin_sync_state.last_feeds_sync_at` 并清空 `last_feeds_error`；失败只写独立 `last_feeds_error` 与 warning 日志，不覆盖整轮 `last_sync_at`/`last_attempt_at`/`last_error`/`last_warning`/`cursor`。
+- **互斥与去重**：与整轮同步/转换/outbox 互斥且不排队（任一进行中直接跳过，返回 `busy`）；单飞（并发按需请求加入进行中的那一次）；自动与按需共用短去重窗口（默认 5s，窗口内返回 `cooldown`），前端即使收到跳过也会 refetch 本地 feeds 以显示后台轮询已更新的数据。
+
 ### push（回写）
 
 宿主入参：
@@ -167,7 +190,7 @@
 
 | 表 | 作用 |
 | --- | --- |
-| `plugin_sync_state` | 每个插件一份游标与最近状态：`cursor`、`last_sync_at`、`last_attempt_at`、`last_error`、`last_warning`、`updated_at`。 |
+| `plugin_sync_state` | 每个插件一份游标与最近状态：`cursor`、`last_sync_at`、`last_attempt_at`、`last_error`、`last_warning`、`updated_at`；迁移 87 新增独立轻量元数据状态 `last_feeds_sync_at`、`last_feeds_error`（不覆盖整轮字段）。 |
 | `plugin_sync_feeds` | 远端 feed key ↔ 本地 feed 映射；`feed_id` 全局唯一（一个本地订阅只能归属一个同步源），`ON DELETE CASCADE`。 |
 | `plugin_sync_entries` | 远端 entry key ↔ 本地 entry 映射；与发布者插件绑定，不靠 URL 认条目；`ON DELETE CASCADE`。 |
 | `plugin_sync_outbox` | 待回写状态变更队列（`plugin_id, entry_id, kind, action, created_at, updated_at, attempts, last_error`），主键 `(plugin_id, entry_id, kind)`；`kind ∈ status|star`（迁移 83 新增，旧行按 action 归入对应 kind）。 |
@@ -198,6 +221,8 @@
   "lastAttemptAt": "2026-12-28T00:00:00Z",
   "lastError": "",
   "lastWarning": "",
+  "lastFeedsSyncAt": "2026-12-28T00:00:00Z",
+  "lastFeedsError": "",
   "pendingChanges": 0
 }
 ```
@@ -215,6 +240,18 @@
 
 - 已在同步中返回 `{"started": false}`（200）。
 - 错误映射：未配置 → 400；插件未安装/停用、未授权 `sync.source`、未注册能力 → 409。
+
+### `POST /api/sync-source/sync-feeds`
+
+按需立即执行一次 `op=feeds` 轻量元数据同步并短等待完成（服务端 ctx 上限约 8 秒）：
+
+```json
+{ "synced": true, "lastFeedsSyncAt": "2026-12-28T00:00:00Z", "reason": "" }
+```
+
+- `synced=false` 时 `reason` 为 `cooldown` / `busy` / `in_progress` / `unsupported` / `error`，不阻塞调用方；`error` 的详情记在独立 `lastFeedsError`，不影响整轮同步状态。
+- 已有整轮同步/转换/outbox 在跑直接返回 `busy`；已有轻量同步在跑时本次请求会短等待加入（`reason=joined` 表示加入完成），超时返回 `in_progress`。
+- 鉴权与错误映射同 `POST /api/sync-source/sync`：未配置 → 400；插件停用/未授权/缺能力 → 409。
 
 ### `GET /api/sync-source/add-policy`
 
@@ -240,6 +277,7 @@
 
 - 全局刷新结束后、单插件源订阅刷新、调度器每 tick 后调用 `SyncIfConfigured`：未配置静默跳过；不可用记 warning 并跳过；自动路径有去重窗口（默认 10s）避免同一轮连跑；pull 单飞，手动触发期间重复点返回 `started=false`。
 - 单次能力调用 ctx 超时 4 分钟（宿主对 `sync.source` 能力派发预算 5 分钟）。
+- 轻量订阅元数据轮询：调度器常驻独立协程每 60 秒调用 `SyncFeedsIfConfigured`（固定常量，不新增 UI 设置；单次能力调用上限 30 秒）；未配置/不可用/旧插件未声明 `metadataSync` 时静默跳过。与整轮同步/转换/outbox 互斥且不排队；单飞 + 5 秒 cooldown。`POST /api/sync-source/sync-feeds` 走同一套单飞/cooldown/互斥逻辑。
 
 ## 6. 错误与只读保护
 

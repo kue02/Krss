@@ -26,6 +26,10 @@ type PluginSyncState struct {
 	LastError     string
 	LastWarning   string
 	UpdatedAt     string
+	// LastFeedsSyncAt / LastFeedsError 轻量订阅元数据同步（op=feeds）的独立状态：
+	// 只记录最近一次成功时间与最近一次失败原因，与整轮 pull 的 LastSyncAt/LastError 互不覆盖。
+	LastFeedsSyncAt string
+	LastFeedsError  string
 }
 
 // PluginSyncFeedLink 远端 feed ↔ 本地 feed 映射。
@@ -160,10 +164,10 @@ func NewPluginSyncRepository(db *sql.DB) PluginSyncRepository {
 func (r *pluginSyncRepository) GetState(ctx context.Context, pluginID string) (PluginSyncState, error) {
 	state := PluginSyncState{PluginID: pluginID}
 	row := r.db.QueryRowContext(ctx, `
-		SELECT plugin_id, cursor, last_sync_at, last_attempt_at, last_error, last_warning, updated_at
+		SELECT plugin_id, cursor, last_sync_at, last_attempt_at, last_error, last_warning, updated_at, last_feeds_sync_at, last_feeds_error
 		FROM plugin_sync_state WHERE plugin_id = ?
 	`, pluginID)
-	err := row.Scan(&state.PluginID, &state.Cursor, &state.LastSyncAt, &state.LastAttemptAt, &state.LastError, &state.LastWarning, &state.UpdatedAt)
+	err := row.Scan(&state.PluginID, &state.Cursor, &state.LastSyncAt, &state.LastAttemptAt, &state.LastError, &state.LastWarning, &state.UpdatedAt, &state.LastFeedsSyncAt, &state.LastFeedsError)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return state, nil
@@ -175,16 +179,18 @@ func (r *pluginSyncRepository) GetState(ctx context.Context, pluginID string) (P
 
 func (r *pluginSyncRepository) SaveState(ctx context.Context, state PluginSyncState) error {
 	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO plugin_sync_state (plugin_id, cursor, last_sync_at, last_attempt_at, last_error, last_warning, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO plugin_sync_state (plugin_id, cursor, last_sync_at, last_attempt_at, last_error, last_warning, updated_at, last_feeds_sync_at, last_feeds_error)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(plugin_id) DO UPDATE SET
 			cursor = excluded.cursor,
 			last_sync_at = excluded.last_sync_at,
 			last_attempt_at = excluded.last_attempt_at,
 			last_error = excluded.last_error,
 			last_warning = excluded.last_warning,
-			updated_at = excluded.updated_at
-	`, state.PluginID, state.Cursor, state.LastSyncAt, state.LastAttemptAt, state.LastError, state.LastWarning, state.UpdatedAt)
+			updated_at = excluded.updated_at,
+			last_feeds_sync_at = excluded.last_feeds_sync_at,
+			last_feeds_error = excluded.last_feeds_error
+	`, state.PluginID, state.Cursor, state.LastSyncAt, state.LastAttemptAt, state.LastError, state.LastWarning, state.UpdatedAt, state.LastFeedsSyncAt, state.LastFeedsError)
 	if err != nil {
 		return fmt.Errorf("save plugin sync state: %w", err)
 	}

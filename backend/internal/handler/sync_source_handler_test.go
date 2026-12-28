@@ -28,6 +28,9 @@ type fakeSyncSourceService struct {
 	convertAllErr   error
 	gotConvertID    int64
 	gotConvertAllID string
+	feedsResult     service.FeedsSyncResult
+	feedsErr        error
+	feedsCalls      int
 }
 
 func (f *fakeSyncSourceService) Status(_ context.Context) (service.SyncSourceStatus, error) {
@@ -36,6 +39,11 @@ func (f *fakeSyncSourceService) Status(_ context.Context) (service.SyncSourceSta
 
 func (f *fakeSyncSourceService) TriggerSync(_ context.Context) (bool, error) {
 	return f.started, f.syncErr
+}
+
+func (f *fakeSyncSourceService) SyncFeedsNow(_ context.Context) (service.FeedsSyncResult, error) {
+	f.feedsCalls++
+	return f.feedsResult, f.feedsErr
 }
 
 func (f *fakeSyncSourceService) AddPolicy(_ context.Context) (service.SyncSourceAddPolicy, error) {
@@ -330,4 +338,60 @@ func TestSyncSourceHandler_ConvertAllFeedsToLocal(t *testing.T) {
 	setPathParams(errC, map[string]string{"pluginId": "x"})
 	require.NoError(t, handler.NewSyncSourceHandler(errSvc).ConvertAllFeedsToLocal(errC))
 	require.Equal(t, http.StatusBadRequest, errRec.Code)
+}
+
+func TestSyncSourceHandler_SyncFeeds(t *testing.T) {
+	t.Run("ok synced", func(t *testing.T) {
+		e := newTestEcho()
+		svc := &fakeSyncSourceService{feedsResult: service.FeedsSyncResult{Synced: true, LastFeedsSyncAt: "2026-12-28T12:00:00Z"}}
+		req := newJSONRequest(http.MethodPost, "/api/sync-source/sync-feeds", nil)
+		c, rec := newTestContext(e, req)
+		require.NoError(t, handler.NewSyncSourceHandler(svc).SyncFeeds(c))
+		require.Equal(t, 1, svc.feedsCalls)
+		var body struct {
+			Synced          bool   `json:"synced"`
+			LastFeedsSyncAt string `json:"lastFeedsSyncAt"`
+			Reason          string `json:"reason"`
+		}
+		assertJSONResponse(t, rec, http.StatusOK, &body)
+		require.True(t, body.Synced)
+		require.Equal(t, "2026-12-28T12:00:00Z", body.LastFeedsSyncAt)
+		require.Empty(t, body.Reason)
+	})
+
+	t.Run("skipped returns 200 with reason", func(t *testing.T) {
+		e := newTestEcho()
+		svc := &fakeSyncSourceService{feedsResult: service.FeedsSyncResult{Synced: false, LastFeedsSyncAt: "2026-12-28T12:00:00Z", Reason: "cooldown"}}
+		req := newJSONRequest(http.MethodPost, "/api/sync-source/sync-feeds", nil)
+		c, rec := newTestContext(e, req)
+		require.NoError(t, handler.NewSyncSourceHandler(svc).SyncFeeds(c))
+		var body struct {
+			Synced          bool   `json:"synced"`
+			LastFeedsSyncAt string `json:"lastFeedsSyncAt"`
+			Reason          string `json:"reason"`
+		}
+		assertJSONResponse(t, rec, http.StatusOK, &body)
+		require.False(t, body.Synced)
+		require.Equal(t, "cooldown", body.Reason)
+	})
+
+	t.Run("not configured 400", func(t *testing.T) {
+		e := newTestEcho()
+		svc := &fakeSyncSourceService{feedsErr: service.ErrSyncSourceNotConfigured}
+		req := newJSONRequest(http.MethodPost, "/api/sync-source/sync-feeds", nil)
+		c, rec := newTestContext(e, req)
+		require.NoError(t, handler.NewSyncSourceHandler(svc).SyncFeeds(c))
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.Contains(t, rec.Body.String(), "error")
+	})
+
+	t.Run("disabled 409", func(t *testing.T) {
+		e := newTestEcho()
+		svc := &fakeSyncSourceService{feedsErr: service.ErrSyncSourceDisabled}
+		req := newJSONRequest(http.MethodPost, "/api/sync-source/sync-feeds", nil)
+		c, rec := newTestContext(e, req)
+		require.NoError(t, handler.NewSyncSourceHandler(svc).SyncFeeds(c))
+		require.Equal(t, http.StatusConflict, rec.Code)
+		require.Contains(t, rec.Body.String(), "error")
+	})
 }

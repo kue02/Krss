@@ -3286,6 +3286,38 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/sync-source/sync-feeds": {
+            "post": {
+                "description": "立即触发一次 op=feeds 轻量元数据同步并短等待完成（服务端上限约 8 秒）。已有整轮同步/转换/outbox 在跑、\n刚同步过处于短 cooldown、或插件未声明 sync.metadataSync 时直接返回 synced=false 与 reason，不阻塞。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync-source"
+                ],
+                "summary": "按需轻量同步订阅元数据（只拉分类+订阅清单与规则字段；不拉条目、不推进游标、不推 outbox）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.syncSourceFeedsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "未配置同步源",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "同步源插件未启用 / 未获授权 sync.source / 未注册 sync.source 能力",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/update/apply": {
             "post": {
                 "description": "开始安装当前通道的最新版本（只允许比当前更新，不提供降级）：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启。异步执行，进度查 GET /api/update/status。\n请求体 useProxy=true 时强制通过设置里已启用的全局代理完成 manifest 拉取与更新包下载（绕开智能档直连判定）；未启用代理返回 409 update blocked: proxy_unavailable。\n非容器托管模式返回 409 update not managed；已有更新进行中返回 409；已是最新或目标更旧返回 409 up_to_date；被 schema/资产拦截返回 409 原因码。",
@@ -10713,6 +10745,20 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.syncSourceFeedsResponse": {
+            "type": "object",
+            "properties": {
+                "lastFeedsSyncAt": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "synced": {
+                    "type": "boolean"
+                }
+            }
+        },
         "internal_handler.syncSourceManagedCountsResponse": {
             "type": "object",
             "properties": {
@@ -12744,6 +12790,13 @@ const docTemplate = `{
                 "lastError": {
                     "type": "string"
                 },
+                "lastFeedsError": {
+                    "type": "string"
+                },
+                "lastFeedsSyncAt": {
+                    "description": "LastFeedsSyncAt / LastFeedsError 轻量订阅元数据同步的独立状态（不覆盖上面整轮同步字段）。",
+                    "type": "string"
+                },
                 "lastSyncAt": {
                     "type": "string"
                 },
@@ -14322,6 +14375,10 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "metadataSync": {
+                    "description": "MetadataSync 是否支持轻量订阅元数据同步（op=feeds）：只返回完整订阅清单（含 Fields），\n不返回条目、不推进游标。缺省 false：旧插件不做轻量轮询/按需元数据刷新，自动回退跳过、不报错。",
+                    "type": "boolean"
                 },
                 "newFeed": {
                     "description": "NewFeed 新增订阅路由声明：开启后宿主把新增订阅先交给本插件创建（作为 plugin 托管订阅）。",

@@ -1,6 +1,6 @@
 package plugin
 
-// 同步源契约（sync.source，SDK 0.1.4）。
+// 同步源契约（sync.source，SDK 0.1.4；0.1.6 新增轻量订阅元数据同步 op=feeds）。
 //
 // 一句话：插件通过 CapabilityProvider 注册能力 key `sync.source`（与权限词同名），
 // 宿主按周期调用它拉取（op=pull）订阅与条目，并把用户在 Krss 里的显式状态变更
@@ -24,6 +24,9 @@ const (
 	// SyncOp pull / push：SyncRequest.Op 的两个取值。
 	SyncOpPull = "pull"
 	SyncOpPush = "push"
+	// SyncOpFeeds 轻量订阅元数据快照：只返回完整订阅清单（SyncFeedsResult.Feeds），
+	// 不返回条目、不消费/推进游标、不触发条目映射与 outbox。插件需在 manifest sync.metadataSync=true 声明支持。
+	SyncOpFeeds = "feeds"
 
 	// 回写动作（SyncChange.Action 的取值）。
 	SyncActionRead   = "read"
@@ -52,6 +55,8 @@ type SyncResponse struct {
 	Op   string          `json:"op"`
 	Pull *SyncPullResult `json:"pull,omitempty"`
 	Push *SyncPushResult `json:"push,omitempty"`
+	// Feeds 对应 op=feeds 的轻量订阅元数据结果（完整清单）。
+	Feeds *SyncFeedsResult `json:"feeds,omitempty"`
 	// FeedCreate / FeedUpdate / FeedDelete 对应订阅变更结果；Error 是通用结构化失败。
 	FeedCreate *SyncFeedCreateResult `json:"feedCreate,omitempty"`
 	FeedUpdate *SyncFeedUpdateResult `json:"feedUpdate,omitempty"`
@@ -105,6 +110,13 @@ type SyncPullResult struct {
 	ReplaceFeeds bool        `json:"replaceFeeds,omitempty"`
 	Feeds        []SyncFeed  `json:"feeds,omitempty"`
 	Entries      []SyncEntry `json:"entries,omitempty"`
+}
+
+// SyncFeedsResult 一次 op=feeds 轻量调用的结果：完整订阅清单快照。
+// Feeds 必须是显式数组（远端没有订阅时返回 []，不能缺省或 null）；宿主只在收到非 nil 数组时
+// 才按完整清单对账，缺字段/null 视为异常响应并跳过，不删除本地任何订阅。
+type SyncFeedsResult struct {
+	Feeds []SyncFeed `json:"feeds"`
 }
 
 // SyncChange 一条状态回写：entryKey + action（read/unread/star/unstar）。
@@ -189,6 +201,9 @@ type SyncCapabilities struct {
 	AllowNestedFolders *bool `json:"allowNestedFolders,omitempty"`
 	// NewFeed 新增订阅路由声明：开启后宿主把新增订阅先交给本插件创建（作为 plugin 托管订阅）。
 	NewFeed *SyncNewFeedPolicy `json:"newFeed,omitempty"`
+	// MetadataSync 是否支持轻量订阅元数据同步（op=feeds）：只返回完整订阅清单（含 Fields），
+	// 不返回条目、不推进游标。缺省 false：旧插件不做轻量轮询/按需元数据刷新，自动回退跳过、不报错。
+	MetadataSync bool `json:"metadataSync,omitempty"`
 }
 
 // SyncFeedField 插件声明的一个额外订阅字段（通用表单字段描述）。

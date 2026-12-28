@@ -12,5 +12,7 @@ package plugin
 // 0.1.4（本批本地版本，未发布）：新增 sync.source 权限词与同步源契约（sync.go）、
 // 能力派发对 sync.source 走 5 分钟长预算。**等 k 测试通过后再打本地/远端 tag `sdk/v0.1.4`，本批不推。**
 // 0.1.5（未发布）：SyncPushFailure 增加可选 Code（not_found 供宿主清理远端已删除条目的映射），向后兼容新增。
+// 0.1.6（未发布）：新增 sync.source op=feeds 轻量订阅元数据同步（SyncOpFeeds/SyncFeedsResult）与
+// manifest sync.metadataSync 可选能力声明；旧插件缺省不支持时宿主自动回退跳过，向后兼容新增。
 // 上一发布 tag：sdk/v0.1.3。
-const SDKVersion = "0.1.5"
+const SDKVersion = "0.1.6"

@@ -40,7 +40,12 @@ const (
 	syncSourceOutboxMaxRounds   = 20
 	syncSourceDefaultDebounce   = 500 * time.Millisecond
 	syncSourceAutoCooldown      = 10 * time.Second
-	syncSourceTombstoneMsg      = "tombstone" // 仅文档：CreateOrUpdateSkippingTombstones 返回 false 即墓碑命中
+	// syncSourceFeedsCooldown 轻量订阅元数据同步（op=feeds）的短去重窗口：
+	// 调度轮询 / 窗口 focus / 编辑前预检共用，避免连发；窗口内直接跳过（前端仍会 refetch 本地 feeds）。
+	syncSourceFeedsCooldown = 5 * time.Second
+	// syncSourceFeedsInvokeTimeout 单次轻量元数据能力调用的默认上限（调用方未带 deadline 时兜底）。
+	syncSourceFeedsInvokeTimeout = 30 * time.Second
+	syncSourceTombstoneMsg       = "tombstone" // 仅文档：CreateOrUpdateSkippingTombstones 返回 false 即墓碑命中
 	// syncSourceBatchRefreshTimeout 批量转换后范围刷新的总超时（68 个源按并发上限可能需要数分钟）。
 	syncSourceBatchRefreshTimeout = 15 * time.Minute
 	// syncSourceBatchRefreshRetryInterval 已有刷新占用全局闸门时的排队重试间隔。
@@ -61,18 +66,21 @@ var (
 
 // SyncSourceStatus GET /api/sync-source/status 的响应体（字段名是前端契约，不可改）。
 type SyncSourceStatus struct {
-	Configured     bool   `json:"configured"`
-	PluginID       string `json:"pluginId"`
-	ProviderID     string `json:"providerId"`
-	Label          string `json:"label"`
-	Enabled        bool   `json:"enabled"`
-	Reason         string `json:"reason"`
-	Syncing        bool   `json:"syncing"`
-	LastSyncAt     string `json:"lastSyncAt"`
-	LastAttemptAt  string `json:"lastAttemptAt"`
-	LastError      string `json:"lastError"`
-	LastWarning    string `json:"lastWarning"`
-	PendingChanges int    `json:"pendingChanges"`
+	Configured    bool   `json:"configured"`
+	PluginID      string `json:"pluginId"`
+	ProviderID    string `json:"providerId"`
+	Label         string `json:"label"`
+	Enabled       bool   `json:"enabled"`
+	Reason        string `json:"reason"`
+	Syncing       bool   `json:"syncing"`
+	LastSyncAt    string `json:"lastSyncAt"`
+	LastAttemptAt string `json:"lastAttemptAt"`
+	LastError     string `json:"lastError"`
+	LastWarning   string `json:"lastWarning"`
+	// LastFeedsSyncAt / LastFeedsError 轻量订阅元数据同步的独立状态（不覆盖上面整轮同步字段）。
+	LastFeedsSyncAt string `json:"lastFeedsSyncAt"`
+	LastFeedsError  string `json:"lastFeedsError"`
+	PendingChanges  int    `json:"pendingChanges"`
 }
 
 // SyncRunSummary 一轮同步的实际结果（按本地 feed 聚合，供刷新结果展示）。
@@ -82,9 +90,22 @@ type SyncRunSummary struct {
 	Updated map[int64]int
 }
 
+// FeedsSyncResult 一次轻量订阅元数据同步（op=feeds）的结果。
+// Synced=true 表示本次请求完成（或加入完成）了一次元数据同步；false 时 Reason 说明跳过/失败原因。
+type FeedsSyncResult struct {
+	Synced          bool   `json:"synced"`
+	LastFeedsSyncAt string `json:"lastFeedsSyncAt"`
+	Reason          string `json:"reason,omitempty"`
+}
+
 // SyncSourceRunner 刷新链路 / 调度器用到的窄接口（避免互依成环）。
 type SyncSourceRunner interface {
 	SyncIfConfigured(ctx context.Context) (SyncRunSummary, error)
+}
+
+// SyncSourceFeedsRunner 轻量订阅元数据同步的窄接口（调度器常驻轮询用）。
+type SyncSourceFeedsRunner interface {
+	SyncFeedsIfConfigured(ctx context.Context) (FeedsSyncResult, error)
 }
 
 // EntrySyncOutbox 用户显式状态操作的入队口（EntryService 依赖它，不依赖完整同步源服务）。
@@ -99,11 +120,15 @@ type EntrySyncOutbox interface {
 // SyncSourceService 同步源通用设施对外接口。
 type SyncSourceService interface {
 	SyncSourceRunner
+	SyncSourceFeedsRunner
 	EntrySyncOutbox
 	Status(ctx context.Context) (SyncSourceStatus, error)
 	// TriggerSync 异步触发一轮同步：已在跑返回 (false, nil)；返回 (true, nil) 表示已启动。
 	TriggerSync(ctx context.Context) (bool, error)
 	IsSyncing() bool
+	// SyncFeedsNow 按需立即执行一次轻量订阅元数据同步并等待完成（短超时由调用方 ctx 控制）；
+	// 已有整轮同步/转换/outbox 在跑或处于 cooldown 时不阻塞，返回 Synced=false + Reason。
+	SyncFeedsNow(ctx context.Context) (FeedsSyncResult, error)
 	// FlushOutbox 立即推送该插件的待回写队列（去抖回调也用这个）。
 	FlushOutbox(ctx context.Context, pluginID string) error
 	// AddPolicy 新增订阅路由策略（通用同步源写网关入口）。
@@ -162,6 +187,15 @@ func WithSyncSourceAutoCooldown(d time.Duration) SyncSourceOption {
 	}
 }
 
+// WithSyncSourceFeedsCooldown 改轻量订阅元数据同步（op=feeds）的去重窗口。
+func WithSyncSourceFeedsCooldown(d time.Duration) SyncSourceOption {
+	return func(s *syncSourceService) {
+		if d >= 0 {
+			s.feedsCooldown = d
+		}
+	}
+}
+
 // WithSyncSourceInvokeTimeout 改单次能力调用超时。
 func WithSyncSourceInvokeTimeout(d time.Duration) SyncSourceOption {
 	return func(s *syncSourceService) {
@@ -193,18 +227,23 @@ type syncSourceService struct {
 
 	flushDebounce time.Duration
 	autoCooldown  time.Duration
+	feedsCooldown time.Duration
 	invokeTimeout time.Duration
 
 	runMu      sync.Mutex
 	syncing    bool
 	converting bool
-	autoMu     sync.Mutex
-	lastAuto   time.Time
-	flushMu    sync.Mutex
-	flushing   bool
-	flushDone  chan struct{}
-	timerMu    sync.Mutex
-	timer      *time.Timer
+	// feedsSyncing / feedsDone / lastFeedsAttempt 轻量元数据同步的单飞与去重状态（由 runMu 保护）。
+	feedsSyncing     bool
+	feedsDone        chan struct{}
+	lastFeedsAttempt time.Time
+	autoMu           sync.Mutex
+	lastAuto         time.Time
+	flushMu          sync.Mutex
+	flushing         bool
+	flushDone        chan struct{}
+	timerMu          sync.Mutex
+	timer            *time.Timer
 	// opMu 串行化实际同步执行与转换（转换期间与同步单飞互斥）；convertMu 串行化并发转换请求。
 	opMu      sync.Mutex
 	convertMu sync.Mutex
@@ -216,6 +255,7 @@ func NewSyncSourceService(deps SyncSourceDeps, opts ...SyncSourceOption) SyncSou
 		deps:          deps,
 		flushDebounce: syncSourceDefaultDebounce,
 		autoCooldown:  syncSourceAutoCooldown,
+		feedsCooldown: syncSourceFeedsCooldown,
 		invokeTimeout: syncSourceCapabilityTimeout,
 	}
 	if ing, ok := deps.Refresh.(syncIngestPipeline); ok {
@@ -237,7 +277,9 @@ type syncTarget struct {
 	PluginEnabled bool
 	Authorized    bool
 	HasCapability bool
-	Reason        string
+	// MetadataSync 插件 manifest sync.metadataSync 声明是否支持 op=feeds 轻量元数据同步。
+	MetadataSync bool
+	Reason       string
 }
 
 func (t syncTarget) usable() bool {
@@ -331,10 +373,16 @@ func (s *syncSourceService) resolve(ctx context.Context) syncTarget {
 			return target
 		}
 		target.HasCapability = s.deps.Registry.HasCapability(target.PluginID, plugin.CapabilityKeySyncSource)
+		if meta, ok := s.deps.Registry.Meta(target.PluginID); ok && meta.Sync != nil {
+			target.MetadataSync = meta.Sync.MetadataSync
+		}
 	} else {
 		target.Exists = true
 		target.PluginEnabled = true
 		target.HasCapability = true
+		// 单测常不装配真实注册表（沿用 HasCapability=true 的占位语义），此时轻量能力按可用处理；
+		// 生产装配注册表时只认 manifest 的 sync.metadataSync 显式声明。
+		target.MetadataSync = true
 	}
 	if checker, ok := s.deps.Plugins.(pluginPermissionChecker); ok {
 		target.Authorized = checker.PermissionGranted(ctx, target.PluginID, plugin.PermissionSyncSource)
@@ -375,6 +423,8 @@ func (s *syncSourceService) Status(ctx context.Context) (SyncSourceStatus, error
 	status.LastAttemptAt = state.LastAttemptAt
 	status.LastError = state.LastError
 	status.LastWarning = state.LastWarning
+	status.LastFeedsSyncAt = state.LastFeedsSyncAt
+	status.LastFeedsError = state.LastFeedsError
 	pending, err := s.deps.Sync.CountOutbox(ctx, target.PluginID)
 	if err != nil {
 		return status, err
@@ -399,7 +449,7 @@ func (s *syncSourceService) isConverting() bool {
 func (s *syncSourceService) tryBeginSync() bool {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
-	if s.syncing || s.converting {
+	if s.syncing || s.converting || s.feedsSyncing {
 		return false
 	}
 	s.syncing = true
@@ -474,6 +524,235 @@ func (s *syncSourceService) SyncIfConfigured(ctx context.Context) (SyncRunSummar
 	s.lastAuto = time.Now()
 	s.autoMu.Unlock()
 	return s.runSync(ctx, target.PluginID)
+}
+
+// ---- 轻量订阅元数据同步（op=feeds） ----
+//
+// 与整轮 pull 完全独立：只调用插件 op=feeds 拉完整订阅清单（含 Fields）并复用 reconcileFeeds 对账；
+// 不调用 entry 入库、不消费/推进 cursor、不写 entry 映射、不推 outbox，也不修改 lastSyncAt/lastError 等主状态。
+// 仅写独立状态 last_feeds_sync_at / last_feeds_error（迁移 87）。与整轮同步/转换/outbox 互斥且不排队：
+// 任一进行中直接跳过（TryLock，不阻塞）；自动与按需路径共用短 cooldown 去重。
+
+const (
+	feedsSyncReasonUnsupported = "unsupported"
+	feedsSyncReasonBusy        = "busy"
+	feedsSyncReasonCooldown    = "cooldown"
+	feedsSyncReasonInProgress  = "in_progress"
+	feedsSyncReasonJoined      = "joined"
+	feedsSyncReasonError       = "error"
+)
+
+// SyncFeedsIfConfigured 自动路径轻量元数据同步（调度器 60s 轮询）：未配置/不可用/插件不支持时静默跳过。
+func (s *syncSourceService) SyncFeedsIfConfigured(ctx context.Context) (FeedsSyncResult, error) {
+	target := s.resolve(ctx)
+	if !target.Configured {
+		return FeedsSyncResult{}, nil
+	}
+	if !target.usable() {
+		logger.Warn("同步源当前不可用，跳过轻量元数据同步", "module", "plugin_sync", "pluginId", target.PluginID, "reason", target.Reason)
+		return FeedsSyncResult{}, nil
+	}
+	if !target.MetadataSync {
+		return FeedsSyncResult{Synced: false, Reason: feedsSyncReasonUnsupported}, nil
+	}
+	return s.syncFeeds(ctx, target, false)
+}
+
+// SyncFeedsNow 按需路径轻量元数据同步（POST /api/sync-source/sync-feeds）：
+// 立即执行并等待完成；单飞（并发请求加入进行中的那一次）、短 cooldown、与整轮/转换/outbox 互斥不阻塞。
+func (s *syncSourceService) SyncFeedsNow(ctx context.Context) (FeedsSyncResult, error) {
+	target := s.resolve(ctx)
+	if err := syncTargetError(target); err != nil {
+		return FeedsSyncResult{}, err
+	}
+	if !target.MetadataSync {
+		return FeedsSyncResult{
+			Synced:          false,
+			LastFeedsSyncAt: s.currentLastFeedsSyncAt(ctx, target.PluginID),
+			Reason:          feedsSyncReasonUnsupported,
+		}, nil
+	}
+	return s.syncFeeds(ctx, target, true)
+}
+
+func (s *syncSourceService) currentLastFeedsSyncAt(ctx context.Context, pluginID string) string {
+	if s.deps.Sync == nil || pluginID == "" {
+		return ""
+	}
+	state, err := s.deps.Sync.GetState(ctx, pluginID)
+	if err != nil {
+		return ""
+	}
+	return state.LastFeedsSyncAt
+}
+
+// beginFeedsSyncClaim 尝试占用轻量同步单飞位。
+// 返回 (started, joined, inFlight, reason)：joined=true 表示已有一轮轻量同步在跑（inFlight 在其结束时关闭）。
+func (s *syncSourceService) beginFeedsSyncClaim(now time.Time) (bool, bool, chan struct{}, string) {
+	s.runMu.Lock()
+	if s.feedsSyncing {
+		done := s.feedsDone
+		s.runMu.Unlock()
+		return false, true, done, feedsSyncReasonInProgress
+	}
+	if s.syncing || s.converting {
+		s.runMu.Unlock()
+		return false, false, nil, feedsSyncReasonBusy
+	}
+	if !s.lastFeedsAttempt.IsZero() && now.Sub(s.lastFeedsAttempt) < s.feedsCooldown {
+		s.runMu.Unlock()
+		return false, false, nil, feedsSyncReasonCooldown
+	}
+	s.feedsSyncing = true
+	s.feedsDone = make(chan struct{})
+	s.lastFeedsAttempt = now
+	done := s.feedsDone
+	s.runMu.Unlock()
+
+	// 与 outbox push 互斥：若此刻 flush 已开始，撤销占用并直接跳过（不等待）。
+	s.flushMu.Lock()
+	flushing := s.flushing
+	s.flushMu.Unlock()
+	if flushing {
+		s.endFeedsSync(done)
+		return false, false, nil, feedsSyncReasonBusy
+	}
+	return true, false, nil, ""
+}
+
+func (s *syncSourceService) endFeedsSync(done chan struct{}) {
+	s.runMu.Lock()
+	if s.feedsSyncing && s.feedsDone == done {
+		s.feedsSyncing = false
+		s.feedsDone = nil
+		close(done)
+	}
+	s.runMu.Unlock()
+}
+
+func (s *syncSourceService) isFeedsSyncing() bool {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	return s.feedsSyncing
+}
+
+func (s *syncSourceService) syncFeeds(ctx context.Context, target syncTarget, onDemand bool) (FeedsSyncResult, error) {
+	pluginID := target.PluginID
+	started, joined, inFlight, reason := s.beginFeedsSyncClaim(time.Now())
+	if joined {
+		if !onDemand {
+			return FeedsSyncResult{LastFeedsSyncAt: s.currentLastFeedsSyncAt(ctx, pluginID), Reason: feedsSyncReasonInProgress}, nil
+		}
+		// 按需请求加入正在跑的那一次轻量同步：短等待它完成（受调用方 ctx 限制），不另起并发。
+		select {
+		case <-inFlight:
+			return FeedsSyncResult{
+				Synced:          true,
+				LastFeedsSyncAt: s.currentLastFeedsSyncAt(ctx, pluginID),
+				Reason:          feedsSyncReasonJoined,
+			}, nil
+		case <-ctx.Done():
+			return FeedsSyncResult{LastFeedsSyncAt: s.currentLastFeedsSyncAt(ctx, pluginID), Reason: feedsSyncReasonInProgress}, nil
+		}
+	}
+	if !started {
+		return FeedsSyncResult{LastFeedsSyncAt: s.currentLastFeedsSyncAt(ctx, pluginID), Reason: reason}, nil
+	}
+	done := s.feedsDone
+	defer s.endFeedsSync(done)
+
+	// 不排队、不抢锁：整轮同步 / 转换若已占 opMu，直接跳过返回 busy。
+	if !s.opMu.TryLock() {
+		return FeedsSyncResult{LastFeedsSyncAt: s.currentLastFeedsSyncAt(ctx, pluginID), Reason: feedsSyncReasonBusy}, nil
+	}
+	defer s.opMu.Unlock()
+	return s.runFeedsSyncLocked(ctx, pluginID), nil
+}
+
+// runFeedsSyncLocked 实际执行一次轻量元数据同步（调用方已持有 opMu 与 feedsSyncing 单飞位）。
+func (s *syncSourceService) runFeedsSyncLocked(ctx context.Context, pluginID string) FeedsSyncResult {
+	if s.deps.Sync == nil {
+		logger.Warn("同步源轻量元数据同步失败", "module", "plugin_sync", "pluginId", pluginID, "error", "同步源仓储未装配")
+		return FeedsSyncResult{Synced: false, Reason: feedsSyncReasonError}
+	}
+	invoker, ok := s.deps.Plugins.(capabilityInvoker)
+	if !ok {
+		logger.Warn("同步源轻量元数据同步失败", "module", "plugin_sync", "pluginId", pluginID, "error", "插件服务不支持能力派发")
+		return FeedsSyncResult{Synced: false, Reason: feedsSyncReasonError}
+	}
+	state, err := s.deps.Sync.GetState(ctx, pluginID)
+	if err != nil {
+		logger.Warn("同步源轻量元数据同步失败", "module", "plugin_sync", "pluginId", pluginID, "error", err.Error())
+		return FeedsSyncResult{Synced: false, Reason: feedsSyncReasonError}
+	}
+	fail := func(msg string) FeedsSyncResult {
+		logger.Warn("同步源轻量元数据同步失败", "module", "plugin_sync", "pluginId", pluginID, "error", msg)
+		state.LastFeedsError = msg
+		state.UpdatedAt = nowRFC3339()
+		// 调用方 ctx 可能正是因超时被取消（按需接口 8s 上限）：记录独立错误用不带取消的短 ctx，
+		// 否则失败状态会因 context canceled 写不进去。
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		if saveErr := s.deps.Sync.SaveState(saveCtx, state); saveErr != nil {
+			logger.Warn("记录轻量元数据同步错误失败", "module", "plugin_sync", "pluginId", pluginID, "error", saveErr.Error())
+		}
+		return FeedsSyncResult{Synced: false, LastFeedsSyncAt: state.LastFeedsSyncAt, Reason: feedsSyncReasonError}
+	}
+
+	iconHashes := s.localRemoteIconHashes(ctx, pluginID)
+	payload, err := json.Marshal(plugin.SyncRequest{Op: plugin.SyncOpFeeds, IconHashes: iconHashes})
+	if err != nil {
+		return fail("构造轻量元数据同步请求失败: " + err.Error())
+	}
+	callCtx := ctx
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		callCtx, cancel = context.WithTimeout(ctx, syncSourceFeedsInvokeTimeout)
+		defer cancel()
+	}
+	result, err := invoker.InvokeCapability(callCtx, pluginID, plugin.CapabilityKeySyncSource, payload)
+	if err != nil {
+		return fail("同步源 feeds 调用失败: " + err.Error())
+	}
+	var resp plugin.SyncResponse
+	if len(result.Payload) > 0 {
+		if err := json.Unmarshal(result.Payload, &resp); err != nil {
+			return fail("同步源 feeds 响应解析失败: " + err.Error())
+		}
+	}
+	if resp.Error != nil {
+		msg := strings.TrimSpace(resp.Error.Message)
+		if msg == "" {
+			msg = "插件返回错误"
+		}
+		return fail("同步源 feeds 返回错误: " + msg)
+	}
+	// 完整性契约：只接受显式非 nil 的 feeds 数组（空数组 = 远端确实没有订阅）；
+	// 缺字段 / null / 异常响应绝不进入 reconcileFeeds，避免误删本地订阅。
+	if resp.Feeds == nil || resp.Feeds.Feeds == nil {
+		return fail("同步源 feeds 响应缺少 feeds 字段")
+	}
+	var warnings []string
+	warn := func(format string, args ...interface{}) {
+		if len(warnings) < 50 {
+			warnings = append(warnings, fmt.Sprintf(format, args...))
+		}
+	}
+	if err := s.reconcileFeeds(ctx, pluginID, resp.Feeds.Feeds, warn); err != nil {
+		return fail("轻量元数据对账失败: " + err.Error())
+	}
+	now := nowRFC3339()
+	state.LastFeedsSyncAt = now
+	state.LastFeedsError = ""
+	state.UpdatedAt = now
+	if err := s.deps.Sync.SaveState(ctx, state); err != nil {
+		logger.Warn("同步源轻量元数据同步状态保存失败", "module", "plugin_sync", "pluginId", pluginID, "error", err.Error())
+		return FeedsSyncResult{Synced: false, LastFeedsSyncAt: state.LastFeedsSyncAt, Reason: feedsSyncReasonError}
+	}
+	for _, w := range warnings {
+		logger.Warn("同步源轻量元数据同步警告", "module", "plugin_sync", "pluginId", pluginID, "warning", w)
+	}
+	return FeedsSyncResult{Synced: true, LastFeedsSyncAt: now}
 }
 
 func nowRFC3339() string {
@@ -1612,7 +1891,7 @@ func (s *syncSourceService) FlushOutbox(ctx context.Context, pluginID string) er
 	if pluginID == "" || s.deps.Sync == nil {
 		return nil
 	}
-	if s.IsSyncing() || s.isConverting() {
+	if s.IsSyncing() || s.isConverting() || s.isFeedsSyncing() {
 		return nil
 	}
 	return s.flushOutboxNow(ctx, pluginID)
@@ -1636,6 +1915,15 @@ func (s *syncSourceService) flushOutboxNow(ctx context.Context, pluginID string)
 	done := make(chan struct{})
 	s.flushDone = done
 	s.flushMu.Unlock()
+	// 与轻量元数据同步互斥：若占用 flushing 后发现有轻量同步刚启动，让出并直接返回（不等待）。
+	if s.isFeedsSyncing() {
+		s.flushMu.Lock()
+		s.flushing = false
+		s.flushDone = nil
+		close(done)
+		s.flushMu.Unlock()
+		return nil
+	}
 	defer func() {
 		s.flushMu.Lock()
 		s.flushing = false

@@ -1520,6 +1520,16 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create plugin_sync_detached_feeds index: %w", err)
 	}
 
+	// Migration 87: 轻量订阅元数据同步的独立状态列（last_feeds_sync_at / last_feeds_error）。
+	// 与整轮 pull 的 last_sync_at / last_error / cursor / last_attempt_at 完全独立：
+	// 轻量同步成功只推进 last_feeds_sync_at，失败只写 last_feeds_error，不污染主同步状态。幂等。
+	if err := addColumnIfMissing(db, "plugin_sync_state", "last_feeds_sync_at", "ALTER TABLE plugin_sync_state ADD COLUMN last_feeds_sync_at TEXT NOT NULL DEFAULT ''"); err != nil {
+		return fmt.Errorf("add plugin_sync_state.last_feeds_sync_at column: %w", err)
+	}
+	if err := addColumnIfMissing(db, "plugin_sync_state", "last_feeds_error", "ALTER TABLE plugin_sync_state ADD COLUMN last_feeds_error TEXT NOT NULL DEFAULT ''"); err != nil {
+		return fmt.Errorf("add plugin_sync_state.last_feeds_error column: %w", err)
+	}
+
 	return nil
 }
 
