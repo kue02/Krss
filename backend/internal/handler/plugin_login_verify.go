@@ -227,6 +227,131 @@ func rewriteVerifyBodyURLs(body []byte, prefix, origin string) []byte {
 	return []byte(s)
 }
 
+const verifyInjectScriptTemplate = `(function () {
+  var P = "__PREFIX__", T = "__TOKEN__", O = "__ORIGIN__", S = __TEXTS__;
+  var H = O.replace(/^https?:\/\//, "");
+  var O2 = O.indexOf("https:") === 0 ? "http:" + O.slice(6) : O;
+  function M(u) {
+    if (typeof u !== "string" || !u) return u;
+    try {
+      if (u.indexOf(O + "/") === 0) return P + u.slice(O.length);
+      if (u.indexOf(O2 + "/") === 0) return P + u.slice(O2.length);
+      if (u === O || u === O2) return P + "/";
+      if (u.indexOf("//" + H) === 0) return P + u.slice(2 + H.length);
+      if (u.charAt(0) === "/" && u.indexOf("//") !== 0 && u.indexOf(P + "/") !== 0 && u !== P) return P + u;
+    } catch (e) {}
+    return u;
+  }
+  try {
+    var OF = window.fetch;
+    if (OF) {
+      window.fetch = function (input, init) {
+        try {
+          if (typeof input === "string") {
+            input = M(input);
+          } else if (input && input.url) {
+            var nu = M(input.url);
+            if (nu !== input.url) {
+              init = init || {};
+              init.method = init.method || input.method;
+              if (!init.headers) init.headers = input.headers;
+              if (!init.body && input.body) init.body = input.body;
+              input = nu;
+            }
+          }
+        } catch (e) {}
+        return OF.call(this, input, init);
+      };
+    }
+  } catch (e) {}
+  try {
+    var OO = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      try { arguments[1] = M(arguments[1]); } catch (e) {}
+      return OO.apply(this, arguments);
+    };
+  } catch (e) {}
+  try {
+    if (navigator.sendBeacon) {
+      var OS = navigator.sendBeacon.bind(navigator);
+      navigator.sendBeacon = function (u, d) {
+        try { return OS(M(u), d); } catch (e) { return OS(u, d); }
+      };
+    }
+  } catch (e) {}
+  try {
+    var HP = history.pushState;
+    if (HP) history.pushState = function () {
+      try { arguments[2] = M(arguments[2]); } catch (e) {}
+      return HP.apply(this, arguments);
+    };
+    var HR = history.replaceState;
+    if (HR) history.replaceState = function () {
+      try { arguments[2] = M(arguments[2]); } catch (e) {}
+      return HR.apply(this, arguments);
+    };
+  } catch (e) {}
+  try {
+    if (typeof Location !== "undefined" && Location.prototype) {
+      var LR = Location.prototype.replace;
+      if (LR) Location.prototype.replace = function (u) { return LR.call(this, M(String(u))); };
+      var LA = Location.prototype.assign;
+      if (LA) Location.prototype.assign = function (u) { return LA.call(this, M(String(u))); };
+      var HD = Object.getOwnPropertyDescriptor(Location.prototype, "href");
+      if (HD && HD.set) {
+        Object.defineProperty(Location.prototype, "href", {
+          get: HD.get,
+          set: function (u) { HD.set.call(this, M(String(u))); },
+          configurable: true
+        });
+      }
+    }
+  } catch (e) {}
+  try {
+    var WO = window.open;
+    if (WO) window.open = function (u) {
+      var args = [M(u)];
+      for (var i = 1; i < arguments.length; i++) args.push(arguments[i]);
+      return WO.apply(window, args);
+    };
+  } catch (e) {}
+  document.addEventListener("click", function (e) {
+    try {
+      var a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+      if (!a) return;
+      var h = a.getAttribute("href");
+      if (!h || h.charAt(0) === "#" || h.indexOf("javascript:") === 0) return;
+      var m = M(h);
+      if (m !== h) { e.preventDefault(); window.location.href = m; }
+    } catch (e) {}
+  }, true);
+  document.addEventListener("submit", function (e) {
+    try {
+      var f = e.target;
+      if (!f || !f.getAttribute) return;
+      var a = f.getAttribute("action");
+      if (!a) return;
+      var m = M(a);
+      if (m !== a) f.setAttribute("action", m);
+    } catch (e) {}
+  }, true);
+  var sent = false;
+  function check() {
+    if (sent) return;
+    var t = (document.body && document.body.innerText) || "";
+    for (var i = 0; i < S.length; i++) {
+      if (S[i] && t.indexOf(S[i]) >= 0) {
+        sent = true;
+        try { parent.postMessage({ type: "krss-login-verified", token: T }, "*"); } catch (e) {}
+        return;
+      }
+    }
+  }
+  setInterval(check, 300);
+  check();
+})();
+`
+
 // injectPluginVerifyScript 给代理回来的验证页注入路径改写与验证成功通知脚本。
 //
 // 站点无关：只依赖会话里的 origin / 代理前缀 / token / 成功文案。脚本把目标站点的 fetch、
@@ -240,7 +365,13 @@ func injectPluginVerifyScript(body []byte, prefix, token, origin string, success
 	tokenLiteral, _ := json.Marshal(token)
 	originLiteral, _ := json.Marshal(origin)
 	textsLiteral, _ := json.Marshal(successTexts)
-	script := `<script>(function(){var P=` + string(prefixLiteral) + `,T=` + string(tokenLiteral) + `,O=` + string(originLiteral) + `,S=` + string(textsLiteral) + `;var H=O.replace(/^https?:\/\//,"");function M(u){if(typeof u!=="string"||!u)return u;try{var O2=O.replace(/^https:/,"http:");if(u.indexOf(O+"/")===0)return P+u.slice(O.length);if(u.indexOf(O2+"/")===0)return P+u.slice(O2.length);if(u===O||u===O2)return P+"/";if(u.indexOf("//"+H)===0)return P+u.slice(2+H.length);if(u[0]==="/"&&u.indexOf("//")!==0&&u.indexOf(P+"/")!==0&&u!==P)return P+u;}catch(e){}return u}var OF=window.fetch;if(OF){window.fetch=function(input,init){try{if(typeof input==="string"){var ni=M(input);if(ni!==input){input=ni}}else if(input&&input.url){var nu=M(input.url);if(nu!==input.url){init=init||{};init.method=init.method||input.method;if(!init.headers)init.headers=input.headers;if(!init.body&&input.body)init.body=input.body;input=nu}}}catch(e){}return OF.call(this,input,init)}}var OO=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(method,url){try{arguments[1]=M(arguments[1])}catch(e){}return OO.apply(this,arguments)};if(navigator.sendBeacon){var OS=navigator.sendBeacon.bind(navigator);navigator.sendBeacon=function(u,d){try{return OS(M(u),d)}catch(e){return OS(u,d)}}}var HP=history.pushState;if(HP){history.pushState=function(){try{arguments[2]=M(arguments[2])}catch(e){}return HP.apply(this,arguments)}}var HR=history.replaceState;if(HR){history.replaceState=function(){try{arguments[2]=M(arguments[2])}catch(e){}return HR.apply(this,arguments)}}try{var LR=Location.prototype.replace,LA=Location.prototype.assign;if(LR){Location.prototype.replace=function(u){return LR.call(this,M(String(u)))}}if(LA){Location.prototype.assign=function(u){return LA.call(this,M(String(u)))}}}catch(e){}try{var HD=Object.getOwnPropertyDescriptor(Location.prototype,"href");if(HD&&HD.set){Object.defineProperty(Location.prototype,"href",{get:HD.get,set:function(u){HD.set.call(this,M(String(u)))},configurable:true})}}catch(e){}try{var WO=window.open;if(WO){window.open=function(u){var m=M(u);return WO.apply(window,[m].concat([].slice.call(arguments,1)))}}}catch(e){}document.addEventListener("click",function(e){try{var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;if(!a)return;var h=a.getAttribute("href");if(!h||h[0]==="#"||h.indexOf("javascript:")===0)return;var m=M(h);if(m!==h){e.preventDefault();window.location.href=m}}},true);document.addEventListener("submit",function(e){try{var f=e.target;if(!f||!f.getAttribute)return;var a=f.getAttribute("action");if(!a)return;var m=M(a);if(m!==a)f.setAttribute("action",m)}catch(e){}},true);var sent=false;function check(){if(sent)return;var t=(document.body&&document.body.innerText)||"";for(var i=0;i<S.length;i++){if(S[i]&&t.indexOf(S[i])>=0){sent=true;try{parent.postMessage({type:"krss-login-verified",token:T},"*")}catch(e){}return}}}setInterval(check,300);check()})();</script>`
+	scriptBody := strings.NewReplacer(
+		`"__PREFIX__"`, string(prefixLiteral),
+		`"__TOKEN__"`, string(tokenLiteral),
+		`"__ORIGIN__"`, string(originLiteral),
+		`__TEXTS__`, string(textsLiteral),
+	).Replace(verifyInjectScriptTemplate)
+	script := "<script>" + scriptBody + "</script>"
 	out := make([]byte, 0, len(body)+len(script)+64)
 	inserted := false
 	lower := strings.ToLower(string(body))

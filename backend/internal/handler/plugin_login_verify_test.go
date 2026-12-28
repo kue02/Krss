@@ -63,7 +63,7 @@ func TestInjectPluginVerifyScriptPatchesLocationAndPostsToken(t *testing.T) {
 	require.Contains(t, out, "Location.prototype.replace")
 	require.Contains(t, out, "Location.prototype.assign")
 	require.Contains(t, out, `"krss-login-verified"`)
-	require.Contains(t, out, `T="tok"`)
+	require.Contains(t, out, `T = "tok"`)
 	// 注入脚本必须在 <head> 之后、页面原有脚本之前执行。
 	require.Less(t, strings.Index(out, "<head>"), strings.Index(out, "Location.prototype.replace"))
 	require.Less(t, strings.Index(out, "Location.prototype.replace"), strings.Index(out, "<meta charset"))
