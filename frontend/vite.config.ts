@@ -84,6 +84,10 @@ export default defineConfig({
           "*.png",
           "*.svg",
         ],
+        // 主入口 chunk 合并 Miniflux/插件等宿主能力后已超过 workbox 默认 2 MiB 上限
+        // （构建会在 closeBundle 阶段直接失败）；提高到 3 MiB 让构建与离线 precache
+        // 保持可用。后续若继续增长应做 chunk 拆分，而不是无限抬高该阈值。
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         // 不再设 navigateFallback：它会把 index.html 强制拉回 precache；离线 SPA 壳由
         // 导航 NetworkFirst 缓存兜底（在线访问过的壳会进 krss-html-shell）。
         // 显式置空覆盖 vite-plugin-pwa 的默认值 `index.html`（不写会被默认值回填）。
