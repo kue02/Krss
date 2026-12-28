@@ -1482,6 +1482,12 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("migrate outbox split kind: %w", err)
 	}
 
+	// Migration 84: feeds 增 sync_fields 列（同步源托管订阅的额外字段 id → 原始文本值，JSON）。
+	// 旧行 NULL ⇒ 仓储层读成 nil；宿主不解析内容，只原样透传。幂等。
+	if err := addColumnIfMissing(db, "feeds", "sync_fields", "ALTER TABLE feeds ADD COLUMN sync_fields TEXT"); err != nil {
+		return fmt.Errorf("add feeds.sync_fields column: %w", err)
+	}
+
 	return nil
 }
 
