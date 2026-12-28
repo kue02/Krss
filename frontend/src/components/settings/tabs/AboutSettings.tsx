@@ -587,9 +587,9 @@ export function AboutSettings() {
   ) {
     hintSegments.push(t("update.ahead_of_stable_hint"));
   }
-  const checkedAtText = checkedAt
+  const checkedAtLabel = checkedAt
     ? t("update.checked_at", { time: formatTime(checkedAt) })
-    : null;
+    : t("update.checked_at_never");
 
   return (
     <SectionCard
@@ -597,7 +597,7 @@ export function AboutSettings() {
       title={t("about.group_title")}
     >
       <div className="divide-y divide-border/50">
-        {/* 版本：当前版本号 + 检查状态 / 上次检查时间，右侧重新检查与更新入口 */}
+        {/* 版本：当前版本号 + 检查状态，右侧留给更新入口 */}
         <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 py-2.5">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-sm text-foreground">
@@ -665,11 +665,6 @@ export function AboutSettings() {
                   )}
                 </Button>
               )}
-              {checkedAtText && (
-                <span className="text-xs text-muted-foreground">
-                  {checkedAtText}
-                </span>
-              )}
             </div>
             {hintSegments.length > 0 && (
               <div className="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
@@ -689,6 +684,10 @@ export function AboutSettings() {
               </div>
             )}
           </div>
+        </div>
+
+        {/* 更新检查：上次检查时间与查看更新内容 / 重新检查合并为一行 */}
+        <SettingRow label={checkedAtLabel}>
           <div className="flex flex-wrap items-center justify-end gap-2">
             {status === "success" && result && (
               <Button
@@ -703,6 +702,7 @@ export function AboutSettings() {
             <Button
               size="sm"
               variant="outline"
+              className="shrink-0"
               isDisabled={checking}
               onPress={() => void handleCheck({ force: true })}
             >
@@ -718,7 +718,7 @@ export function AboutSettings() {
               )}
             </Button>
           </div>
-        </div>
+        </SettingRow>
 
         {/* 更新通道 */}
         <SettingRow

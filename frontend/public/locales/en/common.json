@@ -1263,6 +1263,7 @@
     "view_details": "View update details",
     "open_on_github": "View on GitHub",
     "checked_at": "Last checked: {{time}}",
+    "checked_at_never": "Last checked: Never",
     "details_title": "What's new in {{version}}",
     "published_at": "Published {{date}}",
     "no_notes": "This release has no notes.",

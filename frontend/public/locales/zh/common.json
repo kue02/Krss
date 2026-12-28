@@ -1263,6 +1263,7 @@
     "view_details": "查看更新内容",
     "open_on_github": "在 GitHub 查看",
     "checked_at": "上次检查：{{time}}",
+    "checked_at_never": "上次检查：尚未检查",
     "details_title": "版本 {{version}} 更新内容",
     "published_at": "发布于 {{date}}",
     "no_notes": "这个版本没有附加发布说明。",

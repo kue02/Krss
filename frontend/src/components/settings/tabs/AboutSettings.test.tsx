@@ -183,6 +183,17 @@ describe("AboutSettings", () => {
       installButton.compareDocumentPosition(checkedAt) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    // 上次检查、查看更新内容、重新检查在同一行内
+    const viewDetails = screen.getByText("update.view_details");
+    const recheck = screen.getByText("update.recheck");
+    expect(
+      checkedAt.compareDocumentPosition(viewDetails) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      checkedAt.compareDocumentPosition(recheck) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(installButton).toBeTruthy();
     expect(screen.getByText("update.view_details")).toBeTruthy();
     // 关于页不再显示「可更新」字样与「在 GitHub 查看」入口
