@@ -3136,6 +3136,106 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/sync-source/feeds/{id}/convert-to-local": {
+            "post": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync-source"
+                ],
+                "summary": "将一条同步源托管订阅转换为本地 RSS（宿主原生单条转换；仅本地事务，不访问/不取消远端订阅）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Feed ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.feedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "非法订阅 ID",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "订阅不存在",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "订阅当前不由同步源托管",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/sync-source/managed-counts": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync-source"
+                ],
+                "summary": "各同步源插件当前托管的订阅数量（如 {\"sync-source-a\": 68}）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.syncSourceManagedCountsResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/sync-source/plugins/{pluginId}/convert-all-to-local": {
+            "post": {
+                "description": "成功后异步触发一次范围本地刷新（复用刷新服务的并发上限与同主机限流）。重复调用幂等：已转换后返回 converted=0。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync-source"
+                ],
+                "summary": "把某个同步源插件托管的全部订阅一次事务转换为本地 RSS（宿主原生批量转换；仅本地事务，不访问/不取消远端订阅）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "同步源插件 ID",
+                        "name": "pluginId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.syncSourceConvertAllResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "非法插件 ID",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/sync-source/status": {
             "get": {
                 "produces": [
@@ -10596,6 +10696,34 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.syncSourceConvertAllResponse": {
+            "type": "object",
+            "properties": {
+                "converted": {
+                    "type": "integer"
+                },
+                "feedIds": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "pluginId": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.syncSourceManagedCountsResponse": {
+            "type": "object",
+            "properties": {
+                "counts": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
         "internal_handler.syncSourceSyncResponse": {
             "type": "object",
             "properties": {
@@ -13286,10 +13414,6 @@ const docTemplate = `{
                 "match": {
                     "description": "Match 主机后缀匹配（如 bilibili.com / youtube.com）：前端按当前条目 URL 的 host 过滤，\n空 = 不限制。只对带 Page 的富面板有意义。\n\n兼容：插件 Go 代码里大量是 ` + "`" + `Match: \"bilibili.com\"` + "`" + ` 字符串字面量，类型保持不变；\n需要 types/feedIds/hosts 对象谓词时写 MatchSpec（或让 JSON 的 ` + "`" + `match` + "`" + ` 是对象，\nUnmarshalJSON 会自动解析进 MatchSpec，见下）。",
                     "type": "string"
-                },
-                "matchOwnerPlugin": {
-                    "description": "MatchOwnerPlugin 通用的归属匹配开关：为 true 时，只有当前挂点上下文的资源归属插件\n等于贡献所属插件（item.Plugin）才显示/可调用；资源归属由宿主按 surface 注入\n（例如 feed.contextmenu 取订阅的同步源插件 id）。本地资源或其它插件的资源不显示。\n空/false = 不限制归属（旧贡献行为不变）。",
-                    "type": "boolean"
                 },
                 "matchSpec": {
                     "description": "MatchSpec 富面板挂点的对象匹配谓词（契约 v2 §5.4）：types/feedIds/hosts 三者同时满足才命中，\n空/缺省表示该维度不限。旧字符串 match 仍走 Match（前端归一为 {hosts:[…]}）。",

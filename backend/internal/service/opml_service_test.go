@@ -369,10 +369,6 @@ func (s *feedServiceStub) WithSyncSourceFeedGateway(_ service.SyncSourceFeedGate
 	return s
 }
 
-func (s *feedServiceStub) ConvertToLocal(_ context.Context, _ int64, _ string) (model.Feed, error) {
-	return model.Feed{}, nil
-}
-
 type refreshServiceStub struct {
 	done chan []int64
 }

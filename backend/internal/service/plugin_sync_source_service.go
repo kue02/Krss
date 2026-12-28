@@ -41,6 +41,10 @@ const (
 	syncSourceDefaultDebounce   = 500 * time.Millisecond
 	syncSourceAutoCooldown      = 10 * time.Second
 	syncSourceTombstoneMsg      = "tombstone" // 仅文档：CreateOrUpdateSkippingTombstones 返回 false 即墓碑命中
+	// syncSourceBatchRefreshTimeout 批量转换后范围刷新的总超时（68 个源按并发上限可能需要数分钟）。
+	syncSourceBatchRefreshTimeout = 15 * time.Minute
+	// syncSourceBatchRefreshRetryInterval 已有刷新占用全局闸门时的排队重试间隔。
+	syncSourceBatchRefreshRetryInterval = time.Second
 )
 
 // 同步源状态/触发错误（handler 映射：未配置 400，其余 409）。
@@ -104,9 +108,22 @@ type SyncSourceService interface {
 	FlushOutbox(ctx context.Context, pluginID string) error
 	// AddPolicy 新增订阅路由策略（通用同步源写网关入口）。
 	AddPolicy(ctx context.Context) (SyncSourceAddPolicy, error)
-	// ConvertManagedFeedToLocal 将插件托管的本地订阅脱离为普通本地 RSS 订阅（仅本地事务，
-	// 不访问远端；ownerPluginID 必须与当前托管映射所属插件一致）。
+	// ConvertFeedToLocal 宿主原生单条转换：把本地 feed id 当前对应的同步源托管订阅脱离为普通 RSS。
+	// 仅本地事务，不访问/不取消远端订阅；重复转换已转换的订阅幂等返回。
+	ConvertFeedToLocal(ctx context.Context, feedID int64) (model.Feed, error)
+	// ConvertAllManagedFeedsToLocal 宿主原生批量转换：单事务把该插件托管的全部订阅脱离为普通 RSS。
+	ConvertAllManagedFeedsToLocal(ctx context.Context, pluginID string) (ConvertAllToLocalResult, error)
+	// ConvertManagedFeedToLocal 兼容带归属校验的单条转换（仅本地事务，不访问远端）。
 	ConvertManagedFeedToLocal(ctx context.Context, feedID int64, ownerPluginID string) (model.Feed, error)
+	// ManagedFeedCounts 按同步源插件统计当前有效托管订阅数（供插件卡片按钮/状态展示）。
+	ManagedFeedCounts(ctx context.Context) (map[string]int, error)
+}
+
+// ConvertAllToLocalResult 批量转换为本地订阅的结果（handler 负责把 FeedIDs 转成字符串 JSON）。
+type ConvertAllToLocalResult struct {
+	PluginID  string
+	Converted int
+	FeedIDs   []int64
 }
 
 // SyncSourceDeps 同步源服务的依赖（main.go 装配）。
@@ -953,32 +970,26 @@ func (s *syncSourceService) activeFeedLinks(ctx context.Context, pluginID string
 	return links, ex, nil
 }
 
-// ConvertManagedFeedToLocal 将插件托管的本地订阅脱离为普通本地 RSS 订阅。
-// 只做本地原子事务（不访问远端、不取消远端订阅）；写入 durable exclusion 后，
-// reconcileFeeds / ingestEntries / outbox 均把该订阅视为普通本地订阅。
+// ConvertFeedToLocal 宿主原生单条转换：由宿主入口直接调用，不需要插件贡献或 hostOps。
+// owner 自动取自当前托管映射；已经转换完成的本地订阅重复调用幂等成功。
+func (s *syncSourceService) ConvertFeedToLocal(ctx context.Context, feedID int64) (model.Feed, error) {
+	return s.convertManagedFeedToLocal(ctx, feedID, "")
+}
+
+// ConvertManagedFeedToLocal 带归属校验的单条转换（兼容旧调用/测试：ownerPluginID 必须与映射一致）。
 func (s *syncSourceService) ConvertManagedFeedToLocal(ctx context.Context, feedID int64, ownerPluginID string) (model.Feed, error) {
+	return s.convertManagedFeedToLocal(ctx, feedID, strings.TrimSpace(ownerPluginID))
+}
+
+func (s *syncSourceService) convertManagedFeedToLocal(ctx context.Context, feedID int64, ownerPluginID string) (model.Feed, error) {
 	if s.deps.Sync == nil || s.deps.Feeds == nil {
 		return model.Feed{}, errors.New("同步源存储未装配")
 	}
-	ownerPluginID = strings.TrimSpace(ownerPluginID)
-	s.convertMu.Lock()
-	defer s.convertMu.Unlock()
-
-	s.runMu.Lock()
-	s.converting = true
-	s.runMu.Unlock()
-	defer func() {
-		s.runMu.Lock()
-		s.converting = false
-		s.runMu.Unlock()
-	}()
-
-	// 等待正在进行的同步 / 转换释放 opMu；同时 converting=true 阻止新同步启动。
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
-	if err := s.waitFlushIdle(ctx); err != nil {
+	unlock, err := s.beginConvert(ctx)
+	if err != nil {
 		return model.Feed{}, err
 	}
+	defer unlock()
 
 	feed, err := s.deps.Feeds.GetByID(ctx, feedID)
 	if err != nil {
@@ -987,13 +998,14 @@ func (s *syncSourceService) ConvertManagedFeedToLocal(ctx context.Context, feedI
 		}
 		return model.Feed{}, fmt.Errorf("读取订阅失败: %w", err)
 	}
-	// 幂等：已经转换完成的本地 RSS（同一插件再次调用）直接成功，不再触碰数据。
+	// 幂等：已经转换完成的本地 RSS 再次调用直接成功，不再触碰数据。
+	// 宿主原生入口没有插件归属参数：存在脱离记录（任意插件）即视为已转换，重复点击幂等。
 	if feed.SourceType == model.FeedSourceRSS {
 		detached, derr := s.deps.Sync.GetDetachedFeedByFeedID(ctx, feed.ID)
 		if derr != nil {
 			return model.Feed{}, fmt.Errorf("查询同步源脱离记录: %w", derr)
 		}
-		if detached != nil && detached.PluginID == ownerPluginID {
+		if detached != nil && (ownerPluginID == "" || detached.PluginID == ownerPluginID) {
 			return feed, nil
 		}
 		return model.Feed{}, ErrFeedNotManaged
@@ -1008,7 +1020,7 @@ func (s *syncSourceService) ConvertManagedFeedToLocal(ctx context.Context, feedI
 	if link == nil {
 		return model.Feed{}, ErrFeedNotManaged
 	}
-	if link.PluginID != ownerPluginID {
+	if ownerPluginID != "" && link.PluginID != ownerPluginID {
 		return model.Feed{}, ErrFeedManagedByOtherPlugin
 	}
 	if err := s.deps.Sync.DetachFeedToLocal(ctx, link.PluginID, feed.ID, nowRFC3339()); err != nil {
@@ -1037,6 +1049,124 @@ func (s *syncSourceService) ConvertManagedFeedToLocal(ctx context.Context, feedI
 		}()
 	}
 	return updated, nil
+}
+
+// ConvertAllManagedFeedsToLocal 宿主原生批量转换：一次事务把该插件当前托管的全部订阅
+// 脱离为本地 RSS（逐条复用单条脱离逻辑），任一条失败整体回滚、不丢订阅。
+// 与单条转换共用 convertMu/opMu/converting：等待进行中的同步与 outbox flush 完成，
+// 期间阻止新同步启动；全程零远端请求。成功后异步触发一次范围刷新（RefreshFeeds），
+// 由刷新服务统一的并发上限与同主机限流控制，避免批量转换后一次打爆来源站。
+func (s *syncSourceService) ConvertAllManagedFeedsToLocal(ctx context.Context, pluginID string) (ConvertAllToLocalResult, error) {
+	if s.deps.Sync == nil || s.deps.Feeds == nil {
+		return ConvertAllToLocalResult{}, errors.New("同步源存储未装配")
+	}
+	pluginID = strings.TrimSpace(pluginID)
+	if pluginID == "" {
+		return ConvertAllToLocalResult{}, ErrInvalid
+	}
+	unlock, err := s.beginConvert(ctx)
+	if err != nil {
+		return ConvertAllToLocalResult{}, err
+	}
+	defer unlock()
+
+	feedIDs, err := s.deps.Sync.DetachAllFeedsToLocal(ctx, pluginID, nowRFC3339())
+	if err != nil {
+		switch {
+		case errors.Is(err, repository.ErrSyncFeedOwnershipMismatch):
+			return ConvertAllToLocalResult{}, ErrFeedManagedByOtherPlugin
+		case errors.Is(err, repository.ErrSyncFeedNotManaged):
+			return ConvertAllToLocalResult{}, ErrFeedNotManaged
+		default:
+			return ConvertAllToLocalResult{}, fmt.Errorf("批量转换本地订阅失败: %w", err)
+		}
+	}
+	result := ConvertAllToLocalResult{
+		PluginID:  pluginID,
+		Converted: len(feedIDs),
+		FeedIDs:   feedIDs,
+	}
+	if len(feedIDs) > 0 && s.deps.Refresh != nil {
+		s.refreshConvertedFeedsAsync(feedIDs)
+	}
+	return result, nil
+}
+
+// ManagedFeedCounts 按插件统计当前有效托管订阅数（已脱离的不计入）。
+func (s *syncSourceService) ManagedFeedCounts(ctx context.Context) (map[string]int, error) {
+	if s.deps.Sync == nil {
+		return map[string]int{}, nil
+	}
+	counts, err := s.deps.Sync.CountFeedLinksByPlugin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("统计托管订阅失败: %w", err)
+	}
+	if counts == nil {
+		counts = map[string]int{}
+	}
+	return counts, nil
+}
+
+// beginConvert 获取转换独占权：串行化所有转换（convertMu），等待正在运行的同步/flush
+// 释放 opMu，同时置 converting 阻止新同步启动。返回的 release 必须 defer 调用。
+func (s *syncSourceService) beginConvert(ctx context.Context) (func(), error) {
+	s.convertMu.Lock()
+	s.runMu.Lock()
+	s.converting = true
+	s.runMu.Unlock()
+	release := func() {
+		s.runMu.Lock()
+		s.converting = false
+		s.runMu.Unlock()
+		s.convertMu.Unlock()
+	}
+	s.opMu.Lock()
+	if err := s.waitFlushIdle(ctx); err != nil {
+		s.opMu.Unlock()
+		release()
+		return nil, err
+	}
+	return func() {
+		s.opMu.Unlock()
+		release()
+	}, nil
+}
+
+// refreshConvertedFeedsAsync 批量转换完成后的本地刷新：用刷新服务的范围刷新入口
+// （共享全局刷新闸门 + 并发上限 + 同主机限流），一次覆盖全部已转换订阅。
+// 若此刻已有刷新在跑，按 1s 间隔排队等待全局闸门释放（最多等到总超时），不另开并发抓取；
+// 非闸门错误只记日志（定时刷新会接着抓取）。
+func (s *syncSourceService) refreshConvertedFeedsAsync(feedIDs []int64) {
+	ids := append([]int64(nil), feedIDs...)
+	go func() {
+		deadline := time.Now().Add(syncSourceBatchRefreshTimeout)
+		for {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				logger.Warn("批量转换后的本地刷新排队超时", "module", "plugin_sync", "action", "convert_all", "resource", "feed", "count", len(ids))
+				return
+			}
+			rctx, cancel := context.WithTimeout(context.Background(), remaining)
+			err := s.deps.Refresh.RefreshFeeds(rctx, ids)
+			cancel()
+			if err == nil {
+				return
+			}
+			if errors.Is(err, ErrAlreadyRefreshing) {
+				wait := time.Until(deadline)
+				if wait <= 0 {
+					continue
+				}
+				if wait > syncSourceBatchRefreshRetryInterval {
+					wait = syncSourceBatchRefreshRetryInterval
+				}
+				time.Sleep(wait)
+				continue
+			}
+			logger.Warn("批量转换后的本地刷新失败", "module", "plugin_sync", "action", "convert_all", "resource", "feed", "count", len(ids), "error", err.Error())
+			return
+		}
+	}()
 }
 
 // reconcileFeeds ReplaceFeeds=true 的全量对账：建/更新/接管/删除本地订阅，写映射。

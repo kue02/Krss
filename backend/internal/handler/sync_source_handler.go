@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/labstack/echo/v4"
 
@@ -25,10 +26,24 @@ func (h *SyncSourceHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/sync-source/status", h.Status)
 	g.POST("/sync-source/sync", h.Sync)
 	g.GET("/sync-source/add-policy", h.AddPolicy)
+	// 宿主原生转换能力：单条 / 按同步源插件批量 / 各插件托管数量统计。
+	g.GET("/sync-source/managed-counts", h.ManagedCounts)
+	g.POST("/sync-source/feeds/:id/convert-to-local", h.ConvertFeedToLocal)
+	g.POST("/sync-source/plugins/:pluginId/convert-all-to-local", h.ConvertAllFeedsToLocal)
 }
 
 type syncSourceSyncResponse struct {
 	Started bool `json:"started"`
+}
+
+type syncSourceManagedCountsResponse struct {
+	Counts map[string]int `json:"counts"`
+}
+
+type syncSourceConvertAllResponse struct {
+	PluginID  string   `json:"pluginId"`
+	Converted int      `json:"converted"`
+	FeedIDs   []string `json:"feedIds"`
 }
 
 // Status godoc
@@ -77,4 +92,78 @@ func (h *SyncSourceHandler) Sync(c echo.Context) error {
 		return writeServiceError(c, err)
 	}
 	return c.JSON(http.StatusOK, syncSourceSyncResponse{Started: started})
+}
+
+// ManagedCounts godoc
+// @Summary 各同步源插件当前托管的订阅数量（如 {"sync-source-a": 68}）
+// @Tags sync-source
+// @Produce json
+// @Success 200 {object} syncSourceManagedCountsResponse
+// @Router /api/sync-source/managed-counts [get]
+func (h *SyncSourceHandler) ManagedCounts(c echo.Context) error {
+	counts, err := h.service.ManagedFeedCounts(c.Request().Context())
+	if err != nil {
+		logger.Error("sync source managed counts failed", "module", "handler", "action", "get", "resource", "sync_source", "result", "failed", "error", err)
+		return writeServiceError(c, err)
+	}
+	if counts == nil {
+		counts = map[string]int{}
+	}
+	return c.JSON(http.StatusOK, syncSourceManagedCountsResponse{Counts: counts})
+}
+
+// ConvertFeedToLocal godoc
+// @Summary 将一条同步源托管订阅转换为本地 RSS（宿主原生单条转换；仅本地事务，不访问/不取消远端订阅）
+// @Tags sync-source
+// @Produce json
+// @Param id path int true "Feed ID"
+// @Success 200 {object} feedResponse
+// @Failure 400 {object} errorResponse "非法订阅 ID"
+// @Failure 404 {object} errorResponse "订阅不存在"
+// @Failure 409 {object} errorResponse "订阅当前不由同步源托管"
+// @Router /api/sync-source/feeds/{id}/convert-to-local [post]
+func (h *SyncSourceHandler) ConvertFeedToLocal(c echo.Context) error {
+	id, err := parseIDParam(c, "id")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	feed, err := h.service.ConvertFeedToLocal(c.Request().Context(), id)
+	if err != nil {
+		logger.Warn("sync source convert feed to local failed", "module", "handler", "action", "convert", "resource", "feed", "feed_id", id, "result", "failed", "error", err)
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, toFeedResponse(feed))
+}
+
+// ConvertAllFeedsToLocal godoc
+// @Summary 把某个同步源插件托管的全部订阅一次事务转换为本地 RSS（宿主原生批量转换；仅本地事务，不访问/不取消远端订阅）
+// @Description 成功后异步触发一次范围本地刷新（复用刷新服务的并发上限与同主机限流）。重复调用幂等：已转换后返回 converted=0。
+// @Tags sync-source
+// @Produce json
+// @Param pluginId path string true "同步源插件 ID"
+// @Success 200 {object} syncSourceConvertAllResponse
+// @Failure 400 {object} errorResponse "非法插件 ID"
+// @Router /api/sync-source/plugins/{pluginId}/convert-all-to-local [post]
+func (h *SyncSourceHandler) ConvertAllFeedsToLocal(c echo.Context) error {
+	pluginID := strings.TrimSpace(c.Param("pluginId"))
+	if pluginID == "" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	result, err := h.service.ConvertAllManagedFeedsToLocal(c.Request().Context(), pluginID)
+	if err != nil {
+		logger.Warn("sync source convert all feeds to local failed", "module", "handler", "action", "convert_all", "resource", "sync_source", "plugin_id", pluginID, "result", "failed", "error", err)
+		return writeServiceError(c, err)
+	}
+	feedIDs := make([]string, 0, len(result.FeedIDs))
+	for _, id := range result.FeedIDs {
+		feedIDs = append(feedIDs, idToString(id))
+	}
+	if feedIDs == nil {
+		feedIDs = []string{}
+	}
+	return c.JSON(http.StatusOK, syncSourceConvertAllResponse{
+		PluginID:  result.PluginID,
+		Converted: result.Converted,
+		FeedIDs:   feedIDs,
+	})
 }

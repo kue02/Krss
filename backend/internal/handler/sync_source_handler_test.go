@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/kue02/krss/sdk/model"
 	"github.com/stretchr/testify/require"
 
 	"krss/backend/internal/handler"
@@ -13,12 +14,20 @@ import (
 
 type fakeSyncSourceService struct {
 	service.SyncSourceService
-	status    service.SyncSourceStatus
-	statusErr error
-	started   bool
-	syncErr   error
-	policy    service.SyncSourceAddPolicy
-	policyErr error
+	status          service.SyncSourceStatus
+	statusErr       error
+	started         bool
+	syncErr         error
+	policy          service.SyncSourceAddPolicy
+	policyErr       error
+	counts          map[string]int
+	countsErr       error
+	convertedFeed   model.Feed
+	convertFeedErr  error
+	convertAllRes   service.ConvertAllToLocalResult
+	convertAllErr   error
+	gotConvertID    int64
+	gotConvertAllID string
 }
 
 func (f *fakeSyncSourceService) Status(_ context.Context) (service.SyncSourceStatus, error) {
@@ -31,6 +40,20 @@ func (f *fakeSyncSourceService) TriggerSync(_ context.Context) (bool, error) {
 
 func (f *fakeSyncSourceService) AddPolicy(_ context.Context) (service.SyncSourceAddPolicy, error) {
 	return f.policy, f.policyErr
+}
+
+func (f *fakeSyncSourceService) ManagedFeedCounts(_ context.Context) (map[string]int, error) {
+	return f.counts, f.countsErr
+}
+
+func (f *fakeSyncSourceService) ConvertFeedToLocal(_ context.Context, feedID int64) (model.Feed, error) {
+	f.gotConvertID = feedID
+	return f.convertedFeed, f.convertFeedErr
+}
+
+func (f *fakeSyncSourceService) ConvertAllManagedFeedsToLocal(_ context.Context, pluginID string) (service.ConvertAllToLocalResult, error) {
+	f.gotConvertAllID = pluginID
+	return f.convertAllRes, f.convertAllErr
 }
 
 func TestSyncSourceHandler_Status(t *testing.T) {
@@ -188,4 +211,123 @@ func TestSyncSourceHandler_SyncSourceErrorStatusMapping(t *testing.T) {
 			require.Contains(t, rec.Body.String(), `"code":"sync_source_`+tc.code+`"`)
 		})
 	}
+}
+
+func TestSyncSourceHandler_ManagedCounts(t *testing.T) {
+	e := newTestEcho()
+	svc := &fakeSyncSourceService{counts: map[string]int{"miniflux": 68, "freshrss": 3}}
+	req := newJSONRequest(http.MethodGet, "/api/sync-source/managed-counts", nil)
+	c, rec := newTestContext(e, req)
+	require.NoError(t, handler.NewSyncSourceHandler(svc).ManagedCounts(c))
+	assertJSONResponse(t, rec, http.StatusOK, nil)
+	require.Contains(t, rec.Body.String(), `"counts":{"freshrss":3,"miniflux":68}`)
+
+	// nil map 也输出 {}，前端可直接读取。
+	nilSvc := &fakeSyncSourceService{}
+	req2 := newJSONRequest(http.MethodGet, "/api/sync-source/managed-counts", nil)
+	c2, rec2 := newTestContext(e, req2)
+	require.NoError(t, handler.NewSyncSourceHandler(nilSvc).ManagedCounts(c2))
+	assertJSONResponse(t, rec2, http.StatusOK, nil)
+	require.Contains(t, rec2.Body.String(), `"counts":{}`)
+}
+
+func TestSyncSourceHandler_ConvertFeedToLocal(t *testing.T) {
+	e := newTestEcho()
+	svc := &fakeSyncSourceService{convertedFeed: model.Feed{
+		ID:         2137353009091317763,
+		Title:      "Converted Feed",
+		URL:        "https://example.com/feed.xml",
+		SourceType: model.FeedSourceRSS,
+	}}
+	req := newJSONRequest(http.MethodPost, "/api/sync-source/feeds/2137353009091317763/convert-to-local", nil)
+	c, rec := newTestContext(e, req)
+	setPathParams(c, map[string]string{"id": "2137353009091317763"})
+	require.NoError(t, handler.NewSyncSourceHandler(svc).ConvertFeedToLocal(c))
+	require.Equal(t, int64(2137353009091317763), svc.gotConvertID)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body struct {
+		ID         string `json:"id"`
+		Title      string `json:"title"`
+		SourceType string `json:"sourceType"`
+	}
+	parseJSONResponse(t, rec, &body)
+	require.Equal(t, "2137353009091317763", body.ID)
+	require.Equal(t, "Converted Feed", body.Title)
+	require.Equal(t, model.FeedSourceRSS, body.SourceType)
+
+	// 非法 id → 400。
+	badReq := newJSONRequest(http.MethodPost, "/api/sync-source/feeds/abc/convert-to-local", nil)
+	badC, badRec := newTestContext(e, badReq)
+	setPathParams(badC, map[string]string{"id": "abc"})
+	require.NoError(t, handler.NewSyncSourceHandler(svc).ConvertFeedToLocal(badC))
+	require.Equal(t, http.StatusBadRequest, badRec.Code)
+
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status int
+	}{
+		{"not found", service.ErrNotFound, http.StatusNotFound},
+		{"not managed", service.ErrFeedNotManaged, http.StatusConflict},
+		{"other plugin", service.ErrFeedManagedByOtherPlugin, http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			errSvc := &fakeSyncSourceService{convertFeedErr: tc.err}
+			req := newJSONRequest(http.MethodPost, "/api/sync-source/feeds/1/convert-to-local", nil)
+			c, rec := newTestContext(e, req)
+			setPathParams(c, map[string]string{"id": "1"})
+			require.NoError(t, handler.NewSyncSourceHandler(errSvc).ConvertFeedToLocal(c))
+			require.Equal(t, tc.status, rec.Code)
+			require.Contains(t, rec.Body.String(), `"error"`)
+		})
+	}
+}
+
+func TestSyncSourceHandler_ConvertAllFeedsToLocal(t *testing.T) {
+	e := newTestEcho()
+	svc := &fakeSyncSourceService{convertAllRes: service.ConvertAllToLocalResult{
+		PluginID:  "freshrss",
+		Converted: 2,
+		FeedIDs:   []int64{2137353009091317763, 2137353009091317764},
+	}}
+	req := newJSONRequest(http.MethodPost, "/api/sync-source/plugins/freshrss/convert-all-to-local", nil)
+	c, rec := newTestContext(e, req)
+	setPathParams(c, map[string]string{"pluginId": "freshrss"})
+	require.NoError(t, handler.NewSyncSourceHandler(svc).ConvertAllFeedsToLocal(c))
+	require.Equal(t, "freshrss", svc.gotConvertAllID)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body struct {
+		PluginID  string   `json:"pluginId"`
+		Converted int      `json:"converted"`
+		FeedIDs   []string `json:"feedIds"`
+	}
+	parseJSONResponse(t, rec, &body)
+	require.Equal(t, "freshrss", body.PluginID)
+	require.Equal(t, 2, body.Converted)
+	require.Equal(t, []string{"2137353009091317763", "2137353009091317764"}, body.FeedIDs)
+
+	// 批量转换 0 个：feedIds 必须是 []（不是 null）。
+	emptySvc := &fakeSyncSourceService{convertAllRes: service.ConvertAllToLocalResult{PluginID: "freshrss"}}
+	emptyReq := newJSONRequest(http.MethodPost, "/api/sync-source/plugins/freshrss/convert-all-to-local", nil)
+	emptyC, emptyRec := newTestContext(e, emptyReq)
+	setPathParams(emptyC, map[string]string{"pluginId": "freshrss"})
+	require.NoError(t, handler.NewSyncSourceHandler(emptySvc).ConvertAllFeedsToLocal(emptyC))
+	require.Equal(t, http.StatusOK, emptyRec.Code)
+	require.Contains(t, emptyRec.Body.String(), `"converted":0`)
+	require.Contains(t, emptyRec.Body.String(), `"feedIds":[]`)
+
+	// 空白 pluginId → 400。
+	wsReq := newJSONRequest(http.MethodPost, "/api/sync-source/plugins/%20/convert-all-to-local", nil)
+	wsC, wsRec := newTestContext(e, wsReq)
+	setPathParams(wsC, map[string]string{"pluginId": "   "})
+	require.NoError(t, handler.NewSyncSourceHandler(svc).ConvertAllFeedsToLocal(wsC))
+	require.Equal(t, http.StatusBadRequest, wsRec.Code)
+
+	// 错误透出：非法插件 → 400。
+	errSvc := &fakeSyncSourceService{convertAllErr: service.ErrInvalid}
+	errReq := newJSONRequest(http.MethodPost, "/api/sync-source/plugins/x/convert-all-to-local", nil)
+	errC, errRec := newTestContext(e, errReq)
+	setPathParams(errC, map[string]string{"pluginId": "x"})
+	require.NoError(t, handler.NewSyncSourceHandler(errSvc).ConvertAllFeedsToLocal(errC))
+	require.Equal(t, http.StatusBadRequest, errRec.Code)
 }

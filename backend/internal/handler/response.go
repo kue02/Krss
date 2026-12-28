@@ -77,7 +77,9 @@ func writeServiceError(c echo.Context, err error) error {
 	case errors.Is(err, service.ErrSyncSourceDisabled),
 		errors.Is(err, service.ErrSyncSourceNotAuthorized),
 		errors.Is(err, service.ErrSyncSourceCapabilityMissing),
-		errors.Is(err, service.ErrPluginFeedManaged):
+		errors.Is(err, service.ErrPluginFeedManaged),
+		errors.Is(err, service.ErrFeedNotManaged),
+		errors.Is(err, service.ErrFeedManagedByOtherPlugin):
 		return c.JSON(http.StatusConflict, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrInvalid):
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})

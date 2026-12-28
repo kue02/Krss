@@ -101,6 +101,8 @@ type PluginSyncRepository interface {
 	SaveState(ctx context.Context, state PluginSyncState) error
 
 	ListFeedLinks(ctx context.Context, pluginID string) ([]PluginSyncFeedLink, error)
+	// CountFeedLinksByPlugin 统计各同步源插件当前有效托管订阅数（排除已脱离的遗留映射）。
+	CountFeedLinksByPlugin(ctx context.Context) (map[string]int, error)
 	GetFeedLink(ctx context.Context, pluginID, remoteFeedKey string) (*PluginSyncFeedLink, error)
 	// GetFeedLinkByFeedID 按本地 feed 反查映射（不限插件：UNIQUE(feed_id) 保证全局唯一）。
 	GetFeedLinkByFeedID(ctx context.Context, feedID int64) (*PluginSyncFeedLink, error)
@@ -115,6 +117,9 @@ type PluginSyncRepository interface {
 	// 清空 sync_fields/etag/last_modified，写 durable exclusion，并清理该 feed 的 feed link、
 	// entry 映射与 outbox 待写项。任何一步失败整体回滚。
 	DetachFeedToLocal(ctx context.Context, pluginID string, feedID int64, now string) error
+	// DetachAllFeedsToLocal 单事务把该插件当前托管的全部订阅转成本地 RSS（逐条复用单条脱离逻辑），
+	// 任一条失败整体回滚；返回实际转换的本地 feed id（按 id 升序）。没有托管订阅时返回空切片。
+	DetachAllFeedsToLocal(ctx context.Context, pluginID, now string) ([]int64, error)
 
 	GetEntryLink(ctx context.Context, pluginID, remoteEntryKey string) (*PluginSyncEntryLink, error)
 	// ListEntryLinks 列出该插件全部 entry 映射（同步开始前快照用）。
@@ -202,6 +207,33 @@ func (r *pluginSyncRepository) ListFeedLinks(ctx context.Context, pluginID strin
 			return nil, err
 		}
 		out = append(out, link)
+	}
+	return out, rows.Err()
+}
+
+func (r *pluginSyncRepository) CountFeedLinksByPlugin(ctx context.Context) (map[string]int, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT l.plugin_id, COUNT(*)
+		FROM plugin_sync_feeds l
+		WHERE NOT EXISTS (
+			SELECT 1 FROM plugin_sync_detached_feeds d
+			WHERE d.plugin_id = l.plugin_id
+			  AND (d.remote_feed_key = l.remote_feed_key OR d.feed_id = l.feed_id)
+		)
+		GROUP BY l.plugin_id
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("count plugin sync feed links: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string]int)
+	for rows.Next() {
+		var pluginID string
+		var count int
+		if err := rows.Scan(&pluginID, &count); err != nil {
+			return nil, err
+		}
+		out[pluginID] = count
 	}
 	return out, rows.Err()
 }
@@ -311,10 +343,80 @@ func (r *pluginSyncRepository) DetachFeedToLocal(ctx context.Context, pluginID s
 	if linkPluginID != pluginID {
 		return ErrSyncFeedOwnershipMismatch
 	}
+	if err := detachFeedRecordTx(ctx, tx, linkPluginID, remoteFeedKey, feedID, now); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit detach feed transaction: %w", err)
+	}
+	return nil
+}
 
+func (r *pluginSyncRepository) DetachAllFeedsToLocal(ctx context.Context, pluginID, now string) ([]int64, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin detach all feeds transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// 只处理当前有效托管映射：已脱离订阅可能残留的遗留映射不参与批量转换（由对账路径清理）。
+	rows, err := tx.QueryContext(ctx, `
+		SELECT l.feed_id, l.remote_feed_key
+		FROM plugin_sync_feeds l
+		WHERE l.plugin_id = ?
+		  AND NOT EXISTS (
+			SELECT 1 FROM plugin_sync_detached_feeds d
+			WHERE d.plugin_id = l.plugin_id
+			  AND (d.remote_feed_key = l.remote_feed_key OR d.feed_id = l.feed_id)
+		  )
+		ORDER BY l.feed_id
+	`, pluginID)
+	if err != nil {
+		return nil, fmt.Errorf("list plugin sync feed links for detach: %w", err)
+	}
+	type detachTarget struct {
+		feedID        int64
+		remoteFeedKey string
+	}
+	targets := make([]detachTarget, 0)
+	for rows.Next() {
+		var target detachTarget
+		if err := rows.Scan(&target.feedID, &target.remoteFeedKey); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		targets = append(targets, target)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if len(targets) == 0 {
+		return []int64{}, nil
+	}
+
+	feedIDs := make([]int64, 0, len(targets))
+	for _, target := range targets {
+		if err := detachFeedRecordTx(ctx, tx, pluginID, target.remoteFeedKey, target.feedID, now); err != nil {
+			return nil, err
+		}
+		feedIDs = append(feedIDs, target.feedID)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit detach all feeds transaction: %w", err)
+	}
+	return feedIDs, nil
+}
+
+// detachFeedRecordTx 在已开启的事务内完成一条托管订阅的本地脱离（单条与批量共用）。
+// 任一步失败返回错误，由外层事务整体回滚。
+func detachFeedRecordTx(ctx context.Context, tx *sql.Tx, pluginID, remoteFeedKey string, feedID int64, now string) error {
 	res, err := tx.ExecContext(ctx, `
 		UPDATE feeds
-		SET source_type = ?, sync_fields = '{}', etag = NULL, last_modified = NULL, error_message = NULL, updated_at = ?
+		SET source_type = ?, sync_fields = '{}', etag = NULL, last_modified = NULL, error_message = NULL,
+		    refresh_fail_count = 0, refresh_last_fail_at = NULL, last_fetched_at = NULL, no_change_streak = 0,
+		    updated_at = ?
 		WHERE id = ? AND source_type = ?
 	`, model.FeedSourceRSS, now, feedID, model.FeedSourcePlugin)
 	if err != nil {
@@ -334,7 +436,7 @@ func (r *pluginSyncRepository) DetachFeedToLocal(ctx context.Context, pluginID s
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO plugin_sync_detached_feeds (plugin_id, remote_feed_key, feed_id, detached_at)
 		VALUES (?, ?, ?, ?)
-	`, linkPluginID, remoteFeedKey, feedID, now); err != nil {
+	`, pluginID, remoteFeedKey, feedID, now); err != nil {
 		return fmt.Errorf("insert detached feed: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM plugin_sync_entries WHERE feed_id = ?`, feedID); err != nil {
@@ -347,9 +449,6 @@ func (r *pluginSyncRepository) DetachFeedToLocal(ctx context.Context, pluginID s
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM plugin_sync_feeds WHERE feed_id = ?`, feedID); err != nil {
 		return fmt.Errorf("clear feed sync link: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit detach feed transaction: %w", err)
 	}
 	return nil
 }

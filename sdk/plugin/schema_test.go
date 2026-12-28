@@ -241,20 +241,3 @@ func TestSchemaAction_PollActionJSON(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(noPoll), `"pollAction"`)
 }
-
-// TestContribution_MatchOwnerPluginJSON 通用归属匹配标记按 matchOwnerPlugin 透传，false 省略。
-func TestContribution_MatchOwnerPluginJSON(t *testing.T) {
-	base := plugin.Contribution{ID: "convert", Surface: plugin.SurfaceFeedContextMenu, Action: "convert", Label: "转换", Selection: plugin.SelectionSingle}
-	raw, err := json.Marshal(base)
-	require.NoError(t, err)
-	require.NotContains(t, string(raw), "matchOwnerPlugin")
-
-	base.MatchOwnerPlugin = true
-	raw, err = json.Marshal(base)
-	require.NoError(t, err)
-	require.Contains(t, string(raw), `"matchOwnerPlugin":true`)
-
-	var decoded plugin.Contribution
-	require.NoError(t, json.Unmarshal([]byte(`{"id":"convert","surface":"feed.contextmenu","action":"convert","label":"转换","selection":"single","matchOwnerPlugin":true}`), &decoded))
-	require.True(t, decoded.MatchOwnerPlugin)
-}

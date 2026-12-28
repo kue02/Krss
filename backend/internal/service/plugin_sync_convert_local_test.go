@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -36,6 +37,8 @@ type convertFixture struct {
 	refreshHit chan struct{}
 	mu         sync.Mutex
 	refreshCnt int
+	refreshBy  map[string]int
+	refreshErr map[string]error
 }
 
 // newConvertFixture 搭一个非 Miniflux 的通用 sync.source fixture：本地托管 feed + 历史条目 +
@@ -43,22 +46,37 @@ type convertFixture struct {
 func newConvertFixture(t *testing.T) *convertFixture {
 	t.Helper()
 	ctx := context.Background()
-	f := &convertFixture{t: t, refreshHit: make(chan struct{}, 8)}
+	f := &convertFixture{
+		t:          t,
+		refreshHit: make(chan struct{}, 128),
+		refreshBy:  make(map[string]int),
+		refreshErr: make(map[string]error),
+	}
 	var serverURL string
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/feed.xml" {
+		path := r.URL.Path
+		isMain := path == "/feed.xml"
+		isExtra := strings.HasPrefix(path, "/feed-") && strings.HasSuffix(path, ".xml")
+		if !isMain && !isExtra {
 			http.NotFound(w, r)
 			return
 		}
 		f.mu.Lock()
 		f.refreshCnt++
+		f.refreshBy[path]++
+		refreshErr := f.refreshErr[path]
 		f.mu.Unlock()
+		if refreshErr != nil {
+			http.Error(w, refreshErr.Error(), http.StatusInternalServerError)
+			return
+		}
 		select {
 		case f.refreshHit <- struct{}{}:
 		default:
 		}
 		w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
-		_, _ = fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?>
+		if isMain {
+			_, _ = fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel>
 <title>本地原订阅</title>
 <link>https://site.example</link>
@@ -70,6 +88,21 @@ func newConvertFixture(t *testing.T) *convertFixture {
   <description>正文</description>
 </item>
 </channel></rss>`, serverURL)
+			return
+		}
+		slug := strings.TrimSuffix(strings.TrimPrefix(path, "/feed-"), ".xml")
+		_, _ = fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+<title>本地刷新-%s</title>
+<link>https://site.example/%s</link>
+<description>本地描述</description>
+<item>
+  <guid isPermaLink="false">local-guid-%s</guid>
+  <title>本地刷新-%s-条目</title>
+  <link>%s/post-%s</link>
+  <description>正文</description>
+</item>
+</channel></rss>`, slug, slug, slug, slug, serverURL, slug)
 	}))
 	t.Cleanup(f.server.Close)
 	serverURL = f.server.URL
@@ -111,13 +144,49 @@ func newConvertFixture(t *testing.T) *convertFixture {
 	require.True(t, ok)
 
 	// 第二个仍在托管的订阅：用于验证脱离是逐订阅的，不影响其它订阅同步。
-	otherURL := "https://other.example/feed.xml"
+	// URL 指向同一本地 httptest 服务（/feed-other.xml），批量转换后的本地刷新不会外打网络。
+	otherURL := serverURL + "/feed-other.xml"
 	otherTitle := "仍在托管的订阅"
 	f.otherFeed = testutil.SeedFeed(t, env.db, model.Feed{Title: otherTitle, URL: otherURL})
 	_, err = env.db.ExecContext(ctx, `UPDATE feeds SET source_type = ? WHERE id = ?`, model.FeedSourcePlugin, f.otherFeed)
 	require.NoError(t, err)
 	require.NoError(t, env.syncRepo.UpsertFeedLink(ctx, convertPluginID, "remote-keep", f.otherFeed, "2026-01-01T00:00:00Z"))
 	return f
+}
+
+// seedExtraManagedFeed 在 fixture 的本地测试服务上再种一条托管订阅（带历史条目/映射/outbox）。
+// pluginID 可传其它同步源插件，用于验证批量转换只作用于目标插件。
+func (f *convertFixture) seedExtraManagedFeed(pluginID, remoteKey, slug string) (feedID, entryID int64) {
+	f.t.Helper()
+	ctx := context.Background()
+	surf := f.server.URL
+	title := "托管订阅-" + slug
+	feedID = testutil.SeedFeed(f.t, f.env.db, model.Feed{
+		FolderID: &f.folderID,
+		Title:    title,
+		URL:      surf + "/feed-" + slug + ".xml",
+	})
+	_, err := f.env.db.ExecContext(ctx, `UPDATE feeds SET source_type = ?, sync_fields = ? WHERE id = ?`,
+		model.FeedSourcePlugin, `{"scraper_rules":"scrape-`+slug+`"}`, feedID)
+	require.NoError(f.t, err)
+	entryTitle := "历史条目-" + slug
+	entryURL := surf + "/post-" + slug
+	entryID = testutil.SeedEntry(f.t, f.env.db, model.Entry{
+		FeedID: feedID, Hash: "legacy-" + slug, Title: &entryTitle, URL: &entryURL,
+		Read: true, Starred: false,
+	})
+	require.NoError(f.t, f.env.syncRepo.UpsertFeedLink(ctx, pluginID, remoteKey, feedID, "2026-01-01T00:00:00Z"))
+	require.NoError(f.t, f.env.syncRepo.UpsertEntryLink(ctx, pluginID, "remote-entry-"+slug, entryID, feedID, true, false, "2026-01-01T00:00:00Z"))
+	ok, err := f.env.syncRepo.EnqueueOutbox(ctx, pluginID, entryID, "read", "2026-01-01T00:00:00Z")
+	require.NoError(f.t, err)
+	require.True(f.t, ok)
+	return feedID, entryID
+}
+
+func (f *convertFixture) refreshCount(path string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refreshBy[path]
 }
 
 func (f *convertFixture) waitLocalRefresh() {
@@ -461,4 +530,425 @@ func TestSyncSource_ConvertManagedFeedToLocal_RejectsStaleOrWrongOwnerRepository
 	require.Equal(t, model.FeedSourceRSS, got.SourceType)
 	require.Equal(t, "本地原订阅", got.Title)
 	require.Equal(t, 0, f.count(`SELECT COUNT(*) FROM plugin_sync_feeds WHERE feed_id = ?`, f.feedID))
+}
+
+func TestSyncSource_ConvertFeedToLocal_HostNativeSingleNoPluginEntry(t *testing.T) {
+	f := newConvertFixture(t)
+	ctx := context.Background()
+	env := f.env
+
+	// 宿主原生单条入口不再传 ownerPluginID；归属由当前映射自动解析。
+	env.plugin.mu.Lock()
+	env.plugin.requests = nil
+	env.plugin.mu.Unlock()
+
+	updated, err := env.svc.ConvertFeedToLocal(ctx, f.feedID)
+	require.NoError(t, err)
+	require.Equal(t, f.feedID, updated.ID)
+	require.Equal(t, model.FeedSourceRSS, updated.SourceType)
+	require.Empty(t, updated.SyncFields)
+
+	env.plugin.mu.Lock()
+	require.Empty(t, env.plugin.requests, "宿主原生单条转换不得调用插件能力或远端接口")
+	env.plugin.mu.Unlock()
+
+	// 重复点击幂等：不再触碰数据、返回同一订阅。
+	again, err := env.svc.ConvertFeedToLocal(ctx, f.feedID)
+	require.NoError(t, err)
+	require.Equal(t, f.feedID, again.ID)
+	require.Equal(t, model.FeedSourceRSS, again.SourceType)
+	require.Equal(t, 1, f.count(`SELECT COUNT(*) FROM plugin_sync_detached_feeds WHERE feed_id = ?`, f.feedID))
+
+	// 普通本地 RSS 从未被托管：拒绝。
+	localID := testutil.SeedFeed(t, env.db, model.Feed{Title: "纯本地 RSS", URL: "https://local-only.example/feed.xml"})
+	_, err = env.svc.ConvertFeedToLocal(ctx, localID)
+	require.ErrorIs(t, err, service.ErrFeedNotManaged)
+	// 不存在的订阅返回 ErrNotFound。
+	_, err = env.svc.ConvertFeedToLocal(ctx, 999999)
+	require.ErrorIs(t, err, service.ErrNotFound)
+
+	f.waitLocalRefresh()
+	require.Equal(t, 1, f.count(`SELECT COUNT(*) FROM entries WHERE feed_id = ?`, f.feedID))
+}
+
+func TestSyncSource_ConvertAllManagedFeedsToLocal_ConvertsOnlyTargetPluginAndKeepsData(t *testing.T) {
+	f := newConvertFixture(t)
+	ctx := context.Background()
+	env := f.env
+
+	// 另一个同步源插件也有一条托管订阅：批量必须只作用于目标插件。
+	otherPluginFeed, otherPluginEntry := f.seedExtraManagedFeed("other-sync-source", "other-remote-1", "other-plugin")
+
+	counts, err := env.svc.ManagedFeedCounts(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 2, counts[convertPluginID])
+	require.Equal(t, 1, counts["other-sync-source"])
+
+	// 转换本身零远端调用：清空此前请求记录后再调用。
+	env.plugin.mu.Lock()
+	env.plugin.requests = nil
+	env.plugin.mu.Unlock()
+
+	res, err := env.svc.ConvertAllManagedFeedsToLocal(ctx, convertPluginID)
+	require.NoError(t, err)
+	require.Equal(t, convertPluginID, res.PluginID)
+	require.Equal(t, 2, res.Converted)
+	require.ElementsMatch(t, []int64{f.feedID, f.otherFeed}, res.FeedIDs)
+
+	env.plugin.mu.Lock()
+	require.Empty(t, env.plugin.requests, "批量转换为本地订阅不得访问/取消远端同步源")
+	env.plugin.mu.Unlock()
+
+	// 两条托管订阅均转成本地 RSS，保留文件夹与本地展示覆盖；同步源额外字段清空。
+	for _, feedID := range []int64{f.feedID, f.otherFeed} {
+		got, gerr := env.feeds.GetByID(ctx, feedID)
+		require.NoError(t, gerr)
+		require.Equal(t, model.FeedSourceRSS, got.SourceType)
+		require.Empty(t, got.SyncFields)
+		link, lerr := env.syncRepo.GetFeedLinkByFeedID(ctx, feedID)
+		require.NoError(t, lerr)
+		require.Nil(t, link)
+		detached, derr := env.syncRepo.GetDetachedFeedByFeedID(ctx, feedID)
+		require.NoError(t, derr)
+		require.NotNil(t, detached)
+		require.Equal(t, convertPluginID, detached.PluginID)
+		require.Equal(t, 0, f.count(`SELECT COUNT(*) FROM plugin_sync_entries WHERE feed_id = ?`, feedID))
+	}
+	mainFeed, err := env.feeds.GetByID(ctx, f.feedID)
+	require.NoError(t, err)
+	require.NotNil(t, mainFeed.AutoTranslate)
+	require.True(t, *mainFeed.AutoTranslate)
+	require.Equal(t, f.folderID, *mainFeed.FolderID)
+	require.Equal(t, 0, f.count(`SELECT COUNT(*) FROM plugin_sync_outbox WHERE entry_id = ?`, f.entryID))
+	require.Equal(t, 0, f.count(`SELECT COUNT(*) FROM plugin_sync_entries WHERE entry_id = ?`, f.entryID))
+
+	// 另一个插件的托管订阅原样保留（source_type/映射/额外字段/条目映射/outbox 均不动）。
+	kept, err := env.feeds.GetByID(ctx, otherPluginFeed)
+	require.NoError(t, err)
+	require.Equal(t, model.FeedSourcePlugin, kept.SourceType)
+	require.Equal(t, "scrape-other-plugin", kept.SyncFields["scraper_rules"])
+	keptLink, err := env.syncRepo.GetFeedLinkByFeedID(ctx, otherPluginFeed)
+	require.NoError(t, err)
+	require.NotNil(t, keptLink)
+	require.Equal(t, "other-sync-source", keptLink.PluginID)
+	require.Equal(t, 1, f.count(`SELECT COUNT(*) FROM plugin_sync_entries WHERE feed_id = ?`, otherPluginFeed))
+	require.Equal(t, 1, f.count(`SELECT COUNT(*) FROM plugin_sync_outbox WHERE entry_id = ?`, otherPluginEntry))
+
+	// 批量后只触发一次范围刷新（各源只抓一次），历史条目就地更新、不产生重复。
+	require.Eventually(t, func() bool {
+		entry, eerr := env.entries.GetByID(ctx, f.entryID)
+		return eerr == nil && entry.Title != nil && *entry.Title == "本地刷新后的标题"
+	}, 4*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool {
+		return f.count(`SELECT COUNT(*) FROM entries WHERE feed_id = ?`, f.otherFeed) == 1
+	}, 4*time.Second, 20*time.Millisecond)
+	require.Equal(t, 1, f.count(`SELECT COUNT(*) FROM entries WHERE feed_id = ?`, f.feedID))
+	require.Equal(t, 1, f.count(`SELECT COUNT(*) FROM entries WHERE feed_id = ? AND url = ?`, f.feedID, f.entryURL))
+	require.Equal(t, 1, f.refreshCount("/feed.xml"))
+	require.Equal(t, 1, f.refreshCount("/feed-other.xml"))
+	require.Equal(t, 0, f.refreshCount("/feed-other-plugin.xml"), "其它插件订阅不在本次范围刷新内")
+	entry, err := env.entries.GetByID(ctx, f.entryID)
+	require.NoError(t, err)
+	require.True(t, entry.Read)
+	require.True(t, entry.Starred)
+
+	// 统计/按钮数量归零；重复点击幂等（第二次 converted=0，不重复写脱离记录、不重复刷新）。
+	counts, err = env.svc.ManagedFeedCounts(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 0, counts[convertPluginID])
+	require.Equal(t, 1, counts["other-sync-source"])
+	feedsBefore := f.count(`SELECT COUNT(*) FROM feeds`)
+	resAgain, err := env.svc.ConvertAllManagedFeedsToLocal(ctx, convertPluginID)
+	require.NoError(t, err)
+	require.Equal(t, 0, resAgain.Converted)
+	require.Empty(t, resAgain.FeedIDs)
+	require.Equal(t, feedsBefore, f.count(`SELECT COUNT(*) FROM feeds`))
+	require.Equal(t, 1, f.count(`SELECT COUNT(*) FROM plugin_sync_detached_feeds WHERE feed_id = ?`, f.feedID))
+	require.Equal(t, 1, f.count(`SELECT COUNT(*) FROM plugin_sync_detached_feeds WHERE feed_id = ?`, f.otherFeed))
+	time.Sleep(150 * time.Millisecond)
+	require.Equal(t, 1, f.refreshCount("/feed.xml"))
+	require.Equal(t, 1, f.refreshCount("/feed-other.xml"))
+}
+
+func TestSyncSource_ConvertAllManagedFeedsToLocal_NextPullDoesNotReattachOrDelete(t *testing.T) {
+	f := newConvertFixture(t)
+	ctx := context.Background()
+	env := f.env
+
+	res, err := env.svc.ConvertAllManagedFeedsToLocal(ctx, convertPluginID)
+	require.NoError(t, err)
+	require.Equal(t, 2, res.Converted)
+	// 等两条本地刷新完成后再快照本地状态。
+	require.Eventually(t, func() bool {
+		entry, eerr := env.entries.GetByID(ctx, f.entryID)
+		return eerr == nil && entry.Title != nil && *entry.Title == "本地刷新后的标题"
+	}, 4*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool {
+		return f.count(`SELECT COUNT(*) FROM entries WHERE feed_id = ?`, f.otherFeed) == 1
+	}, 4*time.Second, 20*time.Millisecond)
+
+	beforeMain, err := env.feeds.GetByID(ctx, f.feedID)
+	require.NoError(t, err)
+	beforeOther, err := env.feeds.GetByID(ctx, f.otherFeed)
+	require.NoError(t, err)
+	mainEntries := f.count(`SELECT COUNT(*) FROM entries WHERE feed_id = ?`, f.feedID)
+	otherEntries := f.count(`SELECT COUNT(*) FROM entries WHERE feed_id = ?`, f.otherFeed)
+
+	pullWith := func(pull plugin.SyncPullResult) {
+		env.plugin.setHandler(func(_ context.Context, _ plugin.SyncRequest) (plugin.SyncResponse, error) {
+			return syncResp(pull), nil
+		})
+		_, err := env.svc.SyncIfConfigured(ctx)
+		require.NoError(t, err)
+	}
+	assertLocal := func(expectedFeedCount int) {
+		t.Helper()
+		gotMain, gerr := env.feeds.GetByID(ctx, f.feedID)
+		require.NoError(t, gerr)
+		require.Equal(t, model.FeedSourceRSS, gotMain.SourceType)
+		require.Empty(t, gotMain.SyncFields)
+		require.Equal(t, beforeMain.URL, gotMain.URL)
+		require.Equal(t, beforeMain.Title, gotMain.Title)
+		gotOther, oerr := env.feeds.GetByID(ctx, f.otherFeed)
+		require.NoError(t, oerr)
+		require.Equal(t, model.FeedSourceRSS, gotOther.SourceType)
+		require.Empty(t, gotOther.SyncFields)
+		require.Equal(t, beforeOther.URL, gotOther.URL)
+		require.Equal(t, beforeOther.Title, gotOther.Title)
+		require.Equal(t, expectedFeedCount, f.count(`SELECT COUNT(*) FROM feeds`))
+		require.Equal(t, 2, f.count(`SELECT COUNT(*) FROM plugin_sync_detached_feeds`))
+		require.Equal(t, 0, f.count(`SELECT COUNT(*) FROM plugin_sync_feeds`))
+		require.Equal(t, mainEntries, f.count(`SELECT COUNT(*) FROM entries WHERE feed_id = ?`, f.feedID))
+		require.Equal(t, otherEntries, f.count(`SELECT COUNT(*) FROM entries WHERE feed_id = ?`, f.otherFeed))
+	}
+
+	// 1) 同 key + 同 URL 再次拉到（带标题/字段/文件夹变化与新条目）：全部忽略，不接管、不入库。
+	pullWith(plugin.SyncPullResult{
+		ReplaceFeeds: true,
+		Feeds: []plugin.SyncFeed{
+			{Key: "remote-1", URL: beforeMain.URL, Title: "远端改名-主", Folder: "远端新分类", Fields: map[string]string{"scraper_rules": "new"}},
+			{Key: "remote-keep", URL: beforeOther.URL, Title: "远端改名-二", Folder: "远端新分类", Fields: map[string]string{"blocklist_rules": "new"}},
+		},
+		Entries: []plugin.SyncEntry{
+			{Key: "new-entry-main", FeedKey: "remote-1", URL: beforeMain.URL + "/new", Title: "不应入库"},
+			{Key: "new-entry-other", FeedKey: "remote-keep", URL: beforeOther.URL + "/new", Title: "不应入库"},
+		},
+		Done: true,
+	})
+	assertLocal(2)
+
+	// 2) 同 URL 的新 remote key：不得接管已转换的本地订阅（按冲突跳过并给 warning）。
+	pullWith(plugin.SyncPullResult{
+		ReplaceFeeds: true,
+		Feeds: []plugin.SyncFeed{
+			{Key: "remote-new-key-main", URL: beforeMain.URL, Title: "同 URL 新 key"},
+			{Key: "remote-new-key-other", URL: beforeOther.URL, Title: "同 URL 新 key"},
+		},
+		Done: true,
+	})
+	assertLocal(2)
+	st, err := env.svc.Status(ctx)
+	require.NoError(t, err)
+	require.Contains(t, st.LastWarning, "已脱离同步源")
+
+	// 3) 远端全部删除该插件订阅：已转换的本地订阅不得被删除。
+	pullWith(plugin.SyncPullResult{ReplaceFeeds: true, Feeds: nil, Done: true})
+	assertLocal(2)
+	st, err = env.svc.Status(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 0, st.PendingChanges)
+}
+
+func TestSyncSource_ConvertAllManagedFeedsToLocal_ConcurrentClicksIdempotent(t *testing.T) {
+	f := newConvertFixture(t)
+	ctx := context.Background()
+	env := f.env
+
+	type outcome struct {
+		res service.ConvertAllToLocalResult
+		err error
+	}
+	const callers = 5
+	outcomes := make(chan outcome, callers)
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := env.svc.ConvertAllManagedFeedsToLocal(ctx, convertPluginID)
+			outcomes <- outcome{res: res, err: err}
+		}()
+	}
+	wg.Wait()
+	close(outcomes)
+
+	totalConverted := 0
+	nonZero := 0
+	for item := range outcomes {
+		require.NoError(t, item.err)
+		totalConverted += item.res.Converted
+		if item.res.Converted > 0 {
+			nonZero++
+			require.Equal(t, 2, item.res.Converted)
+		}
+	}
+	require.Equal(t, 2, totalConverted, "并发重复点击只能实际转换一次（幂等）")
+	require.Equal(t, 1, nonZero, "只能有一次请求实际执行批量转换")
+	require.Equal(t, 2, f.count(`SELECT COUNT(*) FROM plugin_sync_detached_feeds`))
+	require.Equal(t, 0, f.count(`SELECT COUNT(*) FROM plugin_sync_feeds`))
+	require.Eventually(t, func() bool {
+		entry, err := env.entries.GetByID(ctx, f.entryID)
+		return err == nil && entry.Title != nil && *entry.Title == "本地刷新后的标题"
+	}, 4*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool {
+		return f.count(`SELECT COUNT(*) FROM entries WHERE feed_id = ?`, f.otherFeed) == 1
+	}, 4*time.Second, 20*time.Millisecond)
+	require.Equal(t, 1, f.refreshCount("/feed.xml"), "并发重复点击只触发一次范围刷新")
+	require.Equal(t, 1, f.refreshCount("/feed-other.xml"))
+}
+
+func TestSyncSource_ConvertAllManagedFeedsToLocal_WaitsForSyncAndBlocksNewSync(t *testing.T) {
+	f := newConvertFixture(t)
+	ctx := context.Background()
+	env := f.env
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var pulled atomic.Int32
+	env.plugin.setHandler(func(_ context.Context, req plugin.SyncRequest) (plugin.SyncResponse, error) {
+		if req.Op == plugin.SyncOpPull && pulled.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		return syncResp(plugin.SyncPullResult{
+			ReplaceFeeds: true,
+			Feeds: []plugin.SyncFeed{
+				{Key: "remote-1", URL: f.feedURL, Title: "同步中标题"},
+				{Key: "remote-keep", URL: f.otherFeedURL(), Title: "仍在托管"},
+			},
+			Done: true,
+		}), nil
+	})
+
+	started, err := env.svc.TriggerSync(ctx)
+	require.NoError(t, err)
+	require.True(t, started)
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("同步未进入 pull")
+	}
+
+	batchDone := make(chan error, 1)
+	go func() {
+		_, cerr := env.svc.ConvertAllManagedFeedsToLocal(ctx, convertPluginID)
+		batchDone <- cerr
+	}()
+
+	select {
+	case cerr := <-batchDone:
+		t.Fatalf("同步运行中批量转换不应提前完成: %v", cerr)
+	case <-time.After(150 * time.Millisecond):
+	}
+	got, err := env.feeds.GetByID(ctx, f.feedID)
+	require.NoError(t, err)
+	require.Equal(t, model.FeedSourcePlugin, got.SourceType)
+	startedAgain, err := env.svc.TriggerSync(ctx)
+	require.NoError(t, err)
+	require.False(t, startedAgain, "批量转换期间不得启动新同步")
+
+	close(release)
+	select {
+	case cerr := <-batchDone:
+		require.NoError(t, cerr)
+	case <-time.After(3 * time.Second):
+		t.Fatal("同步结束后批量转换未完成")
+	}
+	for _, feedID := range []int64{f.feedID, f.otherFeed} {
+		got, err := env.feeds.GetByID(ctx, feedID)
+		require.NoError(t, err)
+		require.Equal(t, model.FeedSourceRSS, got.SourceType)
+		require.Empty(t, got.SyncFields)
+	}
+	// 转换/批量本身不发出任何远端写操作（没有 delete/unsubscribe）。
+	env.plugin.mu.Lock()
+	for _, req := range env.plugin.requests {
+		require.NotEqual(t, plugin.SyncOpFeedDelete, req.Op, "转换不得取消远端订阅")
+	}
+	env.plugin.mu.Unlock()
+	require.Eventually(t, func() bool {
+		entry, err := env.entries.GetByID(ctx, f.entryID)
+		return err == nil && entry.Title != nil && *entry.Title == "本地刷新后的标题"
+	}, 4*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool {
+		return f.count(`SELECT COUNT(*) FROM entries WHERE feed_id = ?`, f.otherFeed) == 1
+	}, 4*time.Second, 20*time.Millisecond)
+}
+
+// otherFeedURL 返回 fixture 第二个托管订阅的本地 RSS 地址（供并发同步测试的远端 pull 使用）。
+func (f *convertFixture) otherFeedURL() string {
+	return f.server.URL + "/feed-other.xml"
+}
+
+func TestSyncSource_ConvertAllManagedFeedsToLocal_RollsBackOnPartialFailure(t *testing.T) {
+	f := newConvertFixture(t)
+	ctx := context.Background()
+	env := f.env
+
+	// 模拟部分失败：f.otherFeed 的映射还在，但 feed 已被外部改成 rss（脏状态）。
+	// 批量按 feed_id 升序处理，先处理合法的 f.feedID，再在 f.otherFeed 失败 —— 必须整体回滚。
+	_, err := env.db.ExecContext(ctx, `UPDATE feeds SET source_type = ? WHERE id = ?`, model.FeedSourceRSS, f.otherFeed)
+	require.NoError(t, err)
+	env.plugin.mu.Lock()
+	env.plugin.requests = nil
+	env.plugin.mu.Unlock()
+
+	res, err := env.svc.ConvertAllManagedFeedsToLocal(ctx, convertPluginID)
+	require.ErrorIs(t, err, service.ErrFeedNotManaged)
+	require.Equal(t, 0, res.Converted)
+	require.Empty(t, res.FeedIDs)
+
+	// 合法订阅也未被部分转换：仍为插件托管、规则/映射/条目映射/outbox 全保留，且无脱离记录。
+	got, gerr := env.feeds.GetByID(ctx, f.feedID)
+	require.NoError(t, gerr)
+	require.Equal(t, model.FeedSourcePlugin, got.SourceType)
+	require.Len(t, got.SyncFields, 4)
+	require.Equal(t, f.folderID, *got.FolderID)
+	link, lerr := env.syncRepo.GetFeedLinkByFeedID(ctx, f.feedID)
+	require.NoError(t, lerr)
+	require.NotNil(t, link)
+	require.Equal(t, 1, f.count(`SELECT COUNT(*) FROM plugin_sync_entries WHERE feed_id = ?`, f.feedID))
+	require.Equal(t, 1, f.count(`SELECT COUNT(*) FROM plugin_sync_outbox WHERE entry_id = ?`, f.entryID))
+	require.Equal(t, 0, f.count(`SELECT COUNT(*) FROM plugin_sync_detached_feeds`))
+	// 未触发本地刷新（事务失败不产生副作用）。
+	time.Sleep(150 * time.Millisecond)
+	require.Equal(t, 0, f.refreshCount("/feed.xml"))
+	require.Equal(t, 0, f.refreshCount("/feed-other.xml"))
+}
+
+func TestSyncSource_ConvertAllManagedFeedsToLocal_ZeroAndInvalidPlugin(t *testing.T) {
+	f := newConvertFixture(t)
+	ctx := context.Background()
+	env := f.env
+
+	// 没有任何托管订阅的插件：成功返回 0（N=0 幂等），不触及其它插件/本地订阅。
+	res, err := env.svc.ConvertAllManagedFeedsToLocal(ctx, "fresh-sync-source")
+	require.NoError(t, err)
+	require.Equal(t, "fresh-sync-source", res.PluginID)
+	require.Equal(t, 0, res.Converted)
+	require.Empty(t, res.FeedIDs)
+	link, lerr := env.syncRepo.GetFeedLinkByFeedID(ctx, f.feedID)
+	require.NoError(t, lerr)
+	require.NotNil(t, link)
+	time.Sleep(100 * time.Millisecond)
+	require.Equal(t, 0, f.refreshCount("/feed.xml"))
+
+	// 非法插件 id 拒绝（400）。
+	_, err = env.svc.ConvertAllManagedFeedsToLocal(ctx, "   ")
+	require.ErrorIs(t, err, service.ErrInvalid)
+
+	// 空 slug 不干扰。
+	counts, err := env.svc.ManagedFeedCounts(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 2, counts[convertPluginID])
 }
