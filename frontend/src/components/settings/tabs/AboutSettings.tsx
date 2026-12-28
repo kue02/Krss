@@ -48,6 +48,7 @@ import type {
   UpdateStatus,
 } from "@/types/settings";
 import { cn } from "@/lib/utils";
+import { useCoarsePointer } from "@/hooks/useCoarsePointer";
 
 const version =
   typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "dev";
@@ -98,37 +99,6 @@ function formatDateTime(iso: string): string {
 function normalizeVersionBadge(version: string): string {
   const body = version.trim().replace(/^v+/i, "");
   return body ? `v${body}` : "";
-}
-
-/**
- * 是否为触屏 / 无悬停设备（手机、平板）。这类设备没有 hover，Tooltip 悬浮不会触发，
- * 需改用点击弹出的 Popover（与 settings-primitives 的 InfoHint 同口径）。
- */
-function useCoarsePointer(): boolean {
-  const [coarse, setCoarse] = useState<boolean>(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return false;
-    }
-    return (
-      window.matchMedia("(hover: none)").matches ||
-      window.matchMedia("(pointer: coarse)").matches
-    );
-  });
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return;
-    }
-    const hoverNone = window.matchMedia("(hover: none)");
-    const coarsePointer = window.matchMedia("(pointer: coarse)");
-    const update = () => setCoarse(hoverNone.matches || coarsePointer.matches);
-    hoverNone.addEventListener?.("change", update);
-    coarsePointer.addEventListener?.("change", update);
-    return () => {
-      hoverNone.removeEventListener?.("change", update);
-      coarsePointer.removeEventListener?.("change", update);
-    };
-  }, []);
-  return coarse;
 }
 
 function formatBytes(bytes: number): string {
@@ -634,12 +604,12 @@ export function AboutSettings() {
                         size="sm"
                         variant="ghost"
                         aria-label={t("update.version_info")}
-                        className="h-auto px-1 py-0.5"
+                        className="h-auto px-1 py-0.5 data-[hover=true]:bg-transparent data-[pressed=true]:bg-transparent"
                       >
                         <span className={versionBadgeClass}>{currentBadgeText}</span>
                       </Button>
                     </Popover.Trigger>
-                    <Popover.Content className="max-w-[16rem] rounded-lg border border-border/60 bg-popover/95 px-3 py-1.5 text-xs leading-relaxed whitespace-pre-line break-words text-popover-foreground backdrop-blur-xl shadow-nf-md">
+                    <Popover.Content className="max-w-[16rem] rounded-lg text-left border border-border/60 bg-popover/95 px-3 py-1.5 text-xs leading-relaxed whitespace-pre-line break-words text-popover-foreground backdrop-blur-xl shadow-nf-md">
                       {versionMetaContent}
                     </Popover.Content>
                   </Popover.Root>

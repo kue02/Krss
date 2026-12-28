@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode, type Ref } from "react";
+import { type ReactNode, type Ref } from "react";
 import { CircleHelp } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, Popover, Tooltip, TooltipContent, TooltipTrigger } from "@heroui/react";
 import { cn } from "@/lib/utils";
+import { useCoarsePointer } from "@/hooks/useCoarsePointer";
 import { isLongHint } from "@/components/settings/hint-length";
 
 /**
@@ -14,37 +15,6 @@ import { isLongHint } from "@/components/settings/hint-length";
  */
 // 「长说明」判定（isLongHint / hintVisualLength / LONG_HINT_THRESHOLD）已挪到
 // 同目录的 `hint-length.ts`：组件文件里导出非组件会让 Vite HMR 失效。
-
-/**
- * 是否是「触屏 / 无悬停」设备（手机、平板）。
- * 这类设备没有 hover，HeroUI Tooltip 的悬浮不会触发，需改用点击弹出。
- */
-function useCoarsePointer(): boolean {
-  const [coarse, setCoarse] = useState<boolean>(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return false;
-    }
-    return (
-      window.matchMedia("(hover: none)").matches ||
-      window.matchMedia("(pointer: coarse)").matches
-    );
-  });
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return;
-    }
-    const hoverNone = window.matchMedia("(hover: none)");
-    const coarsePointer = window.matchMedia("(pointer: coarse)");
-    const update = () => setCoarse(hoverNone.matches || coarsePointer.matches);
-    hoverNone.addEventListener?.("change", update);
-    coarsePointer.addEventListener?.("change", update);
-    return () => {
-      hoverNone.removeEventListener?.("change", update);
-      coarsePointer.removeEventListener?.("change", update);
-    };
-  }, []);
-  return coarse;
-}
 
 /**
  * 小问号按钮的共用外观：刻意做小（12px 图标）、降低对比（/50），并略微上移，
