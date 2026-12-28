@@ -234,4 +234,43 @@ describe("useInvokePluginAction", () => {
       expect(lastBody().query).toBeUndefined();
     });
   });
+
+  it("hostOps 失败回执：优先弹 errors，不弹插件的成功文案", async () => {
+    mocks.invokePluginAction.mockResolvedValue({
+      kind: "hostOps",
+      message: "已转换为本地订阅",
+      payload: { ok: false, applied: 0, errors: ["feed.convertToLocal(1): 该订阅当前不由同步源插件托管"] },
+      refresh: ["feeds"],
+    });
+    const { result } = setup();
+
+    await act(async () => {
+      await result.current.mutateAsync({ selection: { feedIds: ["1"] } });
+    });
+
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith(
+        "feed.convertToLocal(1): 该订阅当前不由同步源插件托管",
+      ),
+    );
+    expect(mocks.showToast).not.toHaveBeenCalledWith("已转换为本地订阅");
+  });
+
+  it("hostOps 成功回执：弹插件提供的成功提示", async () => {
+    mocks.invokePluginAction.mockResolvedValue({
+      kind: "hostOps",
+      message: "已转换为本地订阅",
+      payload: { ok: true, applied: 1, errors: [] },
+      refresh: ["feeds", "entries"],
+    });
+    const { result } = setup();
+
+    await act(async () => {
+      await result.current.mutateAsync({ selection: { feedIds: ["1"] } });
+    });
+
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith("已转换为本地订阅"),
+    );
+  });
 });

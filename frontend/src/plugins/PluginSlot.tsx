@@ -34,10 +34,16 @@ export function PluginSlot({
   selection,
   variant,
   beforeInvoke,
+  ownerPluginId,
 }: {
   surface: Surface;
   selection: PluginSelection;
   variant: "menu" | "toolbar";
+  /**
+   * 通用资源归属（例如 feed.contextmenu 传 feed.syncSource?.pluginId）：
+   * `matchOwnerPlugin: true` 的贡献只在归属插件等于贡献所属插件时显示。
+   */
+  ownerPluginId?: string;
   /**
    * 点击后、真正调用动作**之前**要做完的事（56-14）。
    *
@@ -60,9 +66,12 @@ export function PluginSlot({
          * （56-16，由 `useTargetOps` 在控件自己那儿处理），不是往挂点末尾再塞一个 ——
          * 两边都渲染的话，被顶掉的控件会以插件按钮的形式又出现一次。
          */
-        (item) => !item.op && fitsSelection(item, selection),
+        (item) =>
+          !item.op &&
+          fitsSelection(item, selection) &&
+          fitsOwner(item, ownerPluginId),
       ),
-    [contributions, selection],
+    [contributions, selection, ownerPluginId],
   );
 
   if (items.length === 0) return null;
@@ -98,6 +107,18 @@ function fitsSelection(
   if (item.selection === "single") return count === 1;
   if (item.selection === "multi") return count >= 1;
   return true;
+}
+
+/**
+ * 通用归属过滤：`matchOwnerPlugin: true` 的贡献只在资源归属当前贡献插件时显示；
+ * 未声明的旧贡献不受影响（本地资源 / 其他插件资源不显示归属受限项）。
+ */
+function fitsOwner(
+  item: PluginContribution,
+  ownerPluginId?: string,
+): boolean {
+  if (!item.matchOwnerPlugin) return true;
+  return !!ownerPluginId && item.plugin === ownerPluginId;
 }
 
 /**

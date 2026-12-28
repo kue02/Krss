@@ -242,6 +242,11 @@ export type PluginContribution = {
    * invoke 时按命中该贡献的 requirePermissions 做动作级门（feeds:write 等）。
    */
   requirePermissions?: string[];
+  /**
+   * 通用归属匹配：true 时仅当挂点上下文的资源归属插件（ownerPluginId）等于
+   * 贡献所属插件（plugin）才显示；本地资源或其它插件的资源不显示。
+   */
+  matchOwnerPlugin?: boolean;
 };
 
 export type PluginViewQuery = {
@@ -623,10 +628,11 @@ export interface ReviewRow {
   apply?: boolean;
 }
 
-/** 宿主受控写操作（hostOps 结果；需 feeds:write） */
+/** 宿主受控写操作（hostOps 结果；updateUrl/merge 需 feeds:write，convertToLocal 复用 sync.source） */
 export type HostOp =
   | { op: "feed.updateUrl"; feedId: string; url: string }
-  | { op: "feed.merge"; sourceFeedId: string; targetFeedId: string };
+  | { op: "feed.merge"; sourceFeedId: string; targetFeedId: string }
+  | { op: "feed.convertToLocal"; feedId: number | string };
 
 /** 动作结果联合（§4.2）：宿主按 kind 分派渲染 */
 export type ActionResponse =

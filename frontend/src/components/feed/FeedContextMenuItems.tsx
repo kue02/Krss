@@ -215,6 +215,7 @@ export function FeedContextMenuItems({
         surface="feed.contextmenu"
         variant="menu"
         selection={{ feedIds: [feed.id] }}
+        ownerPluginId={feed.syncSource?.pluginId}
       />
     </>
   );

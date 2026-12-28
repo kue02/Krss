@@ -205,11 +205,9 @@ export function FeedItem({
                 悬浮变色、点击直接开主页，点它不要连带选中这个订阅（stopPropagation） */}
             {asListBoxItem ? (
               <span className="flex min-w-0 flex-col items-start">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <Label className="max-w-full truncate text-[0.8125rem] leading-4 font-medium">
-                    {name}
-                  </Label>
-                </span>
+                <Label className="max-w-full truncate text-[0.8125rem] leading-4 font-medium">
+                  {name}
+                </Label>
                 {siteHost && (
                   <Description className="max-w-full truncate text-[0.7rem]">
                     <a
@@ -229,9 +227,7 @@ export function FeedItem({
                 )}
               </span>
             ) : (
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span className="min-w-0 truncate">{name}</span>
-              </span>
+              <span className="min-w-0 truncate">{name}</span>
             )}
             {!asListBoxItem && siteHost && (
               <a

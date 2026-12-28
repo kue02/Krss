@@ -13,6 +13,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { FeedContextMenuItems } from "./FeedContextMenuItems";
 import { queryClient } from "@/lib/queryClient";
 import { useFilterEditorStore } from "@/stores/filter-editor-store";
+import { usePendingPluginActionStore } from "@/plugins/pendingAction";
 import type { Feed } from "@/types/api";
 import type { PluginContribution } from "@/plugins/types";
 
@@ -231,5 +232,66 @@ describe("FeedContextMenuItems（卡 B：第一栏与第二栏共用的订阅组
     // 第一栏不再有自己的菜单项实现（搬空了）
     expect(sidebarItem).not.toContain("actions.move_to_folder");
     expect(sidebarItem).not.toContain("handleNewRuleFromFeed");
+  });
+
+  it("通用归属匹配：转换项只在同步源归属该插件时显示，确认框用贡献自带文案", () => {
+    const confirm =
+      "只解除 Krss 与 Miniflux 的同步托管，不会取消 Miniflux 里的订阅。四条规则保留在 Miniflux，不迁移到 Krss。";
+    pluginContributions.current = [
+      {
+        plugin: "miniflux",
+        pluginName: "Miniflux适配",
+        id: "convertToLocal",
+        surface: "feed.contextmenu",
+        action: "convertToLocal",
+        label: "转换为订阅",
+        icon: "download",
+        selection: "single",
+        confirm,
+        matchOwnerPlugin: true,
+      },
+      {
+        plugin: "bark",
+        pluginName: "Bark 推送",
+        id: "notify-all",
+        surface: "feed.contextmenu",
+        action: "notify",
+        label: "通用插件项",
+        selection: "single",
+      },
+    ];
+
+    // 本地订阅（无 syncSource）：归属受限项不显示，普通插件项照常显示
+    queryClient.setQueryData(["feeds"], [feed]);
+    renderMenu();
+    fireEvent.contextMenu(screen.getByText("trigger"));
+    expect(screen.queryByText("转换为订阅")).toBeNull();
+    expect(screen.getByText("通用插件项")).toBeTruthy();
+    cleanup();
+
+    // 其它同步源插件的订阅：不显示 miniflux 的转换项
+    const otherManaged: Feed = {
+      ...feed,
+      sourceType: "plugin",
+      syncSource: { pluginId: "other-sync", label: "其它同步源" },
+    };
+    queryClient.setQueryData(["feeds"], [otherManaged]);
+    renderMenu(otherManaged);
+    fireEvent.contextMenu(screen.getByText("trigger"));
+    expect(screen.queryByText("转换为订阅")).toBeNull();
+    cleanup();
+
+    // 当前由 miniflux 托管：显示，点击后弹出贡献声明的确认文案
+    const managed: Feed = {
+      ...feed,
+      sourceType: "plugin",
+      syncSource: { pluginId: "miniflux", label: "Miniflux适配" },
+    };
+    queryClient.setQueryData(["feeds"], [managed]);
+    renderMenu(managed);
+    fireEvent.contextMenu(screen.getByText("trigger"));
+    fireEvent.click(screen.getByText("转换为订阅"));
+    expect(usePendingPluginActionStore.getState().pending?.contribution.confirm).toBe(confirm);
+    usePendingPluginActionStore.getState().close();
   });
 });
