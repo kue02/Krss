@@ -814,14 +814,20 @@ describe("设置 → 插件（55-8）", () => {
     expect(screen.getByText("扩展说明")).toBeTruthy();
 
     const toggle = screen.getByTestId("plugin-group-toggle-ext");
+    const panel = document.querySelector("#plugin-panel-ext") as HTMLElement;
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("aria-controls")).toBe("plugin-panel-ext");
+    expect(panel.hidden).toBe(false);
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("扩展说明")).toBeNull();
+    // 折叠只隐藏、不卸载：面板与说明仍在 DOM 里，设置表单草稿与未保存提示不会丢。
+    expect(panel.hidden).toBe(true);
+    expect(screen.getByText("扩展说明")).toBeTruthy();
     // 折叠不隐藏开关：停用/启用仍可直接操作
     expect(screen.getByRole("switch")).toBeTruthy();
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(panel.hidden).toBe(false);
     expect(screen.getByText("扩展说明")).toBeTruthy();
   });
 
@@ -870,12 +876,16 @@ describe("设置 → 插件（55-8）", () => {
     const sdkReason = "plugins.compat_sdk_minor(required=0.2.0,current=0.1.6)";
     const hostReason = "plugins.compat_host_too_old(required=99.99.99,current=1.4.8)";
 
-    // 点击：展示完整原因，不弹安装确认、不调安装接口
+    expect(screen.getByText("plugins.compat_incompatible")).toBeTruthy();
+    expect(blocked.getAttribute("aria-label")).toContain("action=plugins.market_install");
+
+    // 点击：展示完整原因，不弹安装确认、不打开详情弹窗、不调安装接口
     fireEvent.click(blocked);
     await screen.findByText(sdkReason);
     expect(screen.getByText(hostReason)).toBeTruthy();
     expect(screen.queryByText(/plugins\.install_confirm_title/)).toBeNull();
     expect(screen.queryByText("plugins.install_permissions")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(mocks.installFromMarket).not.toHaveBeenCalled();
 
     // 悬停：鼠标移入同样展示原因
@@ -884,6 +894,126 @@ describe("设置 → 插件（55-8）", () => {
     await waitFor(() => expect(screen.getByText(sdkReason)).toBeTruthy());
     expect(screen.getByText(hostReason)).toBeTruthy();
     expect(screen.queryByText(/plugins\.install_confirm_title/)).toBeNull();
+  });
+
+  it("发现：不兼容按钮支持更新态文案、触屏点按钉住/再点收起/点外关闭", async () => {
+    const prevMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === "(hover: none)",
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+    try {
+      mocks.fetchPlugins.mockResolvedValue([]);
+      mocks.fetchPluginMarket.mockResolvedValue([
+        {
+          id: "future",
+          name: "未来插件",
+          description: "要求更高版本宿主",
+          version: "1.0.0",
+          size: 5242880,
+          sdkVersion: "0.2.0",
+          minHostVersion: "99.99.99",
+          compatibility: {
+            compatible: false,
+            issues: [
+              { code: "sdk_minor", requiredVersion: "0.2.0", currentVersion: "0.1.6" },
+            ],
+          },
+          tier: "official",
+          platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 5242880 } },
+          installed: true,
+          installedVersion: "0.9.0",
+          updateAvailable: true,
+        },
+      ]);
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      await screen.findByText("未来插件");
+      const blocked = await screen.findByTestId("plugin-market-blocked-future");
+      const reason = "plugins.compat_sdk_minor(required=0.2.0,current=0.1.6)";
+      expect(blocked.getAttribute("aria-label")).toContain("action=plugins.market_update");
+      expect(blocked.getAttribute("aria-label")).toContain("reason=plugins.compat_sdk_minor(required=0.2.0,current=0.1.6)");
+
+      fireEvent.click(blocked);
+      await screen.findByText(reason);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      // 再点一次收起
+      fireEvent.click(blocked);
+      await waitFor(() => expect(screen.queryByText(reason)).toBeNull());
+      // 再点钉住，点别处收起
+      fireEvent.click(blocked);
+      await screen.findByText(reason);
+      fireEvent.pointerDown(document.body);
+      await waitFor(() => expect(screen.queryByText(reason)).toBeNull());
+      expect(mocks.installFromMarket).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        writable: true,
+        configurable: true,
+        value: prevMatchMedia,
+      });
+    }
+  });
+
+  it("发现：不兼容按钮悬停延时打开、移出关闭，键盘聚焦/Enter/空格打开且失焦关闭", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "future",
+        name: "未来插件",
+        description: "要求更高版本宿主",
+        version: "1.0.0",
+        sdkVersion: "0.2.0",
+        compatibility: {
+          compatible: false,
+          issues: [{ code: "sdk_minor", requiredVersion: "0.2.0", currentVersion: "0.1.6" }],
+        },
+        tier: "official",
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1024 } },
+        installed: false,
+        updateAvailable: false,
+      },
+    ]);
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("未来插件");
+    const blocked = await screen.findByTestId("plugin-market-blocked-future");
+    const reason = "plugins.compat_sdk_minor(required=0.2.0,current=0.1.6)";
+
+    // 悬停有 100ms 延时，不是立即弹出；移出后关闭。
+    fireEvent.mouseEnter(blocked);
+    expect(screen.queryByText(reason)).toBeNull();
+    await screen.findByText(reason);
+    fireEvent.mouseLeave(blocked);
+    await waitFor(() => expect(screen.queryByText(reason)).toBeNull());
+
+    // 键盘聚焦、Enter、空格均立即展示；失焦关闭。
+    fireEvent.focus(blocked);
+    await screen.findByText(reason);
+    fireEvent.blur(blocked);
+    await waitFor(() => expect(screen.queryByText(reason)).toBeNull());
+    fireEvent.keyDown(blocked, { key: "Enter" });
+    await screen.findByText(reason);
+    fireEvent.blur(blocked);
+    await waitFor(() => expect(screen.queryByText(reason)).toBeNull());
+    fireEvent.keyDown(blocked, { key: " " });
+    await screen.findByText(reason);
+    fireEvent.blur(blocked);
+    await waitFor(() => expect(screen.queryByText(reason)).toBeNull());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mocks.installFromMarket).not.toHaveBeenCalled();
   });
 
   it("发现：兼容插件展示大小与版本要求，安装按钮仍可弹出确认", async () => {
@@ -1048,9 +1178,8 @@ describe("设置 → 插件（55-8）", () => {
 
     render(<PluginsSettings />);
     const otherCard = await screen.findByTestId("plugin-item-other");
+    expect(await within(otherCard).findByText("plugins.sync_source_set_active")).toBeTruthy();
     expect(otherCard.querySelector('[data-slot="sync-status"]')).toBeNull();
-    expect(
-      within(otherCard).getByText("plugins.sync_source_set_active"),
-    ).toBeTruthy();
+    expect(within(otherCard).queryByText("plugins.sync_manage_hint")).toBeNull();
   });
 });

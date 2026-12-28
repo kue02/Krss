@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/kue02/krss/sdk/model"
 	"github.com/kue02/krss/sdk/plugin"
@@ -102,6 +103,8 @@ type pluginService struct {
 	net *PluginNetService
 	// netClientFactory 代抓的出网客户端工厂（与 RSS 抓取同一套代理配置，含智能档）。
 	netClientFactory *network.ClientFactory
+	// sizeCache 已安装插件目录静态占用缓存（key=插件目录，value=pluginSizeCacheEntry，按目录 mtime 失效）。
+	sizeCache sync.Map
 	// 插件市场（P3）：registry.json 地址与 HTTP 客户端，nil 用默认/环境变量。
 	marketURL    string
 	marketClient *http.Client

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -31,6 +32,40 @@ func TestPluginDirSize_ExcludesRuntimeArtifactsAndSymlinks(t *testing.T) {
 	require.Equal(t, int64(9), pluginDirSize(pluginDir))
 }
 
+func TestPluginDirSize_OnlyExcludesRootRuntimeArtifacts(t *testing.T) {
+	root := t.TempDir()
+	pluginDir := filepath.Join(root, "demo")
+	require.NoError(t, os.MkdirAll(filepath.Join(pluginDir, "assets", "tmp"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(pluginDir, "assets", ".home"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(pluginDir, "tmp"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginDir, "tmp", "runtime"), []byte("skip"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginDir, "assets", "tmp", "keep1"), []byte("1234"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginDir, "assets", ".home", "keep2"), []byte("12345"), 0o644))
+	// 嵌套的 plugin.log / plugin.sock 是插件静态资源，不是运行时产物，要计入。
+	require.NoError(t, os.WriteFile(filepath.Join(pluginDir, "assets", "plugin.log"), []byte("123"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginDir, "assets", "plugin.sock"), []byte("12"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginDir, "plugin.log"), []byte("skip"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginDir, "plugin.sock"), []byte("skip"), 0o644))
+
+	require.Equal(t, int64(4+5+3+2), pluginDirSize(pluginDir))
+}
+
+func TestPluginDirSize_SkipsUnreadableDirectoryAndKeepsSiblings(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 忽略目录权限位")
+	}
+	root := t.TempDir()
+	pluginDir := filepath.Join(root, "demo")
+	blocked := filepath.Join(pluginDir, "blocked")
+	require.NoError(t, os.MkdirAll(blocked, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(blocked, "secret"), []byte("12345"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(pluginDir, "keep"), []byte("123"), 0o644))
+	require.NoError(t, os.Chmod(blocked, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(blocked, 0o755) })
+
+	require.Equal(t, int64(3), pluginDirSize(pluginDir))
+}
+
 func TestPluginServiceSizeBytes(t *testing.T) {
 	root := t.TempDir()
 	pluginDir := filepath.Join(root, "demo")
@@ -43,6 +78,12 @@ func TestPluginServiceSizeBytes(t *testing.T) {
 	require.Zero(t, svc.PluginSizeBytes(".."))
 	require.Zero(t, svc.PluginSizeBytes("../demo"))
 	require.Zero(t, svc.PluginSizeBytes("missing"))
+
+	// 目录根 mtime 变化后缓存失效并重算。
+	require.NoError(t, os.WriteFile(filepath.Join(pluginDir, "extra"), []byte("12345"), 0o644))
+	later := time.Now().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(pluginDir, later, later))
+	require.Equal(t, int64(11), svc.PluginSizeBytes("demo"))
 
 	var nilSvc *pluginService
 	require.Zero(t, nilSvc.PluginSizeBytes("demo"))

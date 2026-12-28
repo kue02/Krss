@@ -182,7 +182,8 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 }
 
 // decorateMarketItem 补齐随宿主环境变化的展示 / 判定字段：当前平台包大小与兼容状态。
-// 缓存里存的是环境无关的原始清单，复制后调用本函数，避免把旧宿主的兼容结果缓存给下一次。
+// FetchPluginMarket 产出也会装饰一次；Market 从缓存复制后仍会重跑本函数，确保缓存切片
+// 被复用时按当前宿主/平台重算，不依赖缓存里的旧值。
 func decorateMarketItem(item *MarketItem) {
 	if item == nil {
 		return

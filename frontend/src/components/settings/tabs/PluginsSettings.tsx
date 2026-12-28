@@ -172,6 +172,7 @@ function PluginSpecs({
 }) {
   const { t } = useTranslation();
   const sizeText = formatPluginSize(size) ?? (builtin ? t("plugins.size_bundled") : null);
+  const incompatible = compatibility?.compatible === false;
   const sdkIssue = compatibility?.issues?.some((issue) => issue.code.startsWith("sdk_"));
   const hostIssue = compatibility?.issues?.some((issue) => issue.code === "host_too_old");
   const parts: { key: string; text: string; destructive?: boolean }[] = [];
@@ -198,6 +199,9 @@ function PluginSpecs({
         className,
       )}
     >
+      {incompatible && (
+        <span className="sr-only">{t("plugins.compat_incompatible")}</span>
+      )}
       {parts.map((part, index) => (
         <span key={part.key} className="inline-flex items-center gap-1.5">
           {index > 0 && (
@@ -222,6 +226,10 @@ function PluginSpecs({
  * 悬停、点击（含触屏点按 / 键盘 Enter·空格）都弹出同一条原因浮层；
  * 点击不会冒泡去开安装确认，也不触发安装请求。
  */
+// 与 HeroUI Tooltip 的 delay / closeDelay 保持一致；悬停走定时器，点击/聚焦立即展示。
+const COMPAT_HOVER_OPEN_DELAY_MS = 100;
+const COMPAT_HOVER_CLOSE_DELAY_MS = 80;
+
 function CompatBlockedInstallButton({
   itemId,
   label,
@@ -236,6 +244,8 @@ function CompatBlockedInstallButton({
   // 触屏没有 hover：点按后「钉住」原因浮层，点别处 / Esc / 再点一次收起。
   // 否则移动端点按会先 focus 打开、随后被触摸合成的 hover end 立刻关掉。
   const [pinned, setPinned] = useState(false);
+  const openTimerRef = useRef<number | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
   const reasons =
     issues && issues.length > 0
       ? issues.map((issue) => compatIssueText(issue, t))
@@ -244,6 +254,52 @@ function CompatBlockedInstallButton({
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
     window.matchMedia("(hover: none)").matches;
+
+  const clearOpenTimer = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+  }, []);
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+  const openImmediately = useCallback(() => {
+    clearOpenTimer();
+    clearCloseTimer();
+    setHoverOpen(true);
+  }, [clearOpenTimer, clearCloseTimer]);
+  const closeImmediately = useCallback(() => {
+    clearOpenTimer();
+    clearCloseTimer();
+    setHoverOpen(false);
+  }, [clearOpenTimer, clearCloseTimer]);
+  const scheduleHoverOpen = () => {
+    clearCloseTimer();
+    if (openTimerRef.current !== null) return;
+    openTimerRef.current = window.setTimeout(() => {
+      openTimerRef.current = null;
+      setHoverOpen(true);
+    }, COMPAT_HOVER_OPEN_DELAY_MS);
+  };
+  const scheduleHoverClose = () => {
+    clearOpenTimer();
+    if (closeTimerRef.current !== null) return;
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      setHoverOpen(false);
+    }, COMPAT_HOVER_CLOSE_DELAY_MS);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (openTimerRef.current !== null) window.clearTimeout(openTimerRef.current);
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!pinned) return;
@@ -254,6 +310,7 @@ function CompatBlockedInstallButton({
       if (target.closest(triggerSelector)) return;
       if (target.closest(`[data-compat-tooltip="${itemId}"]`)) return;
       setPinned(false);
+      closeImmediately();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setPinned(false);
@@ -264,36 +321,41 @@ function CompatBlockedInstallButton({
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [pinned, itemId]);
+  }, [pinned, itemId, closeImmediately]);
 
   return (
     <Tooltip
-      delay={100}
-      closeDelay={80}
+      delay={COMPAT_HOVER_OPEN_DELAY_MS}
+      closeDelay={COMPAT_HOVER_CLOSE_DELAY_MS}
       isOpen={hoverOpen || pinned}
       onOpenChange={setHoverOpen}
     >
       <TooltipTrigger
         tabIndex={0}
         aria-disabled="true"
-        aria-label={t("plugins.compat_blocked_label", { reason: reasons.join("；") })}
+        aria-label={t("plugins.compat_blocked_label", {
+          action: label,
+          reason: reasons.join("; "),
+        })}
         data-testid={`plugin-market-blocked-${itemId}`}
         onClick={(event) => {
           event.stopPropagation();
           if (isTouchPointer()) {
+            // 先丢掉触摸/聚焦可能留下的 hover 状态，只由 pinned 决定开合，保证再点一次能收起。
+            closeImmediately();
             setPinned((value) => !value);
           } else {
-            setHoverOpen(true);
+            openImmediately();
           }
         }}
-        onFocus={() => setHoverOpen(true)}
-        onBlur={() => setHoverOpen(false)}
-        onMouseEnter={() => setHoverOpen(true)}
-        onMouseLeave={() => setHoverOpen(false)}
+        onFocus={openImmediately}
+        onBlur={closeImmediately}
+        onMouseEnter={scheduleHoverOpen}
+        onMouseLeave={scheduleHoverClose}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
-            setHoverOpen(true);
+            openImmediately();
           }
         }}
         className="inline-flex h-8 shrink-0 cursor-not-allowed select-none items-center justify-center gap-1.5 rounded-full border border-border bg-secondary px-3 text-xs font-medium text-muted-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40"
@@ -1397,7 +1459,7 @@ export function PluginsSettings() {
                           <button
                             type="button"
                             aria-expanded={!collapsed}
-                            aria-controls={collapsed ? undefined : panelId}
+                            aria-controls={panelId}
                             data-testid={`plugin-group-toggle-${plugin.id}`}
                             onClick={() => togglePluginCollapsed(plugin.id)}
                             className="flex w-full min-w-0 items-center justify-between gap-2 px-3.5 pb-2 pt-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 md:flex-1 md:px-4 md:py-3"
@@ -1466,8 +1528,8 @@ export function PluginsSettings() {
                           </div>
                         </div>
 
-                        {!collapsed && (
-                          <div id={panelId} data-slot="plugin-group-body">
+                        {/* 折叠只隐藏、不卸载：保留插件设置草稿、授权勾选与全局未保存提示注册。 */}
+                        <div id={panelId} hidden={collapsed} data-slot="plugin-group-body">
                             {(plugin.description || plugin.lastError) && (
                               <div className="space-y-1 border-t border-border/50 px-3.5 py-3 md:px-4">
                                 {plugin.description && (
@@ -1497,8 +1559,7 @@ export function PluginsSettings() {
                             {plugin.permissions?.includes(SYNC_SOURCE_KIND) && (
                               <SyncSourcePluginSection plugin={plugin} />
                             )}
-                          </div>
-                        )}
+                        </div>
                       </section>
                     );
                   })}

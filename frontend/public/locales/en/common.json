@@ -1832,7 +1832,7 @@
     "compat_host_too_old": "Requires Krss v{{required}}, current v{{current}}",
     "compat_issue_generic": "The current host does not meet this plugin's version requirements",
     "compat_blocked_title": "Can't install yet",
-    "compat_blocked_label": "Install unavailable: {{reason}}",
+    "compat_blocked_label": "{{action}} unavailable: {{reason}}",
     "market_empty": "No plugins available yet",
     "market_load_failed": "Failed to load plugin market: {{reason}}",
     "tier_official": "Official",
@@ -2031,7 +2031,8 @@
     "convert_to_local_bullet_fields": "Extra sync-source fields (such as rules) are not migrated to Krss.",
     "convert_to_local_bullet_after": "After conversion, Krss fetches the original RSS directly and the subscription becomes a regular local feed.",
     "sync_managed_feeds": "Managed subscriptions",
-    "sync_managed_feeds_count": "{{count}}"
+    "sync_managed_feeds_count": "{{count}}",
+    "compat_incompatible": "Incompatible"
   },
   "automation": {
     "title": "Automation",

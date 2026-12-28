@@ -5,7 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
+
+// pluginSizeCacheEntry 单个插件目录的大小缓存，按目录根 mtime 失效。
+type pluginSizeCacheEntry struct {
+	modTime time.Time
+	size    int64
+}
 
 // PluginSizeBytes 已安装外部插件的静态占用（字节）。
 //
@@ -19,7 +26,20 @@ func (s *pluginService) PluginSizeBytes(id string) int64 {
 	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\") {
 		return 0
 	}
-	return pluginDirSize(filepath.Join(s.host.Dir(), id))
+	root := filepath.Join(s.host.Dir(), id)
+	info, err := os.Lstat(root)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return 0
+	}
+	modTime := info.ModTime()
+	if cached, ok := s.sizeCache.Load(root); ok {
+		if entry, ok := cached.(pluginSizeCacheEntry); ok && entry.modTime.Equal(modTime) {
+			return entry.size
+		}
+	}
+	size := pluginDirSize(root)
+	s.sizeCache.Store(root, pluginSizeCacheEntry{modTime: modTime, size: size})
+	return size
 }
 
 // pluginDirSize 计算插件目录的静态文件总字节数；目录不存在或不是目录返回 0。
@@ -40,14 +60,18 @@ func pluginDirSize(root string) int64 {
 			return nil
 		}
 		name := d.Name()
+		atRoot := filepath.Dir(path) == root
 		if d.IsDir() {
-			// 插件进程 HOME / 临时目录是运行时缓存，不算插件本体大小。
-			if name == ".home" || name == "tmp" {
+			// 只有插件根目录下的 HOME / 临时目录是运行时缓存；静态资源里同名的 assets/tmp 等要算进本体。
+			if atRoot && (name == ".home" || name == "tmp") {
 				return fs.SkipDir
 			}
 			return nil
 		}
-		if name == pluginLogFile || name == pluginSocketFile || d.Type()&os.ModeSymlink != 0 {
+		if atRoot && (name == pluginLogFile || name == pluginSocketFile) {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
 		if fi, err := d.Info(); err == nil && fi.Mode().IsRegular() {
