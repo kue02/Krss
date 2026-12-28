@@ -316,6 +316,7 @@ export function EntryContent({
     readableContent,
     autoTranslate: pageActive && autoTranslate && !readabilityPending,
     targetLanguage,
+    bilingual: aiSettings?.translationDisplayMode === "bilingual",
   });
 
   // AI Summary hook：等全文与翻译都收敛后再生成；有译文时基于译文（目标语言）。
@@ -642,6 +643,7 @@ export function EntryContent({
         onRegenerateSummary={handleRegenerateSummary}
         notice={cachePreviewNotice}
         showBackToTop={pageActive}
+        onOpenOriginalSite={() => setShowOriginalSite(true)}
       />
     </EntryVideoContext.Provider>
   );

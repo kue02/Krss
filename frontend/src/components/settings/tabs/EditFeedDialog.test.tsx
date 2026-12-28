@@ -849,10 +849,9 @@ describe("EditFeedDialog（三期：即时保存 / 层级文件夹 / 来自插�
 
     goToSection("feeds.edit_section_reading");
     fireEvent.click(
-      within(screen.getByText("feeds.reader_mode").parentElement!).getByRole(
-        "button",
-        { name: "feeds.reader_mode_on" },
-      ),
+      within(
+        screen.getByText("feeds.reader_mode").parentElement!.parentElement!,
+      ).getByRole("button", { name: "feeds.reader_mode_on" }),
     );
     await waitFor(() =>
       expect(mocks.updateFeedAI).toHaveBeenCalledWith({
