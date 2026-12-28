@@ -158,7 +158,16 @@ func writeVerifyProxyResponse(c echo.Context, token string, resp *service.Plugin
 
 func setVerifyCORSHeaders(c echo.Context) {
 	headers := c.Response().Header()
-	headers.Set("Access-Control-Allow-Origin", "*")
+	// sandbox iframe 是不透明源，页面内带凭证的 fetch/XHR 会发 Origin: null 并走 CORS 预检；
+	// 规范不允许 credentialed 请求配 Access-Control-Allow-Origin: *，必须显式回 null。
+	// 其他来源仍按 * 处理且不带 credentials，避免成为任意外站的带 Cookie 代理。
+	if strings.TrimSpace(c.Request().Header.Get("Origin")) == "null" {
+		headers.Set("Access-Control-Allow-Origin", "null")
+		headers.Set("Access-Control-Allow-Credentials", "true")
+		headers.Add("Vary", "Origin")
+	} else {
+		headers.Set("Access-Control-Allow-Origin", "*")
+	}
 	headers.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS")
 	allowHeaders := c.Request().Header.Get("Access-Control-Request-Headers")
 	if strings.TrimSpace(allowHeaders) == "" {
