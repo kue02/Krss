@@ -339,8 +339,13 @@ func (s *mcpOutboundService) callSummarizeEntry(ctx context.Context, args map[st
 				break
 			}
 			full.WriteString(text)
-		case streamErr = <-errCh:
-			if streamErr != nil {
+		case err, ok := <-errCh:
+			if !ok {
+				errCh = nil
+				break
+			}
+			if err != nil {
+				streamErr = err
 				logger.Warn("mcp outbound summary stream error", "module", "service", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", streamErr)
 			}
 		case <-ctx.Done():
@@ -430,8 +435,14 @@ func (s *mcpOutboundService) callTranslateEntry(ctx context.Context, args map[st
 				break
 			}
 			results[result.Index] = result.HTML
-		case streamErr = <-errCh:
-			if streamErr != nil {
+		case err, ok := <-errCh:
+			if !ok {
+				errCh = nil
+				break
+			}
+			if err != nil {
+				// 与 ai_handler.go 同口径：记下错误但继续收完剩余块，避免上游 goroutine 阻塞。
+				streamErr = err
 				logger.Warn("mcp outbound translation stream error", "module", "service", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", streamErr)
 			}
 		case <-ctx.Done():

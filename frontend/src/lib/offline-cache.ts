@@ -245,8 +245,13 @@ export function selectTargets(
   entries: Entry[],
   existing: ReadonlyMap<string, CachedEntryMeta>,
   maxEntries: number,
+  freshSince = Number.NEGATIVE_INFINITY,
 ): Entry[] {
-  const fresh = entries.filter((entry) => !existing.has(entry.id));
+  // 只有「本轮保留期内缓存过」的才跳过；陈旧的缓存 meta 仍重新预取。
+  const fresh = entries.filter((entry) => {
+    const meta = existing.get(entry.id);
+    return !meta || meta.cachedAt < freshSince;
+  });
   const starred = fresh
     .filter((entry) => entry.starred)
     .sort(
@@ -448,12 +453,18 @@ async function collectCandidates(
 ): Promise<Entry[]> {
   const collected: Entry[] = [];
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const response = await fetchList({
-      unreadOnly: mode === "unread" ? true : undefined,
-      starredOnly: mode === "starred" ? true : undefined,
-      limit: PAGE_SIZE,
-      offset: page * PAGE_SIZE,
-    });
+    let response: Awaited<ReturnType<typeof fetchList>>;
+    try {
+      response = await fetchList({
+        unreadOnly: mode === "unread" ? true : undefined,
+        starredOnly: mode === "starred" ? true : undefined,
+        limit: PAGE_SIZE,
+        offset: page * PAGE_SIZE,
+      });
+    } catch {
+      // 列表拉取失败（离线 / 后端抖动）结束这一类候选收集，不重试也不抛给调度器。
+      break;
+    }
     const entries = response.entries ?? [];
     if (entries.length === 0) break;
     let olderThanCutoff = 0;
@@ -538,7 +549,14 @@ export async function runOfflineCache(
     startedAt,
     settings.retentionDays,
   );
-  const targets = selectTargets(candidates, existing, settings.maxEntries);
+  const freshSince =
+    startedAt - settings.retentionDays * 24 * 60 * 60 * 1000;
+  const targets = selectTargets(
+    candidates,
+    existing,
+    settings.maxEntries,
+    freshSince,
+  );
 
   options?.onProgress?.({ checked: 0, total: targets.length });
 

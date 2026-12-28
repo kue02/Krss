@@ -334,3 +334,38 @@ describe("clearOfflineCache", () => {
     expect(await metaStore.keys()).toEqual([]);
   });
 });
+
+describe("离线预取复审修正", () => {
+  it("selectTargets：超过保留期的陈旧缓存 meta 会重新进入预取目标", () => {
+    const entries = [
+      makeEntry({ id: "old", publishedAt: "2026-12-25T00:00:00Z" }),
+      makeEntry({ id: "fresh", publishedAt: "2026-12-24T00:00:00Z" }),
+    ];
+    const existing = new Map<string, CachedEntryMeta>([
+      ["old", { entryId: "old", starred: false, publishedAt: 0, cachedAt: NOW - 40 * 86_400_000, imageUrls: [] }],
+      ["fresh", { entryId: "fresh", starred: false, publishedAt: 0, cachedAt: NOW - 86_400_000, imageUrls: [] }],
+    ]);
+    const targets = selectTargets(entries, existing, 10, NOW - 30 * 86_400_000);
+    expect(targets.map((e) => e.id)).toEqual(["old"]);
+  });
+
+  it("候选列表拉取失败不抛出，按空候选结束本轮", async () => {
+    localStorage.setItem(
+      "krss_offline_cache_settings",
+      JSON.stringify({ enabled: true, retentionDays: 30, maxEntries: 10, maxMB: 200 }),
+    );
+    const fetchList = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    const deps: OfflineCacheDeps = {
+      entriesStore: memoryStore(),
+      metaStore: memoryStore(),
+      cacheStorage: memoryCaches(),
+      fetchList,
+      fetchEntry: vi.fn(),
+      now: () => NOW,
+    };
+    await expect(runOfflineCache(undefined, deps)).resolves.toBeUndefined();
+    expect(fetchList).toHaveBeenCalled();
+  });
+});

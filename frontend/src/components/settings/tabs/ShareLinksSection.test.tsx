@@ -9,11 +9,17 @@ const mocks = vi.hoisted(() => ({
   deleteShareLink: vi.fn(),
   listFilters: vi.fn(),
   listFolders: vi.fn(),
+  copyToClipboard: vi.fn(),
+}));
+
+vi.mock("@/stores/toast-store", () => ({
+  copyToClipboard: mocks.copyToClipboard,
 }));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, options?: { date?: string }) =>
+      options?.date ? `${key}:${options.date}` : key,
   }),
 }));
 
@@ -116,7 +122,7 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     );
   });
 
-  it("状态徽标：过期 / 目标已删除 / 网页关闭分别标出", async () => {
+  it("状态徽标：过期 / 目标已删除 / 网页关闭分别标出，过期不显示打开网页", async () => {
     mocks.listShareLinks.mockResolvedValue([
       link({ id: "1", token: "t-expired", targetName: "Folder Expired", expired: true }),
       link({ id: "2", token: "t-missing", targetName: "Folder Missing", targetMissing: true }),
@@ -127,6 +133,55 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     expect(await screen.findByText("data_control.share_links_status_expired")).toBeTruthy();
     expect(screen.getByText("data_control.share_links_status_target_missing")).toBeTruthy();
     expect(screen.getByText("data_control.share_links_status_web_off")).toBeTruthy();
+    expect(screen.queryByLabelText("data_control.share_links_open")).toBeNull();
+    expect(screen.getAllByText("data_control.share_links_target_folder").length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("有效期与类型：显示永不过期或有效期至，视图类型标出", async () => {
+    mocks.listShareLinks.mockResolvedValue([
+      link({ id: "1", token: "t-never", targetName: "Folder Never" }),
+      link({
+        id: "2",
+        token: "t-expiring",
+        targetName: "View Expiring",
+        targetType: "view",
+        expiresAt: "2027-01-27T10:00:00Z",
+      }),
+    ]);
+    render(<ShareLinksSection />);
+
+    await screen.findByText("Folder Never");
+    expect(screen.getByText("data_control.share_links_expires_never")).toBeTruthy();
+    expect(screen.getAllByText("data_control.share_links_target_view").length).toBeGreaterThanOrEqual(1);
+    expect(document.body.textContent).toContain("2027/01/27");
+  });
+
+  it("复制 JSON / Atom 时复制对应完整 URL", async () => {
+    mocks.listShareLinks.mockResolvedValue([link()]);
+    mocks.copyToClipboard.mockResolvedValue(true);
+    render(<ShareLinksSection />);
+
+    await screen.findByText("Folder A");
+    fireEvent.click(screen.getByLabelText("data_control.share_links_copy_json"));
+    fireEvent.click(screen.getByLabelText("data_control.share_links_copy_atom"));
+
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith(
+      `${window.location.origin}/share/abc123token/json`,
+      "data_control.share_links_copied",
+      "data_control.share_links_copy_failed",
+    );
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith(
+      `${window.location.origin}/share/abc123token/feed.xml`,
+      "data_control.share_links_copied",
+      "data_control.share_links_copy_failed",
+    );
+  });
+
+  it("没有可分享的视图或文件夹时给出提示", async () => {
+    mocks.listShareLinks.mockResolvedValue([]);
+    render(<ShareLinksSection />);
+
+    expect(await screen.findByText("data_control.share_links_no_targets")).toBeTruthy();
   });
 
   it("撤销：弹层确认后调用删除接口", async () => {

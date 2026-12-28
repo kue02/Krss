@@ -24,6 +24,14 @@ import { copyToClipboard } from "@/stores/toast-store";
  * 给一个保存视图或文件夹生成只读链接；公开端点不含已读 / 星标 / 静音 / 订阅设置等个人状态。
  * 这里只做管理：创建、复制 / 打开、撤销；列表项实时带目标名与缺失 / 过期 / 网页关闭状态。
  */
+function formatShareDateTime(iso: string | undefined): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export function ShareLinksSection() {
   const { t } = useTranslation();
 
@@ -199,6 +207,12 @@ export function ShareLinksSection() {
             </div>
           </div>
 
+          {targetOptions.length === 0 && (
+            <div className="text-xs text-muted-foreground">
+              {t("data_control.share_links_no_targets")}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="text-sm font-medium">
@@ -236,11 +250,11 @@ export function ShareLinksSection() {
         )}
 
         {/* 已有链接列表 */}
-        {links === null ? (
+        {links === null && !loadError ? (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            {t("data_control.share_links_load_failed")}
+            {t("data_control.share_links_loading")}
           </div>
-        ) : links.length === 0 ? (
+        ) : links === null ? null : links.length === 0 ? (
           <div className="text-xs text-muted-foreground">
             {t("data_control.share_links_empty")}
           </div>
@@ -248,8 +262,18 @@ export function ShareLinksSection() {
           <ul className="space-y-2">
             {links.map((link) => {
               const webURL = shareWebURL(link.token);
+              const typeLabel =
+                link.targetType === "view"
+                  ? t("data_control.share_links_target_view")
+                  : t("data_control.share_links_target_folder");
+              const expiresLabel = link.expired
+                ? t("data_control.share_links_status_expired")
+                : link.expiresAt
+                  ? t("data_control.share_links_expires_at", {
+                      date: formatShareDateTime(link.expiresAt),
+                    })
+                  : t("data_control.share_links_expires_never");
               const statuses = [
-                link.expired ? t("data_control.share_links_status_expired") : "",
                 link.targetMissing
                   ? t("data_control.share_links_status_target_missing")
                   : "",
@@ -257,6 +281,8 @@ export function ShareLinksSection() {
                   ? t("data_control.share_links_status_web_off")
                   : "",
               ].filter(Boolean);
+              const canOpenWeb =
+                link.webEnabled && !link.expired && !link.targetMissing;
               return (
                 <li
                   key={link.id}
@@ -267,6 +293,9 @@ export function ShareLinksSection() {
                       <span className="truncate text-sm font-medium">
                         {link.targetName || link.token}
                       </span>
+                      <span className="text-[11px] text-muted-foreground">
+                        {typeLabel}
+                      </span>
                       {statuses.map((status) => (
                         <span
                           key={status}
@@ -275,6 +304,15 @@ export function ShareLinksSection() {
                           {status}
                         </span>
                       ))}
+                    </div>
+                    <div
+                      className={`mt-0.5 text-[11px] ${
+                        link.expired
+                          ? "text-destructive"
+                          : "text-muted-foreground"
+                      }`}
+                    >
+                      {expiresLabel}
                     </div>
                     <code className="mt-0.5 block truncate font-mono text-xs text-muted-foreground">
                       {webURL}
@@ -311,7 +349,7 @@ export function ShareLinksSection() {
                     <Atom className="size-3.5" />
                     {t("data_control.share_links_copy_atom")}
                   </Button>
-                  {link.webEnabled && (
+                  {canOpenWeb && (
                     <Button
                       size="sm"
                       variant="outline"

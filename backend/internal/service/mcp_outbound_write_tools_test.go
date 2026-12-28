@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -562,4 +563,170 @@ func waitForSignal(t *testing.T, ch <-chan struct{}) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("等待后台任务信号超时")
 	}
+}
+
+// ---------------------------------------------------------------------------
+// 独立审查补充：边界与错误路径
+// ---------------------------------------------------------------------------
+
+func TestOutboundWrite_MarkAllRead_BeforeCutoff(t *testing.T) {
+	f := newWriteFixture(t)
+	ctx := context.Background()
+	f.enableWrite(t, ctx)
+
+	feedID := testutil.SeedFeed(t, f.db, model.Feed{Title: "F", URL: "https://example.com/feed"})
+	old := testutil.SeedEntry(t, f.db, model.Entry{
+		FeedID: feedID, Title: stringPtr("old"), Read: false,
+		PublishedAt: timePtr(time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)),
+	})
+	recent := testutil.SeedEntry(t, f.db, model.Entry{
+		FeedID: feedID, Title: stringPtr("recent"), Read: false,
+		PublishedAt: timePtr(time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)),
+	})
+
+	// 预览：before 只命中 2026-06-01 之前发布的 old
+	result, err := f.outbound.CallTool(ctx, "mark_all_read", map[string]any{"before": "2026-06-01T00:00:00Z"})
+	require.NoError(t, err)
+	payload := decodeResult(t, result)
+	require.Equal(t, true, payload["preview"])
+	require.Equal(t, 1, intPayload(t, payload["count"]))
+
+	// 执行
+	result, err = f.outbound.CallTool(ctx, "mark_all_read", map[string]any{"before": "2026-06-01T00:00:00Z", "confirm": true})
+	require.NoError(t, err)
+	require.Equal(t, 1, intPayload(t, decodeResult(t, result)["affectedCount"]))
+
+	entries, err := f.entryRepo.List(ctx, repository.EntryListFilter{})
+	require.NoError(t, err)
+	readByID := map[int64]bool{}
+	for _, e := range entries {
+		readByID[e.ID] = e.Read
+	}
+	require.True(t, readByID[old])
+	require.False(t, readByID[recent])
+
+	// 非法 before
+	_, err = f.outbound.CallTool(ctx, "mark_all_read", map[string]any{"before": "not-a-time"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "RFC3339")
+}
+
+func TestOutboundWrite_SummarizeEntry_LocalFallback(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	f := newWriteFixture(t)
+	ctx := context.Background()
+	f.enableWrite(t, ctx)
+
+	entryID := testutil.SeedEntry(t, f.db, model.Entry{
+		FeedID:  testutil.SeedFeed(t, f.db, model.Feed{Title: "F", URL: "https://example.com/feed"}),
+		Title:   stringPtr("标题"),
+		Content: stringPtr("<p>正文内容，足够总结一段。</p>"),
+	})
+	ai := servicemock.NewMockAIService(ctrl)
+	f.outbound = service.NewMCPOutboundService(f.settings, mustEntryService(f), f.feedRepo, f.folderRepo).
+		WithWriteDependencies(nil, nil, nil, ai)
+
+	ai.EXPECT().GetCachedSummary(gomock.Any(), entryID, false).Return(nil, nil)
+	ai.EXPECT().Summarize(gomock.Any(), entryID, gomock.Any(), "标题", false).
+		Return(nil, nil, errors.New("模型未配置"))
+	ai.EXPECT().SummarizeLocal(gomock.Any(), entryID, gomock.Any(), "标题", false).
+		Return("本地规则摘要", nil)
+
+	result, err := f.outbound.CallTool(ctx, "summarize_entry", map[string]any{"entryId": strconv.FormatInt(entryID, 10)})
+	require.NoError(t, err)
+	payload := decodeResult(t, result)
+	require.Equal(t, false, payload["cached"])
+	require.Equal(t, "本地规则摘要", payload["summary"])
+}
+
+func TestOutboundWrite_TranslateEntry_NotConfigured(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	f := newWriteFixture(t)
+	ctx := context.Background()
+	f.enableWrite(t, ctx)
+
+	entryID := testutil.SeedEntry(t, f.db, model.Entry{
+		FeedID:  testutil.SeedFeed(t, f.db, model.Feed{Title: "F", URL: "https://example.com/feed"}),
+		Title:   stringPtr("标题"),
+		Content: stringPtr("<p>原文段落。</p>"),
+	})
+	ai := servicemock.NewMockAIService(ctrl)
+	f.outbound = service.NewMCPOutboundService(f.settings, mustEntryService(f), f.feedRepo, f.folderRepo).
+		WithWriteDependencies(nil, nil, nil, ai)
+
+	ai.EXPECT().GetCachedTranslation(gomock.Any(), entryID, false).Return(nil, nil)
+	ai.EXPECT().TranslateBlocks(gomock.Any(), entryID, gomock.Any(), "标题", false).
+		Return(nil, nil, nil, errors.New("翻译模型未配置"))
+
+	_, err := f.outbound.CallTool(ctx, "translate_entry", map[string]any{"entryId": strconv.FormatInt(entryID, 10)})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "翻译模型未配置")
+}
+
+func TestOutboundWrite_CreateRule_ServiceErrorPassthrough(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	f := newWriteFixture(t)
+	ctx := context.Background()
+	f.enableWrite(t, ctx)
+
+	filters := servicemock.NewMockFilterService(ctrl)
+	f.outbound = service.NewMCPOutboundService(f.settings, mustEntryService(f), f.feedRepo, f.folderRepo).
+		WithWriteDependencies(nil, nil, filters, nil)
+
+	filters.EXPECT().Create(gomock.Any(), gomock.Any()).Return(model.Filter{}, errors.New("校验失败：动作不合法"))
+	_, err := f.outbound.CallTool(ctx, "create_rule", map[string]any{"name": "坏规则"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "动作不合法")
+}
+
+func TestOutboundWrite_ListRules_KindView(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	f := newWriteFixture(t)
+	ctx := context.Background()
+	f.enableWrite(t, ctx)
+
+	filters := servicemock.NewMockFilterService(ctrl)
+	f.outbound = service.NewMCPOutboundService(f.settings, mustEntryService(f), f.feedRepo, f.folderRepo).
+		WithWriteDependencies(nil, nil, filters, nil)
+
+	rule := model.Filter{ID: 1, Name: "规则", Kind: model.FilterKindRule, Enabled: true, ScopeType: model.FilterScopeAll}
+	view := model.Filter{ID: 2, Name: "视图", Kind: model.FilterKindView, Enabled: true, ScopeType: model.FilterScopeView, ScopeView: "picture"}
+	filters.EXPECT().List(gomock.Any()).Return([]model.Filter{rule, view}, nil)
+
+	result, err := f.outbound.CallTool(ctx, "list_rules", map[string]any{"kind": "view"})
+	require.NoError(t, err)
+	payload := decodeResult(t, result)
+	require.Equal(t, 1, intPayload(t, payload["count"]))
+	rules, ok := payload["rules"].([]any)
+	require.True(t, ok)
+	require.Len(t, rules, 1)
+	first, ok := rules[0].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "view", first["kind"])
+}
+
+func TestOutboundWrite_AddFeed_FolderNotFound(t *testing.T) {
+	f := newWriteFixture(t)
+	ctx := context.Background()
+	f.enableWrite(t, ctx)
+
+	clientFactory := network.NewClientFactoryForTest(&http.Client{})
+	feedSvc := service.NewFeedService(f.feedRepo, f.folderRepo, f.entryRepo, nil, nil, clientFactory, nil, nil)
+	f.outbound = service.NewMCPOutboundService(f.settings, mustEntryService(f), f.feedRepo, f.folderRepo).
+		WithWriteDependencies(feedSvc, nil, nil, nil)
+
+	_, err := f.outbound.CallTool(ctx, "add_feed", map[string]any{
+		"url":      "https://example.com/rss-missing-folder",
+		"folderId": "999999",
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "不存在")
 }

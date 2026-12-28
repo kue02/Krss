@@ -22,6 +22,8 @@ interface OfflineCacheState {
   flushPending: () => Promise<void>;
 }
 
+let activePrefetch: AbortController | null = null;
+
 const EMPTY_STATS: OfflineCacheStats = {
   entries: 0,
   bytes: 0,
@@ -42,21 +44,28 @@ export const useOfflineCacheStore = create<OfflineCacheState>((set, get) => ({
 
   runPrefetch: async () => {
     if (get().isPrefetching) return;
+    const controller = new AbortController();
+    activePrefetch = controller;
     set({ isPrefetching: true, progress: { checked: 0, total: 0 } });
     try {
       await runOfflineCache(
         {
           onProgress: (progress) => set({ progress }),
+          signal: controller.signal,
         },
         productionDeps,
       );
     } finally {
+      if (activePrefetch === controller) activePrefetch = null;
       set({ isPrefetching: false });
       await get().refreshStats();
     }
   },
 
   clearCache: async () => {
+    // 取消正在跑的预取，避免清空后又写回半截缓存。
+    activePrefetch?.abort();
+    activePrefetch = null;
     await clearOfflineCache();
     await get().refreshStats();
   },

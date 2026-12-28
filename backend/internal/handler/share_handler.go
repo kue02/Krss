@@ -5,6 +5,7 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -216,7 +217,7 @@ func (h *ShareHandler) HandleJSON(c echo.Context) error {
 		resp.Entries = append(resp.Entries, shareJSONEntry{
 			ID:          idToString(entry.Entry.ID),
 			Title:       derefStr(entry.Entry.Title),
-			URL:         derefStr(entry.Entry.URL),
+			URL:         safeEntryURL(derefStr(entry.Entry.URL)),
 			Author:      derefStr(entry.Entry.Author),
 			FeedTitle:   entry.FeedTitle,
 			PublishedAt: formatShareTime(entry.Entry.PublishedAt),
@@ -245,12 +246,12 @@ type atomText struct {
 }
 
 type atomEntry struct {
-	ID      string     `xml:"id"`
-	Title   string     `xml:"title"`
-	Links   []atomLink `xml:"link"`
-	Updated string     `xml:"updated"`
+	ID      string      `xml:"id"`
+	Title   string      `xml:"title"`
+	Links   []atomLink  `xml:"link"`
+	Updated string      `xml:"updated"`
 	Author  *atomAuthor `xml:"author,omitempty"`
-	Summary *atomText  `xml:"summary,omitempty"`
+	Summary *atomText   `xml:"summary,omitempty"`
 }
 
 type atomFeed struct {
@@ -281,16 +282,16 @@ func (h *ShareHandler) HandleAtom(c echo.Context) error {
 	}
 
 	feed := atomFeed{
-		XMLNS: "http://www.w3.org/2005/Atom",
-		ID:    "urn:krss:share:" + token,
-		Title: data.Summary.TargetName,
+		XMLNS:   "http://www.w3.org/2005/Atom",
+		ID:      "urn:krss:share:" + token,
+		Title:   data.Summary.TargetName,
 		Updated: formatShareTime(updatedAt(data.Summary, data.Entries)),
 		Links: []atomLink{
 			{Rel: "self", Href: absoluteURL(c, "/share/"+token+"/feed.xml"), Type: "application/atom+xml"},
 		},
 	}
 	for _, entry := range data.Entries {
-		entryURL := derefStr(entry.Entry.URL)
+		entryURL := safeEntryURL(derefStr(entry.Entry.URL))
 		linkHref := entryURL
 		if linkHref == "" {
 			linkHref = absoluteURL(c, "/share/"+token)
@@ -321,20 +322,20 @@ func (h *ShareHandler) HandleAtom(c echo.Context) error {
 
 // shareHTMLItem 网页版只读页单条。
 type shareHTMLItem struct {
-	Title  string
-	URL    string
-	Byline string
+	Title   string
+	URL     string
+	Byline  string
 	Summary string
 }
 
 type shareHTMLPage struct {
-	Title    string
-	Updated  string
-	Count    int
-	AtomURL  string
-	JSONURL  string
-	Items    []shareHTMLItem
-	IsEmpty  bool
+	Title   string
+	Updated string
+	Count   int
+	AtomURL string
+	JSONURL string
+	Items   []shareHTMLItem
+	IsEmpty bool
 }
 
 var shareHTMLTemplate = template.Must(template.New("share").Parse(shareHTMLTemplateSrc))
@@ -353,11 +354,11 @@ func (h *ShareHandler) HandleHTML(c echo.Context) error {
 	token := c.Param("token")
 	summary, err := h.svc.ResolvePublic(c.Request().Context(), token)
 	if err != nil {
-		return writeSharePublicError(c, err)
+		return writeShareHTMLError(c, err)
 	}
 	data, err := h.svc.Entries(c.Request().Context(), token, 0)
 	if err != nil {
-		return writeSharePublicError(c, err)
+		return writeShareHTMLError(c, err)
 	}
 
 	page := shareHTMLPage{
@@ -379,7 +380,7 @@ func (h *ShareHandler) HandleHTML(c echo.Context) error {
 		}
 		page.Items = append(page.Items, shareHTMLItem{
 			Title:   derefStr(entry.Entry.Title),
-			URL:     derefStr(entry.Entry.URL),
+			URL:     safeEntryURL(derefStr(entry.Entry.URL)),
 			Byline:  byline,
 			Summary: plainShareSummary(entry.Entry.ReadableContent, entry.Entry.Content),
 		})
@@ -410,6 +411,39 @@ func writeSharePublicError(c echo.Context, err error) error {
 	}
 }
 
+// writeShareHTMLError 网页版只读页的错误极简页（JSON / Atom 端点仍回结构化错误体）。
+func writeShareHTMLError(c echo.Context, err error) error {
+	status := http.StatusInternalServerError
+	title := "无法访问"
+	message := "分享链接暂时无法打开，请稍后再试。"
+	switch {
+	case errors.Is(err, service.ErrShareNotFound),
+		errors.Is(err, service.ErrShareTargetMissing),
+		errors.Is(err, service.ErrShareWebDisabled):
+		status = http.StatusNotFound
+		title = "链接不存在或已关闭"
+		message = "这个只读分享链接不存在、已撤销或已关闭网页版。"
+	case errors.Is(err, service.ErrShareExpired):
+		status = http.StatusGone
+		title = "链接已过期"
+		message = "这个只读分享链接已超过有效期。"
+	case errors.Is(err, service.ErrNotFound):
+		status = http.StatusNotFound
+		title = "内容不存在"
+		message = "分享的目标内容已被删除。"
+	case errors.Is(err, service.ErrInvalid):
+		status = http.StatusBadRequest
+		title = "请求不合法"
+		message = "分享链接地址不合法。"
+	default:
+		logger.Error("share html request failed", "module", "handler", "action", "request", "resource", "share", "result", "failed", "error", err)
+	}
+	applyShareSecurityHeaders(c)
+	c.Response().Header().Set(echo.HeaderContentType, "text/html; charset=utf-8")
+	c.Response().WriteHeader(status)
+	return shareErrorTemplate.Execute(c.Response(), shareErrorPage{Title: title, Message: message})
+}
+
 // applyShareSecurityHeaders 公开端点统一安全头（不暴露设置 / 凭据，禁被嵌入与索引）。
 func applyShareSecurityHeaders(c echo.Context) {
 	h := c.Response().Header()
@@ -424,7 +458,7 @@ func toShareLinkResponse(summary service.ShareLinkSummary) shareLinkResponse {
 	resp := shareLinkResponse{
 		ID:            idToString(summary.ID),
 		Token:         summary.Token,
-		TargetType:   summary.TargetType,
+		TargetType:    summary.TargetType,
 		TargetID:      idToString(summary.TargetID),
 		TargetName:    summary.TargetName,
 		TargetMissing: summary.TargetMissing,
@@ -469,14 +503,40 @@ func plainShareSummary(readable, content *string) string {
 	return plain
 }
 
-// updatedAt 取最新条目时间，回落链接创建时间。
+// updatedAt 取全部条目里最新的发布时间，回落链接创建时间。
 func updatedAt(summary service.ShareLinkSummary, entries []service.ShareEntry) *time.Time {
+	var latest *time.Time
 	for _, entry := range entries {
-		if entry.Entry.PublishedAt != nil {
-			return entry.Entry.PublishedAt
+		published := entry.Entry.PublishedAt
+		if published == nil {
+			continue
+		}
+		if latest == nil || published.After(*latest) {
+			latest = published
 		}
 	}
+	if latest != nil {
+		return latest
+	}
 	return &summary.CreatedAt
+}
+
+// safeEntryURL 对外条目链接只放行 http(s)，剥掉 javascript: / data: 等危险 scheme。
+func safeEntryURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return ""
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+		return trimmed
+	default:
+		return ""
+	}
 }
 
 func formatShareTime(t *time.Time) string {
@@ -486,17 +546,35 @@ func formatShareTime(t *time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// absoluteURL 用请求 Host 拼绝对地址；Host 缺失时回落相对路径。
+// absoluteURL 用请求 Host 拼绝对地址；Host 缺失或形状不合法时回落相对路径
+// （防 Host 头注入污染公开 Feed 里的链接）。
 func absoluteURL(c echo.Context, path string) string {
 	req := c.Request()
-	if req.Host == "" {
+	host := strings.TrimSpace(req.Host)
+	if host == "" || !isValidShareHost(host) {
 		return path
 	}
 	scheme := "http"
 	if req.TLS != nil {
 		scheme = "https"
 	}
-	return scheme + "://" + req.Host + path
+	return scheme + "://" + host + path
+}
+
+// isValidShareHost 只允许 host:port / [ipv6]:port 这类字面形状。
+func isValidShareHost(host string) bool {
+	if len(host) > 255 {
+		return false
+	}
+	for _, r := range host {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '.', r == '-', r == ':', r == '[', r == ']':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 const shareHTMLTemplateSrc = `<!doctype html>
@@ -549,6 +627,41 @@ const shareHTMLTemplateSrc = `<!doctype html>
     {{end}}
   </ol>
   {{end}}
+  <footer>由 Krss 生成 · 只读分享</footer>
+</main>
+</body>
+</html>`
+
+// shareErrorPage 公开网页版极简错误页数据。
+type shareErrorPage struct {
+	Title   string
+	Message string
+}
+
+var shareErrorTemplate = template.Must(template.New("share_error").Parse(shareErrorTemplateSrc))
+
+const shareErrorTemplateSrc = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Krss 只读分享</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f7f4ee; color: #1a1714; font-family: -apple-system, BlinkMacSystemFont, "MiSans", "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif; line-height: 1.6; }
+  main { max-width: 720px; margin: 0 auto; padding: 64px 20px; }
+  .kicker { font-size: 12px; letter-spacing: .08em; color: #8a8071; }
+  h1 { font-size: 22px; margin: 8px 0 6px; }
+  p { font-size: 14px; color: #6b6357; margin: 0; }
+  footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid #e3ddd2; font-size: 12px; color: #8a8071; }
+</style>
+</head>
+<body>
+<main>
+  <div class="kicker">只读分享</div>
+  <h1>{{.Title}}</h1>
+  <p>{{.Message}}</p>
   <footer>由 Krss 生成 · 只读分享</footer>
 </main>
 </body>

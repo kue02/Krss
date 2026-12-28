@@ -1146,7 +1146,11 @@
     "offline_clear_confirm_title": "Clear offline cache?",
     "offline_clear_confirm_body": "Cached article content and images will be removed. Pending offline actions are kept and will still sync when you're back online.",
     "offline_clear_confirm": "Clear",
-    "offline_clear_failed": "Clear failed"
+    "offline_clear_failed": "Clear failed",
+    "share_links_expires_never": "Never expires",
+    "share_links_expires_at": "Expires {{date}}",
+    "share_links_loading": "Loading…",
+    "share_links_no_targets": "No views or folders to share yet. Create a saved view in Automation or a folder first."
   },
   "user": {
     "profile": "Profile",
