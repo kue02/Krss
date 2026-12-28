@@ -4,6 +4,7 @@ import {
   deleteFeed,
   updateFeed,
   updateFeedType,
+  moveFeedToFolder,
   updateFeedAI,
   updateFeedProxy,
 } from "@/api";
@@ -47,6 +48,21 @@ export function useUpdateFeed() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["feeds"] });
       // 保存后编辑弹窗顶部统计条要重取（名字/文件夹等改动保存一次就刷新）
+      queryClient.invalidateQueries({ queryKey: ["feed-stats"] });
+    },
+  });
+}
+
+/** 只挪文件夹（即时保存用）：不触发标题重抓，写成功后刷新订阅列表/文件夹树/未读数 */
+export function useMoveFeedToFolder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { id: string; folderId: string | null }) =>
+      moveFeedToFolder(payload.id, payload.folderId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["feeds"] });
+      queryClient.invalidateQueries({ queryKey: ["folders"] });
+      queryClient.invalidateQueries({ queryKey: ["unreadCounts"] });
       queryClient.invalidateQueries({ queryKey: ["feed-stats"] });
     },
   });

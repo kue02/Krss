@@ -116,3 +116,23 @@ k 在原「编辑订阅」弹窗基础上追加三项：
 - 后端测试：repository 统计口径（空 feed、跨 28 天边界、周桶旧→新、未读不计入/只算发布）、service 透传与 1 位小数、handler 200/404/未授权；`make gen` 重生成 mock、`swag init` 重生成文档。
 - 前端测试：`EditFeedDialog.test.tsx` 增加 stats 渲染与占位、文件夹选项过滤与保存 payload、规则分区列表/开关/新建/打开编辑、继承规则折叠、抽屉打开时 Dialog 不关闭、移动端 tab 数量。mock `getFeedStats` / `useUnreadCounts` / `useFolders` / `useFilters`。
 - 验收：ego-browser 桌面 1440×900 + 移动 390×844 实测（含规则抽屉叠加不误关、启停生效、保存名字+文件夹、统计数字与库中一致）；impeccable detect `[]`；全量门禁。
+
+---
+
+# 三期增量（2026-12-28 · 基于二期 `8a45d0d9`）
+
+k 的三期要求（全部在编辑订阅弹窗内）：
+
+1. **文件夹下拉完整层级**：列出与订阅同 `feed.type` 的全部文件夹，按 `parentId` 构树保留任意深度父子层级（跨 type/孤儿父级当根、防环、防重复），兄弟按 `sortOrder` 升序再按 `name.localeCompare` 稳定排序；首项仍「无文件夹 / No folder」；选项按 `depth` 缩进，trigger 选中值仍只显示文件夹名；同名不同层级靠 value 区分；桌面/移动一致。
+2. **最新帖子绿点 + 删除普通 footer / 全部即时保存**：
+   - 「最新帖子」绿点从标签前移到值行相对时间前（`● 3 小时前`），标签保持「最新帖子」不动；无数据 `—` 不显示绿点。
+   - 删除桌面/移动底部普通态「取消 / 保存」footer；冲突态「取消 / 确认合并」放进内联冲突卡片；标题栏/顶部显示轻量非按钮保存反馈（`保存中…` / 短暂 `已保存`，aria-live polite），失败走顶部错误条。
+   - 即时保存：文件夹 change 立即 `PATCH /feeds/:id/folder`（乐观更新，失败回滚 + 错误条）；名字 blur/Enter 保存（trim，未变不发请求，空标题由后端回默认名并同步输入框）；摘要提示词 600ms 防抖 + blur/关闭/卸载 flush，超 2000 字符不请求并内联报错；名字/提示词都走 `PUT /feeds/:id` 且携带当前已保存 title/folderId（不传 summaryPromptReminder 以外的覆盖字段），PUT 串行/读最新 savedRef 防并发互相覆盖；AI/阅读开关 change 立即 `PATCH /feeds/:id/ai` 只发变更字段；代理模式立即 `PATCH /feeds/:id/proxy` 用返回 effective 同步并 pending 禁用控件防竞态；URL 保持铅笔编辑，编辑态 Enter/blur/确认图标提交，取消 X 用 onMouseDown preventDefault 防误提交，先校验格式再 merge preview，冲突内联卡片；规则分区即时保存保留；MCP 向导不动。
+   - `useEffect([feed])` 改为只在打开/切换 `feed.id` 初始化；feeds 查询刷新不重置草稿、不跳回 general 分区。
+   - 规则分区旧文案「右下角保存」等全部改即时/自动保存口径，中英同步。
+3. **底部新增「来自插件 / From plugins」下拉页签**：
+   - 桌面左导航在「网络」后追加第 6 项（名称严格「来自插件 / From plugins」）；移动分段 tab 第 6 项，390 宽容纳且不溢出（移动端可隐藏图标只留文字，规则数量角标保留）。图标 `Puzzle`。
+   - 内容按插件分组、可折叠（下拉）分组：组头 = 插件图标 + 插件显示名（`fetchPlugins` 查询，查不到/失败回退 pluginId）+ 可选条目数 + Chevron；默认展开，组内按 order/id 稳定排序；button `aria-expanded`/`aria-controls`。
+   - 空态：虚线卡片 + Puzzle 图标 +「还没有插件提供编辑订阅设置」+「安装并启用带有编辑订阅设置的插件后，会按插件显示在这里。」中英同步。
+   - 通用宿主机制，不写单插件特判，按 pluginId 合并两类贡献：① 统一 area 渲染：`sdk/plugin` 新增 `AreaFeedEdit = "feed.edit"`（加入 `Areas` 与 `unifiedAreas`），前端 `areas.ts` 的 `AreaName`/`UNIFIED_AREAS` 同步；组内用既有 `AreaEntry`（variant `"settings"`，`block` 可用 block）渲染，`selection={{ feedIds: [String(feed.id)] }}`，order 排序。② 插件自定义沙箱页：`SurfaceFeedEdit Surface = "feed.edit"` 加入 `Surfaces` / 前端 `SURFACES`；registry `isPanelSurface` 允许它（仍要求 `ui:custom` 与安全相对 page 路径；仅接受 page，非 page 的 feed.edit 贡献 warn 丢弃）；组内渲染 `SandboxFrame`，`SandboxFrame` 新增可选 `feed` prop，`createPluginBridge` 的 `host:init` 新增可选 `feed: { id, title?, url?, type? }`（仅传入时出现，不改已有协议字段）；弹窗内沙箱容器稳定高度约 240–280px、内部滚动、带标题/aria。
+   - 测试：sdk `go test ./...` + 后端 `make test`；后端 unified area/manifest 接受 feed.edit、旧轨 page 仅 ui:custom、安全 page、非 page 丢弃；前端分组/折叠/空态/两类合并/feedIds selection/order/插件名回退/bridge+SandboxFrame host:init feed 有无两态；i18n zh/en 同步。
