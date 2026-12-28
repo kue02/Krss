@@ -34,7 +34,7 @@ func TestMigrate_SyncSourceTables(t *testing.T) {
 	require.NoError(t, err)
 	_, err = conn.Exec(`INSERT INTO plugin_sync_entries (plugin_id, remote_entry_key, entry_id, feed_id, created_at) VALUES ('mf', 're', 20, 10, 'now')`)
 	require.NoError(t, err)
-	_, err = conn.Exec(`INSERT INTO plugin_sync_outbox (plugin_id, entry_id, action, created_at, updated_at) VALUES ('mf', 20, 'read', 'now', 'now')`)
+	_, err = conn.Exec(`INSERT INTO plugin_sync_outbox (plugin_id, entry_id, kind, action, created_at, updated_at) VALUES ('mf', 20, 'status', 'read', 'now', 'now')`)
 	require.NoError(t, err)
 	_, err = conn.Exec(`DELETE FROM feeds WHERE id = 10`)
 	require.NoError(t, err)
@@ -51,4 +51,100 @@ func TestMigrate_SyncSourceTables(t *testing.T) {
 	require.NoError(t, err)
 	_, err = conn.Exec(`INSERT INTO plugin_sync_feeds (plugin_id, remote_feed_key, feed_id, created_at) VALUES ('other', 'rf2', 11, 'now')`)
 	require.Error(t, err)
+}
+
+// Migration 83: outbox 拆 status / star 两维度独立排队。
+// 模拟 82 旧库（outbox 无 kind 列、PK (plugin_id, entry_id)）升级 83：旧行保留并按 action 归 kind；
+// 二次 Migrate 幂等；同条目两 kind 可共存；条目删除时 outbox 随行级联清理。
+func TestMigrate_OutboxSplitKindUpgrade(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { conn.Close() })
+
+	_, err = conn.Exec(`INSERT INTO feeds (id, title, url, created_at, updated_at) VALUES (10, 'f', 'https://example.com/f', 'now', 'now')`)
+	require.NoError(t, err)
+	_, err = conn.Exec(`INSERT INTO entries (id, feed_id, hash, url, created_at, updated_at) VALUES
+		(20, 10, 'h1', 'https://example.com/1', 'now', 'now'),
+		(21, 10, 'h2', 'https://example.com/2', 'now', 'now')`)
+	require.NoError(t, err)
+
+	// 退回 82 旧 schema：outbox 无 kind 列、PK 为 (plugin_id, entry_id)。
+	_, err = conn.Exec(`DROP TABLE plugin_sync_outbox`)
+	require.NoError(t, err)
+	_, err = conn.Exec(`
+		CREATE TABLE plugin_sync_outbox (
+			plugin_id  TEXT NOT NULL,
+			entry_id   INTEGER NOT NULL,
+			action     TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			attempts   INTEGER NOT NULL DEFAULT 0,
+			last_error TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (plugin_id, entry_id),
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)`)
+	require.NoError(t, err)
+	_, err = conn.Exec(`INSERT INTO plugin_sync_outbox (plugin_id, entry_id, action, created_at, updated_at, attempts, last_error) VALUES
+		('mf', 20, 'read', 'now', 'now', 1, 'old err'),
+		('mf', 21, 'star', 'now', 'now', 0, '')`)
+	require.NoError(t, err)
+	_, err = conn.Exec(`PRAGMA user_version = 82`)
+	require.NoError(t, err)
+
+	// 升级到 83。
+	require.NoError(t, db.Migrate(conn))
+
+	var version int
+	require.NoError(t, conn.QueryRow(`PRAGMA user_version`).Scan(&version))
+	require.Equal(t, db.SchemaVersion, version)
+
+	// 旧行保留，且按 action 归到对应 kind。
+	type outboxRow struct {
+		entryID  int64
+		kind     string
+		action   string
+		attempts int
+		lastErr  string
+	}
+	rows, err := conn.Query(`SELECT entry_id, kind, action, attempts, last_error FROM plugin_sync_outbox ORDER BY entry_id`)
+	require.NoError(t, err)
+	var upgraded []outboxRow
+	for rows.Next() {
+		var r outboxRow
+		require.NoError(t, rows.Scan(&r.entryID, &r.kind, &r.action, &r.attempts, &r.lastErr))
+		upgraded = append(upgraded, r)
+	}
+	rows.Close()
+	require.Len(t, upgraded, 2)
+	require.Equal(t, int64(20), upgraded[0].entryID)
+	require.Equal(t, "status", upgraded[0].kind)
+	require.Equal(t, "read", upgraded[0].action)
+	require.Equal(t, 1, upgraded[0].attempts)
+	require.Equal(t, "old err", upgraded[0].lastErr)
+	require.Equal(t, int64(21), upgraded[1].entryID)
+	require.Equal(t, "star", upgraded[1].kind)
+	require.Equal(t, "star", upgraded[1].action)
+
+	// 同条目补一条 status 维度：两 kind 共存，不撞三元组主键。
+	_, err = conn.Exec(`INSERT INTO plugin_sync_outbox (plugin_id, entry_id, kind, action, created_at, updated_at, attempts, last_error) VALUES
+		('mf', 21, 'status', 'read', 'now', 'now', 0, '')`)
+	require.NoError(t, err)
+	var count21 int
+	require.NoError(t, conn.QueryRow(`SELECT COUNT(*) FROM plugin_sync_outbox WHERE entry_id = 21`).Scan(&count21))
+	require.Equal(t, 2, count21)
+
+	// 二次 Migrate 幂等：不报错、行数不变。
+	require.NoError(t, db.Migrate(conn))
+	var total int
+	require.NoError(t, conn.QueryRow(`SELECT COUNT(*) FROM plugin_sync_outbox`).Scan(&total))
+	require.Equal(t, 3, total)
+
+	// 级联：删除 entry 20，其 outbox 行一并清掉；entry 21 的两行保留。
+	_, err = conn.Exec(`DELETE FROM entries WHERE id = 20`)
+	require.NoError(t, err)
+	var count20 int
+	require.NoError(t, conn.QueryRow(`SELECT COUNT(*) FROM plugin_sync_outbox WHERE entry_id = 20`).Scan(&count20))
+	require.Equal(t, 0, count20)
+	require.NoError(t, conn.QueryRow(`SELECT COUNT(*) FROM plugin_sync_outbox WHERE entry_id = 21`).Scan(&count21))
+	require.Equal(t, 2, count21)
 }

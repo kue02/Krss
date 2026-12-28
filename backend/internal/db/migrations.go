@@ -1474,6 +1474,87 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create plugin_net_user_hosts index: %w", err)
 	}
 
+	// Migration 83: outbox 拆成 status / star 两维度独立排队。
+	// 旧 PK (plugin_id, entry_id) 让同一条目先已读再星标（或反向）互相覆盖，未发出的维度永远不回写；
+	// 新表 PK (plugin_id, entry_id, kind)，kind ∈ status|star，action 在 kind 内 last-wins。
+	// 事务内重建表并保留旧库已有行（按 action 归 kind），级联删除约束保留；检测到 kind 列已存在则跳过，幂等。
+	if err := migrateOutboxSplitKind(db); err != nil {
+		return fmt.Errorf("migrate outbox split kind: %w", err)
+	}
+
+	return nil
+}
+
+// migrateOutboxSplitKind 重建 plugin_sync_outbox：新增 kind 维度列与三元组主键。
+// 已有行按 action 归 kind（read/unread→status，star/unstar→star）；检测到 kind 列已存在直接跳过。
+func migrateOutboxSplitKind(db *sql.DB) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info('plugin_sync_outbox')`)
+	if err != nil {
+		return fmt.Errorf("inspect outbox columns: %w", err)
+	}
+	hasKind := false
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan outbox column: %w", err)
+		}
+		if name == "kind" {
+			hasKind = true
+		}
+	}
+	rows.Close()
+	if hasKind {
+		return nil
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin outbox kind migration: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`
+		CREATE TABLE plugin_sync_outbox_new (
+			plugin_id  TEXT NOT NULL,
+			entry_id   INTEGER NOT NULL,
+			kind       TEXT NOT NULL,
+			action     TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			attempts   INTEGER NOT NULL DEFAULT 0,
+			last_error TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (plugin_id, entry_id, kind),
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create outbox_new table: %w", err)
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO plugin_sync_outbox_new (plugin_id, entry_id, kind, action, created_at, updated_at, attempts, last_error)
+		SELECT plugin_id, entry_id,
+			CASE WHEN action IN ('star', 'unstar') THEN 'star' ELSE 'status' END,
+			action, created_at, updated_at, attempts, last_error
+		FROM plugin_sync_outbox
+	`); err != nil {
+		return fmt.Errorf("copy outbox rows: %w", err)
+	}
+	// 旧表删除时其索引一并移除；先显式 DROP 旧索引，避免重建后的索引名冲突。
+	if _, err := tx.Exec(`DROP INDEX IF EXISTS idx_plugin_sync_outbox_plugin`); err != nil {
+		return fmt.Errorf("drop old outbox index: %w", err)
+	}
+	if _, err := tx.Exec(`DROP TABLE plugin_sync_outbox`); err != nil {
+		return fmt.Errorf("drop old outbox table: %w", err)
+	}
+	if _, err := tx.Exec(`ALTER TABLE plugin_sync_outbox_new RENAME TO plugin_sync_outbox`); err != nil {
+		return fmt.Errorf("rename outbox_new: %w", err)
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_plugin_sync_outbox_plugin ON plugin_sync_outbox(plugin_id)`); err != nil {
+		return fmt.Errorf("recreate outbox index: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit outbox kind migration: %w", err)
+	}
 	return nil
 }
 

@@ -43,12 +43,29 @@ type PluginSyncEntryLink struct {
 	CreatedAt      string
 }
 
+// outbox 回写维度：status（已读/未读）与 star（星标/取消星标）独立排队。
+const (
+	OutboxKindStatus = "status"
+	OutboxKindStar   = "star"
+)
+
+// outboxKindForAction 把回写动作归到排队维度：read/unread → status，star/unstar → star。
+func outboxKindForAction(action string) string {
+	switch action {
+	case "star", "unstar":
+		return OutboxKindStar
+	default:
+		return OutboxKindStatus
+	}
+}
+
 // PluginSyncOutboxItem 一条待回写变更。RemoteEntryKey 来自映射表 LEFT JOIN（映射缺失时为空串，
-// 调用方应清理这种悬挂行）。
+// 调用方应清理这种悬挂行）。Kind 是排队维度（status/star），同一条目两个维度可各有一行。
 type PluginSyncOutboxItem struct {
 	PluginID       string
 	EntryID        int64
 	RemoteEntryKey string
+	Kind           string
 	Action         string
 	CreatedAt      string
 	UpdatedAt      string
@@ -81,9 +98,10 @@ type PluginSyncRepository interface {
 	ListOutbox(ctx context.Context, pluginID string, limit int) ([]PluginSyncOutboxItem, error)
 	CountOutbox(ctx context.Context, pluginID string) (int, error)
 	PendingOutboxEntryIDs(ctx context.Context, pluginID string, entryIDs []int64) (map[int64]bool, error)
-	// MarkOutboxAccepted 仅当当前行 action 仍等于这次推送的 action 时才删除（期间用户又改了状态则保留最新意图）。
-	MarkOutboxAccepted(ctx context.Context, pluginID string, entryID int64, action string) (bool, error)
-	RecordOutboxFailure(ctx context.Context, pluginID string, entryID int64, action, errMsg string) error
+	// MarkOutboxAccepted 仅当当前行的维度与 action 仍等于这次推送的结果时才删除
+	// （期间用户又改了状态则保留最新意图；同条目另一维度的行不受影响）。
+	MarkOutboxAccepted(ctx context.Context, pluginID string, entryID int64, action, kind string) (bool, error)
+	RecordOutboxFailure(ctx context.Context, pluginID string, entryID int64, action, kind, errMsg string) error
 	DeleteOutbox(ctx context.Context, pluginID string, entryID int64) error
 }
 
@@ -253,15 +271,16 @@ func (r *pluginSyncRepository) DeleteEntryLink(ctx context.Context, pluginID, re
 }
 
 func (r *pluginSyncRepository) EnqueueOutbox(ctx context.Context, pluginID string, entryID int64, action, now string) (bool, error) {
+	kind := outboxKindForAction(action)
 	result, err := r.db.ExecContext(ctx, `
-		INSERT INTO plugin_sync_outbox (plugin_id, entry_id, action, created_at, updated_at, attempts, last_error)
-		SELECT ?, m.entry_id, ?, ?, ?, 0, ''
+		INSERT INTO plugin_sync_outbox (plugin_id, entry_id, kind, action, created_at, updated_at, attempts, last_error)
+		SELECT ?, ?, ?, ?, ?, ?, 0, ''
 		FROM plugin_sync_entries m
 		WHERE m.plugin_id = ? AND m.entry_id = ?
-		ON CONFLICT(plugin_id, entry_id) DO UPDATE SET
+		ON CONFLICT(plugin_id, entry_id, kind) DO UPDATE SET
 			action = excluded.action,
 			updated_at = excluded.updated_at
-	`, pluginID, action, now, now, pluginID, entryID)
+	`, pluginID, entryID, kind, action, now, now, pluginID, entryID)
 	if err != nil {
 		return false, fmt.Errorf("enqueue plugin sync outbox: %w", err)
 	}
@@ -273,9 +292,9 @@ func (r *pluginSyncRepository) EnqueueOutbox(ctx context.Context, pluginID strin
 }
 
 func (r *pluginSyncRepository) EnqueueReadForFilter(ctx context.Context, pluginID string, filter EntryListFilter, now string) (int64, error) {
-	args := []interface{}{pluginID, now, now, pluginID}
-	query := `INSERT INTO plugin_sync_outbox (plugin_id, entry_id, action, created_at, updated_at, attempts, last_error)
-		SELECT ?, e.id, 'read', ?, ?, 0, ''
+	args := []interface{}{pluginID, OutboxKindStatus, now, now, pluginID}
+	query := `INSERT INTO plugin_sync_outbox (plugin_id, entry_id, kind, action, created_at, updated_at, attempts, last_error)
+		SELECT ?, e.id, ?, 'read', ?, ?, 0, ''
 		FROM plugin_sync_entries m
 		JOIN entries e ON e.id = m.entry_id
 		JOIN feeds f ON f.id = e.feed_id
@@ -317,7 +336,7 @@ func (r *pluginSyncRepository) EnqueueReadForFilter(ctx context.Context, pluginI
 			query += " AND e.folded = 0"
 		}
 	}
-	query += ` ON CONFLICT(plugin_id, entry_id) DO UPDATE SET
+	query += ` ON CONFLICT(plugin_id, entry_id, kind) DO UPDATE SET
 		action = excluded.action,
 		updated_at = excluded.updated_at`
 	result, err := r.db.ExecContext(ctx, query, args...)
@@ -333,11 +352,11 @@ func (r *pluginSyncRepository) ListOutbox(ctx context.Context, pluginID string, 
 		limit = 200
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT o.plugin_id, o.entry_id, COALESCE(m.remote_entry_key, ''), o.action, o.created_at, o.updated_at, o.attempts, o.last_error
+		SELECT o.plugin_id, o.entry_id, COALESCE(m.remote_entry_key, ''), o.kind, o.action, o.created_at, o.updated_at, o.attempts, o.last_error
 		FROM plugin_sync_outbox o
 		LEFT JOIN plugin_sync_entries m ON m.plugin_id = o.plugin_id AND m.entry_id = o.entry_id
 		WHERE o.plugin_id = ?
-		ORDER BY o.updated_at ASC, o.entry_id ASC
+		ORDER BY o.updated_at ASC, o.entry_id ASC, o.kind ASC
 		LIMIT ?
 	`, pluginID, limit)
 	if err != nil {
@@ -347,7 +366,7 @@ func (r *pluginSyncRepository) ListOutbox(ctx context.Context, pluginID string, 
 	out := make([]PluginSyncOutboxItem, 0)
 	for rows.Next() {
 		var item PluginSyncOutboxItem
-		if err := rows.Scan(&item.PluginID, &item.EntryID, &item.RemoteEntryKey, &item.Action, &item.CreatedAt, &item.UpdatedAt, &item.Attempts, &item.LastError); err != nil {
+		if err := rows.Scan(&item.PluginID, &item.EntryID, &item.RemoteEntryKey, &item.Kind, &item.Action, &item.CreatedAt, &item.UpdatedAt, &item.Attempts, &item.LastError); err != nil {
 			return nil, err
 		}
 		out = append(out, item)
@@ -393,8 +412,8 @@ func (r *pluginSyncRepository) PendingOutboxEntryIDs(ctx context.Context, plugin
 	return out, rows.Err()
 }
 
-func (r *pluginSyncRepository) MarkOutboxAccepted(ctx context.Context, pluginID string, entryID int64, action string) (bool, error) {
-	result, err := r.db.ExecContext(ctx, `DELETE FROM plugin_sync_outbox WHERE plugin_id = ? AND entry_id = ? AND action = ?`, pluginID, entryID, action)
+func (r *pluginSyncRepository) MarkOutboxAccepted(ctx context.Context, pluginID string, entryID int64, action, kind string) (bool, error) {
+	result, err := r.db.ExecContext(ctx, `DELETE FROM plugin_sync_outbox WHERE plugin_id = ? AND entry_id = ? AND kind = ? AND action = ?`, pluginID, entryID, kind, action)
 	if err != nil {
 		return false, fmt.Errorf("delete accepted plugin sync outbox: %w", err)
 	}
@@ -402,13 +421,13 @@ func (r *pluginSyncRepository) MarkOutboxAccepted(ctx context.Context, pluginID 
 	return affected > 0, nil
 }
 
-func (r *pluginSyncRepository) RecordOutboxFailure(ctx context.Context, pluginID string, entryID int64, action, errMsg string) error {
-	// 只有当前行仍是这次推送的 action 时才记失败：期间用户改了状态则保留新 intent、
-	// 不把旧失败的 attempts/错误算到新 action 头上。
+func (r *pluginSyncRepository) RecordOutboxFailure(ctx context.Context, pluginID string, entryID int64, action, kind, errMsg string) error {
+	// 只有当前行仍是这次推送的维度与 action 时才记失败：期间用户改了状态则保留新 intent、
+	// 不把旧失败的 attempts/错误算到新 action 头上；同条目另一维度的行不动。
 	_, err := r.db.ExecContext(ctx, `
 		UPDATE plugin_sync_outbox SET attempts = attempts + 1, last_error = ?
-		WHERE plugin_id = ? AND entry_id = ? AND action = ?
-	`, errMsg, pluginID, entryID, action)
+		WHERE plugin_id = ? AND entry_id = ? AND kind = ? AND action = ?
+	`, errMsg, pluginID, entryID, kind, action)
 	if err != nil {
 		return fmt.Errorf("record plugin sync outbox failure: %w", err)
 	}
