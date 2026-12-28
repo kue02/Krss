@@ -188,7 +188,6 @@ describe("resolveMatchedFeeds", () => {
           feedId: "2",
           feedTitle: "仅后端",
           count: 0,
-          syncSource: { pluginId: "rsshub", label: "RSSHub", icon: "rss" },
         },
       ],
       feeds,
@@ -206,7 +205,7 @@ describe("resolveMatchedFeeds", () => {
     expect(resolved[1]).toMatchObject({
       feedId: "2",
       name: "仅后端",
-      syncSource: { pluginId: "rsshub", label: "RSSHub", icon: "rss" },
     });
+    expect(resolved[1]?.syncSource).toBeUndefined();
   });
 });
