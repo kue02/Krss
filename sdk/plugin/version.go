@@ -8,4 +8,7 @@ package plugin
 //
 // 注意：集合树集成 / 打最终 tag 时，主代理可能把这里 bump 到最终 tag 版本，
 // 不要在本文件写死与 tag 不一致的值。当前对应 tag：sdk/v0.1.3。
-const SDKVersion = "0.1.3"
+//
+// 本批（remote.access 远程访问）新增权限词、/remote-access 路由与 RemoteAccessProvider 契约，
+// 已 bump 到 0.1.4 待发版；合并后打 sdk/v0.1.4 tag 前不要改动。
+const SDKVersion = "0.1.4"

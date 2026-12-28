@@ -529,6 +529,11 @@ func newShellPlugin(manifest pluginManifest) plugin.Plugin {
 		Builtin:     false,
 		Transport:   plugin.TransportHTTP,
 		Network:     manifest.Network,
+		// 停用壳也带 manifest 里的设置 schema / 字典 / 标题：停用态下设置页仍能渲染表单
+		// （勾回来之前先填好配置，比如远程访问插件的 token），而不是整块消失。
+		Settings: manifest.Settings,
+		I18n:     manifest.I18n,
+		Title:    manifest.Title,
 	}}
 }
 
@@ -1298,6 +1303,10 @@ func (p placeholderPlugin) Meta() plugin.Meta {
 		Transport:       plugin.TransportHTTP,
 		Network:         p.manifest.Network,
 		CredentialSites: p.manifest.CredentialSites,
+		// 与停用壳同理：起不来的插件也保留 manifest 设置 schema，排障时能看到并修改配置。
+		Settings: p.manifest.Settings,
+		I18n:     p.manifest.I18n,
+		Title:    p.manifest.Title,
 	}
 }
 func (placeholderPlugin) Actions() []plugin.Action                   { return nil }
