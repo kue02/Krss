@@ -151,6 +151,13 @@ type pluginCatalogItem struct {
 	Permissions []string `json:"permissions,omitempty"`
 	// Sync 同步源通用订阅能力声明（manifest "sync" 段）：订阅写操作、额外字段、文件夹约束、新增路由。
 	Sync *plugin.SyncCapabilities `json:"sync,omitempty"`
+	// Size 外部插件目录静态占用（字节，不含 .home / tmp / 日志 / socket）；内置插件缺省。
+	Size int64 `json:"size,omitempty"`
+	// SDKVersion / MinHostVersion 插件声明的 SDK 与最低宿主版本要求（缺省 = 不限）。
+	SDKVersion     string `json:"sdkVersion,omitempty"`
+	MinHostVersion string `json:"minHostVersion,omitempty"`
+	// Compatibility 相对当前宿主的兼容状态（与安装拦截同一套规则）。
+	Compatibility service.PluginCompatibility `json:"compatibility"`
 }
 
 // toCatalogItems 清单出参（三条路由共用一份映射，别各写一遍）。
@@ -176,9 +183,31 @@ func toCatalogItems(items []plugin.CatalogItem) []pluginCatalogItem {
 			Settings:        item.Settings,
 			Permissions:     item.Permissions,
 			Sync:            item.Sync,
+			SDKVersion:      item.SDKVersion,
+			MinHostVersion:  item.MinHostVersion,
+			Compatibility:   service.CheckPluginCompatibility(item.SDKVersion, item.MinHostVersion),
 		})
 	}
 	return out
+}
+
+// pluginSizeProvider 只由真实现提供（与 DataTokenResolver 同款类型断言，不扩 PluginService 接口逼 mock 跟着改）。
+type pluginSizeProvider interface {
+	PluginSizeBytes(id string) int64
+}
+
+// catalogResponse 组清单出参：纯映射之外，若有真 service 就补外部插件的磁盘占用。
+func (h *PluginHandler) catalogResponse(items []plugin.CatalogItem) pluginCatalogResponse {
+	out := toCatalogItems(items)
+	if provider, ok := h.service.(pluginSizeProvider); ok {
+		for i := range out {
+			if out[i].Builtin {
+				continue
+			}
+			out[i].Size = provider.PluginSizeBytes(out[i].ID)
+		}
+	}
+	return pluginCatalogResponse{Plugins: out}
 }
 
 type pluginMirrorSettings interface {
@@ -314,7 +343,7 @@ func (h *PluginHandler) List(c echo.Context) error {
 		logger.Error("plugin catalog failed", "module", "handler", "action", "list", "resource", "plugin", "result", "failed", "error", err)
 		return writeServiceError(c, err)
 	}
-	return c.JSON(http.StatusOK, pluginCatalogResponse{Plugins: toCatalogItems(items)})
+	return c.JSON(http.StatusOK, h.catalogResponse(items))
 }
 
 // SetEnabled godoc
@@ -337,7 +366,7 @@ func (h *PluginHandler) SetEnabled(c echo.Context) error {
 		logger.Error("plugin set enabled failed", "module", "handler", "action", "update", "resource", "plugin", "result", "failed", "id", c.Param("id"), "error", err)
 		return writeServiceError(c, err)
 	}
-	return c.JSON(http.StatusOK, pluginCatalogResponse{Plugins: toCatalogItems(items)})
+	return c.JSON(http.StatusOK, h.catalogResponse(items))
 }
 
 // Uninstall godoc
@@ -359,7 +388,7 @@ func (h *PluginHandler) Uninstall(c echo.Context) error {
 		logger.Error("plugin uninstall failed", "module", "handler", "action", "uninstall", "resource", "plugin", "result", "failed", "id", c.Param("id"), "error", err)
 		return writeServiceError(c, err)
 	}
-	return c.JSON(http.StatusOK, pluginCatalogResponse{Plugins: toCatalogItems(items)})
+	return c.JSON(http.StatusOK, h.catalogResponse(items))
 }
 
 // GetSettings godoc
@@ -569,7 +598,7 @@ func (h *PluginHandler) Rescan(c echo.Context) error {
 		logger.Error("plugin rescan failed", "module", "handler", "action", "rescan", "resource", "plugin", "result", "failed", "error", err)
 		return writeServiceError(c, err)
 	}
-	return c.JSON(http.StatusOK, pluginCatalogResponse{Plugins: toCatalogItems(items)})
+	return c.JSON(http.StatusOK, h.catalogResponse(items))
 }
 
 // UploadPlugin godoc
@@ -611,7 +640,7 @@ func (h *PluginHandler) UploadPlugin(c echo.Context) error {
 		logger.Error("plugin upload failed", "module", "handler", "action", "upload", "resource", "plugin", "result", "failed", "filename", fh.Filename, "error", err)
 		return writeServiceError(c, err)
 	}
-	return c.JSON(http.StatusCreated, pluginCatalogResponse{Plugins: toCatalogItems(items)})
+	return c.JSON(http.StatusCreated, h.catalogResponse(items))
 }
 
 // pluginDataValueResponse 单键出参：键 + 不透明值（插件自己的 JSON 字符串，本体不动）。
@@ -1490,5 +1519,5 @@ func (h *PluginHandler) InstallFromMarket(c echo.Context) error {
 		logger.Error("plugin market install failed", "module", "handler", "action", "install", "resource", "plugin", "result", "failed", "id", req.ID, "error", err)
 		return writeServiceError(c, err)
 	}
-	return c.JSON(http.StatusCreated, pluginCatalogResponse{Plugins: toCatalogItems(items)})
+	return c.JSON(http.StatusCreated, h.catalogResponse(items))
 }

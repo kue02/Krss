@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -299,4 +300,33 @@ func TestRenderReadme(t *testing.T) {
 	require.NotContains(t, got, "alert(1)")
 	require.Contains(t, got, "<!-- raw HTML omitted -->")
 	require.Contains(t, got, "<strong>粗体</strong>")
+}
+
+func TestFetchPluginMarket_DecoratesPlatformSizeAndCompatibility(t *testing.T) {
+	reg := fmt.Sprintf(`{"version":1,"plugins":[{
+      "id":"future","name":"未来插件","version":"1.0.0",
+      "sdkVersion":"0.2.0","minHostVersion":"99.99.99",
+      "platforms":{%q:{"url":"https://example.com/a.zip","sha256":"abc","size":34567}}
+    }]}`, platformKey())
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(reg))
+	}))
+	defer ts.Close()
+
+	items, err := FetchPluginMarket(context.Background(), ts.Client(), ts.URL)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.Equal(t, int64(34567), items[0].Size, "取当前平台包大小")
+	require.False(t, items[0].Compatibility.Compatible)
+	require.Len(t, items[0].Compatibility.Issues, 2)
+	require.Equal(t, PluginCompatSDKMinor, items[0].Compatibility.Issues[0].Code)
+	require.Equal(t, PluginCompatHostTooOld, items[0].Compatibility.Issues[1].Code)
+}
+
+func TestDecorateMarketItem_MissingPlatformSizeZero(t *testing.T) {
+	item := MarketItem{Platforms: map[string]MarketPlatform{"not-this-platform": {Size: 99}}}
+	decorateMarketItem(&item)
+	require.Zero(t, item.Size)
+	require.True(t, item.Compatibility.Compatible)
+	require.Empty(t, item.Compatibility.Issues)
 }

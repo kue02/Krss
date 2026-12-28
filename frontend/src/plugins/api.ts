@@ -1,5 +1,6 @@
 import { ApiError, request } from "@/api";
 import type {
+  PluginCompatibility,
   PluginContribution,
   PluginDecoration,
   PluginInvokeResult,
@@ -511,10 +512,14 @@ export type MarketPlugin = {
   hosts?: string[];
   /** 平台键（linux-amd64 / darwin-arm64 …）→ 下载信息 */
   platforms: Record<string, { url: string; sha256: string; size: number }>;
+  /** 当前平台的安装包大小（字节，后端按当前平台取 platforms[platform].size；无包时缺省） */
+  size?: number;
   /** 插件构建所用 SDK 版本（缺省 = 旧插件，不校验）；后端安装时校验兼容性 */
   sdkVersion?: string;
   /** 插件要求的最低宿主版本（缺省 = 不限制）；后端安装时校验，低于当前宿主版本会拒绝 */
   minHostVersion?: string;
+  /** 相对当前宿主的版本兼容状态（后端算好；旧后端缺省时前端按兼容处理） */
+  compatibility?: PluginCompatibility;
   installed: boolean;
   installedVersion?: string;
   updateAvailable: boolean;

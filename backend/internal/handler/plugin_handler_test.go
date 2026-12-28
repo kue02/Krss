@@ -91,6 +91,45 @@ func TestPluginHandler_List(t *testing.T) {
 	require.True(t, resp.Plugins[0].Actions[0].Enabled)
 }
 
+func TestPluginHandler_ListIncludesRequirementsAndCompatibility(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	items := []plugin.CatalogItem{{
+		Meta: plugin.Meta{
+			ID:             "future",
+			Name:           "Future",
+			Version:        "1.0.0",
+			SDKVersion:     "0.2.0",
+			MinHostVersion: "99.99.99",
+		},
+		Enabled: true,
+	}}
+	svc := mock.NewMockPluginService(ctrl)
+	svc.EXPECT().Catalog(gomock.Any()).Return(items, nil)
+
+	h := handler.NewPluginHandler(svc)
+	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins", nil)
+	require.NoError(t, h.List(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp struct {
+		Plugins []struct {
+			SDKVersion     string                      `json:"sdkVersion"`
+			MinHostVersion string                      `json:"minHostVersion"`
+			Compatibility  service.PluginCompatibility `json:"compatibility"`
+		} `json:"plugins"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp.Plugins, 1)
+	require.Equal(t, "0.2.0", resp.Plugins[0].SDKVersion)
+	require.Equal(t, "99.99.99", resp.Plugins[0].MinHostVersion)
+	require.False(t, resp.Plugins[0].Compatibility.Compatible)
+	require.Len(t, resp.Plugins[0].Compatibility.Issues, 2)
+	require.Equal(t, service.PluginCompatSDKMinor, resp.Plugins[0].Compatibility.Issues[0].Code)
+	require.Equal(t, service.PluginCompatHostTooOld, resp.Plugins[0].Compatibility.Issues[1].Code)
+}
+
 // TestPluginHandler_List_CarriesSettings 目录项必须带出 settings（契约 v2 §3.2）：
 // 之前手写投影漏了 Settings 字段，前端拿不到 schema 就 fallback legacy。
 func TestPluginHandler_List_CarriesSettings(t *testing.T) {

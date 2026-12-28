@@ -37,12 +37,34 @@ export interface PluginSection {
   fields: PluginField[];
 }
 
+/** 插件一条版本要求不满足：结构与后端 service.PluginCompatIssue 对齐。 */
+export interface PluginCompatIssue {
+  /** sdk_major | sdk_minor | sdk_too_old | host_too_old */
+  code: string;
+  requiredVersion: string;
+  currentVersion: string;
+}
+
+/** 插件相对当前宿主的版本兼容状态（后端按安装拦截同一套规则算好）。 */
+export interface PluginCompatibility {
+  compatible: boolean;
+  issues?: PluginCompatIssue[];
+}
+
 export interface PluginMeta {
   id: string;
   name: string;
   description: string;
   version: string;
   builtin: boolean;
+  /** 外部插件目录静态占用（字节；不含 .home / tmp / 日志 / socket）；内置插件缺省 */
+  size?: number;
+  /** 插件声明的 SDK 版本要求（缺省 = 不限） */
+  sdkVersion?: string;
+  /** 插件要求的最低 Krss 宿主版本（缺省 = 不限） */
+  minHostVersion?: string;
+  /** 相对当前宿主的兼容判定（后端算好，前端不重写版本比较） */
+  compatibility?: PluginCompatibility;
   /** 55-7b：builtin = 编译进二进制（改代码才需重启）；http = 外部进程（即装即用） */
   transport: "builtin" | "http";
   enabled: boolean;

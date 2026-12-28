@@ -10109,6 +10109,14 @@ const docTemplate = `{
                 "builtin": {
                     "type": "boolean"
                 },
+                "compatibility": {
+                    "description": "Compatibility 相对当前宿主的兼容状态（与安装拦截同一套规则）。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/krss_backend_internal_service.PluginCompatibility"
+                        }
+                    ]
+                },
                 "credentialSites": {
                     "description": "CredentialSites 插件声明要读的站点（契约 v2）；设置页据此渲染「站点凭证」输入框。",
                     "type": "array",
@@ -10132,6 +10140,9 @@ const docTemplate = `{
                     "description": "LastError 外部插件最近一次故障（非空 ⇒ UI 显示「已崩溃 / 起不来」）",
                     "type": "string"
                 },
+                "minHostVersion": {
+                    "type": "string"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -10141,6 +10152,10 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "sdkVersion": {
+                    "description": "SDKVersion / MinHostVersion 插件声明的 SDK 与最低宿主版本要求（缺省 = 不限）。",
+                    "type": "string"
                 },
                 "sections": {
                     "type": "array",
@@ -10155,6 +10170,10 @@ const docTemplate = `{
                             "$ref": "#/definitions/plugin.SettingsSchema"
                         }
                     ]
+                },
+                "size": {
+                    "description": "Size 外部插件目录静态占用（字节，不含 .home / tmp / 日志 / socket）；内置插件缺省。",
+                    "type": "integer"
                 },
                 "source": {
                     "type": "string"
@@ -12057,6 +12076,14 @@ const docTemplate = `{
                 "author": {
                     "type": "string"
                 },
+                "compatibility": {
+                    "description": "Compatibility 相对当前宿主 SDK / 应用版本的兼容判定（与安装拦截共用规则）。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/krss_backend_internal_service.PluginCompatibility"
+                        }
+                    ]
+                },
                 "description": {
                     "type": "string"
                 },
@@ -12116,6 +12143,10 @@ const docTemplate = `{
                 "sdkVersion": {
                     "description": "SDKVersion / MinHostVersion 兼容声明（registry 索引 + 包内 manifest 同源）：\n缺省 = 旧插件，不拦截；显式声明后安装/更新由 checkPluginCompat 校验。",
                     "type": "string"
+                },
+                "size": {
+                    "description": "Size 当前平台安装包大小（字节，取 platforms[当前平台].size）；当前平台无包时缺省。",
+                    "type": "integer"
                 },
                 "source": {
                     "description": "来自哪个源（registry 地址）；只由宿主按来源填",
@@ -12241,6 +12272,34 @@ const docTemplate = `{
                                 "type": "string"
                             }
                         }
+                    }
+                }
+            }
+        },
+        "krss_backend_internal_service.PluginCompatIssue": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "currentVersion": {
+                    "type": "string"
+                },
+                "requiredVersion": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.PluginCompatibility": {
+            "type": "object",
+            "properties": {
+                "compatible": {
+                    "type": "boolean"
+                },
+                "issues": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.PluginCompatIssue"
                     }
                 }
             }

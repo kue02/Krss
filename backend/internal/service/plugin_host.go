@@ -524,16 +524,18 @@ func newShellPlugin(manifest pluginManifest) plugin.Plugin {
 		name = manifest.ID
 	}
 	return shellPlugin{meta: plugin.Meta{
-		ID:          manifest.ID,
-		Name:        name,
-		Description: "外部插件（已停用）——启用后才加载它的能力。",
-		Version:     manifest.Version,
-		Icon:        manifest.Icon,
-		Builtin:     false,
-		Transport:   plugin.TransportHTTP,
-		Permissions: manifest.Permissions,
-		Network:     manifest.Network,
-		Sync:        manifest.Sync,
+		ID:             manifest.ID,
+		Name:           name,
+		Description:    "外部插件（已停用）——启用后才加载它的能力。",
+		Version:        manifest.Version,
+		Icon:           manifest.Icon,
+		SDKVersion:     manifest.SDKVersion,
+		MinHostVersion: manifest.MinHostVersion,
+		Builtin:        false,
+		Transport:      plugin.TransportHTTP,
+		Permissions:    manifest.Permissions,
+		Network:        manifest.Network,
+		Sync:           manifest.Sync,
 	}}
 }
 
@@ -1260,6 +1262,8 @@ func (p placeholderPlugin) Meta() plugin.Meta {
 		Description:     "外部插件（未能启动，详见 lastError）",
 		Version:         p.manifest.Version,
 		Icon:            p.manifest.Icon,
+		SDKVersion:      p.manifest.SDKVersion,
+		MinHostVersion:  p.manifest.MinHostVersion,
 		Builtin:         false,
 		Transport:       plugin.TransportHTTP,
 		Permissions:     p.manifest.Permissions,
@@ -1289,7 +1293,7 @@ func (h *PluginHost) killLocked(p *externalPluginProcess) {
 	cleanupPluginProc(p)
 }
 
-// Decorate 把运行时故障填进清单（Catalog 末尾调；crashed/起不来的插件因此对 UI 可见）。
+// Decorate 把运行时故障与磁盘 manifest 的兼容声明填进清单（Catalog 末尾调；crashed/起不来的插件因此对 UI 可见）。
 func (h *PluginHost) Decorate(items []plugin.CatalogItem) {
 	if h == nil || len(items) == 0 {
 		return
@@ -1297,6 +1301,13 @@ func (h *PluginHost) Decorate(items []plugin.CatalogItem) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for i := range items {
+		// 兼容声明以磁盘 manifest 为信任边界：运行中的插件 /meta 可能来自旧 SDK，不能拿来判版本。
+		if !items[i].Builtin {
+			if manifest, err := h.readManifestLocked(items[i].ID); err == nil {
+				items[i].SDKVersion = manifest.SDKVersion
+				items[i].MinHostVersion = manifest.MinHostVersion
+			}
+		}
 		p, ok := h.procs[items[i].ID]
 		if !ok || p.lastError == "" {
 			continue
