@@ -369,6 +369,7 @@ export function PodcastList({
           onToggleSidebar={onToggleSidebar}
           sidebarVisible={sidebarVisible}
           onSearchClick={onSearchClick}
+          entryView={contentType}
         />
       </MobileDocumentHeader>
 

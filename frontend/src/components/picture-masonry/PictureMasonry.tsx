@@ -746,6 +746,7 @@ export function PictureMasonry({
           onTogglePictureLayout={handleTogglePictureLayout}
           pictureLayoutOrder={pictureLayoutOrder}
           onSearchClick={onSearchClick}
+          entryView={contentType}
         />
       </MobileDocumentHeader>
 

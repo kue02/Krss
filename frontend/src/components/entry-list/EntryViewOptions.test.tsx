@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ENTRY_VIEW_OPTIONS_PANEL_WIDTH,
   useEntryViewOptionsStore,
+  type EntryViewOptionsView,
 } from "@/stores/entry-view-options-store";
 import { EntryViewOptions, EntryViewOptionsPanel } from "./EntryViewOptions";
 
@@ -159,7 +160,7 @@ vi.mock("@/hooks/useReadDecisionSetting", () => ({
 }));
 
 function OptionsHarness(props: {
-  view: "article" | "notification" | "picture" | "video";
+  view: EntryViewOptionsView;
   current: string;
   order: readonly string[];
 }) {
@@ -172,7 +173,7 @@ function OptionsHarness(props: {
 }
 
 function renderOptions(props: {
-  view: "article" | "notification" | "picture" | "video";
+  view: EntryViewOptionsView;
   current: string;
   order: readonly string[];
 }) {
@@ -1130,4 +1131,77 @@ describe("EntryViewOptions · 视图标签与按视图设置", () => {
     );
     expect(within(dialog).queryByText("appearance_view.video_columns")).toBeNull();
   });
+});
+
+describe("EntryViewOptions · 全视图入口与默认标签", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetState();
+  });
+
+  const ALL_VIEWS: EntryViewOptionsView[] = [
+    "recommended",
+    "article",
+    "picture",
+    "notification",
+    "social",
+    "video",
+    "podcast",
+  ];
+  const LAYOUT_VIEWS: EntryViewOptionsView[] = [
+    "article",
+    "notification",
+    "picture",
+    "video",
+  ];
+
+  it.each(ALL_VIEWS)(
+    "%s 视图：触发按钮可打开面板，默认标签落在当前视图",
+    (view) => {
+      renderOptions({ view, current: "", order: [] });
+      const dialog = openPanel();
+      expect(dialog.getAttribute("data-view")).toBe(view);
+      expect(dialog.getAttribute("data-active-view")).toBe(view);
+      const tablist = within(dialog).getByRole("tablist", {
+        name: "entry.view_options_switch_view",
+      });
+      expect(
+        within(tablist)
+          .getByRole("tab", { name: `appearance_view.view_tab_${view}` })
+          .getAttribute("aria-selected"),
+      ).toBe("true");
+    },
+  );
+
+  it.each(ALL_VIEWS.filter((v) => !LAYOUT_VIEWS.includes(v)))(
+    "%s 为非布局视图：面板不渲染布局档位区块，缺 VIEW_CONFIG 不崩溃",
+    (view) => {
+      renderOptions({ view, current: "", order: [] });
+      const dialog = openPanel();
+      expect(
+        within(dialog).queryByRole("group", {
+          name: "entry.view_options_layout",
+        }),
+      ).toBeNull();
+      // 非布局视图仍带已读判定
+      expect(
+        within(dialog).getByRole("tablist", {
+          name: "appearance_view.read_decision",
+        }),
+      ).toBeTruthy();
+    },
+  );
+
+  it.each(LAYOUT_VIEWS)(
+    "%s 为布局视图：面板保留布局档位区块",
+    (view) => {
+      renderOptions({ view, current: "", order: [] });
+      const dialog = openPanel();
+      expect(
+        within(dialog).getByRole("group", {
+          name: "entry.view_options_layout",
+        }),
+      ).toBeTruthy();
+    },
+  );
 });
