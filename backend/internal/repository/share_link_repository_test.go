@@ -27,7 +27,7 @@ func TestShareLinkRepository_CreateGetByTokenRoundTrip(t *testing.T) {
 	link, err := repo.Create(ctx, model.ShareLink{
 		Token:      "token-round-trip",
 		TargetType: model.ShareTargetFeeds,
-		TargetKey: "",
+		TargetKey:  "",
 		FeedIDs:    []int64{11, 22, 33},
 		WebEnabled: true,
 		ExpiresAt:  &expires,

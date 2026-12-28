@@ -147,13 +147,13 @@ type shareLinkScanner func(dest ...any) error
 
 func scanShareLink(scan shareLinkScanner) (model.ShareLink, error) {
 	var (
-		link        model.ShareLink
-		webEnabled  int
-		targetKey   sql.NullString
-		feedIDsRaw  sql.NullString
-		expiresAt   sql.NullString
-		createdAt   string
-		updatedAt   string
+		link       model.ShareLink
+		webEnabled int
+		targetKey  sql.NullString
+		feedIDsRaw sql.NullString
+		expiresAt  sql.NullString
+		createdAt  string
+		updatedAt  string
 	)
 	if err := scan(&link.ID, &link.Token, &link.TargetType, &link.TargetID, &targetKey, &feedIDsRaw,
 		&webEnabled, &expiresAt, &createdAt, &updatedAt); err != nil {
