@@ -51,6 +51,8 @@ import type {
   PluginMeta,
   SyncFeedField,
 } from "@/plugins/types";
+import { SyncFeedFieldControl } from "@/components/settings/SyncFeedFieldControl";
+import { fieldShowsInEdit } from "@/plugins/syncFields";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { cn } from "@/lib/utils";
 import {
@@ -106,12 +108,6 @@ function feedDomain(feed: Feed | null): string | null {
     }
   }
   return null;
-}
-
-/** 插件声明的同步源额外字段是否用于编辑弹层（contexts 缺省视为 ["edit"]）。 */
-function fieldShowsInEdit(field: SyncFeedField): boolean {
-  const contexts = field.contexts ?? ["edit"];
-  return contexts.includes("edit");
 }
 
 type EditSection =
@@ -552,12 +548,13 @@ export function EditFeedDialog({
       {
         areas: AreaContribution[];
         surfaces: PluginContribution[];
+        syncFields: SyncFeedField[];
       }
     >();
     const ensure = (pluginId: string) => {
       let group = groups.get(pluginId);
       if (!group) {
-        group = { areas: [], surfaces: [] };
+        group = { areas: [], surfaces: [], syncFields: [] };
         groups.set(pluginId, group);
       }
       return group;
@@ -589,6 +586,10 @@ export function EditFeedDialog({
       }
       ensure(contribution.plugin).surfaces.push(contribution);
     }
+    // 同步源额外字段并入所属插件的分组（已有 area/surface 贡献时合并到同一张卡片）
+    if (isPluginSource && syncPluginId && syncFields.length > 0) {
+      ensure(syncPluginId).syncFields = syncFields;
+    }
     return [...groups.entries()]
       .map(([pluginId, group]) => ({
         pluginId,
@@ -605,6 +606,15 @@ export function EditFeedDialog({
             order: contribution.order ?? 0,
             contribution,
           })),
+          ...(group.syncFields.length > 0
+            ? [
+                {
+                  kind: "sync" as const,
+                  id: "sync-fields",
+                  order: 0,
+                },
+              ]
+            : []),
         ].sort(
           (a, b) =>
             a.order - b.order ||
@@ -619,6 +629,9 @@ export function EditFeedDialog({
     feedIdForPlugins,
     feedUrlForPlugins,
     feedTypeForPlugins,
+    isPluginSource,
+    syncPluginId,
+    syncFields,
   ]);
 
   const folderById = useMemo(() => {
@@ -1468,78 +1481,28 @@ export function EditFeedDialog({
     setSyncFieldValues(nextValues);
   };
 
-  // 同步源额外字段控件：类型由插件声明决定，宿主只透传原始文本（不解析 / 不执行内容）。
+  // 同步源额外字段控件：与文件夹批量设置共用同一套控件，宿主只透传原始文本。
   const renderSyncFieldControl = (field: SyncFeedField) => {
     const value =
       syncFieldValues[field.id] ??
       feed?.syncFields?.[field.id] ??
       field.default ??
       "";
-    const disabled = syncPluginUnavailable;
-    const inputId = `sync-field-${field.id}`;
-    if (field.type === "textarea") {
-      return (
-        <textarea
-          id={inputId}
-          value={value}
-          onChange={(event) => setSyncFieldValue(field, event.target.value)}
-          onBlur={() => {
-            if (!syncPluginUnavailable) commitSyncField(field);
-          }}
-          placeholder={field.placeholder}
-          disabled={disabled}
-          rows={3}
-          className={cn(
-            fieldClass,
-            "h-auto min-h-[84px] resize-y py-2.5 leading-[1.65]",
-            disabled &&
-              "cursor-not-allowed bg-secondary/50 text-muted-foreground",
-          )}
-        />
-      );
-    }
-    if (field.type === "select") {
-      return (
-        <Select
-          ariaLabel={field.label}
-          value={value}
-          onChange={(next) => {
-            if (syncPluginUnavailable) return;
-            setSyncFieldValue(field, next);
-            commitSyncField(field, next);
-          }}
-          options={(field.options ?? []).map((option) => ({
-            value: option.value,
-            label: option.label,
-          }))}
-          placeholder={field.placeholder}
-          disabled={disabled}
-        />
-      );
-    }
     return (
-      <input
-        id={inputId}
-        type={field.type === "password" ? "password" : "text"}
+      <SyncFeedFieldControl
+        field={field}
         value={value}
-        onChange={(event) => setSyncFieldValue(field, event.target.value)}
+        inputId={`sync-field-${field.id}`}
+        disabled={syncPluginUnavailable}
+        onChange={(next) => setSyncFieldValue(field, next)}
         onBlur={() => {
           if (!syncPluginUnavailable) commitSyncField(field);
         }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            (event.currentTarget as HTMLInputElement).blur();
-          }
+        onSelectChange={(next) => {
+          if (syncPluginUnavailable) return;
+          setSyncFieldValue(field, next);
+          commitSyncField(field, next);
         }}
-        placeholder={field.placeholder}
-        disabled={disabled}
-        autoComplete="off"
-        className={cn(
-          fieldClass,
-          disabled &&
-            "cursor-not-allowed bg-secondary/50 text-muted-foreground",
-        )}
       />
     );
   };
@@ -1735,34 +1698,6 @@ export function EditFeedDialog({
           )}
         </div>
       </section>
-      {/* 同步源额外字段：声明来自插件 manifest 的 sync.feedFields，宿主通用渲染、原样回传 */}
-      {isPluginSource && syncFields.length > 0 && (
-        <section
-          className={cn(cardClass, "p-3.5 md:p-4")}
-          data-testid="sync-fields-card"
-        >
-          <div className="pb-3 text-xs font-semibold tracking-[0.03em] text-muted-foreground">
-            {t("feeds.sync_fields_title")}
-          </div>
-          <div className="flex flex-col gap-3.5">
-            {syncFields.map((field) => (
-              <div key={field.id} className="flex flex-col gap-1.5">
-                <label
-                  htmlFor={`sync-field-${field.id}`}
-                  className={fieldLabelClass}
-                >
-                  {field.label}
-                  {field.required && (
-                    <span className="text-destructive"> *</span>
-                  )}
-                </label>
-                {renderSyncFieldControl(field)}
-                {field.help && <p className={hintClass}>{field.help}</p>}
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
       {/* 16-14：MCP 订阅的取数配置入口（连接/工具 + 编辑按钮，进向导编辑模式） */}
       {isMCPFeed && (
         <section className={cn(cardClass, "px-3.5 py-3 md:px-4")}>
@@ -2148,7 +2083,14 @@ export function EditFeedDialog({
       ) : (
         pluginGroups.map((group, groupIndex) => {
           const meta = pluginMetas[group.pluginId];
-          const pluginName = meta?.name || group.pluginId;
+          const fallbackName =
+            group.pluginId === syncPluginId && syncPluginLabel
+              ? syncPluginLabel
+              : group.pluginId;
+          const pluginName = meta?.name || fallbackName;
+          const isSyncGroup =
+            group.pluginId === syncPluginId &&
+            group.entries.some((entry) => entry.kind === "sync");
           const iconName = meta?.icon;
           const hasIcon = Boolean(iconName && isPluginIconName(iconName));
           const collapsed = Boolean(collapsedPluginGroups[group.pluginId]);
@@ -2206,7 +2148,47 @@ export function EditFeedDialog({
                   id={panelId}
                   className="flex flex-col divide-y divide-border/50 border-t border-border/50"
                 >
+                  {syncPluginUnavailable && isSyncGroup && (
+                    <div
+                      data-slot="sync-plugin-paused"
+                      className="px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground md:px-4"
+                    >
+                      {t("feeds.sync_plugin_paused_edit_hint", {
+                        plugin: syncPluginLabel,
+                      })}
+                    </div>
+                  )}
                   {group.entries.map((entry) => {
+                    if (entry.kind === "sync") {
+                      return (
+                        <div
+                          key="sync-fields"
+                          data-testid="sync-fields-card"
+                          className="flex flex-col gap-3.5 px-3.5 py-3 md:px-4"
+                        >
+                          <div className="text-xs font-semibold tracking-[0.03em] text-muted-foreground">
+                            {t("feeds.sync_fields_title")}
+                          </div>
+                          {syncFields.map((field) => (
+                            <div key={field.id} className="flex flex-col gap-1.5">
+                              <label
+                                htmlFor={`sync-field-${field.id}`}
+                                className={fieldLabelClass}
+                              >
+                                {field.label}
+                                {field.required && (
+                                  <span className="text-destructive"> *</span>
+                                )}
+                              </label>
+                              {renderSyncFieldControl(field)}
+                              {field.help && (
+                                <p className={hintClass}>{field.help}</p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    }
                     if (entry.kind === "area") {
                       const contribution = entry.contribution;
                       // AreaEntry 自身会按 contribution.variant==="entry" 渲染入口形态；
