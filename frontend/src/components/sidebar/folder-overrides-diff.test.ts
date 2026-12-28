@@ -3,6 +3,7 @@ import type { Feed } from "@/types/api";
 import {
   computeFolderOverridesDiff,
   hasOverrideSelection,
+  isPluginFieldDiff,
   type FolderOverrideSelection,
 } from "./folder-overrides-diff";
 
@@ -102,7 +103,11 @@ describe("folder-overrides-diff", () => {
       beforeKey: "feeds.follow_global",
       afterKey: "feeds.reader_mode_off",
     });
-    expect(diff.changed[1]!.diffs[0]!.beforeKey).toBe("feeds.reader_mode_on");
+    const readerBefore = diff.changed[1]!.diffs[0]!;
+    expect(isPluginFieldDiff(readerBefore)).toBe(false);
+    if (!isPluginFieldDiff(readerBefore)) {
+      expect(readerBefore.beforeKey).toBe("feeds.reader_mode_on");
+    }
     expect(diff.changed[1]!.hasCustom).toBe(true);
   });
 
@@ -196,5 +201,106 @@ describe("folder-overrides-diff", () => {
       "proxyMode",
     ]);
     expect(multiple.changed[0]!.hasCustom).toBe(true);
+  });
+
+  it("插件字段：只作用于匹配插件的托管订阅（含嵌套子孙），不碰本地 RSS 与其他插件", () => {
+    const feeds = [
+      feed({ id: "folder-feed", title: "父级订阅", sourceType: "plugin", syncSource: { pluginId: "miniflux" }, syncFields: { scraper_rules: "旧" } }),
+      feed({ id: "child-feed", title: "子级订阅", sourceType: "plugin", syncSource: { pluginId: "miniflux" }, syncFields: { scraper_rules: "" } }),
+      feed({ id: "nested-feed", title: "孙级订阅", sourceType: "plugin", syncSource: { pluginId: "miniflux" }, syncFields: {} }),
+      feed({ id: "other-plugin", title: "别的插件", sourceType: "plugin", syncSource: { pluginId: "other" }, syncFields: { scraper_rules: "旧" } }),
+      feed({ id: "local", title: "本地 RSS" }),
+    ];
+    const diff = computeFolderOverridesDiff(feeds, keepAll, [
+      {
+        pluginId: "miniflux",
+        field: { id: "scraper_rules", label: "采集规则", type: "textarea" },
+        value: "新",
+      },
+    ]);
+    expect(diff.changedIds).toEqual(["folder-feed", "child-feed", "nested-feed"]);
+    expect(diff.standardChangedIds).toEqual([]);
+    expect(diff.pluginUpdates).toEqual([
+      { id: "folder-feed", title: "父级订阅", syncFields: { scraper_rules: "新" } },
+      { id: "child-feed", title: "子级订阅", syncFields: { scraper_rules: "新" } },
+      { id: "nested-feed", title: "孙级订阅", syncFields: { scraper_rules: "新" } },
+    ]);
+    expect(diff.changed[0]!.diffs[0]).toEqual({
+      kind: "plugin",
+      field: "plugin:miniflux:scraper_rules",
+      pluginId: "miniflux",
+      fieldId: "scraper_rules",
+      label: "采集规则",
+      before: "旧",
+      after: "新",
+    });
+  });
+
+  it("显式空串是有效目标值，能与不修改区分；已是空串时不算变化", () => {
+    const feeds = [
+      feed({ id: "nonempty", title: "有值", sourceType: "plugin", syncSource: { pluginId: "miniflux" }, syncFields: { scraper_rules: "旧规则" } }),
+      feed({ id: "empty", title: "空值", sourceType: "plugin", syncSource: { pluginId: "miniflux" }, syncFields: { scraper_rules: "" } }),
+    ];
+    // 不传插件目标（= 不修改）：即使旧值非空也不产生变化
+    expect(computeFolderOverridesDiff(feeds, keepAll).changedIds).toEqual([]);
+    const cleared = computeFolderOverridesDiff(feeds, keepAll, [
+      {
+        pluginId: "miniflux",
+        field: { id: "scraper_rules", label: "采集规则", type: "textarea" },
+        value: "",
+      },
+    ]);
+    expect(cleared.changedIds).toEqual(["nonempty"]);
+    expect(cleared.pluginUpdates).toEqual([
+      { id: "nonempty", title: "有值", syncFields: { scraper_rules: "" } },
+    ]);
+    expect(cleared.changed[0]!.diffs[0]).toMatchObject({
+      kind: "plugin",
+      before: "旧规则",
+      after: "",
+    });
+    expect(cleared.changed[0]!.hasCustom).toBe(true);
+  });
+
+  it("标准覆盖与插件字段同次合并：diff 同时包含两类，标准 feedIds 与插件更新互不污染", () => {
+    const feeds = [
+      feed({
+        id: "f1",
+        title: "订阅一",
+        autoTranslate: false,
+        sourceType: "plugin",
+        syncSource: { pluginId: "miniflux" },
+        syncFields: { scraper_rules: "旧", rewrite_rules: "保留" },
+      }),
+      feed({
+        id: "f2",
+        title: "仅插件",
+        autoTranslate: true,
+        sourceType: "plugin",
+        syncSource: { pluginId: "miniflux" },
+        syncFields: { scraper_rules: "旧", rewrite_rules: "保留" },
+      }),
+    ];
+    const diff = computeFolderOverridesDiff(
+      feeds,
+      { ...keepAll, autoTranslate: "on" },
+      [
+        {
+          pluginId: "miniflux",
+          field: { id: "scraper_rules", label: "采集规则", type: "textarea" },
+          value: "新",
+        },
+      ],
+    );
+    expect(diff.changedIds).toEqual(["f1", "f2"]);
+    expect(diff.standardChangedIds).toEqual(["f1"]);
+    expect(diff.pluginUpdates).toEqual([
+      { id: "f1", title: "订阅一", syncFields: { scraper_rules: "新" } },
+      { id: "f2", title: "仅插件", syncFields: { scraper_rules: "新" } },
+    ]);
+    expect(diff.changed[0]!.diffs.map((d) => d.field)).toEqual([
+      "autoTranslate",
+      "plugin:miniflux:scraper_rules",
+    ]);
   });
 });

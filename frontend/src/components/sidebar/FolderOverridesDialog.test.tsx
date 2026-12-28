@@ -10,14 +10,17 @@ import {
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { Feed } from "@/types/api";
+import type { PluginMeta } from "@/plugins/types";
 import { FolderOverridesDialog } from "./FolderOverridesDialog";
 
 // i18n 只做 key 透传，同时记录带参数的调用（用于断言摘要数量）
-const { mockMutateAsync, mockT, dialogContentProps } = vi.hoisted(() => ({
-  mockMutateAsync: vi.fn(),
-  mockT: vi.fn((key: string, _params?: Record<string, unknown>) => key),
-  dialogContentProps: [] as Array<Record<string, unknown>>,
-}));
+const { mockMutateAsync, mockT, dialogContentProps, mockPluginsState } =
+  vi.hoisted(() => ({
+    mockMutateAsync: vi.fn(),
+    mockT: vi.fn((key: string, _params?: Record<string, unknown>) => key),
+    dialogContentProps: [] as Array<Record<string, unknown>>,
+    mockPluginsState: { current: [] as PluginMeta[] | undefined },
+  }));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: mockT }),
@@ -27,6 +30,20 @@ vi.mock("react-i18next", () => ({
 vi.mock("@/hooks/useFeeds", () => ({
   useUpdateFeedsOverrides: () => ({ mutateAsync: mockMutateAsync, isPending: false }),
 }));
+
+// 插件目录：测试里按需设置 mockPluginsState.current，findPluginById 保留真实实现
+vi.mock("@/plugins/usePluginCatalog", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/plugins/usePluginCatalog")>();
+  return {
+    ...actual,
+    usePluginCatalog: () => ({
+      data: mockPluginsState.current,
+      isLoading: false,
+      isError: false,
+    }),
+  };
+});
 
 // FeedAvatar 只验证 iconPath 是否传下来
 vi.mock("@/components/ui/feed-avatar", () => ({
@@ -104,6 +121,7 @@ beforeEach(() => {
   mockMutateAsync.mockResolvedValue({ total: 1, succeeded: 1, failed: 0 });
   mockT.mockClear();
   dialogContentProps.length = 0;
+  mockPluginsState.current = [];
 });
 
 afterEach(() => {
@@ -557,7 +575,7 @@ describe("FolderOverridesDialog", () => {
     expect(mockMutateAsync).not.toHaveBeenCalled();
   });
 
-  it("移动端全屏壳：两个等宽 tab、内容切区、确认层可用且带 safe-area 容器", async () => {
+  it("移动端全屏壳：三个等宽 tab、内容切区、确认层可用且带 safe-area 容器", async () => {
     const originalWidth = window.innerWidth;
     Object.defineProperty(window, "innerWidth", {
       writable: true,
@@ -570,10 +588,11 @@ describe("FolderOverridesDialog", () => {
         window.dispatchEvent(new Event("resize"));
       });
       const tabs = screen.getAllByRole("tab");
-      expect(tabs).toHaveLength(2);
+      expect(tabs).toHaveLength(3);
       expect(tabs.map((tab) => tab.textContent)).toEqual([
         "feeds.edit_section_ai",
         "feeds.folder_overrides_section_reading_network",
+        "feeds.edit_section_plugins",
       ]);
       expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
       expect(document.querySelector(".safe-area-inset")).not.toBeNull();
@@ -605,5 +624,362 @@ describe("FolderOverridesDialog", () => {
         value: originalWidth,
       });
     }
+  });
+
+  describe("来自插件页签（按子树托管订阅逐个设置 syncFields）", () => {
+    function buildMinifluxMeta(overrides: Partial<PluginMeta> = {}): PluginMeta {
+      return {
+        id: "miniflux",
+        name: "Miniflux适配",
+        description: "",
+        version: "0.5.0",
+        builtin: false,
+        transport: "http",
+        enabled: true,
+        actions: [],
+        sections: [],
+        sync: {
+          feedFields: [
+            {
+              id: "scraper_rules",
+              label: "采集规则",
+              type: "textarea",
+              help: "原样提交给 Miniflux 的采集规则",
+              contexts: ["edit"],
+            },
+            {
+              id: "rewrite_rules",
+              label: "重写规则",
+              type: "textarea",
+              contexts: ["edit", "create"],
+            },
+            {
+              id: "mode",
+              label: "模式",
+              type: "select",
+              options: [
+                { value: "a", label: "模式 A" },
+                { value: "b", label: "模式 B" },
+              ],
+              contexts: ["edit"],
+            },
+            {
+              id: "secret",
+              label: "密钥",
+              type: "password",
+              contexts: ["edit"],
+            },
+            {
+              id: "create_only",
+              label: "仅创建",
+              type: "text",
+              contexts: ["create"],
+            },
+          ],
+        },
+        ...overrides,
+      };
+    }
+
+    function pluginFeed(overrides: Partial<Feed> = {}): Feed {
+      return feed({
+        sourceType: "plugin",
+        syncSource: { pluginId: "miniflux", label: "Miniflux" },
+        syncFields: {
+          scraper_rules: "",
+          rewrite_rules: "",
+          mode: "a",
+          secret: "",
+        },
+        ...overrides,
+      });
+    }
+
+    it("左侧导航第三项为「来自插件」；无插件托管订阅时显示虚线空态", () => {
+      renderDialog();
+      const pluginButton = screen.getByRole("button", {
+        name: "feeds.edit_section_plugins",
+      });
+      expect(pluginButton).toBeTruthy();
+      goToSection("feeds.edit_section_plugins");
+      const empty = screen.getByTestId("folder-overrides-plugins-empty");
+      expect(
+        within(empty).getByText("feeds.folder_overrides_plugins_empty_title"),
+      ).toBeTruthy();
+      expect(
+        within(empty).getByText("feeds.folder_overrides_plugins_empty_desc"),
+      ).toBeTruthy();
+      expect(screen.queryByTestId("folder-overrides-plugins-pane")?.querySelector("svg")).not.toBeNull();
+    });
+
+    it("按插件分组渲染 contexts 含 edit 的字段与 help；不渲染 create-only 字段", () => {
+      mockPluginsState.current = [buildMinifluxMeta()];
+      renderDialog(
+        [
+          pluginFeed({ id: "f-parent", title: "父订阅" }),
+          feed({ id: "local", title: "本地 RSS" }),
+        ],
+      );
+      goToSection("feeds.edit_section_plugins");
+      const group = screen.getByTestId("folder-override-plugin-group-miniflux");
+      expect(within(group).getByText("Miniflux适配")).toBeTruthy();
+      expect(within(group).getByText("采集规则")).toBeTruthy();
+      expect(within(group).getByText("原样提交给 Miniflux 的采集规则")).toBeTruthy();
+      expect(within(group).getByText("重写规则")).toBeTruthy();
+      expect(within(group).getByText("模式")).toBeTruthy();
+      expect(within(group).getByText("密钥")).toBeTruthy();
+      expect(within(group).queryByText("仅创建")).toBeNull();
+      expect(mockT).toHaveBeenCalledWith("feeds.folder_overrides_plugin_feed_count", {
+        count: 1,
+      });
+      // 默认全部「不修改」，没有字段控件
+      expect(within(group).queryByRole("textbox")).toBeNull();
+      const save = screen.getByRole("button", { name: "actions.save" }) as HTMLButtonElement;
+      expect(save.disabled).toBe(true);
+    });
+
+    it("显式空串区分不修改：确认层只列真实变化订阅与字段，局部 syncFields 只带变化字段，其他插件/本地订阅不动", async () => {
+      mockPluginsState.current = [buildMinifluxMeta()];
+      const feeds = [
+        pluginFeed({
+          id: "f-parent",
+          title: "父订阅",
+          syncFields: {
+            scraper_rules: "旧采集",
+            rewrite_rules: "旧重写",
+            mode: "a",
+            secret: "",
+          },
+        }),
+        pluginFeed({
+          id: "f-child",
+          title: "子订阅",
+          syncFields: {
+            scraper_rules: "",
+            rewrite_rules: "旧重写",
+            mode: "a",
+            secret: "",
+          },
+        }),
+        feed({
+          id: "other-plugin",
+          title: "其他插件订阅",
+          sourceType: "plugin",
+          syncSource: { pluginId: "other", label: "Other" },
+          syncFields: { custom: "x" },
+        }),
+        feed({ id: "local", title: "本地订阅" }),
+      ];
+      mockMutateAsync.mockResolvedValue({ total: 2, succeeded: 2, failed: 0 });
+      renderDialog(feeds, vi.fn());
+
+      goToSection("feeds.edit_section_plugins");
+      // 采集规则开启「设置」后清空为显式空串
+      clickOptionInRow("采集规则", "feeds.folder_overrides_set_value");
+      const scraper = within(rowOf("采集规则")).getByRole("textbox") as HTMLTextAreaElement;
+      expect(scraper.value).toBe("");
+      fireEvent.change(scraper, { target: { value: "" } });
+      // 重写规则开启后填新值；其余字段保持不修改
+      clickOptionInRow("重写规则", "feeds.folder_overrides_set_value");
+      const rewrite = within(rowOf("重写规则")).getByRole("textbox") as HTMLTextAreaElement;
+      fireEvent.change(rewrite, { target: { value: "新重写" } });
+
+      expect(within(rowOf("模式")).queryByRole("button", { name: "模式 A" })).toBeNull();
+      await openConfirm();
+      expect(mockT).toHaveBeenCalledWith("feeds.folder_overrides_confirm_summary", {
+        changed: 2,
+        total: 4,
+      });
+      expect(screen.queryByText("其他插件订阅")).toBeNull();
+      expect(screen.queryByText("本地订阅")).toBeNull();
+
+      const parentRow = document.querySelector('[data-confirm-feed="f-parent"]') as HTMLElement;
+      const childRow = document.querySelector('[data-confirm-feed="f-child"]') as HTMLElement;
+      expect(parentRow).not.toBeNull();
+      expect(childRow).not.toBeNull();
+      const scraperDiff = parentRow.querySelector(
+        '[data-diff-field="plugin:miniflux:scraper_rules"]',
+      ) as HTMLElement;
+      expect(scraperDiff.textContent).toContain("采集规则");
+      expect(scraperDiff.textContent).toContain("旧采集");
+      expect(scraperDiff.textContent).toContain("feeds.folder_overrides_plugin_empty_value");
+      expect(childRow.querySelector('[data-diff-field="plugin:miniflux:scraper_rules"]')).toBeNull();
+      const rewriteDiff = childRow.querySelector(
+        '[data-diff-field="plugin:miniflux:rewrite_rules"]',
+      ) as HTMLElement;
+      expect(rewriteDiff.textContent).toContain("重写规则");
+      expect(rewriteDiff.textContent).toContain("旧重写");
+      expect(rewriteDiff.textContent).toContain("新重写");
+      expect(parentRow.querySelector('[data-diff-field="plugin:miniflux:mode"]')).toBeNull();
+      expect(parentRow.querySelector('[data-diff-field="plugin:miniflux:secret"]')).toBeNull();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "feeds.folder_overrides_confirm_action" }),
+      );
+      await waitFor(() => {
+        expect(mockMutateAsync).toHaveBeenCalledWith({
+          feedIds: [],
+          autoTranslate: undefined,
+          autoSummary: undefined,
+          qualityAutoScore: undefined,
+          readerMode: undefined,
+          isR18: undefined,
+          proxyMode: undefined,
+          pluginUpdates: [
+            {
+              id: "f-parent",
+              title: "父订阅",
+              syncFields: { scraper_rules: "", rewrite_rules: "新重写" },
+            },
+            {
+              id: "f-child",
+              title: "子订阅",
+              syncFields: { rewrite_rules: "新重写" },
+            },
+          ],
+        });
+      });
+    });
+
+    it("与 AI 覆盖同次操作：标准变更 feedIds 与插件局部更新分别提交，同一订阅两者都带上", async () => {
+      mockPluginsState.current = [buildMinifluxMeta()];
+      const feeds = [
+        pluginFeed({
+          id: "f-parent",
+          title: "父订阅",
+          autoTranslate: false,
+          syncFields: { scraper_rules: "旧采集", rewrite_rules: "", mode: "a", secret: "" },
+        }),
+      ];
+      mockMutateAsync.mockResolvedValue({ total: 1, succeeded: 1, failed: 0 });
+      renderDialog(feeds, vi.fn());
+      clickOptionInRow("feeds.auto_translate", "feeds.on");
+      goToSection("feeds.edit_section_plugins");
+      clickOptionInRow("采集规则", "feeds.folder_overrides_set_value");
+      fireEvent.change(within(rowOf("采集规则")).getByRole("textbox"), {
+        target: { value: "新采集" },
+      });
+      await openConfirm();
+      const parentRow = document.querySelector('[data-confirm-feed="f-parent"]') as HTMLElement;
+      expect(parentRow.querySelector('[data-diff-field="autoTranslate"]')).not.toBeNull();
+      expect(parentRow.querySelector('[data-diff-field="plugin:miniflux:scraper_rules"]')).not.toBeNull();
+      fireEvent.click(
+        screen.getByRole("button", { name: "feeds.folder_overrides_confirm_action" }),
+      );
+      await waitFor(() => {
+        expect(mockMutateAsync).toHaveBeenCalledWith({
+          feedIds: ["f-parent"],
+          autoTranslate: true,
+          autoSummary: undefined,
+          qualityAutoScore: undefined,
+          readerMode: undefined,
+          isR18: undefined,
+          proxyMode: undefined,
+          pluginUpdates: [
+            {
+              id: "f-parent",
+              title: "父订阅",
+              syncFields: { scraper_rules: "新采集" },
+            },
+          ],
+        });
+      });
+    });
+
+    it("部分失败保留档位与错误；刷新后的真实值纳入重试，只重发仍未成功的订阅", async () => {
+      mockPluginsState.current = [buildMinifluxMeta()];
+      const initialFeeds = [
+        pluginFeed({
+          id: "f1",
+          title: "订阅一",
+          syncFields: { scraper_rules: "旧规则", rewrite_rules: "", mode: "a", secret: "" },
+        }),
+        pluginFeed({
+          id: "f2",
+          title: "订阅二",
+          syncFields: { scraper_rules: "旧规则", rewrite_rules: "", mode: "a", secret: "" },
+        }),
+      ];
+      mockMutateAsync.mockResolvedValueOnce({ total: 2, succeeded: 1, failed: 1 });
+      mockMutateAsync.mockResolvedValueOnce({ total: 1, succeeded: 1, failed: 0 });
+      const onOpenChange = vi.fn();
+      const { rerender } = renderDialog(initialFeeds, onOpenChange);
+      goToSection("feeds.edit_section_plugins");
+      clickOptionInRow("采集规则", "feeds.folder_overrides_set_value");
+      fireEvent.change(within(rowOf("采集规则")).getByRole("textbox"), {
+        target: { value: "新规则" },
+      });
+      await openConfirm();
+      fireEvent.click(
+        screen.getByRole("button", { name: "feeds.folder_overrides_confirm_action" }),
+      );
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("feeds.bulk_update_partial");
+      expect(onOpenChange).not.toHaveBeenCalledWith(false);
+
+      // 模拟缓存刷新：f1 已在服务端变成新规则，f2 仍是旧规则
+      rerender(
+        <FolderOverridesDialog
+          open
+          onOpenChange={onOpenChange}
+          folderName="技术"
+          feeds={[
+            {
+              ...initialFeeds[0]!,
+              syncFields: { scraper_rules: "新规则", rewrite_rules: "", mode: "a", secret: "" },
+            },
+            initialFeeds[1]!,
+          ]}
+        />,
+      );
+      await openConfirm();
+      expect(document.querySelector('[data-confirm-feed="f1"]')).toBeNull();
+      expect(document.querySelector('[data-confirm-feed="f2"]')).not.toBeNull();
+      fireEvent.click(
+        screen.getByRole("button", { name: "feeds.folder_overrides_confirm_action" }),
+      );
+      await waitFor(() => {
+        expect(mockMutateAsync).toHaveBeenLastCalledWith({
+          feedIds: [],
+          autoTranslate: undefined,
+          autoSummary: undefined,
+          qualityAutoScore: undefined,
+          readerMode: undefined,
+          isR18: undefined,
+          proxyMode: undefined,
+          pluginUpdates: [
+            { id: "f2", title: "订阅二", syncFields: { scraper_rules: "新规则" } },
+          ],
+        });
+      });
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    });
+
+    it("插件停用或缺失字段时给出明确提示且不能选择/保存，不会误以为已保存", () => {
+      mockPluginsState.current = [buildMinifluxMeta({ enabled: false })];
+      renderDialog([pluginFeed({ id: "f1", title: "订阅一" })]);
+      goToSection("feeds.edit_section_plugins");
+      const notice = screen.getByTestId("folder-override-plugin-miniflux-notice");
+      expect(mockT).toHaveBeenCalledWith("feeds.folder_overrides_plugin_unavailable", {
+        plugin: "Miniflux适配",
+      });
+      expect(notice.textContent).toContain("feeds.folder_overrides_plugin_unavailable");
+      expect(screen.queryByText("采集规则")).toBeNull();
+      expect(
+        (screen.getByRole("button", { name: "actions.save" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      cleanup();
+
+      mockPluginsState.current = [
+        buildMinifluxMeta({ sync: { feedFields: [] } }),
+      ];
+      renderDialog([pluginFeed({ id: "f1", title: "订阅一" })]);
+      goToSection("feeds.edit_section_plugins");
+      expect(
+        screen.getByTestId("folder-override-plugin-miniflux-notice").textContent,
+      ).toContain("feeds.folder_overrides_plugin_no_fields");
+      expect(screen.queryByText("采集规则")).toBeNull();
+    });
   });
 });
