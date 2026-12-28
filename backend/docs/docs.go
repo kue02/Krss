@@ -5034,6 +5034,47 @@ const docTemplate = `{
                 }
             }
         },
+        "/feeds/{id}/stats": {
+            "get": {
+                "description": "Entry stats for a feed: latest entry time, average entries per day over the last 28 days, and weekly counts for the last 4 weeks (oldest to newest).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "feeds"
+                ],
+                "summary": "Get feed stats",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Feed ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.feedStatsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/feeds/{id}/type": {
             "patch": {
                 "description": "Change the content type of a feed (article/picture/notification/social)",
@@ -8909,6 +8950,31 @@ const docTemplate = `{
                 },
                 "url": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_handler.feedStatsResponse": {
+            "type": "object",
+            "properties": {
+                "entriesPerDay": {
+                    "type": "number",
+                    "example": 12.4
+                },
+                "latestEntryAt": {
+                    "type": "string",
+                    "example": "2026-12-28T08:00:00Z"
+                },
+                "weeklyCounts": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    },
+                    "example": [
+                        12,
+                        16,
+                        20,
+                        24
+                    ]
                 }
             }
         },
@@ -13296,7 +13362,8 @@ const docTemplate = `{
                 "entry.list.actions",
                 "sidebar",
                 "views",
-                "settings.section"
+                "settings.section",
+                "feed.edit"
             ],
             "x-enum-varnames": [
                 "AreaSettingsAppearance",
@@ -13307,7 +13374,8 @@ const docTemplate = `{
                 "AreaEntryListActions",
                 "AreaSidebar",
                 "AreaViews",
-                "AreaSettingsSection"
+                "AreaSettingsSection",
+                "AreaFeedEdit"
             ]
         },
         "plugin.AreaContribution": {
@@ -14340,7 +14408,8 @@ const docTemplate = `{
                 "settings.section",
                 "app.command",
                 "view.toolbar",
-                "entry.detail.footer"
+                "entry.detail.footer",
+                "feed.edit"
             ],
             "x-enum-varnames": [
                 "SurfaceEntryContextMenu",
@@ -14352,7 +14421,8 @@ const docTemplate = `{
                 "SurfaceSettingsSection",
                 "SurfaceAppCommand",
                 "SurfaceViewToolbar",
-                "SurfaceEntryDetailFooter"
+                "SurfaceEntryDetailFooter",
+                "SurfaceFeedEdit"
             ]
         },
         "plugin.SyncCapabilities": {

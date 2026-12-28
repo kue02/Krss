@@ -357,6 +357,14 @@ export interface EntryListParams {
   offset?: number;
 }
 
+/** 订阅条目统计（GET /api/feeds/:id/stats，编辑订阅弹窗顶部统计条）。 */
+export interface FeedStats {
+  latestEntryAt: string | null;
+  entriesPerDay: number;
+  /** 过去 4 周每周发布数（旧→新，索引 0 最旧、3 本周） */
+  weeklyCounts: [number, number, number, number];
+}
+
 export interface UnreadCountsResponse {
   counts: Record<string, number>;
 }

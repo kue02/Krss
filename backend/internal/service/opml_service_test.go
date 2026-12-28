@@ -336,6 +336,10 @@ func (s *feedServiceStub) MergeInto(ctx context.Context, sourceID, targetID int6
 	return service.FeedMergeResult{}, nil
 }
 
+func (s *feedServiceStub) GetStats(ctx context.Context, id int64) (service.FeedStats, error) {
+	return service.FeedStats{}, nil
+}
+
 func (s *feedServiceStub) Delete(ctx context.Context, id int64) error {
 	return nil
 }

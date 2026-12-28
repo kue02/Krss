@@ -36,7 +36,7 @@
 | `replaces` | 否 | 声明本插件要接管（替换）的宿主核心设施，见下文 [replaces](#replaces)。 |
 | `network` | 否 | 出网策略，见下文 [network](#network)。缺省等价于 `{"proxy":"inherit"}`。 |
 | `credentialSites` | 否 | 本插件使用的站点共享凭证站点 key 列表（如 `["bilibili"]`，站点可任意自取）；凭证按站点存于统一凭证层（规范键 `site.<site>.credentials`，JSON 字段表 `{field: value}`，字段名不限 `cookie`），同站点跨插件共享；插件凭据接口只能读写这里声明过的站点，详见下文 [credentialSites](#credentials)。 |
-| `contributions` | 否 | 界面贡献声明，见 [ui.md](ui.md)。 |
+| `contributions` | 否 | 界面贡献声明，见 [ui.md](ui.md)。其中 `feed.edit` 仅接受富面板（`page`，需要 `ui:custom`），宿主在 `host:init` 里附带当前订阅身份 `feed: {id, title?, url?, type?}`；非 `page` 的 `feed.edit` 贡献会被丢弃并留 warn。 |
 | `views` | 否 | 视图声明，见 [ui.md](ui.md)。 |
 | `sync` | 否 | 同步源通用订阅能力声明（写操作、额外字段、文件夹约束、新增订阅路由），见下文 [sync](#sync)。 |
 
@@ -56,7 +56,7 @@
 | `network` | 访问网络（由宿主代抓，只限 `network.hosts` 声明的域名）；bridge `net.get` 与后端 `/api/plugins/:id/net` 都以此为门。 |
 | `sync.source` | 充当同步源（如自托管 Miniflux）：注册并处理 `sync.source` 能力，供宿主拉取（`op=pull`）与回写（`op=push`）订阅和条目状态；用户需在授权面板显式授权后宿主才会调用，详见 [sync-source.md](sync-source.md)。 |
 | `theme.write` | 写入主题（应用 VS Code 配色，按能力 key 派发）。 |
-| `ui:custom` | 自绘界面面板：允许注册 `kind: "custom"` 视图并访问 `/api/plugins/<id>/ui/*` 沙箱资源。 |
+| `ui:custom` | 自绘界面面板：允许注册 `kind: "custom"` 视图、声明 `feed.edit` 等 `page` 富面板并访问 `/api/plugins/<id>/ui/*` 沙箱资源（`host:init` 会携带当前 `entry` / `feed` 上下文）。 |
 | `settings` | **宿主内部词**，不是可向用户授予的能力：不出现在授权面板 / 安装确认清单里。它是 bridge `settings.get/set` 与 `credentials.get/set` 的读写门；写进 manifest 时上传校验与契约自检都放行。 |
 
 两级权限的区别：

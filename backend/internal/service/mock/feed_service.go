@@ -116,6 +116,21 @@ func (mr *MockFeedServiceMockRecorder) DeleteBatch(ctx, ids any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteBatch", reflect.TypeOf((*MockFeedService)(nil).DeleteBatch), ctx, ids)
 }
 
+// GetStats mocks base method.
+func (m *MockFeedService) GetStats(ctx context.Context, id int64) (service.FeedStats, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetStats", ctx, id)
+	ret0, _ := ret[0].(service.FeedStats)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetStats indicates an expected call of GetStats.
+func (mr *MockFeedServiceMockRecorder) GetStats(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetStats", reflect.TypeOf((*MockFeedService)(nil).GetStats), ctx, id)
+}
+
 // List mocks base method.
 func (m *MockFeedService) List(ctx context.Context, folderID *int64) ([]model.Feed, error) {
 	m.ctrl.T.Helper()

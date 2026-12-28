@@ -41,8 +41,8 @@ import { VideoStageProvider } from "@/components/video/video-stage";
 import { PodcastList, PodcastDetail, MiniPodcastPlayer } from "@/components/podcast";
 import { RecommendedDetail } from "@/components/recommend/RecommendedDetail";
 import { MobileTabBar } from "@/components/mobile/MobileTabBar";
-import { MobileEntryContentSwitch } from "@/components/mobile/MobileEntryContentSwitch";
 import { MobileEntryPager } from "@/components/mobile/MobileEntryPager";
+import { getMobileEntryPagerBackProps } from "@/components/mobile/mobile-entry-pager-back";
 import { applyMobileSwipeBackVisual } from "@/components/mobile/mobile-swipe-back-visual";
 import {
   applyMobileTabTap,
@@ -899,28 +899,39 @@ function AuthenticatedApp() {
 
   const mobileEntryContent = retainedDetailEntryId ? (
     contentType === "recommended" ? (
-      // 推荐详情（视频/播客混排）保持原切换层，不接入左右滑动 pager
-      <MobileEntryContentSwitch entryId={retainedDetailEntryId}>
-        <RecommendedDetail
-          key={retainedDetailEntryId}
-          entryId={retainedDetailEntryId}
-          isMobile
-          onBack={handleMobileBack}
-          onSelectFeedFromEntry={handleJumpToFeed}
-          tocSide={tocSide}
-          tocDefaultExpanded={tocDefaultExpanded}
-          tocOffsetY={tocOffsetY}
-          tocPinned={tocPinned}
-          onTocChange={handleTocChange}
-        />
-      </MobileEntryContentSwitch>
-    ) : (
-      // 普通详情（文章 / 通知 / 社交等）：左右滑动 1:1 跟手切换上下篇
+      // 推荐详情（文章 / 视频 / 播客混排）：与所有视图正文共用滑动切篇 pager；
+      // 跟手返回只在文章视图正文启用，这里不传 onBack（顶栏返回按钮照常走 handleMobileBack）。
       <MobileEntryPager
         entryId={retainedDetailEntryId}
         active={mobileView === "detail"}
-        onBack={handleMobileSwipeBack}
-        onBackDragOffset={handleMobileSwipeBackDragOffset}
+        renderEntry={(id, { pageActive, arrivedBySwitch }) => (
+          <RecommendedDetail
+            key={id}
+            entryId={id}
+            isMobile
+            pageActive={pageActive}
+            arrivedBySwitch={arrivedBySwitch}
+            onBack={handleMobileBack}
+            onSelectFeedFromEntry={handleJumpToFeed}
+            tocSide={tocSide}
+            tocDefaultExpanded={tocDefaultExpanded}
+            tocOffsetY={tocOffsetY}
+            tocPinned={tocPinned}
+            onTocChange={handleTocChange}
+          />
+        )}
+      />
+    ) : (
+      // 普通详情（文章 / 通知 / 社交等）：左右滑动 1:1 跟手切换上下篇。
+      // 跟手返回只在文章视图正文生效；其它视图整屏都归滑动切篇。
+      <MobileEntryPager
+        entryId={retainedDetailEntryId}
+        active={mobileView === "detail"}
+        {...getMobileEntryPagerBackProps(
+          contentType,
+          handleMobileSwipeBack,
+          handleMobileSwipeBackDragOffset,
+        )}
         renderEntry={(id, { pageActive, arrivedBySwitch }) => (
           <Suspense fallback={<EntryContentFallback />}>
             <LazyEntryContent
@@ -1284,11 +1295,20 @@ function AuthenticatedApp() {
             onTransitionEnd={handleDetailTransitionEnd}
           >
             {retainedDetailEntryId ? (
-              <PodcastDetail
+              <MobileEntryPager
                 entryId={retainedDetailEntryId}
-                onBack={handleMobileBack}
-                isMobile
-                onSelectFeedFromEntry={handleJumpToFeed}
+                active={mobileView === "detail"}
+                renderEntry={(id, { pageActive, arrivedBySwitch }) => (
+                  <PodcastDetail
+                    key={id}
+                    entryId={id}
+                    onBack={handleMobileBack}
+                    isMobile
+                    pageActive={pageActive}
+                    arrivedBySwitch={arrivedBySwitch}
+                    onSelectFeedFromEntry={handleJumpToFeed}
+                  />
+                )}
               />
             ) : (
               <EntryContentPlaceholder message={t("podcast.select_episode")} />
@@ -1344,10 +1364,19 @@ function AuthenticatedApp() {
             onTransitionEnd={handleDetailTransitionEnd}
           >
             {retainedDetailEntryId ? (
-              <VideoDetail
+              <MobileEntryPager
                 entryId={retainedDetailEntryId}
-                onBack={handleMobileBack}
-                isMobile
+                active={mobileView === "detail"}
+                renderEntry={(id, { pageActive, arrivedBySwitch }) => (
+                  <VideoDetail
+                    key={id}
+                    entryId={id}
+                    onBack={handleMobileBack}
+                    isMobile
+                    pageActive={pageActive}
+                    arrivedBySwitch={arrivedBySwitch}
+                  />
+                )}
               />
             ) : (
               <EntryContentPlaceholder message={t("video.select_video")} />

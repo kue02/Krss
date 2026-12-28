@@ -730,6 +730,24 @@ definitions:
       url:
         type: string
     type: object
+  internal_handler.feedStatsResponse:
+    properties:
+      entriesPerDay:
+        example: 12.4
+        type: number
+      latestEntryAt:
+        example: "2026-12-28T08:00:00Z"
+        type: string
+      weeklyCounts:
+        example:
+        - 12
+        - 16
+        - 20
+        - 24
+        items:
+          type: integer
+        type: array
+    type: object
   internal_handler.fetchSettingsResponse:
     properties:
       concurrency:
@@ -3697,6 +3715,7 @@ definitions:
     - sidebar
     - views
     - settings.section
+    - feed.edit
     type: string
     x-enum-varnames:
     - AreaSettingsAppearance
@@ -3708,6 +3727,7 @@ definitions:
     - AreaSidebar
     - AreaViews
     - AreaSettingsSection
+    - AreaFeedEdit
   plugin.AreaContribution:
     properties:
       action:
@@ -4421,6 +4441,7 @@ definitions:
     - app.command
     - view.toolbar
     - entry.detail.footer
+    - feed.edit
     type: string
     x-enum-varnames:
     - SurfaceEntryContextMenu
@@ -4433,6 +4454,7 @@ definitions:
     - SurfaceAppCommand
     - SurfaceViewToolbar
     - SurfaceEntryDetailFooter
+    - SurfaceFeedEdit
   plugin.SyncCapabilities:
     properties:
       allowNestedFolders:
@@ -7938,6 +7960,35 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.feedResponse'
       summary: Move a feed to a folder
+      tags:
+      - feeds
+  /feeds/{id}/stats:
+    get:
+      description: 'Entry stats for a feed: latest entry time, average entries per
+        day over the last 28 days, and weekly counts for the last 4 weeks (oldest
+        to newest).'
+      parameters:
+      - description: Feed ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.feedStatsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Get feed stats
       tags:
       - feeds
   /feeds/{id}/type:

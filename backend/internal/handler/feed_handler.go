@@ -270,6 +270,7 @@ func (h *FeedHandler) RegisterRoutes(g *echo.Group) {
 	g.PATCH("/feeds/:id/ai", h.UpdateAIOverrides)
 	g.PATCH("/feeds/:id/proxy", h.UpdateProxyOverride)
 	g.PATCH("/feeds/:id/mcp-config", h.UpdateMCPConfig)
+	g.GET("/feeds/:id/stats", h.GetStats)
 	g.DELETE("/feeds/:id", h.Delete)
 	g.DELETE("/feeds", h.DeleteBatch)
 }
@@ -488,6 +489,41 @@ func (h *FeedHandler) Update(c echo.Context) error {
 	}
 	logger.Info("feed updated", "module", "handler", "action", "update", "resource", "feed", "result", "ok", "feed_id", feed.ID, "feed_title", feed.Title)
 	return c.JSON(http.StatusOK, toFeedResponse(feed))
+}
+
+// feedStatsResponse GET /feeds/:id/stats 的回显：编辑订阅弹窗顶部统计条用。
+type feedStatsResponse struct {
+	LatestEntryAt *string `json:"latestEntryAt" example:"2026-12-28T08:00:00Z"`
+	EntriesPerDay float64 `json:"entriesPerDay" example:"12.4"`
+	WeeklyCounts  [4]int  `json:"weeklyCounts" example:"12,16,20,24"`
+}
+
+// GetStats 订阅条目统计。
+//
+// @Summary Get feed stats
+// @Description Entry stats for a feed: latest entry time, average entries per day over the last 28 days, and weekly counts for the last 4 weeks (oldest to newest).
+// @Tags feeds
+// @Produce json
+// @Param id path int true "Feed ID"
+// @Success 200 {object} feedStatsResponse
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Router /feeds/{id}/stats [get]
+func (h *FeedHandler) GetStats(c echo.Context) error {
+	id, err := parseIDParam(c, "id")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	stats, err := h.service.GetStats(c.Request().Context(), id)
+	if err != nil {
+		logger.Error("feed stats failed", "module", "handler", "action", "get", "resource", "feed", "result", "failed", "feed_id", id, "error", err)
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, feedStatsResponse{
+		LatestEntryAt: stats.LatestEntryAt,
+		EntriesPerDay: stats.EntriesPerDay,
+		WeeklyCounts:  stats.WeeklyCounts,
+	})
 }
 
 type updateFeedFolderRequest struct {

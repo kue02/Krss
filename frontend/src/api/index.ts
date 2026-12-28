@@ -23,7 +23,11 @@ import type {
   FeedProxyResponse,
   FolderProxyResponse,
   ProxyOverridePayload,
-  ProxyDomainMemoryItem, ProxySourceOverview, ProxyRule, ProxyRuleInput,
+ProxyDomainMemoryItem,
+  ProxySourceOverview,
+  ProxyRule,
+  ProxyRuleInput,
+  FeedStats,
   SyncSourceAddPolicy,
 } from "@/types/api";
 import {
@@ -1005,6 +1009,12 @@ export async function markAllAsRead(params: MarkAllReadParams): Promise<void> {
 
 export async function getUnreadCounts(): Promise<UnreadCountsResponse> {
   return request<UnreadCountsResponse>("/api/unread-counts");
+}
+
+
+/** 单个订阅的条目统计（编辑订阅弹窗顶部统计条）：最新条目 / 近 28 天日均 / 过去 4 周。 */
+export async function getFeedStats(id: string): Promise<FeedStats> {
+  return request<FeedStats>(`/api/feeds/${id}/stats`);
 }
 
 export async function updateEntryStarred(
