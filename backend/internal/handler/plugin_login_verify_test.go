@@ -101,6 +101,8 @@ func TestInjectPluginVerifyScriptPatchesLocationAndPostsToken(t *testing.T) {
 	require.Contains(t, out, `PP(window.HTMLImageElement, "src")`)
 	require.Contains(t, out, "Object.defineProperty(window, \"localStorage\"")
 	require.Contains(t, out, "Object.getOwnPropertyDescriptor(DC, \"cookie\")")
+	require.Contains(t, out, "CP.slice(P.length)")
+	require.NotContains(t, out, "var HP = history.pushState")
 	require.Contains(t, out, "Location.prototype.assign")
 	require.Contains(t, out, `"krss-login-verified"`)
 	require.Contains(t, out, `T = "tok"`)
