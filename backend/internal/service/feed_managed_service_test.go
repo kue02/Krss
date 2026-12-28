@@ -21,6 +21,8 @@ type fakeManagedGateway struct {
 	updateFn    func(model.Feed, plugin.SyncFeedUpdateRequest) (service.SyncRemoteFeed, error)
 	deleteFn    func(model.Feed) error
 	validateErr error
+	// unavailableErr 非 nil 模拟同步源插件停用/未授权/缺能力（通用网关返回值）。
+	unavailableErr error
 
 	createCalls int
 	updateCalls int
@@ -69,6 +71,10 @@ func (g *fakeManagedGateway) Capabilities(context.Context, string) (*plugin.Sync
 
 func (g *fakeManagedGateway) ManagedPluginID(context.Context, int64) (string, error) {
 	return "src-a", nil
+}
+
+func (g *fakeManagedGateway) ManagedFeedUnavailableError(context.Context, int64) error {
+	return g.unavailableErr
 }
 
 func (g *fakeManagedGateway) UnlinkManagedFeed(_ context.Context, feedID int64) error {
@@ -423,6 +429,154 @@ func TestManagedFeed_DeleteBatch_Mixed(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "远端不可达")
 	require.Equal(t, []int64{1, 2}, gw.unlinked)
+}
+
+func TestManagedFeed_Update_PluginUnavailable_LocalFieldsOnly(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	existing := model.Feed{
+		ID:         123,
+		SourceType: model.FeedSourcePlugin,
+		URL:        "https://example.com/rss",
+		Title:      "旧标题",
+		SyncFields: map[string]string{"rule": "keep"},
+	}
+	gw := &fakeManagedGateway{
+		unavailableErr: &service.SyncSourceError{Code: "disabled", Message: "同步源插件「Source A」已停用"},
+	}
+	svc, feeds, _ := newManagedFeedService(ctrl, gw)
+
+	feeds.EXPECT().GetByID(gomock.Any(), int64(123)).Return(existing, nil).Times(2)
+	var captured model.Feed
+	feeds.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, feed model.Feed) (model.Feed, error) {
+			captured = feed
+			return feed, nil
+		},
+	)
+
+	reminder := "本地提示"
+	sameURL := existing.URL
+	sameFields := map[string]string{"rule": "keep"}
+	_, err := svc.UpdateFeed(context.Background(), service.FeedUpdateInput{
+		ID:                    123,
+		Title:                 "旧标题",
+		URL:                   &sameURL,
+		SyncFields:            sameFields,
+		SummaryPromptReminder: &reminder,
+	})
+	require.NoError(t, err)
+	require.Zero(t, gw.updateCalls, "插件停用时不应调远端更新")
+	require.NotNil(t, captured.SummaryPromptReminder)
+	require.Equal(t, "本地提示", *captured.SummaryPromptReminder)
+	require.Equal(t, "旧标题", captured.Title)
+	require.Equal(t, map[string]string{"rule": "keep"}, captured.SyncFields)
+}
+
+func TestManagedFeed_Update_PluginUnavailable_RemoteFieldRejected(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	existing := model.Feed{ID: 123, SourceType: model.FeedSourcePlugin, URL: "https://example.com/rss", Title: "旧标题"}
+	gw := &fakeManagedGateway{
+		unavailableErr: &service.SyncSourceError{Code: "disabled", Message: "同步源插件「Source A」已停用"},
+	}
+	svc, feeds, _ := newManagedFeedService(ctrl, gw)
+
+	feeds.EXPECT().GetByID(gomock.Any(), int64(123)).Return(existing, nil)
+	// feeds.Update 与远端 update 都不得被调用。
+
+	_, err := svc.UpdateFeed(context.Background(), service.FeedUpdateInput{ID: 123, Title: "新标题"})
+	require.Error(t, err)
+	var syncErr *service.SyncSourceError
+	require.ErrorAs(t, err, &syncErr)
+	require.Equal(t, "disabled", syncErr.Code)
+	require.Contains(t, syncErr.Message, "Source A")
+	require.Contains(t, syncErr.Message, "无法修改标题")
+	require.Contains(t, syncErr.Message, "请先启用")
+	require.Zero(t, gw.updateCalls)
+}
+
+func TestManagedFeed_Delete_PluginUnavailable_BlockedWithHint(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	existing := model.Feed{ID: 123, SourceType: model.FeedSourcePlugin, URL: "https://example.com/rss"}
+	gw := &fakeManagedGateway{
+		unavailableErr: &service.SyncSourceError{Code: "disabled", Message: "同步源插件「Source A」已停用"},
+	}
+	svc, feeds, _ := newManagedFeedService(ctrl, gw)
+
+	feeds.EXPECT().GetByID(gomock.Any(), int64(123)).Return(existing, nil)
+	// feeds.Delete 不得被调用，避免插件停用期间静默删本地留下远端残留。
+
+	err := svc.Delete(context.Background(), 123)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Source A")
+	require.Contains(t, err.Error(), "无法删除该订阅")
+	require.Contains(t, err.Error(), "请先启用")
+	require.Zero(t, gw.deleteCalls)
+}
+
+func TestManagedFeed_DeleteBatch_PluginUnavailable_KeepsManagedDeletesLocal(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	local := model.Feed{ID: 1, SourceType: model.FeedSourceRSS, URL: "https://example.com/local.xml"}
+	managed := model.Feed{ID: 2, SourceType: model.FeedSourcePlugin, URL: "https://example.com/managed.xml"}
+	gw := &fakeManagedGateway{
+		unavailableErr: &service.SyncSourceError{Code: "disabled", Message: "同步源插件「Source A」已停用"},
+	}
+	svc, feeds, _ := newManagedFeedService(ctrl, gw)
+
+	feeds.EXPECT().GetByIDs(gomock.Any(), []int64{1, 2}).Return([]model.Feed{local, managed}, nil)
+	feeds.EXPECT().DeleteBatch(gomock.Any(), []int64{1}).Return(int64(1), nil)
+
+	err := svc.DeleteBatch(context.Background(), []int64{1, 2})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "无法删除该订阅")
+	require.Contains(t, err.Error(), "请先启用")
+	require.Zero(t, gw.deleteCalls)
+	require.Equal(t, []int64{1}, gw.unlinked, "只清理已删本地订阅的映射，停用的托管订阅映射保留")
+}
+
+func TestManagedFeed_MoveToFolder_PluginUnavailable_BlockedWithHint(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	existing := model.Feed{ID: 123, SourceType: model.FeedSourcePlugin, URL: "https://example.com/rss"}
+	gw := &fakeManagedGateway{
+		unavailableErr: &service.SyncSourceError{Code: "disabled", Message: "同步源插件「Source A」已停用"},
+	}
+	svc, feeds, _ := newManagedFeedService(ctrl, gw)
+	target := int64(77)
+	feeds.EXPECT().GetByID(gomock.Any(), int64(123)).Return(existing, nil)
+	// folders.GetByID / feeds.Update / 远端 update 都不得被调用。
+
+	_, err := svc.MoveToFolder(context.Background(), 123, &target)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "无法移动订阅所属文件夹")
+	require.Contains(t, err.Error(), "请先启用")
+	require.Zero(t, gw.updateCalls)
+}
+
+func TestManagedFeed_UpdateURL_PluginUnavailable_BlockedWithHint(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	existing := model.Feed{ID: 123, SourceType: model.FeedSourcePlugin, URL: "https://example.com/old.xml"}
+	gw := &fakeManagedGateway{
+		unavailableErr: &service.SyncSourceError{Code: "disabled", Message: "同步源插件「Source A」已停用"},
+	}
+	svc, feeds, _ := newManagedFeedService(ctrl, gw)
+	feeds.EXPECT().GetByID(gomock.Any(), int64(123)).Return(existing, nil)
+
+	_, err := svc.UpdateURL(context.Background(), 123, "https://example.com/new.xml")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "无法修改订阅地址")
+	require.Contains(t, err.Error(), "请先启用")
+	require.Zero(t, gw.updateCalls)
 }
 
 func TestManagedFeed_AddWithoutFetch_PluginBranch(t *testing.T) {

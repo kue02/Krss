@@ -73,6 +73,9 @@ type SyncSourceFeedGateway interface {
 	Capabilities(ctx context.Context, pluginID string) (*plugin.SyncCapabilities, error)
 	// ManagedPluginID 按本地订阅反查所属同步源插件 id；无映射返回 ErrNotFound。
 	ManagedPluginID(ctx context.Context, feedID int64) (string, error)
+	// ManagedFeedUnavailableError 检查托管订阅所属同步源插件当前是否可用；停用/未授权/缺能力返回 SyncSourceError，
+	// 无映射或可用返回 nil（通用宿主据此在插件停用期放行仅本地字段更新并拦截远端写操作）。
+	ManagedFeedUnavailableError(ctx context.Context, feedID int64) error
 	// UnlinkManagedFeed 显式删除本地订阅对应的远端映射（级联兜底；best-effort 调用）。
 	UnlinkManagedFeed(ctx context.Context, feedID int64) error
 }
@@ -142,11 +145,16 @@ func (s *syncSourceService) AddPolicy(ctx context.Context) (SyncSourceAddPolicy,
 
 	enabled := make([]plugin.CatalogItem, 0)
 	for _, item := range items {
-		if item.Sync == nil || item.Sync.NewFeed == nil || strings.TrimSpace(item.Sync.NewFeed.EnabledSettingKey) == "" {
+		if !item.Enabled || item.Sync == nil || item.Sync.NewFeed == nil || strings.TrimSpace(item.Sync.NewFeed.EnabledSettingKey) == "" {
 			continue
 		}
 		value, ok := s.deps.Plugins.PluginSetting(ctx, item.ID, item.Sync.NewFeed.EnabledSettingKey)
 		if !ok || !isTruthySetting(value) {
+			continue
+		}
+		// 通用插件生命周期：停用/未授权/缺能力等不可用插件的声明设置不生效，不参与新增订阅接管；
+		// 设置值本身保留，重新启用后按原值自动恢复。插件停用期间回退本地 RSS，不提示停用错误。
+		if reason, _ := s.pluginAvailable(ctx, item.ID); reason != "" {
 			continue
 		}
 		enabled = append(enabled, item)
@@ -163,9 +171,6 @@ func (s *syncSourceService) AddPolicy(ctx context.Context) (SyncSourceAddPolicy,
 		policy.FeedOperations = item.Sync.FeedOperations
 		policy.FeedFields = item.Sync.FeedFields
 		policy.AllowNested = item.Sync.AllowNestedFolders == nil || *item.Sync.AllowNestedFolders
-		if reason, _ := s.pluginAvailable(ctx, item.ID); reason != "" {
-			policy.UnavailableReason = reason
-		}
 		return policy, nil
 	default:
 		return policy, &SyncSourceError{
@@ -381,6 +386,23 @@ func (s *syncSourceService) ManagedPluginID(ctx context.Context, feedID int64) (
 		return "", ErrNotFound
 	}
 	return link.PluginID, nil
+}
+
+// ManagedFeedUnavailableError 检查托管订阅所属同步源插件当前是否可用。
+// 无映射返回 nil（由具体远端写操作按缺失映射处理）；插件不可用返回 SyncSourceError。
+func (s *syncSourceService) ManagedFeedUnavailableError(ctx context.Context, feedID int64) error {
+	if s.deps.Sync == nil {
+		return nil
+	}
+	link, err := s.deps.Sync.GetFeedLinkByFeedID(ctx, feedID)
+	if err != nil {
+		return fmt.Errorf("查询同步源订阅映射: %w", err)
+	}
+	if link == nil {
+		return nil
+	}
+	_, err = s.requireUsable(ctx, link.PluginID)
+	return err
 }
 
 // UnlinkManagedFeed 显式删除本地订阅对应的远端映射（级联兜底，缺映射则放行）。

@@ -241,7 +241,7 @@ func TestCapabilities_NotRegistered_NotFound(t *testing.T) {
 	require.NotNil(t, caps)
 }
 
-func TestAddPolicy_UnavailableReason_Disabled(t *testing.T) {
+func TestAddPolicy_PluginDisabled_InactiveThenRestored(t *testing.T) {
 	reg, err := newRegistrySyncPlugin(plugin.Meta{ID: syncTestPluginID, Name: "Test Source", Sync: &plugin.SyncCapabilities{NewFeed: &plugin.SyncNewFeedPolicy{EnabledSettingKey: "sync_enabled"}}}, true)
 	require.NoError(t, err)
 	reg.SetEnabled(syncTestPluginID, false)
@@ -250,10 +250,21 @@ func TestAddPolicy_UnavailableReason_Disabled(t *testing.T) {
 		{Meta: plugin.Meta{ID: syncTestPluginID, Name: "Test Source", Sync: &plugin.SyncCapabilities{NewFeed: &plugin.SyncNewFeedPolicy{EnabledSettingKey: "sync_enabled"}}}, Enabled: true},
 	}, map[string]map[string]string{syncTestPluginID: {"sync_enabled": "true"}})
 
+	// 通用插件生命周期：停用期间设置值仍为 true 也不接管新增订阅，且不返回停用原因去阻断新增。
 	policy, err := feedGateway(t, env).AddPolicy(context.Background())
 	require.NoError(t, err)
+	require.False(t, policy.Active)
+	require.Empty(t, policy.PluginID)
+	require.Empty(t, policy.UnavailableReason)
+	require.True(t, policy.AllowNested)
+
+	// 重新启用后按原设置值自动恢复，不需要用户重新保存设置。
+	require.True(t, reg.SetEnabled(syncTestPluginID, true))
+	policy, err = feedGateway(t, env).AddPolicy(context.Background())
+	require.NoError(t, err)
 	require.True(t, policy.Active)
-	require.Contains(t, policy.UnavailableReason, "已停用")
+	require.Equal(t, syncTestPluginID, policy.PluginID)
+	require.Empty(t, policy.UnavailableReason)
 }
 
 func TestAddPolicy_UnavailableReason_NotGranted(t *testing.T) {
@@ -267,8 +278,9 @@ func TestAddPolicy_UnavailableReason_NotGranted(t *testing.T) {
 
 	policy, err := feedGateway(t, env).AddPolicy(context.Background())
 	require.NoError(t, err)
-	require.True(t, policy.Active)
-	require.Contains(t, policy.UnavailableReason, "未获授权")
+	require.False(t, policy.Active)
+	require.Empty(t, policy.PluginID)
+	require.Empty(t, policy.UnavailableReason)
 }
 
 func TestAddPolicy_UnavailableReason_MissingCapability(t *testing.T) {
@@ -282,8 +294,29 @@ func TestAddPolicy_UnavailableReason_MissingCapability(t *testing.T) {
 
 	policy, err := feedGateway(t, env).AddPolicy(context.Background())
 	require.NoError(t, err)
-	require.True(t, policy.Active)
-	require.Contains(t, policy.UnavailableReason, "未注册 sync.source 能力")
+	require.False(t, policy.Active)
+	require.Empty(t, policy.PluginID)
+	require.Empty(t, policy.UnavailableReason)
+}
+
+func TestManagedFeedUnavailableError_PluginDisabledAndRestored(t *testing.T) {
+	reg, err := newRegistrySyncPlugin(plugin.Meta{ID: syncTestPluginID, Name: "Test Source"}, true)
+	require.NoError(t, err)
+	env := newSyncTestEnvReg(t, reg, nil)
+	g := feedGateway(t, env)
+	feedID := env.seedManagedFeed(t)
+	require.NoError(t, env.syncRepo.UpsertFeedLink(context.Background(), syncTestPluginID, "remote-1", feedID, "2026-12-28T00:00:00Z"))
+
+	require.NoError(t, g.ManagedFeedUnavailableError(context.Background(), feedID))
+	require.True(t, reg.SetEnabled(syncTestPluginID, false))
+	err = g.ManagedFeedUnavailableError(context.Background(), feedID)
+	require.Error(t, err)
+	var syncErr *service.SyncSourceError
+	require.ErrorAs(t, err, &syncErr)
+	require.Equal(t, plugin.SyncErrorCodeDisabled, syncErr.Code)
+	require.Contains(t, syncErr.Message, "Test Source")
+	require.True(t, reg.SetEnabled(syncTestPluginID, true))
+	require.NoError(t, g.ManagedFeedUnavailableError(context.Background(), feedID))
 }
 
 func TestDeleteRemoteFeed_PluginDisabled_KeepsLocal(t *testing.T) {
