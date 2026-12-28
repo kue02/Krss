@@ -443,6 +443,7 @@ export function AppearanceSettings() {
   const mobileSidebarShowViews = useUISettingKey("mobileSidebarShowViews");
   const mobileEntryMenuPlacement = useUISettingKey("mobileEntryMenuPlacement");
   const mobileSwipeActionStyle = useUISettingKey("mobileSwipeActionStyle");
+  const mobileEntrySwipeMode = useUISettingKey("mobileEntrySwipeMode");
   const uiScale = useUISettingKey("uiScale");
   const uiFontFamily = (useUISettingKey("uiFontFamily") as string) ?? "";
   const uiFontFamilyCjk = useUISettingKey("uiFontFamilyCjk") as
@@ -1133,7 +1134,7 @@ export function AppearanceSettings() {
             </span>
           </span>
           <span className="shrink-0 rounded-md bg-secondary/60 px-2 py-0.5 text-xs tabular-nums text-muted-foreground">
-            {t("appearance_view.details_count", { count: 3 })}
+            {t("appearance_view.details_count", { count: 4 })}
           </span>
         </button>
         {mobileStylesOpen && (
@@ -1203,6 +1204,33 @@ export function AppearanceSettings() {
                 {
                   value: "circle",
                   label: t("appearance_mobile.swipe_action_circle"),
+                },
+              ]}
+            />
+          </SettingRow>
+          <SettingRow
+            label={t("appearance_mobile.swipe_mode")}
+            hint={t("appearance_mobile.swipe_mode_hint")}
+          >
+            <SegmentedControl
+              className="shrink-0 max-sm:h-12 max-sm:p-0.5 max-sm:[&>button]:h-11 max-sm:[&>button]:px-4"
+              value={
+                mobileEntrySwipeMode === "vertical" ? "vertical" : "horizontal"
+              }
+              onValueChange={(value) =>
+                setUISetting(
+                  "mobileEntrySwipeMode",
+                  value === "vertical" ? "vertical" : "horizontal",
+                )
+              }
+              options={[
+                {
+                  value: "horizontal",
+                  label: t("appearance_mobile.swipe_mode_horizontal"),
+                },
+                {
+                  value: "vertical",
+                  label: t("appearance_mobile.swipe_mode_vertical"),
                 },
               ]}
             />

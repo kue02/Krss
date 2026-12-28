@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { useRegisterMobileEntryList } from "@/components/mobile/mobile-entry-neighbors";
 import {
   useEntriesInfinite,
   useEntryCount,
@@ -436,6 +437,8 @@ export function EntryList({
 
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
     useEntriesInfinite(entriesListParams);
+  // 移动端切上下篇严格跟随当前主列表：折叠查询（foldedOnly）不注册，只注册这一份。
+  useRegisterMobileEntryList(entriesListParams);
   // 推荐视图元信息（已判定 / 候选总数 / 画像是否为空等）；普通视图没有这个字段。
   const recommendation = data?.pages[0]?.recommendation;
   useRecommendationAuto(recommendation, isRecommendedFeed && isActive);
@@ -2316,6 +2319,7 @@ export function EntryList({
           onToggleSidebar={onToggleSidebar}
           sidebarVisible={sidebarVisible}
           onSearchClick={onSearchClick}
+          entryView={contentType}
         />
 
         <AlertDialog>
