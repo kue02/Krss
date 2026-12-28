@@ -301,6 +301,10 @@ func main() {
 	// 这里不需要重新赋值（赋值反被 staticcheck 判为无效）。
 	entryService.WithSyncSourceOutbox(syncSourceService)
 	refreshService.WithSyncSource(syncSourceService)
+	// 同步源托管订阅写网关：新增/编辑/删除托管订阅时先远端后本地（可选依赖，未接则本地行为不变）。
+	if feedGateway, ok := syncSourceService.(service.SyncSourceFeedGateway); ok {
+		feedService.WithSyncSourceFeedGateway(feedGateway)
+	}
 	if resolver, ok := syncSourceService.(service.FeedSyncSourceResolver); ok {
 		feedHandler.WithFeedSyncSourceResolver(resolver)
 	}
