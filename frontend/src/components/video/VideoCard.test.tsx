@@ -427,10 +427,13 @@ describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
     expect(main.className).not.toContain("sm:contents");
     expect(feedback!.className).not.toMatch(/sm:order-/);
     expect(time!.className).not.toContain("sm:ml-auto");
-    // 左图右文：标题和一句话摘要在缩略图右侧的同一列（摘要紧跟标题下面）
+    // 一句话摘要在标题上面（顶行订阅名下方），不再放标题下面
     const brief = contentCol.querySelector("[data-entry-brief]")!;
     expect(brief).not.toBeNull();
     expect(brief.textContent).toContain("视频的一句话在订阅名下面");
+    expect(
+      sourceRow.compareDocumentPosition(brief) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(contentCol.querySelectorAll("[data-entry-brief]")).toHaveLength(1);
     // 移动端标签只留图标：文字 hidden sm:inline，aria-label / title 补文字
     expect(badge!.getAttribute("aria-label")).not.toBeNull();
@@ -453,9 +456,9 @@ describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
     expect(contentCol.querySelectorAll('[data-testid="entry-reason-chips"]')).toHaveLength(1);
     expect(contentCol.querySelectorAll('[data-testid="entry-feedback-actions"]')).toHaveLength(1);
     expect(contentCol.textContent).not.toContain("·");
-    // 左图右文：缩略图在左，标题和摘要所在的文字列在右、同一行 flex 排布
+    // 左图右文：缩略图在左，标题所在的文字列在右、同一行 flex 排布；摘要排在标题上面
     const titleEl = contentCol.querySelector("button.line-clamp-2")!;
-    const textCol = brief.parentElement!;
+    const textCol = titleEl.parentElement!.parentElement!;
     const layoutRow = thumb.parentElement!;
     expect(layoutRow.className).toContain("flex");
     expect(layoutRow.className).toContain("items-start");
@@ -465,8 +468,12 @@ describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
       thumb.compareDocumentPosition(textCol) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      titleEl.compareDocumentPosition(brief) & Node.DOCUMENT_POSITION_FOLLOWING,
+      brief.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    expect(
+      brief.compareDocumentPosition(layoutRow) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(layoutRow.contains(brief)).toBe(false);
     unmount();
 
     // 即使视频视图设置是 grid（默认），推荐视图头像左列形态也固定左图右文

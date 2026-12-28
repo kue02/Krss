@@ -314,7 +314,7 @@ export const VideoCard = memo(function VideoCard({
   );
 
   if (avatarAside) {
-    // 推荐视图混排：头像左列外壳；内容列固定左图右文（缩略图在左，标题 + 一句话摘要在右）
+    // 推荐视图混排：头像左列外壳；一句话摘要在标题上面（推荐外壳统一渲染），内容列固定左图右文（缩略图在左，标题在右）
     return (
       <ContextMenu>
         <ContextMenuTrigger asChild disabled={isMobile}>
@@ -326,7 +326,6 @@ export const VideoCard = memo(function VideoCard({
             onSelectFeedFromEntry={onSelectFeedFromEntry}
             timeLabel={publishedAt}
             showContentTypeBadge={showContentTypeBadge}
-            showBrief={false}
             rootProps={{
               ...longPress.touchHandlers,
               "data-entry-card": "",
@@ -344,7 +343,6 @@ export const VideoCard = memo(function VideoCard({
                 {thumbnail}
                 <div className="flex min-w-0 flex-1 flex-col gap-1 justify-center">
                   {titleRow}
-                  <EntryBriefLine entryId={entry.id} dimmed={entry.read} />
                 </div>
               </div>
             </R18Blur>

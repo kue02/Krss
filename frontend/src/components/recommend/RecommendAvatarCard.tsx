@@ -20,8 +20,8 @@ import { RecommendSourceRow } from "./RecommendSourceRow";
  *   - 左列 `[data-entry-avatar-col]`：20px 订阅图标 + 未读标记（`UnreadIndicator`，角标 / 圆点 / 变淡跟随设置）；
  *   - 右列 `[data-entry-content-col]`：统一顶行 `RecommendSourceRow`（`[data-entry-source-row]`）=
  *     订阅名 → 星标 / 静音 → 视图标签 → 理由 chips（左侧组）+ 感兴趣 / 不感兴趣 → 时间（右侧组，贴右）；
- *     顶行下方紧跟条目「一句话摘要」（`EntryBriefLine`，就绪才渲染；传 `showBrief={false}` 可由卡片自己放进内容列，
- *     目前播客 / 视频改为左图右文，把标题和摘要一起放在图片右侧），再往下才是 `children`（标题 / 封面等）；
+ *     顶行下方紧跟条目「一句话摘要」（`EntryBriefLine`，就绪才渲染；所有六类推荐卡统一放在标题上面），
+ *     再往下才是 `children`（标题 / 封面等）；
  *     头像正下方不留任何内容，内容区不再重复标签 / 理由 / 反馈；
  *   - 外壳类与文章卡一致：移动端纸面行（整宽 + 底部分隔线），桌面圆角卡片（透明悬浮样式）；
  *   - 选中 / 悬停 / 已读变淡（`unreadRowClass`）沿用文章卡同一套。

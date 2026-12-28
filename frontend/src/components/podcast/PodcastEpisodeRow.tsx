@@ -378,7 +378,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
 
   if (avatarAside) {
     // 推荐视图混排：头像左列外壳。顶行 = 订阅名 + 视图标签 + 理由 + 反馈 + 相对时间（贴右）；
-    // 内容列 = 左封面 64px + 右列（标题 / 一句话摘要 / 时长·字幕徽章 / 简介 / 进度）；
+    // 顶行下方先是一句话摘要（在标题上面），再往后内容列 = 左封面 64px + 右列（标题 / 时长·字幕徽章 / 简介 / 进度）；
     // 队列 + 播放钮原样收进内容列最右竖排按钮列。
     const asideCard = (
       <RecommendAvatarCard
@@ -390,7 +390,6 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
         onSelectFeedFromEntry={onSelectFeedFromEntry}
         timeLabel={relativeTime || null}
         showContentTypeBadge={showContentTypeBadge}
-        showBrief={false}
         rootProps={{
           ...longPress.touchHandlers,
           "data-entry-card": "",
@@ -408,7 +407,6 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
                 <h3 className="line-clamp-2 min-w-0 text-[14.5px] font-semibold leading-snug text-foreground transition-colors group-hover:text-primary sm:text-[15px]">
                   {title}
                 </h3>
-                <EntryBriefLine entryId={entry.id} dimmed={entry.read} />
                 {(durationLabel || entry.hasTranscript) && (
                   <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                     {durationLabel && (

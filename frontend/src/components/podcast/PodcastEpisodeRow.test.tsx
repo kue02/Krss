@@ -185,7 +185,7 @@ describe("PodcastEpisodeRow · 透明悬浮与推荐视图标签/摘要", () => 
     expect(main.className).not.toContain("sm:contents");
     expect(feedback!.className).not.toMatch(/sm:order-/);
     expect(time!.className).not.toContain("sm:ml-auto");
-    // 左图右文：封面在左，标题和一句话摘要在右侧同一列（摘要紧跟标题下面）
+    // 一句话摘要在标题上面（顶行订阅名下方），左图右文布局不变：封面在左，标题在右侧同一行
     const brief = contentCol.querySelector("[data-entry-brief]")!;
     const titleEl = contentCol.querySelector("h3")!;
     const cover = contentCol.querySelector("div.relative.shrink-0.overflow-hidden")!;
@@ -195,14 +195,20 @@ describe("PodcastEpisodeRow · 透明悬浮与推荐视图标签/摘要", () => 
     const layoutRow = cover.parentElement!;
     expect(layoutRow.className).toContain("flex");
     expect(layoutRow.className).toContain("gap-2.5");
-    expect(layoutRow.contains(brief)).toBe(true);
+    expect(layoutRow.contains(brief)).toBe(false);
     expect(layoutRow.contains(titleEl)).toBe(true);
-    expect(brief.parentElement).toBe(titleEl.parentElement);
+    expect(brief.parentElement).toBe(layoutRow.parentElement);
+    expect(
+      sourceRow.compareDocumentPosition(brief) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      brief.compareDocumentPosition(layoutRow) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(
       cover.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      titleEl.compareDocumentPosition(brief) & Node.DOCUMENT_POSITION_FOLLOWING,
+      brief.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(contentCol.querySelectorAll("[data-entry-brief]")).toHaveLength(1);
     expect(badge!.getAttribute("aria-label")).not.toBeNull();
