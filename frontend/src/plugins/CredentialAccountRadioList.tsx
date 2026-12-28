@@ -37,9 +37,13 @@ export function CredentialAccountRadioList({
         const displayName = credentialAccountName(account, unnamedLabel);
         const meta = renderMeta(account, displayName);
         return (
-          <Radio key={account.id} value={account.id} className="w-full">
-            <Radio.Content className="flex min-h-[52px] w-full items-center gap-2.5 border-b border-border/60 px-3 py-2 text-left transition-colors last:border-b-0 data-[hovered=true]:bg-item-hover data-[selected=true]:bg-accent/5">
-              <Radio.Control className="size-4 shrink-0">
+          <Radio
+            key={account.id}
+            value={account.id}
+            className="group mt-0! w-full border-b border-border/60 last:border-b-0"
+          >
+            <Radio.Content className="flex min-h-[52px] w-full items-center gap-2.5 px-3 py-2 text-left transition-colors data-[hovered=true]:bg-item-hover data-[selected=true]:bg-accent/5">
+              <Radio.Control className="size-4 shrink-0 rounded-full border border-border bg-surface shadow-none group-data-[selected=true]:border-accent group-data-[selected=true]:bg-accent">
                 <Radio.Indicator />
               </Radio.Control>
               <CredentialAccountAvatar
