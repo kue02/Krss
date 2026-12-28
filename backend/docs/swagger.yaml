@@ -382,10 +382,12 @@ definitions:
       expiresAt:
         type: string
       feedIds:
+        description: |-
+          FeedIDs 运行时同时接受字符串数组与数字数组（parseFeedIDList 兼容解析）；
+          swaggertype 仅用于 swagger 文档：[]json.RawMessage 默认会被 swag 画成嵌套整数数组，
+          文档口径统一标为 array of string（与响应 shareLinkResponse.FeedIDs 对齐）。
         items:
-          items:
-            type: integer
-          type: array
+          type: string
         type: array
       targetId:
         type: string
@@ -9949,6 +9951,10 @@ paths:
           description: Gone
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
       summary: Share link web page
       tags:
       - share
@@ -9976,6 +9982,10 @@ paths:
           description: Gone
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
       summary: Share link Atom feed
       tags:
       - share
@@ -10001,6 +10011,10 @@ paths:
             $ref: '#/definitions/internal_handler.errorResponse'
         "410":
           description: Gone
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "503":
+          description: Service Unavailable
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Share link JSON

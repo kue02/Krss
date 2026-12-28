@@ -27,6 +27,9 @@ var (
 	ErrShareWebDisabled = errors.New("share web page disabled")
 	// ErrShareTargetMissing 被分享的视图 / 文件夹 / 订阅已被删除。
 	ErrShareTargetMissing = errors.New("share target missing")
+	// ErrShareRecommendUnavailable 推荐服务未装配；recommended 公开视图暂时不可用，
+	// 不再兜底空列表（handler 映射 503）。管理端接口不经过该路径。
+	ErrShareRecommendUnavailable = errors.New("recommend service unavailable")
 )
 
 // 公开条目列表的默认与上限（与界面列表口径一致，这里只收口分页）。
@@ -96,8 +99,8 @@ type shareService struct {
 	now       func() time.Time
 }
 
-// NewShareService 装配分享服务。recommend 可为 nil（recommended 目标兜底空列表）；
-// now 可注入时钟（测试用），nil 回落 time.Now。
+// NewShareService 装配分享服务。recommend 为 nil 时，recommended 公开视图返回
+// ErrShareRecommendUnavailable（不再兜底空列表）；now 可注入时钟（测试用），nil 回落 time.Now。
 func NewShareService(
 	shareRepo repository.ShareLinkRepository,
 	entries EntryService,
@@ -290,8 +293,8 @@ func (s *shareService) Entries(ctx context.Context, token string, limit int) (Sh
 func (s *shareService) entriesByView(ctx context.Context, key string, limit int) ([]model.Entry, error) {
 	if key == model.ShareViewKeyRecommended {
 		if s.recommend == nil {
-			// 依赖未装配（老装配路径）：兜底空列表，不报错。
-			return []model.Entry{}, nil
+			// 依赖未装配（老装配路径 / 测试替身缺省）：明确返回不可用错误，不兜底空列表。
+			return nil, ErrShareRecommendUnavailable
 		}
 		result, err := s.recommend.ListRecommended(ctx, limit, 0, RecommendQuery{})
 		if err != nil {

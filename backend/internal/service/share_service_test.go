@@ -284,8 +284,9 @@ func TestShareService_RecommendedEntries(t *testing.T) {
 	require.Equal(t, service.RecommendQuery{}, fx.recommend.lastQ)
 }
 
-// TestShareService_RecommendedNilFallback 推荐服务未装配时，recommended 目标兜底空列表，不报错。
-func TestShareService_RecommendedNilFallback(t *testing.T) {
+// TestShareService_RecommendedNilUnavailable 推荐服务未装配时，recommended 目标返回
+// ErrShareRecommendUnavailable，不再兜底空列表。
+func TestShareService_RecommendedNilUnavailable(t *testing.T) {
 	ctx := context.Background()
 	db := testutil.NewTestDB(t)
 	folderRepo := repository.NewFolderRepository(db)
@@ -300,9 +301,8 @@ func TestShareService_RecommendedNilFallback(t *testing.T) {
 		TargetType: model.ShareTargetView, TargetKey: model.ShareViewKeyRecommended,
 	})
 	require.NoError(t, err)
-	data, err := svc.Entries(ctx, summary.Token, 0)
-	require.NoError(t, err)
-	require.Empty(t, data.Entries)
+	_, err = svc.Entries(ctx, summary.Token, 0)
+	require.ErrorIs(t, err, service.ErrShareRecommendUnavailable)
 }
 
 // TestShareService_FeedsMergeOrderAndTruncate 多订阅合并：publishedAt 倒序、同刻 id 倒序、截断 limit。

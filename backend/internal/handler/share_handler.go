@@ -83,7 +83,10 @@ type createShareLinkRequest struct {
 	TargetType string            `json:"targetType"`
 	TargetID   string            `json:"targetId"`
 	TargetKey  string            `json:"targetKey"`
-	FeedIDs    []json.RawMessage `json:"feedIds"`
+	// FeedIDs 运行时同时接受字符串数组与数字数组（parseFeedIDList 兼容解析）；
+	// swaggertype 仅用于 swagger 文档：[]json.RawMessage 默认会被 swag 画成嵌套整数数组，
+	// 文档口径统一标为 array of string（与响应 shareLinkResponse.FeedIDs 对齐）。
+	FeedIDs    []json.RawMessage `json:"feedIds" swaggertype:"array,string"`
 	WebEnabled *bool             `json:"webEnabled"`
 	ExpiresAt  *string           `json:"expiresAt"`
 }
@@ -261,6 +264,7 @@ type shareJSONResponse struct {
 // @Success 200 {object} shareJSONResponse
 // @Failure 404 {object} errorResponse
 // @Failure 410 {object} errorResponse
+// @Failure 503 {object} errorResponse
 // @Router /share/{token}/json [get]
 func (h *ShareHandler) HandleJSON(c echo.Context) error {
 	token := c.Param("token")
@@ -335,6 +339,7 @@ type atomFeed struct {
 // @Success 200 {string} string "Atom feed XML"
 // @Failure 404 {object} errorResponse
 // @Failure 410 {object} errorResponse
+// @Failure 503 {object} errorResponse
 // @Router /share/{token}/feed.xml [get]
 func (h *ShareHandler) HandleAtom(c echo.Context) error {
 	token := c.Param("token")
@@ -411,6 +416,7 @@ var shareHTMLTemplate = template.Must(template.New("share").Parse(shareHTMLTempl
 // @Success 200 {string} string "HTML page"
 // @Failure 404 {object} errorResponse
 // @Failure 410 {object} errorResponse
+// @Failure 503 {object} errorResponse
 // @Router /share/{token} [get]
 func (h *ShareHandler) HandleHTML(c echo.Context) error {
 	token := c.Param("token")
@@ -463,6 +469,9 @@ func writeSharePublicError(c echo.Context, err error) error {
 		return c.JSON(http.StatusNotFound, errorResponse{Error: "share link not found"})
 	case errors.Is(err, service.ErrShareExpired):
 		return c.JSON(http.StatusGone, errorResponse{Error: "share link expired"})
+	case errors.Is(err, service.ErrShareRecommendUnavailable):
+		// 推荐服务未装配 / 暂时不可用：503，不回显内部细节。
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommended feed temporarily unavailable"})
 	case errors.Is(err, service.ErrNotFound):
 		return c.JSON(http.StatusNotFound, errorResponse{Error: "resource not found"})
 	case errors.Is(err, service.ErrInvalid):
@@ -489,6 +498,10 @@ func writeShareHTMLError(c echo.Context, err error) error {
 		status = http.StatusGone
 		title = "链接已过期"
 		message = "这个只读分享链接已超过有效期。"
+	case errors.Is(err, service.ErrShareRecommendUnavailable):
+		status = http.StatusServiceUnavailable
+		title = "暂时不可用"
+		message = "推荐内容暂时无法加载，请稍后再试。"
 	case errors.Is(err, service.ErrNotFound):
 		status = http.StatusNotFound
 		title = "内容不存在"

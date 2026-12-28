@@ -2,6 +2,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -359,7 +360,10 @@ func (s *mcpOutboundService) Dispatch(ctx context.Context, req MCPRPCRequest) (M
 			Name      string         `json:"name"`
 			Arguments map[string]any `json:"arguments"`
 		}
-		if err := json.Unmarshal(req.Params, &params); err != nil {
+		// UseNumber：arguments 里的数字保留为 json.Number，避免大整数经 float64 截断。
+		decoder := json.NewDecoder(bytes.NewReader(req.Params))
+		decoder.UseNumber()
+		if err := decoder.Decode(&params); err != nil {
 			return fail(MCPErrInvalidParams, "tools/call 参数不合法: "+err.Error())
 		}
 		result, err := s.CallTool(ctx, params.Name, params.Arguments)
@@ -947,6 +951,8 @@ func boolArg(args map[string]any, key string, fallback bool) bool {
 		return v == "1" || strings.EqualFold(v, "true")
 	case float64:
 		return v != 0
+	case json.Number:
+		return v.String() != "0"
 	default:
 		return fallback
 	}
@@ -962,6 +968,10 @@ func intArg(args map[string]any, key string, fallback int) int {
 		return int(v)
 	case int:
 		return v
+	case json.Number:
+		if parsed, err := strconv.ParseInt(strings.TrimSpace(v.String()), 10, 64); err == nil {
+			return int(parsed)
+		}
 	case string:
 		if parsed, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
 			return parsed

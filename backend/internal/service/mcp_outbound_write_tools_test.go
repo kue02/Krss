@@ -870,3 +870,104 @@ func TestOutboundWrite_AddFeed_FolderNotFound(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "不存在")
 }
+
+// TestOutboundDispatch_BigIntReadOnlyIDs 经真实 Dispatch（tools/call）走大整数 id：
+// 2^53 以上的数字不再经 float64 截断，条目/订阅 id 精确解析并回传。
+func TestOutboundDispatch_BigIntReadOnlyIDs(t *testing.T) {
+	f := newWriteFixture(t)
+	ctx := context.Background()
+
+	bigFeed := int64(9007199254740993)
+	bigEntry := int64(9007199254740995)
+	testutil.SeedFeed(t, f.db, model.Feed{ID: bigFeed, Title: "大整数源", URL: "https://example.com/big"})
+	testutil.SeedEntry(t, f.db, model.Entry{
+		ID:      bigEntry,
+		FeedID:  bigFeed,
+		Title:   stringPtr("大整数条目"),
+		URL:     stringPtr("https://example.com/big/1"),
+		Content: stringPtr("<p>body</p>"),
+	})
+
+	// get_entry：数字 id（>2^53）精确命中并原样回传。
+	resp, respond := f.outbound.Dispatch(ctx, service.MCPRPCRequest{
+		Method: "tools/call",
+		Params: json.RawMessage(`{"name":"get_entry","arguments":{"id":9007199254740995}}`),
+	})
+	require.True(t, respond)
+	require.Nil(t, resp.Error)
+	payload := decodeResult(t, resp.Result.(mcp.CallToolResult))
+	require.Equal(t, "9007199254740995", payload["id"])
+	require.Equal(t, "9007199254740993", payload["feedId"])
+	require.Equal(t, "大整数条目", payload["title"])
+
+	// get_entry：数字字符串 id 同样精确。
+	resp, respond = f.outbound.Dispatch(ctx, service.MCPRPCRequest{
+		Method: "tools/call",
+		Params: json.RawMessage(`{"name":"get_entry","arguments":{"id":"9007199254740995"}}`),
+	})
+	require.True(t, respond)
+	require.Nil(t, resp.Error)
+	payload = decodeResult(t, resp.Result.(mcp.CallToolResult))
+	require.Equal(t, "9007199254740995", payload["id"])
+
+	// list_entries：feedId 数字大整数精确过滤，命中该源条目。
+	resp, respond = f.outbound.Dispatch(ctx, service.MCPRPCRequest{
+		Method: "tools/call",
+		Params: json.RawMessage(`{"name":"list_entries","arguments":{"feedId":9007199254740993,"limit":20}}`),
+	})
+	require.True(t, respond)
+	require.Nil(t, resp.Error)
+	payload = decodeResult(t, resp.Result.(mcp.CallToolResult))
+	require.Equal(t, float64(1), payload["count"])
+	entries := payload["entries"].([]any)
+	require.Len(t, entries, 1)
+	first := entries[0].(map[string]any)
+	require.Equal(t, "9007199254740995", first["id"])
+	require.Equal(t, "9007199254740993", first["feedId"])
+}
+
+// TestOutboundDispatch_CreateRuleBigIntScope 经 Dispatch 建规则：scopeId / scopeIds 里的
+// 大整数（数字与数字字符串混排）精确落库到 FilterWriteParams，非法元素仍明确报错。
+func TestOutboundDispatch_CreateRuleBigIntScope(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	f := newWriteFixture(t)
+	ctx := context.Background()
+	f.enableWrite(t, ctx)
+
+	filters := servicemock.NewMockFilterService(ctrl)
+	f.outbound = service.NewMCPOutboundService(f.settings, mustEntryService(f), f.feedRepo, f.folderRepo).
+		WithWriteDependencies(nil, nil, filters, nil)
+
+	var captured service.FilterWriteParams
+	filters.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, p service.FilterWriteParams) (model.Filter, error) {
+			captured = p
+			return model.Filter{
+				ID: 9, Name: p.Name, Kind: model.FilterKindRule, Enabled: true,
+				ScopeType: p.ScopeType, ScopeID: p.ScopeID, ScopeIDs: p.ScopeIDs,
+			}, nil
+		},
+	)
+
+	resp, respond := f.outbound.Dispatch(ctx, service.MCPRPCRequest{
+		Method: "tools/call",
+		Params: json.RawMessage(`{"name":"create_rule","arguments":{"name":"大整数规则","scopeType":"feed","scopeId":9007199254740995,"scopeIds":[9007199254740993,"9007199254740995",9007199254740994]}}`),
+	})
+	require.True(t, respond)
+	require.Nil(t, resp.Error)
+	require.NotNil(t, captured.ScopeID)
+	require.Equal(t, int64(9007199254740995), *captured.ScopeID)
+	require.Equal(t, []int64{9007199254740993, 9007199254740995, 9007199254740994}, captured.ScopeIDs)
+
+	// 非法元素（非数字字符串）经 Dispatch 明确报错，不落 service。
+	filters.EXPECT().Create(gomock.Any(), gomock.Any()).Times(0)
+	resp, respond = f.outbound.Dispatch(ctx, service.MCPRPCRequest{
+		Method: "tools/call",
+		Params: json.RawMessage(`{"name":"create_rule","arguments":{"name":"坏规则","scopeIds":["abc"]}}`),
+	})
+	require.True(t, respond)
+	require.NotNil(t, resp.Error)
+	require.Contains(t, resp.Error.Message, "scopeIds")
+}

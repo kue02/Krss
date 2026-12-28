@@ -473,6 +473,33 @@ func TestSharePublic_TargetMissing404(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, jsonRec.Code)
 }
 
+func TestSharePublic_RecommendedUnavailable503(t *testing.T) {
+	ctx := context.Background()
+	fx := setupShareFixture(t, true)
+
+	// fixture 未装配推荐服务；recommended 链接创建成功，但取条目时三端点都映射 503。
+	view, err := fx.svc.Create(ctx, service.CreateShareInput{
+		TargetType: model.ShareTargetView, TargetKey: model.ShareViewKeyRecommended, WebEnabled: true,
+	})
+	require.NoError(t, err)
+
+	html := fx.doRequest(t, http.MethodGet, "/share/"+view.Token)
+	require.Equal(t, http.StatusServiceUnavailable, html.Code)
+	require.Contains(t, html.Body.String(), "暂时不可用")
+
+	jsonRec := fx.doRequest(t, http.MethodGet, "/share/"+view.Token+"/json")
+	require.Equal(t, http.StatusServiceUnavailable, jsonRec.Code)
+	var jsonBody struct {
+		Error string `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(jsonRec.Body.Bytes(), &jsonBody))
+	require.NotEmpty(t, jsonBody.Error)
+	require.NotContains(t, jsonBody.Error, "recommend service unavailable")
+
+	atom := fx.doRequest(t, http.MethodGet, "/share/"+view.Token+"/feed.xml")
+	require.Equal(t, http.StatusServiceUnavailable, atom.Code)
+}
+
 func TestSharePublic_UnsafeURLSchemeStripped(t *testing.T) {
 	fx := setupShareFixture(t, true)
 	// 再加一条 javascript: 链接的条目（fixture 里 entryRepo 未暴露，这里通过已有端点看白名单行为即可）

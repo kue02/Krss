@@ -7836,6 +7836,12 @@
                         "schema": {
                             "$ref": "#/definitions/internal_handler.errorResponse"
                         }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
                     }
                 }
             }
@@ -7877,6 +7883,12 @@
                         "schema": {
                             "$ref": "#/definitions/internal_handler.errorResponse"
                         }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
                     }
                 }
             }
@@ -7915,6 +7927,12 @@
                     },
                     "410": {
                         "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.errorResponse"
                         }
@@ -8638,12 +8656,10 @@
                     "type": "string"
                 },
                 "feedIds": {
+                    "description": "FeedIDs 运行时同时接受字符串数组与数字数组（parseFeedIDList 兼容解析）；\nswaggertype 仅用于 swagger 文档：[]json.RawMessage 默认会被 swag 画成嵌套整数数组，\n文档口径统一标为 array of string（与响应 shareLinkResponse.FeedIDs 对齐）。",
                     "type": "array",
                     "items": {
-                        "type": "array",
-                        "items": {
-                            "type": "integer"
-                        }
+                        "type": "string"
                     }
                 },
                 "targetId": {
