@@ -168,7 +168,7 @@ describe("SmartViewFolder", () => {
 });
 
 describe("resolveMatchedFeeds", () => {
-  it("优先用本地 Feed 元数据（标题/地址/内容类型），缺失时退回后端 feedTitle", () => {
+  it("优先用本地 Feed 元数据（标题/地址/内容类型/同步源），缺失时退回后端 feedTitle", () => {
     const feeds: Feed[] = [
       {
         id: "1",
@@ -176,6 +176,7 @@ describe("resolveMatchedFeeds", () => {
         url: "https://a/feed",
         type: "article",
         sourceType: "plugin",
+        syncSource: { pluginId: "miniflux", label: "Miniflux", icon: "miniflux" },
         createdAt: "2026-11-23T00:00:00Z",
         updatedAt: "2026-11-23T00:00:00Z",
       },
@@ -183,7 +184,12 @@ describe("resolveMatchedFeeds", () => {
     const resolved = resolveMatchedFeeds(
       [
         { feedId: "1", feedTitle: "后端标题", count: 5 },
-        { feedId: "2", feedTitle: "仅后端", count: 0 },
+        {
+          feedId: "2",
+          feedTitle: "仅后端",
+          count: 0,
+          syncSource: { pluginId: "rsshub", label: "RSSHub", icon: "rss" },
+        },
       ],
       feeds,
     );
@@ -194,8 +200,13 @@ describe("resolveMatchedFeeds", () => {
       feedUrl: "https://a/feed",
       contentType: "article",
       sourceType: "plugin",
+      syncSource: { pluginId: "miniflux", label: "Miniflux", icon: "miniflux" },
       count: 5,
     });
-    expect(resolved[1]).toMatchObject({ feedId: "2", name: "仅后端", count: 0 });
+    expect(resolved[1]).toMatchObject({
+      feedId: "2",
+      name: "仅后端",
+      syncSource: { pluginId: "rsshub", label: "RSSHub", icon: "rss" },
+    });
   });
 });

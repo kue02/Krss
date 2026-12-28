@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ListBox } from "@heroui/react";
 import { FeedItem } from "./FeedItem";
@@ -7,7 +7,10 @@ import { useFilterEditorStore } from "@/stores/filter-editor-store";
 import type { Feed } from "@/types/api";
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, string>) =>
+      params?.name != null ? key.replace("{{name}}", params.name) : key,
+  }),
 }));
 
 // 第一栏订阅外观（用户 11-12）：默认只有名称；切成 name_and_site 才挂 @源站
@@ -34,6 +37,12 @@ const feed: Feed = {
   type: "article",
   createdAt: "2024-01-01T00:00:00.000Z",
   updatedAt: "2024-01-01T00:00:00.000Z",
+};
+
+const syncSource = {
+  pluginId: "miniflux",
+  label: "Miniflux",
+  icon: "miniflux",
 };
 
 describe("FeedItem 右键菜单", () => {
@@ -178,5 +187,45 @@ describe("FeedItem 右键菜单", () => {
     );
 
     expect(screen.queryByText("@x.com")).toBeNull();
+  });
+
+  it("普通模式：同步源角标叠在图标右下角，tooltip / aria-label 带同步源名，无文字徽标", () => {
+    render(
+      <FeedItem
+        feedId="feed-mf"
+        name="Miniflux 订阅"
+        feedUrl="https://reader.example.com/feed.xml"
+        sourceType="plugin"
+        syncSource={syncSource}
+      />,
+    );
+
+    const badge = document.querySelector('[data-slot="sync-source-badge"]');
+    expect(badge).toBeTruthy();
+    expect(badge?.getAttribute("title")).toBe("feeds.sync_source_tooltip");
+    expect(badge?.getAttribute("aria-label")).toBe("feeds.sync_source_tooltip");
+    // 旧的名称旁文字徽标不再出现
+    expect(screen.queryByText("feeds.sync_source_badge")).toBeNull();
+  });
+
+  it("ListBox 模式：同步源角标同样叠在图标上", () => {
+    uiSettings.sidebarFeedAppearance = "name_and_site";
+
+    render(
+      <ListBox aria-label="订阅">
+        <FeedItem
+          feedId="feed-mf"
+          name="Miniflux 订阅"
+          feedUrl="https://reader.example.com/feed.xml"
+          sourceType="plugin"
+          syncSource={syncSource}
+          asListBoxItem
+        />
+      </ListBox>,
+    );
+
+    const option = document.querySelector('[role="option"]');
+    expect(option?.querySelector('[data-slot="sync-source-badge"]')).toBeTruthy();
+    expect(within(option as HTMLElement).queryByText("feeds.sync_source_badge")).toBeNull();
   });
 });

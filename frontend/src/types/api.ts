@@ -53,6 +53,16 @@ export interface Folder {
   updatedAt: string;
 }
 
+/** 订阅所属的同步源插件标记（后端可选下发）。 */
+export interface FeedSyncSource {
+  /** 同步源插件 id（兜底显示名） */
+  pluginId: string;
+  /** 同步源显示名（优先于 pluginId 展示） */
+  label?: string;
+  /** 插件图标名（走宿主 PLUGIN_ICONS 映射；缺失/未知回落占位图标） */
+  icon?: string;
+}
+
 export interface Feed {
   id: string;
   folderId?: string;
@@ -83,6 +93,8 @@ export interface Feed {
   errorMessage?: string;
   /** 取数方式：rss（默认）/ mcp（MCP 工具或资源物化成条目）/ plugin（同步源插件托管，只读） */
   sourceType?: "rss" | "mcp" | "plugin";
+  /** 同步源插件托管标记：该订阅由哪个同步源插件拉入（后端可选下发）；用于行内小图标角标 */
+  syncSource?: FeedSyncSource;
   /** MCP 源的取数配置（连接 id + 工具/资源 + 参数 + 字段映射 + 去重键）；rss 源为空 */
   mcpConfig?: MCPFeedConfig;
   createdAt: string;
