@@ -150,7 +150,7 @@ func writeVerifyProxyResponse(c echo.Context, token string, resp *service.Plugin
 		}
 		headers.Set("Location", rewritten)
 	}
-	contentType := resp.ContentType
+	contentType := normalizeVerifyContentType(resp.ContentType, resp.Body)
 	body := resp.Body
 	lowerContentType := strings.ToLower(contentType)
 	if strings.Contains(lowerContentType, "text/html") {
@@ -184,6 +184,43 @@ func verifyPublicOrigin(c echo.Context) string {
 		scheme = "https"
 	}
 	return scheme + "://" + host
+}
+
+// normalizeVerifyContentType 修正上游验证页脚本的 MIME。
+// 部分验证码服务（如网易易盾 via 知乎 captcha）返回 text/plain 或不带 Content-Type 的 JS；
+// 代理层带 X-Content-Type-Options: nosniff 时，crossorigin=anonymous 的 <script> 会因 MIME
+// 校验被浏览器拒绝执行，页面就一直停在「开始验证」。按内容识别 JS 并补上标准 MIME。
+func normalizeVerifyContentType(contentType string, body []byte) string {
+	media := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	switch media {
+	case "application/javascript", "text/javascript", "application/ecmascript", "text/ecmascript":
+		return "application/javascript; charset=utf-8"
+	case "", "text/plain", "application/octet-stream":
+	default:
+		return contentType
+	}
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(body, []byte{0xEF, 0xBB, 0xBF}))
+	if len(trimmed) == 0 || trimmed[0] == '<' || trimmed[0] == '{' || trimmed[0] == '[' {
+		return contentType
+	}
+	head := string(trimmed)
+	if len(head) > 64 {
+		head = head[:64]
+	}
+	lower := strings.ToLower(head)
+	jsPrefixes := []string{
+		"!", "(", ";", "var ", "let ", "const ", "function ", "function(", "window.", "self.",
+		`"use strict"`, `'use strict'`, "/*", "//", "import ", "export ",
+	}
+	for _, prefix := range jsPrefixes {
+		if strings.HasPrefix(lower, prefix) {
+			return "application/javascript; charset=utf-8"
+		}
+	}
+	if strings.Contains(head, "=>") {
+		return "application/javascript; charset=utf-8"
+	}
+	return contentType
 }
 
 func setVerifyCORSHeaders(c echo.Context) {
