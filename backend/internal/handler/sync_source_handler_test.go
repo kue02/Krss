@@ -17,6 +17,8 @@ type fakeSyncSourceService struct {
 	statusErr error
 	started   bool
 	syncErr   error
+	policy    service.SyncSourceAddPolicy
+	policyErr error
 }
 
 func (f *fakeSyncSourceService) Status(_ context.Context) (service.SyncSourceStatus, error) {
@@ -25,6 +27,10 @@ func (f *fakeSyncSourceService) Status(_ context.Context) (service.SyncSourceSta
 
 func (f *fakeSyncSourceService) TriggerSync(_ context.Context) (bool, error) {
 	return f.started, f.syncErr
+}
+
+func (f *fakeSyncSourceService) AddPolicy(_ context.Context) (service.SyncSourceAddPolicy, error) {
+	return f.policy, f.policyErr
 }
 
 func TestSyncSourceHandler_Status(t *testing.T) {
@@ -121,4 +127,34 @@ func TestSyncSourceHandler_Sync(t *testing.T) {
 			require.Contains(t, rec.Body.String(), "error")
 		})
 	}
+}
+
+func TestSyncSourceHandler_AddPolicy(t *testing.T) {
+	e := newTestEcho()
+	svc := &fakeSyncSourceService{policy: service.SyncSourceAddPolicy{
+		Active:         true,
+		PluginID:       "src-a",
+		PluginName:     "Source A",
+		AllowNested:    false,
+		FeedOperations: []string{"create", "update"},
+	}}
+	req := newJSONRequest(http.MethodGet, "/api/sync-source/add-policy", nil)
+	c, rec := newTestContext(e, req)
+	require.NoError(t, handler.NewSyncSourceHandler(svc).AddPolicy(c))
+
+	var got service.SyncSourceAddPolicy
+	assertJSONResponse(t, rec, http.StatusOK, &got)
+	require.True(t, got.Active)
+	require.Equal(t, "src-a", got.PluginID)
+	require.False(t, got.AllowNested)
+	require.Equal(t, []string{"create", "update"}, got.FeedOperations)
+
+	// 冲突错误 → 409，code 前缀 sync_source_。
+	errSvc := &fakeSyncSourceService{policyErr: &service.SyncSourceError{Code: "conflict", Message: "多个同步源同时开启"}}
+	req2 := newJSONRequest(http.MethodGet, "/api/sync-source/add-policy", nil)
+	c2, rec2 := newTestContext(e, req2)
+	require.NoError(t, handler.NewSyncSourceHandler(errSvc).AddPolicy(c2))
+	require.Equal(t, http.StatusConflict, rec2.Code)
+	require.Contains(t, rec2.Body.String(), `"code":"sync_source_conflict"`)
+	require.Contains(t, rec2.Body.String(), "多个同步源同时开启")
 }

@@ -49,6 +49,26 @@ type importIdleResponse struct {
 }
 
 func writeServiceError(c echo.Context, err error) error {
+	// 同步源托管订阅变更错误：按 Code 映射 HTTP 状态，Message 原样透出，Code 前缀 sync_source_。
+	var syncErr *service.SyncSourceError
+	if errors.As(err, &syncErr) {
+		code := syncErr.Code
+		if code != "" {
+			code = "sync_source_" + code
+		}
+		return c.JSON(syncSourceErrorStatus(syncErr.Code), errorResponse{Error: syncErr.Message, Code: code})
+	}
+	// 改地址撞上另一个订阅：409 带上冲突目标（PUT 统一编辑与 PATCH 改地址共用）。
+	var urlConflict *service.FeedURLConflictError
+	if errors.As(err, &urlConflict) {
+		return c.JSON(http.StatusConflict, feedURLConflictResponse{
+			Error: "feed url already exists",
+			Conflict: &feedConflictDetail{
+				ID:    idToString(urlConflict.Feed.ID),
+				Title: urlConflict.Feed.Title,
+			},
+		})
+	}
 	switch {
 	// 同步源：未配置 → 400；插件停用/未授权/缺能力 → 409；插件源订阅只读保护 → 409。
 	// 文案直接透出中文原因（前端同步源区会把 msg 显示给用户）。
@@ -204,4 +224,18 @@ func writeServiceError(c echo.Context, err error) error {
 // Error returns a JSON error response with the given status and message
 func Error(c echo.Context, status int, message string) error {
 	return c.JSON(status, errorResponse{Error: message})
+}
+
+// syncSourceErrorStatus 把同步源错误码映射到 HTTP 状态；未知码兜底 502。
+func syncSourceErrorStatus(code string) int {
+	switch code {
+	case "invalid", "not_configured", "unsupported":
+		return http.StatusBadRequest
+	case "conflict", "unauthorized", "disabled":
+		return http.StatusConflict
+	case "not_found":
+		return http.StatusNotFound
+	default:
+		return http.StatusBadGateway
+	}
 }
