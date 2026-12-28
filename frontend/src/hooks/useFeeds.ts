@@ -105,14 +105,15 @@ export function useUpdateFeedsOverrides() {
       // 每个订阅先写 AI 覆盖，代理非「不修改」时再写代理；单条失败不中断其余，
       // 用 allSettled 统计成功/失败条数，避免「改了一半却报整体失败」。
       //
-      // 注意：后端 PATCH /ai 把 nil 解释为「清空覆盖 = 跟随全局」，所以四个 AI 字段
-      // 全为「不修改」(undefined) 时**不能**发一个空对象过去，否则会把订阅原有的
-      // 自动翻译/摘要/打开方式/质量覆盖全清掉。此时整条 AI 请求直接跳过。
+      // 注意：PATCH /ai 的字段是「缺省=保持、显式 null=清空」，所以所有可写字段
+      // （含 isR18）都为「不修改」(undefined) 时**不能**发空请求；反过来只改 R18
+      // 也必须发出 AI 请求，否则用户只选 R18 时会静默成功却没有任何写入。
       const hasAiChange =
         payload.autoTranslate !== undefined ||
         payload.autoSummary !== undefined ||
         payload.qualityAutoScore !== undefined ||
-        payload.readerMode !== undefined;
+        payload.readerMode !== undefined ||
+        payload.isR18 !== undefined;
       const outcomes = await Promise.allSettled(
         payload.feedIds.map(async (id) => {
           if (hasAiChange) {

@@ -1249,7 +1249,18 @@
     "edit_plugins_empty_desc": "Install and enable plugins with edit-feed settings, and they will appear here grouped by plugin.",
     "edit_plugins_count": "{{count}} items",
     "edit_plugins_custom_title": "{{name}} custom settings",
-    "url_edit_confirm": "Confirm edit"
+    "url_edit_confirm": "Confirm edit",
+    "folder_overrides_section_reading_network": "Reading & network",
+    "folder_overrides_feed_count": "{{count}} feeds",
+    "folder_overrides_confirm_title": "Confirm bulk settings",
+    "folder_overrides_confirm_summary": "{{changed}} of {{total}} feeds will change; the rest stay unchanged",
+    "folder_overrides_no_changes": "All feeds already match the selected settings",
+    "folder_overrides_changed_custom": "Feeds with custom settings",
+    "folder_overrides_changed_other": "Other feeds that will change",
+    "folder_overrides_has_custom": "Customized",
+    "folder_overrides_confirm_action": "Confirm changes",
+    "folder_overrides_diff_colon": ": ",
+    "folder_overrides_confirm_back": "Back"
   },
   "entry_list": {
     "all_articles": "All Articles",
