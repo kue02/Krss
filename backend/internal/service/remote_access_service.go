@@ -77,6 +77,7 @@ func (s *pluginService) RemoteAccessList(ctx context.Context) (RemoteAccessListR
 			meta := plugin.Meta{
 				ID:          manifest.ID,
 				Name:        manifest.Name,
+				Description: manifest.Description,
 				Version:     manifest.Version,
 				Permissions: manifest.Permissions,
 				Builtin:     false,

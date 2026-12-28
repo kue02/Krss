@@ -66,6 +66,7 @@ const (
 type pluginManifest struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
+	Description  string   `json:"description,omitempty"`
 	Version      string   `json:"version"`
 	Icon         string   `json:"icon,omitempty"`
 	Transport    string   `json:"transport"`

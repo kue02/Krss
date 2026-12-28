@@ -2,6 +2,7 @@ package handler_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -72,4 +73,39 @@ func TestPluginHandler_RemoteAccess(t *testing.T) {
 	require.Equal(t, "disabled", disabled.State)
 	require.False(t, disabled.Enabled)
 	require.Empty(t, disabled.Endpoints)
+}
+
+// TestPluginHandler_RemoteAccess_EmptyList 空清单返回 {"items":[]}，不是 null。
+func TestPluginHandler_RemoteAccess_EmptyList(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	svc := mock.NewMockPluginService(ctrl)
+	svc.EXPECT().RemoteAccessList(gomock.Any()).Return(service.RemoteAccessListResult{Items: []service.RemoteAccessItem{}}, nil)
+
+	h := handler.NewPluginHandler(svc)
+	c, rec := newPluginTestContext(http.MethodGet, "/api/remote-access", nil)
+	require.NoError(t, h.RemoteAccess(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
+	require.Equal(t, "[]", string(raw["items"]), "空清单必须是空数组，前端依赖它做空态判断")
+}
+
+// TestPluginHandler_RemoteAccess_ServiceError 服务层出错走统一错误响应（500），不返回半截清单。
+func TestPluginHandler_RemoteAccess_ServiceError(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	svc := mock.NewMockPluginService(ctrl)
+	svc.EXPECT().RemoteAccessList(gomock.Any()).Return(service.RemoteAccessListResult{}, errors.New("授权仓储不可用"))
+
+	h := handler.NewPluginHandler(svc)
+	c, rec := newPluginTestContext(http.MethodGet, "/api/remote-access", nil)
+	require.NoError(t, h.RemoteAccess(c))
+	require.Equal(t, http.StatusInternalServerError, rec.Code, "服务层出错必须回统一 500，而不是 200 或半截清单")
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.NotContains(t, body, "items", "出错时不应返回清单字段")
 }
