@@ -291,6 +291,144 @@ describe("声明式 UI 规格解析", () => {
   });
 });
 
+describe("声明式面板 info 分节", () => {
+  function infoSection(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      type: "info",
+      title: "客户端接入",
+      description: "在阅读器里添加以下任一接口。",
+      groups: [
+        {
+          key: "greader",
+          title: "Google Reader API",
+          description: "适用于 Reeder、FeedMe、Liferea 等。",
+          badges: [{ label: "已开启", tone: "success" }],
+          items: [
+            {
+              key: "url",
+              label: "服务器地址",
+              value: "https://reader.example.com/api/greader.php",
+              hint: "完整地址含 /api/greader.php",
+              mono: true,
+              copyable: true,
+            },
+          ],
+        },
+        {
+          key: "fever",
+          title: "Fever API",
+          badges: [{ label: "已关闭", tone: "neutral" }],
+          items: [{ label: "服务器地址", value: "https://reader.example.com/api/fever.php" }],
+        },
+      ],
+      actions: [
+        {
+          id: "rotate",
+          action: "rotatePassword",
+          label: "重新生成专用密码",
+          style: "secondary",
+          confirm: "旧密码立即失效，所有客户端需要重新填写。",
+          confirmLabel: "确认重置",
+          cancelLabel: "取消",
+        },
+      ],
+      ...overrides,
+    };
+  }
+
+  it("解析 info 分节：纯文本值、等宽/复制、徽标、确认动作", () => {
+    const spec = parsePanelSpec({ sections: [infoSection()] });
+    expect(spec).not.toBeNull();
+    const section = spec?.sections[0];
+    expect(section?.type).toBe("info");
+    if (section?.type !== "info") return;
+    expect(section.groups).toHaveLength(2);
+    expect(section.groups[0]?.badges[0]).toEqual({ label: "已开启", tone: "success" });
+    expect(section.groups[0]?.items[0]).toMatchObject({
+      key: "url",
+      mono: true,
+      copyable: true,
+      value: "https://reader.example.com/api/greader.php",
+    });
+    expect(section.groups[1]?.items[0]?.mono).toBeUndefined();
+    expect(section.groups[1]?.badges[0]).toEqual({ label: "已关闭", tone: "neutral" });
+    expect(section.actions[0]).toMatchObject({
+      id: "rotate",
+      action: "rotatePassword",
+      confirm: "旧密码立即失效，所有客户端需要重新填写。",
+    });
+  });
+
+  it("info 分节从严校验：数量、长度、控制字符、重复 key、非法徽标/动作、类型", () => {
+    const item = { key: "x", label: "值", value: "abc" };
+    expect(parsePanelSpec({ sections: [infoSection({ groups: [] })] })).toBeNull();
+    expect(
+      parsePanelSpec({
+        sections: [infoSection({ groups: Array.from({ length: 17 }, (_, i) => ({ title: `G${i}`, items: [item] })) })],
+      }),
+    ).toBeNull();
+    expect(
+      parsePanelSpec({ sections: [infoSection({ groups: [{ title: "G", items: [] }] })] }),
+    ).toBeNull();
+    expect(
+      parsePanelSpec({
+        sections: [infoSection({ groups: [{ title: "G", items: Array.from({ length: 25 }, () => ({ ...item, key: undefined })) }] })],
+      }),
+    ).toBeNull();
+    expect(
+      parsePanelSpec({ sections: [infoSection({ groups: [{ title: "G", items: [{ label: "L", value: "x".repeat(4097) }] }] })] }),
+    ).toBeNull();
+    expect(
+      parsePanelSpec({ sections: [infoSection({ groups: [{ title: "G", items: [{ label: "L", value: "a\u0000b" }] }] })] }),
+    ).toBeNull();
+    expect(
+      parsePanelSpec({ sections: [infoSection({ groups: [{ title: "G", items: [{ label: "L", value: "a\nb" }] }] })] }),
+    ).toBeNull();
+    expect(
+      parsePanelSpec({
+        sections: [infoSection({ groups: [{ title: "G", items: [{ label: "L", value: "v", hint: "h".repeat(513) }] }] })],
+      }),
+    ).toBeNull();
+    expect(
+      parsePanelSpec({
+        sections: [infoSection({ groups: [{ key: "dup", title: "G", items: [{ key: "dup", label: "L", value: "v" }] }] })],
+      }),
+    ).toBeNull();
+    expect(
+      parsePanelSpec({
+        sections: [infoSection({ groups: [{ title: "G", items: [{ label: "L", value: "v", mono: "yes" }] }] })],
+      }),
+    ).toBeNull();
+    expect(
+      parsePanelSpec({
+        sections: [infoSection({ groups: [{ title: "G", items: [{ label: "L", value: "v", copyable: 1 }] }] })],
+      }),
+    ).toBeNull();
+    expect(
+      parsePanelSpec({
+        sections: [infoSection({ groups: [{ title: "G", items: [item], badges: [{ label: "x", tone: "purple" }] }] })],
+      }),
+    ).toBeNull();
+    expect(
+      parsePanelSpec({
+        sections: [infoSection({ actions: Array.from({ length: 5 }, (_, i) => ({ id: `a${i}`, action: `act${i}`, label: "X" })) })],
+      }),
+    ).toBeNull();
+    expect(
+      parsePanelSpec({
+        sections: [
+          infoSection({
+            actions: [
+              { id: "a", action: "rotatePassword", label: "X" },
+              { id: "a", action: "save", label: "Y" },
+            ],
+          }),
+        ],
+      }),
+    ).toBeNull();
+  });
+});
+
 describe("声明式表单状态与校验", () => {
   const t = (value: unknown) => (typeof value === "string" ? value : String(value));
 

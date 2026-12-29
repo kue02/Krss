@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Chip, EmptyState, Skeleton } from "@heroui/react";
-import { RefreshCw } from "lucide-react";
+import { Check, Copy, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useDeclarativeForm } from "./useDeclarativeForm";
-import { showToast } from "@/stores/toast-store";
+import { copyToClipboard, showToast } from "@/stores/toast-store";
 import { invokePluginAction } from "./api";
 import { pluginLang, type ChipTone } from "./areas";
 import {
   parsePanelSpec,
   type DeclarativeActionSpec,
+  type InfoItemSpec,
   type PanelFormSection,
+  type PanelInfoSection,
   type PanelListSection,
   type PanelRowSpec,
   type PanelSpec,
@@ -336,6 +338,223 @@ function PanelRowCard({
   );
 }
 
+function InfoValueRow({
+  item,
+  resolve,
+}: {
+  item: InfoItemSpec;
+  resolve: ResolveText;
+}) {
+  const { t } = useTranslation();
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      if (timer.current !== undefined) window.clearTimeout(timer.current);
+    },
+    [],
+  );
+  const label = resolve(item.label);
+  const hint = item.hint !== undefined ? resolve(item.hint) : "";
+  const copy = () => {
+    void copyToClipboard(item.value, t("plugin_area.info.copied_toast"), t("actions.copy_failed")).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      if (timer.current !== undefined) window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setCopied(false), 1600);
+    });
+  };
+  return (
+    <div
+      className="flex flex-col gap-1.5 py-2.5 first:pt-0.5 last:pb-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+      data-slot="plugin-info-item"
+      data-item-key={item.key}
+    >
+      <div className="min-w-0 space-y-0.5 sm:max-w-[38%]">
+        <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
+        {hint && <p className="text-[11px] leading-relaxed text-muted-foreground/80">{hint}</p>}
+      </div>
+      <dd className="flex min-w-0 items-start gap-2 sm:flex-1 sm:items-center sm:justify-end">
+        <span
+          className={cn(
+            "min-w-0 flex-1 break-all text-xs leading-5 text-foreground sm:flex-none sm:text-right",
+            item.mono && "font-mono tabular-nums",
+          )}
+        >
+          {item.value}
+        </span>
+        {item.copyable && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-10 shrink-0 gap-1.5 px-2.5 text-xs sm:h-8"
+            aria-label={t("plugin_area.info.copy_aria", { label })}
+            onPress={copy}
+          >
+            {copied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+            <span>{copied ? t("plugin_area.info.copied") : t("plugin_area.info.copy")}</span>
+          </Button>
+        )}
+      </dd>
+    </div>
+  );
+}
+
+function PanelInfoSectionView({
+  info,
+  plugin,
+  surface,
+  selection,
+  lang,
+  resolve,
+  onReload,
+}: {
+  info: PanelInfoSection;
+  plugin: string;
+  surface: string;
+  selection: PluginSelection;
+  lang: string;
+  resolve: ResolveText;
+  onReload: () => void;
+}) {
+  const { t } = useTranslation();
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [confirmKey, setConfirmKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | undefined>(undefined);
+
+  const runAction = useCallback(
+    async (action: DeclarativeActionSpec) => {
+      if (pendingKey) return;
+      const key = action.id ?? action.action;
+      setPendingKey(key);
+      setError(undefined);
+      try {
+        const result = await invokePluginAction(plugin, action.action, {
+          surface: action.surface ?? surface,
+          selection: action.surface && action.surface !== surface ? {} : selection,
+          params: action.params,
+          lang,
+        });
+        if (result.message) showToast(result.message);
+        setConfirmKey(null);
+        setPendingKey(null);
+        onReload();
+      } catch (err) {
+        setPendingKey(null);
+        setError(panelErrorMessage(err, t("plugin_area.error.generic")));
+      }
+    },
+    [lang, onReload, pendingKey, plugin, selection, surface, t],
+  );
+
+  const title = info.title !== undefined ? resolve(info.title) : "";
+  const description = info.description !== undefined ? resolve(info.description) : "";
+
+  return (
+    <section className="space-y-3" data-slot="plugin-panel-info">
+      {(title || description) && (
+        <div className="space-y-0.5">
+          {title && <h3 className="text-sm font-medium text-foreground">{title}</h3>}
+          {description && <p className="text-xs leading-relaxed text-muted-foreground">{description}</p>}
+        </div>
+      )}
+      <div className="divide-y divide-border/40 border-y border-border/40" data-slot="plugin-info-groups">
+        {info.groups.map((group, groupIndex) => (
+          <div
+            key={group.key ?? `group-${groupIndex}`}
+            className="space-y-2.5 py-3 first:pt-2.5 last:pb-2.5"
+            data-slot="plugin-info-group"
+          >
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <h4 className="min-w-0 break-words text-sm font-medium text-foreground">{resolve(group.title)}</h4>
+              {group.badges.map((badge, index) => (
+                <Chip key={`${groupIndex}-${index}-${resolve(badge.label)}`} size="sm" variant="soft" color={chipColor(badge.tone)}>
+                  {resolve(badge.label)}
+                </Chip>
+              ))}
+            </div>
+            {group.description !== undefined && (
+              <p className="text-xs leading-relaxed text-muted-foreground">{resolve(group.description)}</p>
+            )}
+            <dl className="divide-y divide-border/30">
+              {group.items.map((item, itemIndex) => (
+                <InfoValueRow key={item.key ?? `item-${itemIndex}`} item={item} resolve={resolve} />
+              ))}
+            </dl>
+          </div>
+        ))}
+      </div>
+
+      {info.actions.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {info.actions.map((action) => {
+              const key = action.id ?? action.action;
+              const busy = pendingKey === key;
+              return (
+                <Button
+                  key={key}
+                  size="sm"
+                  variant={actionButtonVariant(action.style)}
+                  className="h-10 shrink-0 gap-1.5 px-3 text-xs sm:h-9"
+                  isDisabled={pendingKey !== null}
+                  isPending={busy}
+                  onPress={() => {
+                    setError(undefined);
+                    if (action.confirm !== undefined) setConfirmKey(key);
+                    else void runAction(action);
+                  }}
+                >
+                  {!busy && action.icon && <PluginIcon name={action.icon} className="size-3.5" />}
+                  {action.label !== undefined ? resolve(action.label) : action.action}
+                </Button>
+              );
+            })}
+          </div>
+
+          {info.actions.map((action) => {
+            const key = action.id ?? action.action;
+            if (confirmKey !== key || action.confirm === undefined) return null;
+            const busy = pendingKey === key;
+            return (
+              <div
+                key={`confirm-${key}`}
+                className="flex flex-col gap-2.5 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                data-slot="plugin-panel-confirm"
+              >
+                <p className="min-w-0 flex-1 text-xs leading-relaxed text-foreground">{resolve(action.confirm)}</p>
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-9 px-2.5 text-xs sm:h-8"
+                    isDisabled={busy}
+                    onPress={() => setConfirmKey(null)}
+                  >
+                    {action.cancelLabel !== undefined ? resolve(action.cancelLabel) : t("plugin_area.confirm.cancel")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={action.style === "danger" ? "danger" : "primary"}
+                    className="h-9 px-3 text-xs sm:h-8"
+                    isDisabled={pendingKey !== null}
+                    isPending={busy}
+                    onPress={() => void runAction(action)}
+                  >
+                    {action.confirmLabel !== undefined ? resolve(action.confirmLabel) : t("plugin_area.confirm.ok")}
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+
+          {error && <HostInlineError message={error} />}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function PanelLinkListSection({
   list,
   plugin,
@@ -459,6 +678,20 @@ export function DeclarativePanel({
               resolve={resolve}
               onReload={onReload}
               onSubmitted={onSubmitted}
+            />
+          );
+        }
+        if (section.type === "info") {
+          return (
+            <PanelInfoSectionView
+              key={`info-${index}`}
+              info={section}
+              plugin={plugin}
+              surface={surface}
+              selection={selection}
+              lang={lang}
+              resolve={resolve}
+              onReload={onReload}
             />
           );
         }
