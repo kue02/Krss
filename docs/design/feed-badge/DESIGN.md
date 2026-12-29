@@ -1,14 +1,16 @@
 # 订阅图标角标 · 设计说明（v7 定稿 + 子树实现）
 
 - 日期：2026-12-29
-- 状态：**v7 已实现（worktree `feat/feed-badge-20261229`），已通过单元测试与 ego 浏览器实测；待 k 验收后合并主树**（未合 main、未 push、未发版、未改 GitHub 仓库）
+- 状态：**v7 已实现于集合树 `integration/feed-badge-20261229`（feature `feat/feed-badge-20261229` 合入 main 后的最新修复），待独立审查与 k 验收后合并主树**（未合 main、未 push、未发版、未改 GitHub 仓库）
 - 沿革：v1「四角分工」被否 → v2「左下叠一摞」被否（位置应为右下）→ v3「右下迷你头像组、横向相叠、向右散开」被否（超出头像框、订阅栏展开不对）→ v4「右下斜向硬币摞 + 向下展开」（k 认可展开方式 / 条目左侧沟 / 订阅栏白底浮层小卡片 / 开关与范围）→ v5「HeroUI AvatarGroup 式横向紧叠、步进 4px、右缘外探」被否 → v6「步进 3px、左右都不越出头像框」（k 语音输入更正：**不要往左顶，可以往右顶，但右边有边界，到边界后再加要更紧密**）→ **v7：身份角标整枚钉在头像右下角原位不动，其余往右紧叠——不往左顶、只往右长；最多长出头像右缘 6px 到边界；到边界后再加角标就收紧步进（总宽锁死 16px）；悬浮 / 点击 / 键盘聚焦时身份留在角上，后层向左下汇到身份正下方一列；条目栏落在头像下方左侧沟，订阅栏垫白底浮层小卡片**。
 - 草图：同目录 [`index.html`](./index.html)（可真实悬浮、点击、键盘操作）；截图：`shots/`（01–15）。
 - 本轮 k 追加需求（已实现）：
   1. 做成**通用能力**，插件可在 manifest 声明徽标并由宿主统一查询、显示和挂载；
   2. 设置页提供**全局统一设置**：总开关、显示范围（仅订阅栏 / 仅条目 / 都显示）、逐个徽标显示 / 隐藏；
   3. 「编辑订阅」和「文件夹批量设置」接入同一套控制，并支持逐订阅 / 逐文件夹覆盖；
-  4. 范围三档：**仅订阅栏（默认）/ 仅条目 / 都显示**。
+  4. 范围三档：**仅订阅栏（默认）/ 仅条目 / 都显示**；
+  5. 展开角标向下滑时必须是**顶层临时浮层**，不能被分类标题等后续内容覆盖或裁切；
+  6. **每枚角标（含插件徽标）悬浮都要有文字提示**：第一行标题、第二行解释；插件 manifest 的 `label` 与 `description` 均为必填。
 
 ## 1. 要解决的问题
 
@@ -40,10 +42,10 @@
 - **触发**：鼠标悬浮头像 / 角标、点击钉住（触屏点按）、键盘聚焦（`:focus-visible`）；移开、点击外部或 `Esc` 收回（`Esc` 同时把焦点移出头像，避免 `:focus-visible` 让展开态残留）。
 - **形态**：身份（`--i:0`）留在角上不动，后层 `translate(calc(var(--i) * var(--step) * -1), calc(var(--i) * 12px))` 向左下汇到身份正下方一列（从上到下：身份 → 后层），列步进 12px（2px 缝），每枚整枚露出；后层延迟 `i × 30ms`。
 - **条目栏**：展开列落在头像正下方左侧沟里，不压标题正文；不需要卡片底。实测推荐流 / 文章列表 / 移动端卡片均未被 `overflow-hidden` 裁切（条目行高足够容纳向下挂出的列）。
-- **订阅栏**：列下面垫一张背景色浮层小卡片（宽 = 头像宽 + 8px、以头像为中心左右各 4px；上缘头像上方 6px 包住头像，下缘到展开列最后一枚下方 4px；圆角 8px、1px 描边 + 轻投影），画在头像容器 `::before` 上（`z-index:-1`，随头像在悬浮时 `z-index: 30` 浮在行上），**头像与角标都在卡片之上**；盖在下方一两行之上，读作浮层；收起不挤行高。单枚不展开，也不显示卡片（仅 `is-multi` 且多枚时）。
-- **悬浮桥**：展开区 `::after` 与展开列同尺寸，展开后接管指针事件，指针从一排移到下方任一枚跨过 2px 缝也不断 hover。
-- **动效**：只动 `transform`，`0.2s cubic-bezier(.2,.75,.3,1)`；`prefers-reduced-motion: reduce` 关闭过渡。
-- **提示**：每枚保留原生 `title` / `aria-label`（如「同步源：Miniflux」「视图：文章」「GitHub 仓库」）。
+- **订阅栏（顶层 portal 浮层）**：侧栏 `.list-box` 的 `overflow: clip` 与 `FeedCategory` 折叠容器的 `overflow-hidden` 会裁切/盖住向下展开的角标（曾出现分类标题「社交」盖在展开列上）。v7 最终实现把展开态用 `createPortal` 挂到 `document.body` 下的 `[data-slot="feed-icon-badges-overlay"]`：`position: fixed`（rect 取头像 `getBoundingClientRect`，监听 scroll / resize 更新）、`z-index: 100002`（高于移动端 HeroUI Drawer overlay `100000`，低于 toast `100010`）；包含白底卡片 `.krss-fb-portal-card`（宽 = 头像宽 + 8px、以头像为中心左右各 4px；上缘头像上方 6px、下缘到展开列最后一枚下方 4px；圆角 8px、1px 描边 + 轻投影）、头像副本与展开角标栈。root 加 `data-portal-active` 隐藏内联栈与旧 `::before` 卡片。悬停/聚焦/钉住状态由 JS 维护（160ms 离开缓冲、浮层内 pointerdown 不触发外部关闭、点击浮层等价点击头像、`Esc` 收起并失焦、`suppressHoverRef` 防止收起后指针仍在立刻复开）。**条目栏**不需卡片，展开列仍走内联定位，落在头像下方左侧沟，不压标题正文，行高足够容纳。
+- **悬浮桥**：条目栏展开区 `::after` 与展开列同尺寸，展开后接管指针事件，指针从一排移到下方任一枚跨过 2px 缝也不断 hover；订阅栏浮层自身承接指针。
+- **动效**：只动 `transform`，`0.2s cubic-bezier(.2,.75,.3,1)`；portal 卡片与角标用 keyframes 淡入/展开；`prefers-reduced-motion: reduce` 关闭过渡。
+- **提示**：每枚角标包 Radix `Tooltip`（`delayDuration={300}`，`disableHoverableContent`——角标竖排仅间隔 2px，若允许 hover 内容会形成 grace area 卡住相邻角标，导致下一枚提示不弹或显示上一枚）；第一行标题（同步源：xxx / 视图：xxx / 图标徽标 / 插件 `label`），第二行说明（内置徽标的 i18n 说明或插件 `description`）。`TooltipContent` 用 `z-[100003]` 高于 portal 浮层；不再保留原生 `title` 以免双重提示。root 用 `aria-label` 汇总所有角标提示（单枚时为该枚提示），每枚 chip 带 `aria-label={tooltip}`；无角标时 root 才回退到头像名 `title`。
 
 ### 2.4 规则与边界
 
@@ -71,7 +73,7 @@
 }
 ```
 
-- SDK 新增 `plugin.FeedBadgeSpec`、manifest `Meta.Badges` 校验与规范化；`badges[].id` 必填且唯一，`label` 必填，`icon` 相对插件包路径（校验越界 / 符号链接 / 类型 / 大小，和插件图标同一套安全规则）。
+- SDK 新增 `plugin.FeedBadgeSpec`、manifest `Meta.Badges` 校验与规范化；`badges[].id` 必填且唯一，`label` 与 `description` 去首尾空白后都必须非空（否则 manifest 校验报错），`icon` 相对插件包路径（校验越界 / 符号链接 / 类型 / 大小，和插件图标同一套安全规则）。
 - 插件通过通用 `FeedBadgeProvider` 可选能力（`feed-badges` RPC）按订阅回答**命中的徽标 id 列表**；插件未声明 / 未启用 / 调用失败 / 超时不影响订阅其它功能（只丢弃该插件徽标）。
 - 宿主统一徽标键：`view`（宿主视图标记）、`icon`（旧 `feed.iconBadgePath` 图标徽标）、`sync:<pluginId>`（同步源）、`<pluginId>:<badgeId>`（插件 manifest 徽标）。
 - 宿主将命中键持久化到 `feeds.plugin_badges`（迁移 91，`SchemaVersion=91`）；在图标抓取 / 回填 / `RefreshProviderIcons` 时随订阅重算并缓存；`FeedService.Add` 与刷新 `saveEntries` 两条入库路径都会经 `EnqueueIconFetch → FetchAndSaveIconForFeed` 触发重算。
@@ -144,7 +146,7 @@ UI settings 键（`useUISettings.ts`，同步登记默认值 / 归一化 / 导�
 
 - `components/feed/FeedIconBadges.tsx` + `feed-icon-badges.css`：统一角标组件（头像 + 头像图 / 占位 + 角标层叠 / 展开 / 可选 `onAvatarClick`）；根节点 `data-slot="feed-icon-badges"`，每枚 `data-badge-key` / `data-badge-source`，`data-placement="sidebar|entry"`，`data-badge-count`，`aria-expanded` 跟随钉住态。
 - `components/feed/FeedBadgeCatalogIcon.tsx`：设置页 / 编辑订阅 / 批量设置里渲染目录徽标图标。
-- `components/feed/FeedIconBadgesSettings.tsx`：全局统一设置（外观 → 阅读）。
+- `components/settings/FeedIconBadgesSettings.tsx`：全局统一设置（外观 → 阅读）。
 - `components/sidebar/FolderOverridesDialog.tsx`、`folder-overrides-diff.ts`：文件夹批量与确认层。
 - `components/settings/tabs/EditFeedDialog.tsx`：编辑订阅角标覆盖与即时保存。
 - `hooks/useFeedBadgeViewInStack.ts`：判断当前推荐流是否把视图标记收进角标；`hooks/useFeeds.ts` / `api/index.ts` 增角标覆盖 mutation。
@@ -154,7 +156,7 @@ UI settings 键（`useUISettings.ts`，同步登记默认值 / 归一化 / 导�
 
 ### 后端
 
-- 迁移 91：`feeds` 新增 `plugin_badges TEXT`、`icon_badge_overrides TEXT`；`SchemaVersion=91`。
+- 迁移 91：`feeds` 新增 `plugin_badges TEXT`、`icon_badge_overrides TEXT`；`SchemaVersion=91`；合并 main 后确认 Migration 90/91 源码顺序为 90 → 91。
 - 模型 / 仓库：`model.Feed` 增 `PluginBadges []string`、`IconBadgeOverrides *FeedIconBadgeOverrides`；`FeedRepository.UpdatePluginBadges`、`UpdateIconBadgeOverrides`；feed JSON 输出 `pluginBadges`、`iconBadgeOverrides`。
 - `service/feed_badge.go`：`resolveFeedBadges` / `updateFeedBadges`；`icon_service.go` 在 `FetchAndSaveIconForFeed`、`BackfillIcons`、`RefreshProviderIcons` 调用；`plugin_host.go` manifest 校验与规范化 `badges`；`plugin_icon.go` 徽标图标路由解析。
 - `handler/feed_handler.go`：`PATCH /api/feeds/:id/icon-badge-overrides`；`handler/plugin_handler.go`：`/api/plugins` 输出 `badges`（修复 `pluginCatalogItem` 投影遗漏）；路由公开只读徽标图片路由。
@@ -179,12 +181,27 @@ UI settings 键（`useUISettings.ts`，同步登记默认值 / 归一化 / 导�
 - **交互修正**：`Esc` 在 `focus-visible` 状态下会同时 `blur()` 头像，收起后不会因焦点残留而重新展开（`FeedIconBadges.test.tsx` 断言 `document.activeElement !== root`）。
 - **文件夹批量角标卡布局**：将角标开关说明列限宽 `288px`，四态控件「不修改 / 跟随全局 / 开 / 关」保持单行（原 185px 宽时「关」换行）。
 
-### 7.3 质量门（最终代码）
+### 7.3 质量门（集合树最终代码 `4c505ff7`）
 
-- 前端：`bunx tsc -b` **EXIT=0**；`bun run test` **381 文件 / 4005 用例通过 EXIT=0**（`/tmp/krss-feed-badge-fe-test.log`）。
-- 后端：`GOFLAGS=-timeout=25m PATH="$HOME/go/bin:$PATH" make test` **EXIT=0**（`internal/service` -race 642.004s；日志 `/tmp/krss-feed-badge-maketest.log`）；`make lint` **0 issues**；`go build ./...` 通过；SDK `go test ./...` 全部 ok；`make docs`（swag init）重新生成 `backend/docs`。
+- 前端：`bunx tsc -b` **EXIT=0**；`bun run test` **382 文件 / 4031 用例通过 EXIT=0**（日志 `/tmp/krss-feed-badge-int-fe-test4.log`）。
+- 后端：`GOFLAGS=-timeout=25m PATH="$HOME/go/bin:$PATH" make test` **EXIT=0**（`internal/service` -race 872.126s；日志 `/tmp/krss-feed-badge-int-maketest2.log`）；`make lint` **0 issues**；`go build ./...` 通过；SDK `go test ./...` 全部 ok；`make docs`（swag init）无额外 diff。
 - `impeccable detect --json --changed`：`[]`。
-- 注意：`make test` 必须带 `GOFLAGS=-timeout=25m`（service 包 -race 约 642s，默认 10m 会超时）。
+- 注意：`make test` 必须带 `GOFLAGS=-timeout=25m`（service 包 -race 约 10–15 分钟，默认 10m 会超时）。
+
+### 7.4 二轮返修 ego 实测（集合树预览后端 18093 + Vite 15194，数据 `/tmp/krss-feed-badge-int-data`）
+
+- **顶层浮层覆盖**：侧栏 5 枚展开挂在 `document.body` 的 `[data-slot="feed-icon-badges-overlay"]`，chip y=253.5/265.5/277.5/289.5/301.5、x=38，白卡 x=28 y=241.5 w=24 h=74；`elementsFromPoint` 最底层 chip 在最上层，依次为 chip → 白卡 → 下方文件夹文本，分类标题不再遮盖/裁切。
+- **状态互通**：悬浮展开 → 移入浮层 → 点击钉住 → 移开仍保持 → 外部点击关闭 → Esc 关闭且指针仍在不再复开 → 离开再悬浮正常 → 再次点击收起；截图 `/tmp/feed-badge-shots/int-04-zoom.png`。
+- **每枚悬浮说明**（真实鼠标移动 700–900ms，Radix `disableHoverableContent` 修复相邻 12px 角标提示串台/不弹）：
+  - `sync:miniflux`：「同步源：Miniflux / 同步源插件（如 Miniflux）的托管标记」
+  - `icon`：「图标徽标 / 插件在订阅图标旁提供的次图标（旧图标徽标）」
+  - `github:repo`：「GitHub 仓库 / 来自 GitHub 的仓库徽标」
+  - `bilibili:live`：「正在直播 / UP 主正在直播时显示的徽标」
+  - `view`：「视图：文章 / 推荐视图里标出订阅 / 条目属于哪个内容视图」
+  - feed2 `github:release`：「新版本 / 仓库发布了新版本时显示的徽标」
+  截图 `/tmp/feed-badge-shots/int-06-tooltip-plugin.png`、`int-07-tooltip-view.png`、`int-08-tooltip-release.png`。
+- 实测边界：单枚角标 root `aria-label` = 该枚标题（如「同步源：Miniflux」），多枚 root `aria-label` =「图标角标：…」汇总列表，chip 各自带 `aria-label`；不再输出原生 `title`（无角标时 root 才回退 `title={avatarTitle}`）。
+- 待观察：键盘聚焦 root 可展开/收起并读出汇总标题，但逐枚说明仅通过鼠标悬浮 tooltip 展示（未给每枚 chip 单独键盘焦点）。
 
 ## 8. 待 k 拍板 / 待观察
 
