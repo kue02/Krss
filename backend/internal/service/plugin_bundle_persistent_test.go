@@ -312,6 +312,85 @@ func TestDefaultBundle_PartialInstallRetryOnNextStart(t *testing.T) {
 	}
 }
 
+func TestDefaultBundle_UserUninstalledMemberIsNotReinstalledOnRestart(t *testing.T) {
+	fx := newBundleMarketFixture(t)
+	fx.addDefaultMembers(t)
+	env := newPersistentBundleEnv(t, fx, nil)
+	ctx := context.Background()
+	env.manager(t).EnsureDefaultBundle(ctx)
+	catalog, err := env.svc.Catalog(ctx)
+	require.NoError(t, err)
+	require.Len(t, catalog, 5)
+
+	// 用户主动卸载默认包里的一个成员（插件包记录仍在），重启后不得静默重装。
+	_, err = env.svc.Uninstall(ctx, "zhihucomments")
+	require.NoError(t, err)
+	env.rebuildService(t)
+	env.manager(t).EnsureDefaultBundle(ctx)
+	catalog, err = env.svc.Catalog(ctx)
+	require.NoError(t, err)
+	require.Len(t, catalog, 4)
+	for _, it := range catalog {
+		require.NotEqual(t, "zhihucomments", it.ID)
+		require.True(t, it.Enabled)
+	}
+}
+
+func TestDefaultBundle_PendingInstalledMemberRetriesAutoEnable(t *testing.T) {
+	fx := newBundleMarketFixture(t)
+	fx.addPlugin(t, "bilicomments", "1.0.0", []string{"network"}, []string{"api.example.com"})
+	env := newPersistentBundleEnv(t, fx, nil)
+	ctx := context.Background()
+	_, err := env.mkt.InstallFromMarket(ctx, "bilicomments", "")
+	require.NoError(t, err)
+	catalog, err := env.svc.Catalog(ctx)
+	require.NoError(t, err)
+	require.False(t, catalog[0].Enabled, "市场安装默认停用")
+
+	seed := []map[string]any{{
+		"id": service.BuiltinDefaultBundleID, "name": "开箱即用", "tier": "official",
+		"source": "builtin", "default": true,
+		"members":            []map[string]any{{"id": "bilicomments"}},
+		"autoInstallPending": []string{"bilicomments"},
+		"installedAt":        "2026-01-01T00:00:00Z",
+	}}
+	raw, err := json.Marshal(seed)
+	require.NoError(t, err)
+	require.NoError(t, env.settings.Set(ctx, "market.installed_bundles", string(raw)))
+	// 市场里把成员下架，证明补启用路径不需要重新下载安装。
+	fx.removePlugin("bilicomments")
+	env.rebuildService(t)
+	env.manager(t).EnsureDefaultBundle(ctx)
+	catalog, err = env.svc.Catalog(ctx)
+	require.NoError(t, err)
+	require.Len(t, catalog, 1)
+	require.True(t, catalog[0].Enabled, "已装未启用的待补装成员应在下次启动补启用")
+}
+
+func TestRemoveInstalledBundle_UninstallsMergedMembersBeyondSnapshot(t *testing.T) {
+	fx := newBundleMarketFixture(t)
+	fx.addPlugin(t, "bark", "1.0.0", nil, nil)
+	fx.addPlugin(t, "bilicomments", "1.0.0", nil, nil)
+	fx.setBundles([]map[string]any{{
+		"id": "combo", "name": "组合",
+		"plugins": []any{map[string]any{"id": "bark"}, map[string]any{"id": "bilicomments"}},
+	}})
+	env := newPersistentBundleEnv(t, fx, nil)
+	ctx := context.Background()
+	_, err := env.mkt.InstallFromMarket(ctx, "bark", "")
+	require.NoError(t, err)
+	_, err = env.mkt.InstallFromMarket(ctx, "bilicomments", "")
+	require.NoError(t, err)
+	// 本地快照只有 bark；市场合并成员里有 bilicomments（单独安装过），同时卸载应把两者都卸掉。
+	require.NoError(t, env.settings.Set(ctx, "market.installed_bundles",
+		`[{"id":"combo","name":"组合","tier":"official","members":[{"id":"bark"}]}]`))
+
+	res, err := env.manager(t).RemoveInstalledBundle(ctx, "combo", true)
+	require.NoError(t, err)
+	require.Empty(t, res.Failed)
+	require.Empty(t, res.Plugins, "合并成员里已装的外部插件都应被卸载")
+}
+
 func TestDefaultBundle_UpgradeSnapshotOnlyRetriesExistingMembers(t *testing.T) {
 	fx := newBundleMarketFixture(t)
 	fx.addDefaultMembers(t)
@@ -321,8 +400,9 @@ func TestDefaultBundle_UpgradeSnapshotOnlyRetriesExistingMembers(t *testing.T) {
 	seed := []map[string]any{{
 		"id": service.BuiltinDefaultBundleID, "name": "开箱即用", "tier": "official",
 		"source": "builtin", "default": true,
-		"members":     []map[string]any{{"id": "bilicomments"}, {"id": "githubavatar"}},
-		"installedAt": "2026-01-01T00:00:00Z",
+		"members":            []map[string]any{{"id": "bilicomments"}, {"id": "githubavatar"}},
+		"autoInstallPending": []string{"bilicomments", "githubavatar"},
+		"installedAt":        "2026-01-01T00:00:00Z",
 	}}
 	raw, err := json.Marshal(seed)
 	require.NoError(t, err)
@@ -519,7 +599,9 @@ func TestImportedBundleRecordSurvivesSourceRemovalAndFailure(t *testing.T) {
 	m := env.manager(t)
 	item, err := m.ImportBundle(ctx, bundleURL)
 	require.NoError(t, err)
-	require.Equal(t, "imported:combo", item.ID)
+	require.True(t, strings.HasPrefix(item.ID, "imported:"), item.ID)
+	require.True(t, strings.HasSuffix(item.ID, ":combo"), item.ID)
+	itemID := item.ID
 	require.True(t, item.SourceRemovable)
 
 	_, err = m.AddInstalledBundle(ctx, item.ID)
@@ -530,7 +612,7 @@ func TestImportedBundleRecordSurvivesSourceRemovalAndFailure(t *testing.T) {
 	env.rebuildService(t) // 模拟重启：同一 DB / 设置 / 宿主重建服务，清掉导入解析的内存缓存。
 	items, err := env.mkt.Market(ctx)
 	require.NoError(t, err)
-	got := findBundleMarketItem(items, "imported:combo")
+	got := findBundleMarketItem(items, itemID)
 	require.NotNil(t, got)
 	require.True(t, got.BundleInstalled)
 	require.Equal(t, "local", got.Tier)
@@ -542,7 +624,7 @@ func TestImportedBundleRecordSurvivesSourceRemovalAndFailure(t *testing.T) {
 	require.NoError(t, env.manager(t).RemoveImportedBundle(ctx, bundleURL))
 	items, err = env.mkt.Market(ctx)
 	require.NoError(t, err)
-	got = findBundleMarketItem(items, "imported:combo")
+	got = findBundleMarketItem(items, itemID)
 	require.NotNil(t, got, "移除来源后已安装记录仍应保留在列表里")
 	require.True(t, got.BundleInstalled)
 	require.Equal(t, "local", got.Tier)
@@ -592,7 +674,7 @@ func TestSearchMarket_CommunityBundleInstallRecordAndSnapshotUpgrade(t *testing.
 	}))
 	defer rawSrv.Close()
 	topic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(fmt.Sprintf(`{"items":[{"full_name":"alice/demo","name":"demo","description":"repo","html_url":"https://github.com/alice/demo","default_branch":"main"}]}`)))
+		_, _ = w.Write([]byte(`{"items":[{"full_name":"alice/demo","name":"demo","description":"repo","html_url":"https://github.com/alice/demo","default_branch":"main"}]}`))
 	}))
 	defer topic.Close()
 

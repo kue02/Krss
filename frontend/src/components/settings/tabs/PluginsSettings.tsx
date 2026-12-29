@@ -792,11 +792,10 @@ export function PluginsSettings() {
   const [expandedBundles, setExpandedBundles] = useState<Set<string>>(
     () => new Set(),
   );
-  // 正在执行的插件包批量/单成员操作；安装按包串行，防重复触发。
-  const [bundleBusy, setBundleBusy] = useState<{
-    bundleId: string;
-    memberId?: string;
-  } | null>(null);
+  // 正在执行的插件包批量/单成员操作（按包记录，A 包装成员时不影响 B 包动作）；单包内串行防重复触发。
+  const [bundleBusy, setBundleBusy] = useState<
+    Record<string, { memberId?: string }>
+  >({});
   // 正在写安装记录（添加到已安装 / 安装前写快照）的插件包 id。
   const [bundleRecordBusyId, setBundleRecordBusyId] = useState<string | null>(
     null,
@@ -1200,15 +1199,17 @@ export function PluginsSettings() {
         delete next[bundleId];
         return next;
       });
-      setBundleBusy({ bundleId });
+      setBundleBusy((prev) => ({ ...prev, [bundleId]: {} }));
       let installedAny = false;
       try {
         if (addRecord) {
           setBundleRecordBusyId(bundleId);
+          let recordFailed = false;
           try {
             await addInstalledPluginBundle(bundleId);
             await refreshMarket().catch(() => undefined);
           } catch (e: unknown) {
+            recordFailed = true;
             setBundleMemberError(
               bundleId,
               "__bundle__",
@@ -1219,11 +1220,16 @@ export function PluginsSettings() {
           } finally {
             setBundleRecordBusyId(null);
           }
+          // 记录没落库就中止后续成员安装，避免装完插件却没有持久化插件包记录。
+          if (recordFailed) return;
         }
         for (const res of members) {
           const plugin = res.plugin;
           if (!plugin) continue;
-          setBundleBusy({ bundleId, memberId: plugin.id });
+          setBundleBusy((prev) => ({
+            ...prev,
+            [bundleId]: { memberId: plugin.id },
+          }));
           try {
             const list = bundle.default
               ? await installDefaultBundleMember(
@@ -1244,7 +1250,12 @@ export function PluginsSettings() {
           }
         }
       } finally {
-        setBundleBusy(null);
+        setBundleBusy((prev) => {
+          if (!(bundleId in prev)) return prev;
+          const next = { ...prev };
+          delete next[bundleId];
+          return next;
+        });
         if (installedAny) invalidateAfterChange();
         await refreshMarket().catch((e: unknown) => {
           setMarketError(e instanceof Error ? e.message : String(e));
@@ -1447,16 +1458,29 @@ export function PluginsSettings() {
   useEffect(() => {
     if (!anyBundleInstalling) return;
     let alive = true;
+    let inFlight = false;
+    let attempts = 0;
+    const maxAttempts = 120;
+    let timer = 0;
     const tick = () => {
-      void Promise.allSettled([fetchPlugins(), refreshMarket()]).then(
-        ([pluginsResult]) => {
+      if (!alive || inFlight) return;
+      if (attempts >= maxAttempts) {
+        window.clearInterval(timer);
+        return;
+      }
+      attempts += 1;
+      inFlight = true;
+      void Promise.allSettled([fetchPlugins(), refreshMarket()])
+        .then(([pluginsResult]) => {
           if (alive && pluginsResult.status === "fulfilled") {
             setPlugins(pluginsResult.value);
           }
-        },
-      );
+        })
+        .finally(() => {
+          inFlight = false;
+        });
     };
-    const timer = window.setInterval(tick, 1500);
+    timer = window.setInterval(tick, 1500);
     return () => {
       alive = false;
       window.clearInterval(timer);
@@ -1477,10 +1501,10 @@ export function PluginsSettings() {
       (key) => key !== "__bundle__",
     ).length;
     const hasRecord = Boolean(item.bundleInstalled);
-    const busyHere = bundleBusy?.bundleId === item.id;
+    const busyHere = bundleBusy[item.id] !== undefined;
     const installing = Boolean(item.installing) || busyHere;
     const recordBusy = bundleRecordBusyId === item.id;
-    const actionsDisabled = installing || bundleBusy !== null || recordBusy;
+    const actionsDisabled = installing || recordBusy;
     const removingSource = Boolean(
       item.source && removingBundleUrl === item.source,
     );
@@ -1596,6 +1620,7 @@ export function PluginsSettings() {
           role="button"
           tabIndex={0}
           aria-expanded={expanded}
+          aria-controls={expanded ? `plugin-bundle-panel-${item.id}` : undefined}
           onClick={(event) => {
             event.stopPropagation();
             toggleBundle(item.id);
@@ -1659,6 +1684,9 @@ export function PluginsSettings() {
 
         {expanded && (
           <div
+            id={`plugin-bundle-panel-${item.id}`}
+            role="region"
+            aria-label={item.name}
             className="border-t border-border/50"
             onClick={(event) => event.stopPropagation()}
           >
@@ -1702,66 +1730,96 @@ export function PluginsSettings() {
                   const Icon = pluginIcon(res.plugin?.icon);
                   const name = res.plugin?.name || res.member.id;
                   const memberInstalling =
-                    busyHere && bundleBusy?.memberId === res.member.id;
+                    busyHere && bundleBusy[item.id]?.memberId === res.member.id;
                   const error = errors[res.member.id];
                   const clickable = Boolean(res.plugin);
                   return (
                     <li
                       key={res.member.id}
                       data-testid={`bundle-member-${res.member.id}`}
-                      role={clickable ? "button" : undefined}
-                      tabIndex={clickable ? 0 : undefined}
-                      onClick={() => {
-                        if (res.plugin) openDetail(res.plugin);
-                      }}
-                      onKeyDown={(event) => {
-                        if (
-                          clickable &&
-                          (event.key === "Enter" || event.key === " ")
-                        ) {
-                          event.preventDefault();
-                          if (res.plugin) openDetail(res.plugin);
-                        }
-                      }}
                       className={`flex flex-wrap items-start justify-between gap-3 px-3.5 py-3${
                         res.unavailable ? " opacity-60" : ""
-                      }${clickable ? " cursor-pointer transition-colors hover:bg-default/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50" : ""}`}
+                      }`}
                     >
-                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                        <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                          <Icon className="size-3.5" aria-hidden />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                            <span className="text-sm font-medium text-foreground">
-                              {name}
+                      {clickable ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (res.plugin) openDetail(res.plugin);
+                          }}
+                          className="flex min-w-0 flex-1 items-start gap-2.5 rounded-sm text-left transition-colors hover:bg-default/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
+                        >
+                          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                            <Icon className="size-3.5" aria-hidden />
+                          </span>
+                          <span className="block min-w-0 flex-1">
+                            <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                              <span className="text-sm font-medium text-foreground">
+                                {name}
+                              </span>
+                              {res.plugin && (
+                                <PluginTierChip tier={res.plugin.tier} />
+                              )}
+                              {res.installedVersion ? (
+                                <span className="text-[11px] tabular-nums text-muted-foreground/70">
+                                  v{res.installedVersion}
+                                </span>
+                              ) : res.plugin?.version ? (
+                                <span className="text-[11px] tabular-nums text-muted-foreground/70">
+                                  v{res.plugin.version}
+                                </span>
+                              ) : null}
                             </span>
-                            {res.plugin && (
-                              <PluginTierChip tier={res.plugin.tier} />
-                            )}
-                            {res.installedVersion ? (
-                              <span className="text-[11px] tabular-nums text-muted-foreground/70">
-                                v{res.installedVersion}
+                            <span className="mt-0.5 block truncate text-xs leading-relaxed text-muted-foreground">
+                              {res.unavailable === "missing"
+                                ? t("plugins.bundle_member_missing_desc")
+                                : res.unavailable === "minVersion"
+                                  ? t("plugins.bundle_member_min_version", {
+                                      version: res.member.minVersion ?? "",
+                                    })
+                                  : res.unavailable === "notInstallable"
+                                    ? t("plugins.bundle_member_not_installable_desc")
+                                    : res.plugin?.description || res.member.id}
+                            </span>
+                          </span>
+                        </button>
+                      ) : (
+                        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                            <Icon className="size-3.5" aria-hidden />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                              <span className="text-sm font-medium text-foreground">
+                                {name}
                               </span>
-                            ) : res.plugin?.version ? (
-                              <span className="text-[11px] tabular-nums text-muted-foreground/70">
-                                v{res.plugin.version}
-                              </span>
-                            ) : null}
+                              {res.plugin && (
+                                <PluginTierChip tier={res.plugin.tier} />
+                              )}
+                              {res.installedVersion ? (
+                                <span className="text-[11px] tabular-nums text-muted-foreground/70">
+                                  v{res.installedVersion}
+                                </span>
+                              ) : res.plugin?.version ? (
+                                <span className="text-[11px] tabular-nums text-muted-foreground/70">
+                                  v{res.plugin.version}
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className="mt-0.5 truncate text-xs leading-relaxed text-muted-foreground">
+                              {res.unavailable === "missing"
+                                ? t("plugins.bundle_member_missing_desc")
+                                : res.unavailable === "minVersion"
+                                  ? t("plugins.bundle_member_min_version", {
+                                      version: res.member.minVersion ?? "",
+                                    })
+                                  : res.unavailable === "notInstallable"
+                                    ? t("plugins.bundle_member_not_installable_desc")
+                                    : res.plugin?.description || res.member.id}
+                            </p>
                           </div>
-                          <p className="mt-0.5 truncate text-xs leading-relaxed text-muted-foreground">
-                            {res.unavailable === "missing"
-                              ? t("plugins.bundle_member_missing_desc")
-                              : res.unavailable === "minVersion"
-                                ? t("plugins.bundle_member_min_version", {
-                                    version: res.member.minVersion ?? "",
-                                  })
-                                : res.unavailable === "notInstallable"
-                                  ? t("plugins.bundle_member_not_installable_desc")
-                                  : res.plugin?.description || res.member.id}
-                          </p>
                         </div>
-                      </div>
+                      )}
                       <div
                         className="flex shrink-0 items-center"
                         onClick={(event) => event.stopPropagation()}
@@ -2845,7 +2903,10 @@ export function PluginsSettings() {
                 <Button
                   size="sm"
                   variant="primary"
-                  isDisabled={bundleBusy !== null}
+                  isDisabled={
+                    Object.keys(bundleBusy).length > 0 ||
+                    bundleRecordBusyId !== null
+                  }
                   onPress={confirmBundleInstall}
                 >
                   {t("actions.confirm")}

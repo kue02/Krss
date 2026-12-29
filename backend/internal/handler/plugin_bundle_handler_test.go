@@ -95,7 +95,9 @@ func TestPluginBundleHandler_ImportAndRemove(t *testing.T) {
 		Bundle service.MarketItem `json:"bundle"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	require.Equal(t, "imported:starter", resp.Bundle.ID)
+	bundleID := resp.Bundle.ID
+	require.True(t, strings.HasPrefix(bundleID, "imported:"), bundleID)
+	require.True(t, strings.HasSuffix(bundleID, ":starter"), bundleID)
 	require.Equal(t, "bundle", resp.Bundle.Kind)
 	require.True(t, resp.Bundle.Imported)
 
@@ -110,7 +112,7 @@ func TestPluginBundleHandler_ImportAndRemove(t *testing.T) {
 	require.Equal(t, service.BuiltinDefaultBundleID, market.Plugins[0].ID)
 	foundImported := false
 	for _, it := range market.Plugins {
-		if it.ID == "imported:starter" {
+		if it.ID == bundleID {
 			foundImported = true
 		}
 	}
@@ -125,7 +127,7 @@ func TestPluginBundleHandler_ImportAndRemove(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &market))
 	for _, it := range market.Plugins {
-		require.NotEqual(t, "imported:starter", it.ID)
+		require.NotEqual(t, bundleID, it.ID)
 	}
 }
 
@@ -150,19 +152,26 @@ func TestPluginBundleHandler_InstalledRecordAndRemove(t *testing.T) {
 
 	rec := doPOSTJSON(t, e, "/api/plugins/market/bundles/import", `{"url":"`+bundle.URL+`"}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var imported struct {
+		Bundle service.MarketItem `json:"bundle"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &imported))
+	bundleID := imported.Bundle.ID
+	require.True(t, strings.HasPrefix(bundleID, "imported:"), bundleID)
+	require.True(t, strings.HasSuffix(bundleID, ":combo"), bundleID)
 
 	// 加入已安装：返回带 bundleInstalled 的条目。
-	rec = doPOSTJSON(t, e, "/api/plugins/market/bundles/installed", `{"id":"imported:combo"}`)
+	rec = doPOSTJSON(t, e, "/api/plugins/market/bundles/installed", `{"id":"`+bundleID+`"}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var added struct {
 		Bundle service.MarketItem `json:"bundle"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &added))
 	require.True(t, added.Bundle.BundleInstalled)
-	require.Equal(t, "imported:combo", added.Bundle.ID)
+	require.Equal(t, bundleID, added.Bundle.ID)
 
 	// 移除已安装记录（仅移除包）：200，返回 plugins 数组（该环境没有已装插件）。
-	req := httptest.NewRequest(http.MethodDelete, "/api/plugins/market/bundles/installed?id=imported:combo", nil)
+	req := httptest.NewRequest(http.MethodDelete, "/api/plugins/market/bundles/installed?id="+url.QueryEscape(bundleID), nil)
 	delRec := httptest.NewRecorder()
 	e.ServeHTTP(delRec, req)
 	require.Equal(t, http.StatusOK, delRec.Code, delRec.Body.String())
@@ -175,7 +184,7 @@ func TestPluginBundleHandler_InstalledRecordAndRemove(t *testing.T) {
 	require.Empty(t, removed.Failed)
 
 	// 再移除同一条记录：404。
-	req = httptest.NewRequest(http.MethodDelete, "/api/plugins/market/bundles/installed?id=imported:combo", nil)
+	req = httptest.NewRequest(http.MethodDelete, "/api/plugins/market/bundles/installed?id="+url.QueryEscape(bundleID), nil)
 	delRec = httptest.NewRecorder()
 	e.ServeHTTP(delRec, req)
 	require.Equal(t, http.StatusNotFound, delRec.Code, delRec.Body.String())

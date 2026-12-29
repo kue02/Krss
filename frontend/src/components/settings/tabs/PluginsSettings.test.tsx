@@ -1253,6 +1253,71 @@ describe("设置 → 插件（55-8）", () => {
       });
     });
 
+    it("安装记录写入失败时中止后续成员安装并显示错误", async () => {
+      mocks.fetchPlugins.mockResolvedValue([]);
+      mocks.fetchPluginMarket.mockResolvedValue([
+        marketBundle({ plugins: [{ id: "a" }, { id: "b" }] }),
+        marketItem({ id: "a", name: "A 插件" }),
+        marketItem({ id: "b", name: "B 插件" }),
+      ]);
+      mocks.addInstalledPluginBundle.mockRejectedValueOnce(new Error("保存失败"));
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      fireEvent.click(await screen.findByTestId("plugin-bundle-item-starter"));
+      fireEvent.click(
+        await screen.findByText("plugins.bundle_install_all(count=2)"),
+      );
+      await screen.findByText(
+        "plugins.bundle_install_confirm_title(name=开箱即用,count=2)",
+      );
+      fireEvent.click(screen.getByText("actions.confirm"));
+
+      await waitFor(() =>
+        expect(mocks.addInstalledPluginBundle).toHaveBeenCalledWith("starter"),
+      );
+      await waitFor(() =>
+        expect(
+          within(screen.getByTestId("plugin-bundle-item-starter")).getByText(
+            "plugins.install_failed(reason=保存失败)",
+          ),
+        ).toBeTruthy(),
+      );
+      expect(mocks.installFromMarket).not.toHaveBeenCalled();
+    });
+
+    it("A 包安装中不影响 B 包的安装动作可用", async () => {
+      mocks.fetchPlugins.mockResolvedValue([]);
+      mocks.fetchPluginMarket.mockResolvedValue([
+        marketBundle({ id: "pack-a", name: "A 包", plugins: [{ id: "a" }] }),
+        marketBundle({ id: "pack-b", name: "B 包", plugins: [{ id: "b" }] }),
+        marketItem({ id: "a", name: "A 插件" }),
+        marketItem({ id: "b", name: "B 插件" }),
+      ]);
+      mocks.installFromMarket.mockImplementationOnce(
+        () => new Promise(() => {}),
+      );
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      fireEvent.click(await screen.findByTestId("plugin-bundle-item-pack-a"));
+      const rowA = await screen.findByTestId("bundle-member-a");
+      fireEvent.click(within(rowA).getByText("plugins.market_install"));
+      fireEvent.click(await screen.findByText("actions.confirm"));
+      await waitFor(() =>
+        expect(mocks.installFromMarket).toHaveBeenCalledTimes(1),
+      );
+
+      fireEvent.click(
+        await screen.findByTestId("plugin-bundle-item-pack-b"),
+      );
+      const rowB = await screen.findByTestId("bundle-member-b");
+      const installB = within(rowB)
+        .getByText("plugins.market_install")
+        .closest("button");
+      expect(installB?.disabled).toBe(false);
+    });
+
     it("导入插件包成功后留在列表并自动原位展开成员", async () => {
       const imported = marketBundle({
         id: "imported:starter",
@@ -1457,7 +1522,7 @@ describe("设置 → 插件（55-8）", () => {
       fireEvent.click(screen.getByText("plugins.tab_discover"));
       fireEvent.click(await screen.findByTestId("plugin-bundle-item-starter"));
       const row = await screen.findByTestId("bundle-member-bark");
-      fireEvent.click(row);
+      fireEvent.click(within(row).getByText("Bark 推送"));
       expect(await screen.findByText("plugins.detail_empty")).toBeTruthy();
     });
 

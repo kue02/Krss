@@ -204,12 +204,19 @@ func (s *pluginService) fetchExternalBundle(ctx context.Context, normalizedURL s
 		return MarketItem{}, err
 	}
 	item := bundleMarketItem(manifest, "imported")
-	// 导入项用独立命名空间，避免远端包自报 id 撞上官方插件/官方插件包。
-	item.ID = "imported:" + manifest.ID
+	// 导入项用「导入来源命名空间（URL 哈希）+ 清单 id」：既避免撞上官方插件/官方插件包，
+	// 也避免两个不同链接发布同 id 清单时互相覆盖/去重丢弃。
+	item.ID = importedBundleID(normalizedURL, manifest.ID)
 	item.Imported = true
 	item.Source = normalizedURL
 	item.SourceRemovable = true
 	return item, nil
+}
+
+// importedBundleID 生成导入插件包的稳定 id：URL 哈希命名空间 + 清单自报 id。
+func importedBundleID(normalizedURL, manifestID string) string {
+	sum := sha1.Sum([]byte(normalizedURL))
+	return "imported:" + hex.EncodeToString(sum[:6]) + ":" + manifestID
 }
 
 func normalizeImportedBundleURLList(urls []string) []string {

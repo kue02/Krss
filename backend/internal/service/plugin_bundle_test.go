@@ -115,7 +115,8 @@ func TestPluginBundleImport_MarketAndRemove(t *testing.T) {
 
 	item, err := svc.ImportBundle(ctx, bundle.URL)
 	require.NoError(t, err)
-	require.Equal(t, "imported:starter", item.ID)
+	wantID := importedBundleID(bundle.URL, "starter")
+	require.Equal(t, wantID, item.ID)
 	require.Equal(t, "bundle", item.Kind)
 	require.Equal(t, "imported", item.Tier)
 	require.True(t, item.Imported)
@@ -131,7 +132,7 @@ func TestPluginBundleImport_MarketAndRemove(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, items)
 	require.Equal(t, BuiltinDefaultBundleID, items[0].ID, "内置默认包固定排最前")
-	ie := findMarketItem(items, "imported:starter")
+	ie := findMarketItem(items, wantID)
 	require.NotNil(t, ie)
 	require.True(t, ie.Imported)
 	require.Equal(t, "bundle", ie.Kind)
@@ -141,13 +142,13 @@ func TestPluginBundleImport_MarketAndRemove(t *testing.T) {
 	restarted := newBundleTestServiceOnDB(t, db, registry.URL, registry.Client())
 	items, err = restarted.Market(ctx)
 	require.NoError(t, err)
-	require.NotNil(t, findMarketItem(items, "imported:starter"))
+	require.NotNil(t, findMarketItem(items, wantID))
 
 	require.NoError(t, svc.RemoveImportedBundle(ctx, bundle.URL))
 	items, err = svc.Market(ctx)
 	require.NoError(t, err)
 	for _, it := range items {
-		require.NotEqual(t, "imported:starter", it.ID, "移除后导入包不应再出现")
+		require.NotEqual(t, wantID, it.ID, "移除后导入包不应再出现")
 	}
 	require.Empty(t, svc.importedBundleURLs(ctx))
 }
@@ -398,4 +399,66 @@ func findMarketItem(items []MarketItem, id string) *MarketItem {
 		}
 	}
 	return nil
+}
+
+func TestImportBundle_SameManifestIDDifferentURLsAreNamespaced(t *testing.T) {
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":1,"plugins":[]}`))
+	}))
+	defer registry.Close()
+	makeBundle := func() *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"id":"combo","name":"同 id 包","plugins":[{"id":"bark"}]}`))
+		}))
+	}
+	one := makeBundle()
+	defer one.Close()
+	two := makeBundle()
+	defer two.Close()
+	svc := newBundleTestService(t, registry.URL, registry.Client())
+	ctx := context.Background()
+	first, err := svc.ImportBundle(ctx, one.URL+"/bundle.json")
+	require.NoError(t, err)
+	second, err := svc.ImportBundle(ctx, two.URL+"/bundle.json")
+	require.NoError(t, err)
+	require.NotEqual(t, first.ID, second.ID, "不同导入链接的同 id 清单不应互相覆盖")
+	items, err := svc.Market(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, findMarketItem(items, first.ID))
+	require.NotNil(t, findMarketItem(items, second.ID))
+}
+
+func TestFetchPluginMarkets_NamespacesThirdPartyBundleIDs(t *testing.T) {
+	newMarket := func() *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"version":1,"bundles":[{"id":"combo","name":"组合","plugins":[{"id":"bark"}]}],"plugins":[]}`))
+		}))
+	}
+	official := newMarket()
+	defer official.Close()
+	third := newMarket()
+	defer third.Close()
+	items, err := FetchPluginMarkets(context.Background(), official.Client(), []string{official.URL, third.URL})
+	require.NoError(t, err)
+	var bundles []MarketItem
+	for _, it := range items {
+		if it.Kind == "bundle" {
+			bundles = append(bundles, it)
+		}
+	}
+	require.Len(t, bundles, 2, "不同市场源的同 id 插件包都应保留")
+	require.Equal(t, "official", bundles[0].Tier)
+	require.Equal(t, "combo", bundles[0].ID)
+	require.Equal(t, "thirdparty", bundles[1].Tier)
+	require.True(t, strings.HasPrefix(bundles[1].ID, "thirdparty:"), bundles[1].ID)
+	require.True(t, strings.HasSuffix(bundles[1].ID, ":combo"), bundles[1].ID)
+}
+
+func TestProbeCommunityBundle_GuardRejectsLoopback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"id":"starter","name":"社区包","plugins":[{"id":"bark"}]}`))
+	}))
+	defer srv.Close()
+	_, ok := probeCommunityBundle(context.Background(), srv.Client(), srv.URL+"/bundle.json", communityRepo{FullName: "alice/demo"}, true)
+	require.False(t, ok, "生产路径的社区 bundle.json 探测应拒绝回环地址")
 }

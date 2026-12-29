@@ -302,6 +302,12 @@ func FetchPluginMarkets(ctx context.Context, client *http.Client, urls []string)
 			tier = "official"
 		}
 		for _, it := range items {
+			// 插件包 id 带来源命名空间（官方源保持裸 id 兼容），不同市场源发布同 id 包时
+			// 不会互相覆盖；同源内重复仍由 FetchPluginMarket 去重。
+			if it.Kind == "bundle" && tier != "official" {
+				sum := sha256.Sum256([]byte(url))
+				it.ID = "thirdparty:" + hex.EncodeToString(sum[:6]) + ":" + it.ID
+			}
 			if seen[it.ID] {
 				continue // 同 id 高优先级源已占了
 			}
@@ -615,13 +621,17 @@ type communityRepo struct {
 // 只取仓库元信息，标记 tier=community、Platforms 为空——真正的安装包分发由各自作者提供，
 // 本期不做自动安装，避免信任未校验的第三方二进制。不做 bundle.json 探测（保持纯目录查询）。
 func FetchCommunityPlugins(ctx context.Context, client *http.Client, url string) ([]MarketItem, error) {
-	return fetchCommunityPlugins(ctx, client, url, "", "")
+	return fetchCommunityPluginsGuarded(ctx, client, url, "", "", false)
 }
 
 // fetchCommunityPlugins 同 FetchCommunityPlugins，可带 GitHub token（提高速率上限 / 私有 topic）。
 // bundleRawBase 非空时，对每个仓库探测根目录 bundle.json（社区插件包约定：同一个 krss-plugin
 // topic + 仓库根 bundle.json）；探测失败 / 不是包则保留为普通社区插件条目。
 func fetchCommunityPlugins(ctx context.Context, client *http.Client, url, token, bundleRawBase string) ([]MarketItem, error) {
+	return fetchCommunityPluginsGuarded(ctx, client, url, token, bundleRawBase, false)
+}
+
+func fetchCommunityPluginsGuarded(ctx context.Context, client *http.Client, url, token, bundleRawBase string, guard bool) ([]MarketItem, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -692,7 +702,7 @@ func fetchCommunityPlugins(ctx context.Context, client *http.Client, url, token,
 				}
 				rawURL := strings.TrimRight(bundleRawBase, "/") + "/" + r.FullName + "/" + branch + "/bundle.json"
 				probeCtx, cancel := context.WithTimeout(budgetCtx, 2*time.Second)
-				item, ok := probeCommunityBundle(probeCtx, client, rawURL, r)
+				item, ok := probeCommunityBundle(probeCtx, client, rawURL, r, guard)
 				cancel()
 				if ok {
 					out[idx] = item
@@ -729,7 +739,7 @@ func (s *pluginService) loadCommunityPlugins(ctx context.Context, client *http.C
 	}
 	s.communityMu.Unlock()
 
-	items, err := fetchCommunityPlugins(ctx, client, topicURL, token, bundleRawBase)
+	items, err := fetchCommunityPluginsGuarded(ctx, client, topicURL, token, bundleRawBase, s.marketClient == nil)
 	if err != nil {
 		return nil, err
 	}
@@ -747,7 +757,15 @@ func (s *pluginService) loadCommunityPlugins(ctx context.Context, client *http.C
 
 // probeCommunityBundle 拉取社区仓库根 bundle.json；合法则返回 kind=bundle 的条目。
 // ID 用仓库 full_name（与社区插件条目同一套命名空间），避免 manifest 自报 id 撞上官方插件。
-func probeCommunityBundle(ctx context.Context, client *http.Client, rawURL string, repo communityRepo) (MarketItem, bool) {
+func probeCommunityBundle(ctx context.Context, client *http.Client, rawURL string, repo communityRepo, guard bool) (MarketItem, bool) {
+	if guard {
+		if err := network.CheckURLHost(ctx, rawURL); err != nil {
+			return MarketItem{}, false
+		}
+		guarded := *client
+		guarded.CheckRedirect = bundleRedirectGuard
+		client = &guarded
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return MarketItem{}, false
@@ -1030,7 +1048,7 @@ func (s *pluginService) isCommunityPlugin(ctx context.Context, id string) bool {
 		return false
 	}
 	client := s.marketHTTPClient(ctx, 15*time.Second)
-	items, err := fetchCommunityPlugins(ctx, client, topicURL, s.githubToken(ctx), "")
+	items, err := fetchCommunityPluginsGuarded(ctx, client, topicURL, s.githubToken(ctx), "", s.marketClient == nil)
 	if err != nil {
 		return false
 	}

@@ -2064,7 +2064,6 @@
     "bundle_install_confirm_intro_default": "以下插件会依次安装并自动启用（官方默认包，不再逐项确认权限）。",
     "bundle_installed_section": "插件包",
     "bundle_plugins_section": "插件",
-    "bundle_remove": "移除导入",
     "bundle_load_failed": "插件包加载失败"
   },
   "automation": {

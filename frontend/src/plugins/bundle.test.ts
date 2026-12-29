@@ -58,7 +58,13 @@ describe("compareVersions", () => {
     expect(compareVersions("1.4", "1.4.0")).toBe(0);
     expect(compareVersions("v0.0.2", "0.0.1")).toBe(1);
     expect(compareVersions("0.9.0", "1.0.0")).toBe(-1);
-    expect(compareVersions("1.0.0-beta", "1.0.0")).toBe(0);
+    expect(compareVersions("1.0.0-beta", "1.0.0")).toBe(-1);
+    expect(compareVersions("1.0.0", "1.0.0-beta")).toBe(1);
+    expect(compareVersions("1.0.0+build.5", "1.0.0+build.9")).toBe(0);
+    expect(compareVersions("1.0.0-alpha", "1.0.0-alpha.1")).toBe(-1);
+    expect(compareVersions("1.0.0-alpha.1", "1.0.0-alpha.beta")).toBe(-1);
+    expect(compareVersions("1.0.0-beta.2", "1.0.0-beta.11")).toBe(-1);
+    expect(compareVersions("v1.0.0-rc.1", "1.0.0-rc.1")).toBe(0);
   });
 
   it("isVersionAtLeast 缺省 minVersion 不限制，缺版本号不满足", () => {
@@ -129,6 +135,18 @@ describe("resolveBundleMembers", () => {
       installed,
     )[0];
     expect(stuck).toMatchObject({
+      installed: true,
+      needsUpdate: false,
+      unavailable: "minVersion",
+      installable: false,
+    });
+
+    const marketBelowMin = resolveBundleMembers(
+      bundle(["bili"], "0.2.0"),
+      new Map([["bili", marketPlugin("bili", { version: "0.1.5", installed: true, installedVersion: "0.1.0" })]]),
+      installed,
+    )[0];
+    expect(marketBelowMin).toMatchObject({
       installed: true,
       needsUpdate: false,
       unavailable: "minVersion",

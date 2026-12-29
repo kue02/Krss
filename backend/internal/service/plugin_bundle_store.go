@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -37,7 +38,10 @@ type installedBundleRecord struct {
 	Source      string         `json:"source,omitempty"`
 	Default     bool           `json:"default,omitempty"`
 	Members     []BundleMember `json:"members"`
-	InstalledAt string         `json:"installedAt,omitempty"`
+	// AutoInstallPending 首启自动安装批次里尚未完成的成员 id；只有这里列出的成员会在下次启动重试，
+	// 用户主动卸载已安装成功的成员不会因补快照而静默重装。
+	AutoInstallPending []string `json:"autoInstallPending,omitempty"`
+	InstalledAt        string   `json:"installedAt,omitempty"`
 }
 
 // BundleMemberFailure 卸载插件包时单个成员插件卸载失败的原因（不阻断其它成员）。
@@ -333,6 +337,7 @@ func (s *pluginService) AddInstalledBundle(ctx context.Context, id string) (Mark
 			if (*records)[i].ID == id {
 				merged := installedBundleRecordFromItem(*target, (*records)[i].InstalledAt)
 				merged.Members = mergeBundleMembers(target.Plugins, (*records)[i].Members)
+				merged.AutoInstallPending = append([]string(nil), (*records)[i].AutoInstallPending...)
 				(*records)[i] = merged
 				return nil
 			}
@@ -353,6 +358,21 @@ func (s *pluginService) RemoveInstalledBundle(ctx context.Context, id string, un
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return BundleRemoveResult{}, fmt.Errorf("%w: 缺少插件包 id", ErrPluginBundleInvalid)
+	}
+	// 卸载成员前尽力取一次合并后的成员清单（内置新版清单 / 来源新增成员 + 本地快照），
+	// 弹窗里按当前合并成员展示的计数才能和实际卸载一致；市场不可用时退回记录快照。
+	uninstallMemberIDs := map[string]bool{}
+	if uninstallMembers {
+		if items, err := s.Market(ctx); err == nil {
+			for i := range items {
+				if items[i].Kind == "bundle" && items[i].ID == id {
+					for _, member := range items[i].Plugins {
+						uninstallMemberIDs[member.ID] = true
+					}
+					break
+				}
+			}
+		}
 	}
 	var removed installedBundleRecord
 	found := false
@@ -381,31 +401,51 @@ func (s *pluginService) RemoveInstalledBundle(ctx context.Context, id string, un
 		installed := map[string]bool{}
 		if catalog, err := s.Catalog(ctx); err == nil {
 			for _, it := range catalog {
+				// 只处理已装的外部（http）插件；内置插件不可卸载，与弹窗计数口径一致。
+				if it.Transport != plugin.TransportHTTP {
+					continue
+				}
 				installed[it.ID] = true
 				names[it.ID] = it.Name
 			}
 		}
+		ids := make([]string, 0, len(uninstallMemberIDs)+len(removed.Members))
+		seenID := map[string]bool{}
 		for _, member := range removed.Members {
-			if !installed[member.ID] {
+			if !seenID[member.ID] {
+				seenID[member.ID] = true
+				ids = append(ids, member.ID)
+			}
+		}
+		extraIDs := make([]string, 0, len(uninstallMemberIDs))
+		for memberID := range uninstallMemberIDs {
+			if !seenID[memberID] {
+				extraIDs = append(extraIDs, memberID)
+			}
+		}
+		sort.Strings(extraIDs)
+		ids = append(ids, extraIDs...)
+		for _, memberID := range ids {
+			if !installed[memberID] {
 				continue
 			}
-			if _, err := s.Uninstall(ctx, member.ID); err != nil {
+			if _, err := s.Uninstall(ctx, memberID); err != nil {
 				if errors.Is(err, ErrPluginNotFound) {
-					delete(installed, member.ID)
+					delete(installed, memberID)
 					continue
 				}
-				name := names[member.ID]
+				name := names[memberID]
 				if name == "" {
-					name = member.ID
+					name = memberID
 				}
 				result.Failed = append(result.Failed, BundleMemberFailure{
-					ID:    member.ID,
+					ID:    memberID,
 					Name:  name,
 					Error: err.Error(),
 				})
 				continue
 			}
-			delete(installed, member.ID)
+			delete(installed, memberID)
 		}
 	}
 	catalog, err := s.Catalog(ctx)
@@ -419,20 +459,10 @@ func (s *pluginService) RemoveInstalledBundle(ctx context.Context, id string, un
 	return result, nil
 }
 
-func (s *pluginService) defaultBundleAllowsMember(ctx context.Context, pluginID string) bool {
+func (s *pluginService) defaultBundleAllowsMember(pluginID string) bool {
 	for _, m := range builtinDefaultBundleManifest().Plugins {
 		if m.ID == pluginID {
 			return true
-		}
-	}
-	for _, rec := range s.listInstalledBundleRecords(ctx) {
-		if rec.ID != BuiltinDefaultBundleID {
-			continue
-		}
-		for _, m := range rec.Members {
-			if m.ID == pluginID {
-				return true
-			}
 		}
 	}
 	return false
@@ -446,29 +476,94 @@ func (s *pluginService) InstallDefaultBundleMember(ctx context.Context, bundleID
 	if bundleID != BuiltinDefaultBundleID {
 		return nil, fmt.Errorf("%w: 只有官方默认插件包会自动启用成员", ErrPluginBundleInvalid)
 	}
-	if pluginID == "" || !s.defaultBundleAllowsMember(ctx, pluginID) {
+	if pluginID == "" || !s.defaultBundleAllowsMember(pluginID) {
 		return nil, fmt.Errorf("%w: 该插件不属于默认插件包", ErrPluginBundleInvalid)
 	}
 	if _, err := s.InstallFromMarket(ctx, pluginID, strings.TrimSpace(version)); err != nil {
 		return nil, err
 	}
-	skipped, err := s.grantDeclaredPluginGrants(ctx, pluginID, defaultBundleGrantedBy)
+	skipped, err := s.autoEnableDefaultBundleMember(ctx, pluginID)
 	if err != nil {
-		return nil, fmt.Errorf("%w: 写入授权失败: %v", ErrPluginBundleAutoEnableFailed, err)
+		return nil, err
 	}
 	if skipped {
 		return nil, fmt.Errorf("%w: 插件授权已被手动撤销", ErrPluginBundleAutoEnableFailed)
 	}
-	enabled, err := s.SetEnabled(ctx, pluginID, true)
+	catalog, err := s.Catalog(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrPluginBundleAutoEnableFailed, err)
+		return nil, err
 	}
-	return enabled, nil
+	return catalog, nil
+}
+
+// autoEnableDefaultBundleMember 按默认包口径写入声明授权并启用成员；skipped=true 表示
+// 用户此前手动撤销过插件授权，不强行覆盖也不应继续重试启用。
+func (s *pluginService) autoEnableDefaultBundleMember(ctx context.Context, pluginID string) (bool, error) {
+	skipped, err := s.grantDeclaredPluginGrants(ctx, pluginID, defaultBundleGrantedBy)
+	if err != nil {
+		return false, fmt.Errorf("%w: 写入授权失败: %v", ErrPluginBundleAutoEnableFailed, err)
+	}
+	if skipped {
+		return true, fmt.Errorf("%w: 插件授权已被手动撤销", ErrPluginBundleAutoEnableFailed)
+	}
+	if _, err := s.SetEnabled(ctx, pluginID, true); err != nil {
+		return false, fmt.Errorf("%w: %v", ErrPluginBundleAutoEnableFailed, err)
+	}
+	return false, nil
+}
+
+// hasExternalInstalledPlugins 判断数据库里是否已经有外部插件记录（内置插件不算老实例依据）。
+func (s *pluginService) hasExternalInstalledPlugins(ctx context.Context) (bool, error) {
+	if s.plugins == nil {
+		return false, nil
+	}
+	states, err := s.plugins.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	builtin := make(map[string]bool)
+	for _, meta := range s.registry.Plugins() {
+		if meta.Builtin {
+			builtin[meta.ID] = true
+		}
+	}
+	for _, st := range states {
+		if !builtin[st.ID] {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (s *pluginService) setDefaultBundlePending(ctx context.Context, pending []string) {
+	if err := s.updateInstalledBundleRecords(ctx, func(records *[]installedBundleRecord) error {
+		for i := range *records {
+			if (*records)[i].ID == BuiltinDefaultBundleID {
+				if len(pending) == 0 {
+					(*records)[i].AutoInstallPending = nil
+				} else {
+					(*records)[i].AutoInstallPending = append([]string(nil), pending...)
+				}
+				return nil
+			}
+		}
+		return nil
+	}); err != nil {
+		slog.Warn("plugin bundle: 保存默认包待补装列表失败", "err", err)
+	}
+}
+
+func bundleMemberVersionSatisfied(cur plugin.CatalogItem, m BundleMember) bool {
+	if m.MinVersion == "" {
+		return true
+	}
+	return cur.Version != "" && compareVersions(cur.Version, m.MinVersion) >= 0
 }
 
 // EnsureDefaultBundle 启动时调用（后台）：全新实例自动写入默认包安装记录并安装 + 启用缺失成员；
-// 已有实例只写处理标记不自动装；失败/断网的默认包记录保留为已装 x/y，下次启动按记录快照重试；
-// 用户移除默认包后（有处理标记且无记录）不再自动重装；新版本新增成员不在快照内，不静默安装。
+// 已有实例只写处理标记不自动装；失败/断网的默认包记录保留待补装列表，下次启动只重试这批成员；
+// 已安装成功的成员被用户单独卸载后不在待补装列表，不会静默重装；
+// 用户移除默认包后（有处理标记且无记录）不再自动重装；新版本新增成员不在快照/待补装内，不静默安装。
 func (s *pluginService) EnsureDefaultBundle(ctx context.Context) {
 	s.defaultBundleMu.Lock()
 	defer s.defaultBundleMu.Unlock()
@@ -489,16 +584,19 @@ func (s *pluginService) EnsureDefaultBundle(ctx context.Context) {
 		if handled {
 			return
 		}
-		catalog, err := s.Catalog(ctx)
+		hasExternal, err := s.hasExternalInstalledPlugins(ctx)
 		if err != nil {
 			slog.Warn("plugin bundle: 默认包首启检查失败", "err", err)
 			return
 		}
-		if len(catalog) > 0 {
+		if hasExternal {
 			s.markDefaultBundleHandled(ctx)
 			return
 		}
 		created := installedBundleRecordFromItem(builtinDefaultBundleItem(), "")
+		for _, m := range builtinDefaultBundleManifest().Plugins {
+			created.AutoInstallPending = append(created.AutoInstallPending, m.ID)
+		}
 		if err := s.updateInstalledBundleRecords(ctx, func(list *[]installedBundleRecord) error {
 			*list = append(*list, created)
 			return nil
@@ -512,6 +610,31 @@ func (s *pluginService) EnsureDefaultBundle(ctx context.Context) {
 		s.markDefaultBundleHandled(ctx)
 	}
 
+	manifestByID := make(map[string]BundleMember, len(builtinDefaultBundleManifest().Plugins))
+	orderedManifestIDs := make([]string, 0, len(builtinDefaultBundleManifest().Plugins))
+	for _, m := range builtinDefaultBundleManifest().Plugins {
+		manifestByID[m.ID] = m
+		orderedManifestIDs = append(orderedManifestIDs, m.ID)
+	}
+	pendingSet := make(map[string]bool)
+	for _, id := range rec.AutoInstallPending {
+		if _, ok := manifestByID[id]; ok {
+			pendingSet[id] = true
+		}
+	}
+	pending := make([]string, 0, len(pendingSet))
+	for _, id := range orderedManifestIDs {
+		if pendingSet[id] {
+			pending = append(pending, id)
+		}
+	}
+	if len(pending) == 0 {
+		if len(rec.AutoInstallPending) > 0 {
+			s.setDefaultBundlePending(ctx, nil)
+		}
+		return
+	}
+
 	catalog, err := s.Catalog(ctx)
 	if err != nil {
 		slog.Warn("plugin bundle: 默认包读取已装插件失败", "err", err)
@@ -521,57 +644,81 @@ func (s *pluginService) EnsureDefaultBundle(ctx context.Context) {
 	for _, it := range catalog {
 		installed[it.ID] = it
 	}
-	needsWork := false
-	for _, m := range rec.Members {
-		cur, ok := installed[m.ID]
-		if !ok {
-			needsWork = true
-			break
+	remainingSet := make(map[string]bool)
+	installTargets := make([]string, 0, len(pending))
+	for _, id := range pending {
+		member := manifestByID[id]
+		cur, ok := installed[id]
+		if ok && bundleMemberVersionSatisfied(cur, member) {
+			if cur.Enabled {
+				continue
+			}
+			skipped, enableErr := s.autoEnableDefaultBundleMember(ctx, id)
+			if enableErr == nil || skipped {
+				if enableErr != nil {
+					slog.Warn("plugin bundle: 默认包成员授权已手动撤销，不再自动启用", "plugin", id)
+				}
+				continue
+			}
+			slog.Warn("plugin bundle: 默认包成员自动启用失败，保留待补装", "plugin", id, "err", enableErr)
+			remainingSet[id] = true
+			continue
 		}
-		if m.MinVersion != "" && (cur.Version == "" || compareVersions(cur.Version, m.MinVersion) < 0) {
-			needsWork = true
-			break
-		}
-	}
-	if !needsWork {
-		return
+		installTargets = append(installTargets, id)
 	}
 
-	s.setBundleInstalling(BuiltinDefaultBundleID, true)
-	defer s.setBundleInstalling(BuiltinDefaultBundleID, false)
-	items, err := s.Market(ctx)
-	if err != nil {
-		slog.Warn("plugin bundle: 默认包补装失败（市场不可用）", "err", err)
-		return
+	if len(installTargets) > 0 {
+		s.setBundleInstalling(BuiltinDefaultBundleID, true)
+		defer s.setBundleInstalling(BuiltinDefaultBundleID, false)
+		items, err := s.Market(ctx)
+		if err != nil {
+			slog.Warn("plugin bundle: 默认包补装失败（市场不可用）", "err", err)
+			for _, id := range installTargets {
+				remainingSet[id] = true
+			}
+		} else {
+			marketPlugins := make(map[string]MarketItem)
+			for _, it := range items {
+				if it.Kind == "bundle" {
+					continue
+				}
+				if _, ok := marketPlugins[it.ID]; !ok {
+					marketPlugins[it.ID] = it
+				}
+			}
+			for _, id := range installTargets {
+				member := manifestByID[id]
+				cur, ok := installed[id]
+				if ok && bundleMemberVersionSatisfied(cur, member) && cur.Enabled {
+					continue
+				}
+				target, found := marketPlugins[id]
+				if !found || len(target.Platforms) == 0 {
+					remainingSet[id] = true
+					continue
+				}
+				if member.MinVersion != "" && compareVersions(target.Version, member.MinVersion) < 0 {
+					remainingSet[id] = true
+					continue
+				}
+				next, ierr := s.InstallDefaultBundleMember(ctx, BuiltinDefaultBundleID, id, "")
+				if ierr != nil {
+					slog.Warn("plugin bundle: 默认包成员安装失败，保留待补装", "plugin", id, "err", ierr)
+					remainingSet[id] = true
+					continue
+				}
+				for _, it := range next {
+					installed[it.ID] = it
+				}
+			}
+		}
 	}
-	marketPlugins := make(map[string]MarketItem)
-	for _, it := range items {
-		if it.Kind == "bundle" {
-			continue
-		}
-		if _, ok := marketPlugins[it.ID]; !ok {
-			marketPlugins[it.ID] = it
+
+	remaining := make([]string, 0, len(remainingSet))
+	for _, id := range orderedManifestIDs {
+		if remainingSet[id] {
+			remaining = append(remaining, id)
 		}
 	}
-	for _, member := range rec.Members {
-		cur, ok := installed[member.ID]
-		if ok && (member.MinVersion == "" || (cur.Version != "" && compareVersions(cur.Version, member.MinVersion) >= 0)) {
-			continue
-		}
-		target, found := marketPlugins[member.ID]
-		if !found || len(target.Platforms) == 0 {
-			continue
-		}
-		if member.MinVersion != "" && compareVersions(target.Version, member.MinVersion) < 0 {
-			continue
-		}
-		next, ierr := s.InstallDefaultBundleMember(ctx, BuiltinDefaultBundleID, member.ID, "")
-		if ierr != nil {
-			slog.Warn("plugin bundle: 默认包成员安装失败，保留待补装", "plugin", member.ID, "err", ierr)
-			continue
-		}
-		for _, it := range next {
-			installed[it.ID] = it
-		}
-	}
+	s.setDefaultBundlePending(ctx, remaining)
 }

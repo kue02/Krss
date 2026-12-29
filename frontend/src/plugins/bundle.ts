@@ -18,25 +18,74 @@ export type BundleMemberResolution = {
   installable: boolean;
 };
 
-/** 按点分段比较版本号（非数字段按 0 处理；与后端 compareVersions 口径一致）。 */
-export function compareVersions(a?: string, b?: string): number {
-  const parts = (v?: string): number[] =>
-    (v ?? "")
-      .trim()
-      .replace(/^v/i, "")
-      .split(".")
-      .map((part) => {
-        const n = Number.parseInt(part, 10);
-        return Number.isFinite(n) ? n : 0;
-      });
-  const pa = parts(a);
-  const pb = parts(b);
-  const len = Math.max(pa.length, pb.length);
-  for (let i = 0; i < len; i += 1) {
-    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (diff !== 0) return diff > 0 ? 1 : -1;
+type ParsedVersion = { nums: number[]; pre: string[] };
+
+function parseVersion(raw?: string): ParsedVersion {
+  let v = (raw ?? "").trim().replace(/^v/i, "");
+  const plus = v.indexOf("+");
+  if (plus >= 0) v = v.slice(0, plus);
+  let pre: string[] = [];
+  const dash = v.indexOf("-");
+  if (dash >= 0) {
+    const suffix = v.slice(dash + 1);
+    if (suffix) pre = suffix.split(".");
+    v = v.slice(0, dash);
   }
-  return 0;
+  const nums = v.split(".").map((part) => {
+    const match = /^[0-9]+/.exec(part);
+    if (!match) return 0;
+    const n = Number.parseInt(match[0], 10);
+    return Number.isFinite(n) ? n : 0;
+  });
+  return { nums, pre };
+}
+
+function parsePreNumber(s: string): bigint | null {
+  if (!/^[0-9]+$/.test(s)) return null;
+  try {
+    return BigInt(s);
+  } catch {
+    return null;
+  }
+}
+
+function comparePreIdent(a: string, b: string): number {
+  const an = parsePreNumber(a);
+  const bn = parsePreNumber(b);
+  if (an !== null && bn !== null) {
+    if (an === bn) return 0;
+    return an > bn ? 1 : -1;
+  }
+  if (an !== null) return -1;
+  if (bn !== null) return 1;
+  if (a === b) return 0;
+  return a > b ? 1 : -1;
+}
+
+/**
+ * SemVer 2.0 版本号比较，与后端 internal/selfupdate.CompareVersions 同口径：
+ * 忽略 v/V 前缀与 +build，主.次.修订缺段补 0；同号正式版 > 预发布版；
+ * 预发布段按 . 分段，数字段低于非数字段，ASCII 字典序，前缀相同时段数多者更大。
+ */
+export function compareVersions(a?: string, b?: string): number {
+  const pa = parseVersion(a);
+  const pb = parseVersion(b);
+  const len = Math.max(pa.nums.length, pb.nums.length);
+  for (let i = 0; i < len; i += 1) {
+    const x = pa.nums[i] ?? 0;
+    const y = pb.nums[i] ?? 0;
+    if (x !== y) return x > y ? 1 : -1;
+  }
+  if (pa.pre.length === 0 && pb.pre.length === 0) return 0;
+  if (pa.pre.length === 0) return 1;
+  if (pb.pre.length === 0) return -1;
+  const preLen = Math.min(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < preLen; i += 1) {
+    const c = comparePreIdent(pa.pre[i] ?? "", pb.pre[i] ?? "");
+    if (c !== 0) return c;
+  }
+  if (pa.pre.length === pb.pre.length) return 0;
+  return pa.pre.length < pb.pre.length ? -1 : 1;
 }
 
 /** 版本是否满足最低要求（没有 minVersion = 不限制；没有版本号 = 不满足）。 */
@@ -74,8 +123,12 @@ export function resolveBundleMembers(
           installable: false,
         };
       }
-      // 已装版本不满足要求：只有市场有更新的版本时才给出更新动作。
-      if (plugin && compareVersions(plugin.version, installedVersion) > 0) {
+      // 已装版本不满足要求：只有市场版本本身满足 minVersion 且比已装新时才给出更新动作。
+      if (
+        plugin &&
+        isVersionAtLeast(plugin.version, member.minVersion) &&
+        compareVersions(plugin.version, installedVersion) > 0
+      ) {
         return {
           member,
           plugin,
