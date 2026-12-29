@@ -200,8 +200,12 @@ describe("EntryComments 排序与安全渲染", () => {
       .mockResolvedValueOnce(
         commentsResult({ items: [makeItem("c9", "最新评论", "Dave")] }) as never,
       );
-    render(<EntryComments entry={entry} />);
+    const { container } = render(<EntryComments entry={entry} />);
     await screen.findByText("最热评论");
+
+    // 评论区顶部不再提供「查看原站」入口（正文/工具栏其他原文入口不受影响）。
+    expect(screen.queryByRole("link", { name: "comments.view_original_aria" })).toBeNull();
+    expect(container.querySelector(`a[href="${entry.url}"]`)).toBeNull();
 
     screen.getByText("comments.sort_new").click();
     await screen.findByText("最新评论");

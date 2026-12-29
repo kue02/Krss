@@ -3024,8 +3024,6 @@
     "title_with_count": "评论 · {{count}}",
     "sort_hot": "最热",
     "sort_new": "最新",
-    "view_original": "查看原站",
-    "view_original_aria": "在原站查看评论",
     "view_replies": "查看回复 ({{count}})",
     "view_replies_plain": "查看回复",
     "loading_replies": "加载回复…",

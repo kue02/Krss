@@ -176,7 +176,6 @@ export function EntryComments({
             sorts={sorts}
             activeSort={activeSort}
             onSortChange={handleSortChange}
-            entryUrl={entry.url}
           />
           <CommentList
             scrollNode={scrollNode}
