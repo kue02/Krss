@@ -68,29 +68,32 @@
   .rule-list li code,.note-table code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--ink-3);background:var(--canvas);padding:0 4px;border-radius:4px}
 
   /* ---------- Anatomy figure ---------- */
-  .anat-figure{position:relative;border:1px solid var(--line);border-radius:var(--r-card);background:var(--canvas);height:268px;margin-bottom:8px}
-  .anat-figure .bigav{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:76px;height:76px;--ring:var(--canvas)}
-  .anat-figure .bigav>img{width:100%;height:100%;border-radius:22px;object-fit:cover;display:block;box-shadow:0 0 0 1px rgba(9,9,11,.06)}
-  .anat-figure .fb{width:42px;height:42px;border-radius:999px;background:#e9e6e0;color:#5c5b57;box-shadow:0 0 0 2px var(--canvas)}
-  .anat-figure .fb.bl{left:-9px;bottom:-9px}.anat-figure .fb.br{right:-9px;bottom:-9px}.anat-figure .fb.tr{right:-9px;top:-9px}.anat-figure .fb.tl{left:-9px;top:-9px}
-  .anat-figure .fb.view svg{width:26px;height:26px}
-  .anat-figure .fb.sync{padding:8px}
-  .anat-figure .fb.img{border-radius:9px;overflow:hidden;background:var(--paper)}
-  .anat-figure .fb.img img{width:100%;height:100%;object-fit:cover;border-radius:6px}
-  .anat-figure .fb.unread{width:24px;height:24px;background:var(--ink);box-shadow:0 0 0 4px var(--canvas)}
-  .anat-cap{position:absolute;font-size:11.5px;line-height:1.45;color:var(--muted);max-width:210px}
-  .anat-cap b{display:block;font-size:12.5px;color:var(--ink);font-weight:650;margin-bottom:1px}
-  .anat-cap.tl{left:16px;top:14px}
-  .anat-cap.tr{right:16px;top:14px;text-align:right}
-  .anat-cap.bl{left:16px;bottom:14px}
-  .anat-cap.br{right:16px;bottom:14px;text-align:right}
+  .anat-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:8px}
+  .anat-card{border:1px solid var(--line);border-radius:var(--r-card);background:var(--canvas);padding:10px 12px 12px;display:flex;flex-direction:column;gap:8px}
+  .anat-stage{height:114px;display:flex;align-items:center;justify-content:center}
+  .anat-av{position:relative;width:64px;height:64px;--ring:var(--canvas)}
+  .anat-av>img{width:100%;height:100%;border-radius:18px;object-fit:cover;display:block;box-shadow:0 0 0 1px rgba(9,9,11,.06)}
+  .anat-av .unread{position:absolute;left:-7px;top:-7px;width:18px;height:18px;border-radius:999px;background:var(--ink);box-shadow:0 0 0 4px var(--canvas)}
+  .an-fb{position:absolute;left:-9px;bottom:-9px;display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:999px;background:#e9e6e0;color:#5c5b57;box-shadow:0 0 0 3px var(--ring);z-index:calc(9 - var(--i));transform:translate(calc(var(--i)*6px), calc(var(--i)*-6px))}
+  .an-fb svg{width:19px;height:19px}
+  .an-fb.sync{padding:3.5px}
+  .an-fb.sync svg{width:100%;height:100%;fill:currentColor;stroke:none}
+  .an-fb.img{overflow:hidden;border-radius:6px;background:var(--paper)}
+  .an-fb.img img{width:100%;height:100%;object-fit:cover;border-radius:4px;display:block}
+  .anat-av.is-fan .an-fb{transform:translate(calc(var(--i)*33px), 0)}
+  .anat-txt{font-size:11.5px;line-height:1.5;color:var(--muted)}
+  .anat-txt b{display:block;font-size:12.5px;color:var(--ink);font-weight:650;margin-bottom:2px}
   .anat-foot{font-size:11.5px;line-height:1.6;color:var(--muted);margin:0}
+  .size-row{display:flex;gap:24px;align-items:flex-start;margin-top:2px}
+  .size-item{display:flex;flex-direction:column;gap:7px}
+  .size-item .avs{display:flex;align-items:center;gap:12px;height:22px}
+  .size-item em{font-style:normal;font-size:11px;color:var(--muted);white-space:nowrap}
 
   /* ---------- Tables ---------- */
   .note-table{width:100%;border-collapse:collapse;margin-top:16px}
   .note-table th{font-size:11.5px;font-weight:650;color:var(--muted);text-align:left;letter-spacing:.03em;padding:0 14px 8px 0;border-bottom:1px solid var(--line)}
   .note-table td{font-size:12.5px;line-height:1.55;color:var(--ink-2);padding:8px 14px 8px 0;border-bottom:1px solid var(--line-2);vertical-align:top}
-  .note-table td:first-child{width:92px;font-weight:650;color:var(--ink)}
+  .note-table td:first-child{width:100px;font-weight:650;color:var(--ink)}
   .note-table td b{font-weight:650;color:var(--ink)}
   .note-table td .dim{color:var(--muted)}
   .mini-table{width:100%;border-collapse:collapse}
@@ -107,15 +110,16 @@
 
   /* ============================================================
      Shared badge system（与实现同构：10px 角标 + 1px 背景描边）
+     所有角标叠在左下角：平时一摞，悬浮 / 点击 / 聚焦向右错开成一排
      ============================================================ */
   .av{position:relative;display:inline-flex;flex:none;width:16px;height:16px;--ring:#ffffff}
   .av>img.av-img{width:100%;height:100%;object-fit:cover;border-radius:5px;display:block}
   .av20{width:20px;height:20px}
   .av20>img.av-img{border-radius:6px}
+  .av.has-stack{cursor:pointer;outline:none}
+  .av.has-stack::after{content:"";position:absolute;inset:-4px -4px -4px -5px;border-radius:8px}
+  .av:focus-visible{box-shadow:0 0 0 2px #fff, 0 0 0 3.5px var(--ink);border-radius:6px}
   .fb{position:absolute;display:flex;align-items:center;justify-content:center;width:10px;height:10px;border-radius:999px;background:#e9e6e0;color:#5c5b57;box-shadow:0 0 0 1px var(--ring);flex:none}
-  .fb.bl{left:-2px;bottom:-2px}
-  .fb.br{right:-2px;bottom:-2px}
-  .fb.tr{right:-2px;top:-2px}
   .fb.tl{left:-2px;top:-2px}
   .fb.view svg{width:7px;height:7px}
   .fb.sync{padding:1.2px}
@@ -124,9 +128,16 @@
   .fb.img img{width:100%;height:100%;object-fit:cover;display:block;border-radius:1px}
   .fb.unread{width:8px;height:8px;left:-2px;top:-2px;background:var(--ink);box-shadow:0 0 0 1.5px var(--ring)}
 
-  .board .b-side,.board .b-entry{display:none}
-  .board[data-on="1"] .b-side{display:contents}
-  .board[data-on="1"][data-scope="all"] .b-entry{display:contents}
+  /* 左下叠堆：后层露 2px 边；悬浮 / 点击 / 聚焦时后层依次向右错开（0 / 11 / 22px，沿底对齐） */
+  .fb-stack{position:absolute;left:-2px;bottom:-2px;width:10px;height:10px;z-index:2}
+  .fb-stack .fb{left:0;bottom:0;top:auto;z-index:calc(9 - var(--i));transform:translate(calc(var(--i)*2px), calc(var(--i)*-2px));transition:transform .18s cubic-bezier(.2,.75,.3,1)}
+  .av:hover,.av:focus-visible,.av.is-open{z-index:30}
+  .av:hover .fb-stack .fb,.av:focus-visible .fb-stack .fb,.av.is-open .fb-stack .fb{transform:translate(calc(var(--i)*11px), 0);transition-delay:calc((var(--maxi) - var(--i)) * 35ms)}
+  @media (prefers-reduced-motion:reduce){.fb-stack .fb{transition:none}}
+
+  .board .fb-stack.b-side,.board .fb-stack.b-entry{display:none}
+  .board[data-on="1"] .fb-stack.b-side{display:block}
+  .board[data-on="1"][data-scope="all"] .fb-stack.b-entry{display:block}
   .board .pill.p-side{display:none}
   .board[data-on="0"] .pill.p-side{display:inline-flex}
   .board .pill.p-entry{display:inline-flex}
@@ -136,11 +147,6 @@
   .board[data-on="1"] .f-chip{display:inline-flex}
   .board[data-on="0"] .pv-offnote{display:flex}
   .pv-offnote{display:none}
-
-  /* ContentTypeBadge pill（现状） */
-  .pill{display:inline-flex;align-items:center;gap:3px;height:19px;padding:0 6px;border-radius:999px;background:var(--soft);color:#5c5b57;font-size:10.5px;font-weight:500;line-height:1;white-space:nowrap;flex:none}
-  .pill svg{width:10px;height:10px}
-  .pill.only-icon{padding:0 4px}
 
   /* ============================================================
      Desktop board: app shell 1440×900
@@ -361,66 +367,84 @@
      ============================================================ -->
 <div class="stage" data-for="overview">
   <section class="note">
-    <p class="kicker">KRSS × TONE UI · 设计草图 · 2026-12-29</p>
-    <h1>订阅图标角标 · 按角色分角，一角一枚</h1>
+    <p class="kicker">KRSS × TONE UI · 设计草图 v2 · 2026-12-29</p>
+    <h1>订阅图标角标 · 叠成一摞，悬浮错开</h1>
     <p class="lead">
-      Miniflux 的同步源和 GitHub 的头像徽标现在都往订阅图标<b>右下角</b>叠，两枚还会互相顶掉；以后推荐视图的「视图类型」标记也要上图标。本设计不缩小角标、也不让它们排队——把头像四个角按角色分给四类标记，<b>任一角度只放一枚</b>；三枚同时出现也各有其角。推荐视图名称旁的文字药丸随之收成左下角标，并补上「开关 + 显示范围」两项设置。
+      Miniflux 的同步源和 GitHub 的图标徽标现在都往订阅图标<b>右下角</b>叠，两枚还会互相顶掉；以后推荐视图的「视图类型」标记也要上图标。本设计不再给徽标分角——<b>所有徽标统一叠在头像左下角</b>，像图片视图里叠起来的照片纸片：平时叠成一摞，只占一枚角标的地方；<b>悬浮或点击头像时，后层依次错开成一排</b>，想看清哪枚就看哪枚。推荐视图名称旁的文字药丸随之收进叠堆，并补上「开关 + 显示范围」两项设置。
     </p>
 
     <div class="cols top">
       <div>
-        <p class="sect-title">四角分工</p>
-        <div class="anat-figure">
-          <div class="bigav">
-            <img src="assets/gh-avatar-2.png" alt="">
-            <span class="fb unread tl"></span>
-            <span class="fb sync tr" data-ic="sync"></span>
-            <span class="fb view bl" data-ic="social"></span>
-            <span class="fb img br"><img src="assets/gh-avatar-1.png" alt=""></span>
+        <p class="sect-title">两种状态</p>
+        <div class="anat-pair">
+          <div class="anat-card">
+            <div class="anat-stage">
+              <div class="anat-av">
+                <img src="assets/gh-avatar-2.png" alt="">
+                <span class="unread"></span>
+                <span class="an-fb sync" style="--i:0" data-ic="sync"></span>
+                <span class="an-fb view" style="--i:1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.4 11.4c0 4-3.7 7.2-8.3 7.2-1 0-2-.2-2.9-.5l-4.1 1.8 1.4-3.6a6.9 6.9 0 0 1-1.9-4.9C4.6 7.4 8.3 4.2 12.9 4.2s7.5 3.2 7.5 7.2z"/><circle cx="9.3" cy="11.4" r="1" fill="currentColor" stroke="none"/><circle cx="12.7" cy="11.4" r="1" fill="currentColor" stroke="none"/><circle cx="16.1" cy="11.4" r="1" fill="currentColor" stroke="none"/></svg></span>
+                <span class="an-fb img" style="--i:2"><img src="assets/gh-avatar-1.png" alt=""></span>
+              </div>
+            </div>
+            <div class="anat-txt"><b>① 默认 · 叠成一摞</b>正面固定是订阅身份（同步源优先，否则图标徽标）；视图角标与另一枚垫在后面，只露一线边。左上未读（墨点）不动。</div>
           </div>
-          <div class="anat-cap tl"><b>左上 · 未读（既有）</b>条目内未读时亮起；本次不动</div>
-          <div class="anat-cap tr"><b>右上 · 图标徽标（让位）</b>同步源也在时，图标徽标退到这里</div>
-          <div class="anat-cap bl"><b>左下 · 视图角标</b>推荐视图专用，取代名称旁的文字药丸</div>
-          <div class="anat-cap br"><b>右下 · 身份角标</b>同步源 Logo 优先，否则图标徽标</div>
+          <div class="anat-card">
+            <div class="anat-stage">
+              <div class="anat-av is-fan">
+                <img src="assets/gh-avatar-2.png" alt="">
+                <span class="unread"></span>
+                <span class="an-fb sync" style="--i:0" data-ic="sync"></span>
+                <span class="an-fb view" style="--i:1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.4 11.4c0 4-3.7 7.2-8.3 7.2-1 0-2-.2-2.9-.5l-4.1 1.8 1.4-3.6a6.9 6.9 0 0 1-1.9-4.9C4.6 7.4 8.3 4.2 12.9 4.2s7.5 3.2 7.5 7.2z"/><circle cx="9.3" cy="11.4" r="1" fill="currentColor" stroke="none"/><circle cx="12.7" cy="11.4" r="1" fill="currentColor" stroke="none"/><circle cx="16.1" cy="11.4" r="1" fill="currentColor" stroke="none"/></svg></span>
+                <span class="an-fb img" style="--i:2"><img src="assets/gh-avatar-1.png" alt=""></span>
+              </div>
+            </div>
+            <div class="anat-txt"><b>② 悬浮 / 点击 · 错开成一排</b>后层依次向右错开（0 / 11 / 22px，沿底对齐）；移开、点空白或 Esc 收回。</div>
+          </div>
         </div>
-        <p class="anat-foot">图形语汇沿用今天：<b>圆片 = 标记</b>（视图 / 同步源，10px、1px 背景色描边），<b>2px 圆角方 = 图片</b>（图标徽标）。图里四枚同时出现只是解剖示意，实际按条件出现。</p>
+        <p class="anat-foot">图形语汇沿用今天：<b>圆片 = 标记</b>（视图 / 同步源，10px、1px 背景色描边），<b>2px 圆角方 = 图片</b>（图标徽标）。图里三枚同时出现只是示意：正面 = 同步源，中 = 视图角标，后 = 图标徽标。单枚角标没有叠层，直接停在左下；两枚就叠两层。</p>
+        <p class="sect-title" style="margin-top:16px">枚数示例 · 真实尺寸（可悬浮头像）</p>
+        <div class="size-row" id="sizeRow"></div>
       </div>
 
       <div>
         <p class="sect-title">规则与边界</p>
         <ul class="rule-list">
-          <li><b>一角一枚</b>：不再把两枚角标叠在同一个角。同步源 + 图标徽标 + 视图三枚同时出现，也在左下 / 右下 / 右上各占一角。</li>
-          <li><b>单枚不变</b>：只有同步源或图标徽标时仍留在右下（和今天一致）；只有视图角标时在左下，不抢右下。</li>
-          <li><b>视图只留图标</b>：推荐视图里桌面与移动统一用左下角标；名称旁的文字药丸（订阅栏行 + 推荐流顶行）收掉。文件夹行没有头像，行尾只留图标。</li>
-          <li><b>尺寸不变</b>：仍是 10px 角标、1px 背景色描边、7px 内图标；16px 侧栏头像与 20px 推荐流头像共用同一尺寸。头像圆角照旧走 <code>--ui-icon-radius</code>。</li>
+          <li><b>统一左下</b>：视图角标、同步源、图标徽标全部叠在头像左下角——与今天右下角的位置对称，只占一枚 10px 角标的地方，不再分角、不排队。</li>
+          <li><b>默认叠成一摞</b>：正面 = 订阅身份（同步源优先，否则图标徽标）；视图角标垫在后面，同步源与图标徽标双存时图标徽标也垫在后面，每层露 2px 边；没有身份角标时视图角标独自在正面。</li>
+          <li><b>悬浮 / 点击 / 聚焦错开</b>：鼠标悬浮头像、点一下头像（触屏点按）或键盘聚焦，后层依次向右错开成一排（0 / 11 / 22px，沿底对齐）；移开、点空白或 Esc 收回；点一下会钉住不散。</li>
+          <li><b>三枚同现不互顶</b>：错开后从左到右 = 身份（同步源 / 图标徽标）→ 视图角标 → 让位的图标徽标，每枚保留原悬浮提示（「同步源：Miniflux」「视图：社交媒体」「图标徽标」）。</li>
+          <li><b>单枚不变</b>：只有一枚角标时没有叠层，直接停在左下（与今天的视图角标位置一致）。</li>
+          <li><b>未读自定义</b>：未读标记一直在它设定的角（默认左上）；若被改到左下，未读优先，角标叠堆让到右下，叠法与错开不变。</li>
+          <li><b>视图只留图标</b>：推荐视图里桌面与移动统一用左下叠堆；名称旁的文字药丸（侧栏订阅行、推荐流顶行、文件夹行）收掉。文件夹行没有头像，行尾只留一个 16px 图标 chip。</li>
           <li><b>关掉开关</b>：所有角标隐藏，推荐视图恢复名称旁的文字药丸 —— 完整回到现状。</li>
-          <li><b>范围两档</b>：<code>仅订阅栏</code>（默认，=今天的外观）/ <code>订阅栏和条目</code>（条目列表与推荐流头像也挂同一套角标，推荐流顶行文字药丸一并收进左下角标）。</li>
+          <li><b>范围两档</b>：<code>仅订阅栏</code>（默认，=今天的外观）/ <code>订阅栏和条目</code>（条目列表与推荐流头像也挂同一套叠堆，推荐流顶行文字药丸一并收掉）。</li>
           <li><b>设置落位</b>：设置 → 外观 → 阅读 → 「卡片与列表」组，「未读标记」正下方：一行「订阅图标角标」开关，一行「显示范围」分段。</li>
-          <li><b>不改插件 / SDK</b>：插件继续只给 <code>syncSource</code> 与 <code>iconBadgePath</code> 两个现有字段；视图角标与分角分配都在宿主做，一个 <code>FeedIconBadges</code> 组件替换 <code>FeedIconWithSyncSourceBadge</code>。</li>
+          <li><b>不改插件 / SDK</b>：插件继续只给 <code>syncSource</code> 与 <code>iconBadgePath</code> 两个现有字段；视图角标、叠堆与错开都在宿主做，一个 <code>FeedIconBadges</code> 组件替换 <code>FeedIconWithSyncSourceBadge</code>。</li>
         </ul>
       </div>
     </div>
 
     <table class="note-table">
       <thead>
-        <tr><th>角</th><th>角标</th><th>谁提供</th><th>形态</th><th>出现条件</th></tr>
+        <tr><th>叠堆位置</th><th>角标</th><th>谁提供</th><th>形态</th><th>出现条件</th></tr>
       </thead>
       <tbody>
         <tr>
-          <td>左上</td><td>未读（既有）</td><td>宿主</td><td>8px 墨点 / 数字</td>
-          <td>条目内未读时；本次不改</td>
-        </tr>
-        <tr>
-          <td>左下</td><td><b>视图角标</b></td><td>宿主（新）</td><td>10px 圆片 + 内容类型线图标</td>
-          <td>推荐视图 + 角标开启；订阅栏总是显示，条目看「显示范围」</td>
-        </tr>
-        <tr>
-          <td>右下</td><td><b>身份角标</b></td><td>插件（既有字段）</td><td>10px 圆片（同步源 Logo，优先）或 10px · 2px 圆角方图（图标徽标）</td>
+          <td>正面</td><td><b>身份角标</b></td><td>插件（既有字段）</td><td>同步源：10px 圆片 + Logo（优先）；否则 10px · 2px 圆角方图（图标徽标）</td>
           <td>订阅带同步源或图标徽标 + 角标开启</td>
         </tr>
         <tr>
-          <td>右上</td><td>图标徽标让位</td><td>插件（既有字段）</td><td>同图标徽标</td>
+          <td>后层</td><td><b>视图角标</b></td><td>宿主（新）</td><td>10px 圆片 + 7px 内容类型线图标</td>
+          <td>推荐视图 + 角标开启；订阅栏总是显示，条目看「显示范围」</td>
+        </tr>
+        <tr>
+          <td>后层</td><td>图标徽标（让位）</td><td>插件（既有字段）</td><td>同图标徽标</td>
           <td>同步源与图标徽标同时存在（今天会被同步源顶掉）</td>
+        </tr>
+        <tr>
+          <td>左上（不动）</td><td>未读（既有）</td><td>宿主</td><td>8px 墨点 / 数字</td>
+          <td>条目内未读时；本次不改</td>
         </tr>
       </tbody>
     </table>
@@ -431,8 +455,8 @@
         <table class="mini-table">
           <thead><tr><th>开关 · 范围</th><th>订阅栏</th><th>条目</th></tr></thead>
           <tbody>
-            <tr><td>开 · 仅订阅栏<br><span class="dim" style="font-weight:400">默认</span></td><td>角标全开；推荐视图文字药丸收成角标</td><td>维持现状：无角标、文字药丸保留</td></tr>
-            <tr><td>开 · 订阅栏和条目</td><td>同上</td><td>头像挂同一套角标；推荐流顶行文字药丸收掉</td></tr>
+            <tr><td>开 · 仅订阅栏<br><span class="dim" style="font-weight:400">默认</span></td><td>角标全开；推荐视图文字药丸收成左下叠堆</td><td>维持现状：无角标、文字药丸保留</td></tr>
+            <tr><td>开 · 订阅栏和条目</td><td>同上</td><td>头像挂同一套叠堆；推荐流顶行文字药丸收掉</td></tr>
             <tr><td>关</td><td>无角标；推荐视图恢复文字药丸</td><td>维持现状：无角标、文字药丸保留</td></tr>
           </tbody>
         </table>
@@ -440,10 +464,10 @@
       <div>
         <p class="sect-title">待 k 拍板</p>
         <ul class="rule-list">
-          <li>推荐视图的视图标记一律「只留图标」（订阅栏、推荐流顶行、文件夹行都收掉文字）—— 草图按「收」画；想保留文字药丸就只加角标、不删药丸。</li>
-          <li>同步源与图标徽标同时存在时给图标徽标留右上让位（草图按「都显示」画）；若沿用今天「同步源顶掉图标徽标」，右上角去掉即可。</li>
-          <li>设置卡片底部要不要带这个小「效果预览」块（草图里有；不要可以删）。</li>
-          <li>默认值：开关「开」、范围「仅订阅栏」，升级用户零变化。画板默认切到「订阅栏和条目」以便看条目效果。</li>
+          <li>推荐视图的视图标记一律「只留图标」（订阅栏、推荐流顶行、文件夹行都收掉文字药丸）—— 草图按「收」画；想保留文字药丸就只加角标、不删药丸。</li>
+          <li>同步源与图标徽标同时存在时都保留（图标徽标垫在后面，不再被顶掉）—— 草图按「都保留」画；要沿用今天「同步源顶掉图标徽标」就把后层那枚去掉。</li>
+          <li>错开方向按「向右排成一排」（0 / 11 / 22px，沿底对齐）；想向上排或做扇形弧线可以改。</li>
+          <li>设置卡片底部要不要留这个小「效果预览」块（草图里有，可悬浮预览头像试错开）；默认值：开关「开」、范围「仅订阅栏」，升级用户零变化。画板默认切到「订阅栏和条目」以便看条目效果。</li>
         </ul>
       </div>
     </div>
@@ -471,7 +495,7 @@
       <button type="button" data-demo="all" class="is-sel">开 · 订阅栏和条目</button>
       <button type="button" data-demo="off">关</button>
     </div>
-    <span class="demo-note" id="demoNote">条目头像也挂角标，推荐流顶行文字药丸收进左下角标</span>
+    <span class="demo-note" id="demoNote">条目头像也挂同一套叠堆，推荐流顶行文字药丸收掉 · 把鼠标移到头像上或点一下，看角标错开</span>
   </div>
 
   <div class="app">
@@ -581,7 +605,7 @@
         <div class="st-row">
           <div class="lbl">
             <div class="t">订阅图标角标</div>
-            <div class="h">在订阅图标的边角显示同步源、图标徽标与推荐视图的视图标记；关闭后回到名称旁的文字标签。</div>
+            <div class="h">在订阅图标左下角叠放同步源、图标徽标与推荐视图的视图标记；悬浮或点击可错开查看。关闭后回到名称旁的文字标签。</div>
           </div>
           <div class="ctl">
             <button type="button" class="sw is-on" data-act="toggle" role="switch" aria-checked="true" aria-label="订阅图标角标"></button>
@@ -591,7 +615,7 @@
         <div class="st-row scope-row">
           <div class="lbl">
             <div class="t">显示范围</div>
-            <div class="h">选「订阅栏和条目」时，条目列表与推荐流里的订阅头像也挂角标，推荐流顶行文字标签一并收进左下角标。</div>
+            <div class="h">选「订阅栏和条目」时，条目列表与推荐流里的订阅头像也挂同一套角标，推荐流顶行文字标签一并向左下角角标收起。</div>
           </div>
           <div class="ctl">
             <div class="seg" role="group" aria-label="显示范围">
@@ -602,34 +626,21 @@
         </div>
 
         <div class="pv-block">
-          <div class="pv-head"><span>效果预览</span><span class="pv-flag">草图演示</span></div>
+          <div class="pv-head"><span>效果预览</span><span class="pv-flag">草图演示 · 可悬浮头像</span></div>
           <div class="pv-grid">
             <div class="pv-cell">
               <div class="pv-cap">订阅栏（三枚同时）</div>
               <div class="pv-row">
-                <span class="av av16">
-                  <img class="av-img" src="assets/7500904d17b4c388.jpg" alt="">
-                  <span class="b-side">
-                    <span class="fb view bl" data-ic="social"></span>
-                    <span class="fb sync br" data-ic="sync"></span>
-                    <span class="fb img tr"><img src="assets/gh-avatar-2.png" alt=""></span>
-                  </span>
-                </span>
+                <span id="pvSetSide"></span>
                 <span class="nm">三枚同时 · 演示</span>
                 <span class="p-side pill"><span data-ic="social"></span>社交媒体</span>
                 <span class="cnt">5</span>
               </div>
             </div>
             <div class="pv-cell">
-              <div class="pv-cap">推荐流条目（视图 + 图标徽标）</div>
+              <div class="pv-cap">推荐流条目（图标徽标 + 视图）</div>
               <div class="pv-entry">
-                <span class="av av20">
-                  <img class="av-img" src="assets/gh-avatar-2.png" alt="">
-                  <span class="b-entry">
-                    <span class="fb view bl" data-ic="notification"></span>
-                    <span class="fb img br"><img src="assets/gh-avatar-1.png" alt=""></span>
-                  </span>
-                </span>
+                <span id="pvSetEntry"></span>
                 <span class="nm">GitHub · kue02/krss</span>
                 <span class="p-entry pill"><span data-ic="notification"></span>通知</span>
                 <span class="tm">28 分钟前</span>
@@ -638,7 +649,7 @@
           </div>
           <div class="pv-offnote"><span data-ic="info" style="width:12px;height:12px"></span>已关闭角标：不显示任何图标角标，推荐视图恢复名称旁的文字标签。</div>
         </div>
-        <!-- /NEW -->
+        <!-- /NEW -->        <!-- /NEW -->
 
         <div class="st-row">
           <div class="lbl"><div class="t">引文样式</div></div>
@@ -691,7 +702,7 @@
           <div class="m-row">
             <div class="lbl">
               <div class="t">订阅图标角标</div>
-              <div class="h">在订阅图标边角显示同步源、图标徽标与推荐视图的视图标记。</div>
+              <div class="h">在订阅图标左下角叠放同步源、图标徽标与推荐视图的视图标记；悬浮或点击可错开查看。</div>
             </div>
             <div class="ctl">
               <button type="button" class="sw is-on" data-act="toggle" role="switch" aria-checked="true" aria-label="订阅图标角标"></button>
@@ -700,7 +711,7 @@
           <div class="m-row scope-row">
             <div class="lbl">
               <div class="t">显示范围</div>
-              <div class="h">条目里的订阅头像也显示角标；推荐流顶行文字标签收进头像左下角。</div>
+              <div class="h">条目里的订阅头像也挂同一套叠堆；推荐流顶行文字标签一并向左下角收起。</div>
             </div>
             <div class="ctl">
               <div class="seg" role="group" aria-label="显示范围">
@@ -715,13 +726,7 @@
               <div class="pv-cell">
                 <div class="pv-cap">订阅栏</div>
                 <div class="pv-row">
-                  <span class="av av16">
-                    <img class="av-img" src="assets/newzone.top.ico" alt="">
-                    <span class="b-side">
-                      <span class="fb view bl" data-ic="article"></span>
-                      <span class="fb sync br" data-ic="sync"></span>
-                    </span>
-                  </span>
+                  <span id="pvMobSide"></span>
                   <span class="nm">少数派 · Miniflux</span>
                   <span class="p-side pill"><span data-ic="article"></span>文章</span>
                   <span class="cnt">8</span>
@@ -730,14 +735,7 @@
               <div class="pv-cell">
                 <div class="pv-cap">推荐流条目</div>
                 <div class="pv-entry">
-                  <span class="av av20">
-                    <img class="av-img" src="assets/7500904d17b4c388.jpg" alt="">
-                    <span class="b-entry">
-                      <span class="fb view bl" data-ic="social"></span>
-                      <span class="fb sync br" data-ic="sync"></span>
-                      <span class="fb img tr"><img src="assets/gh-avatar-2.png" alt=""></span>
-                    </span>
-                  </span>
+                  <span id="pvMobEntry"></span>
                   <span class="nm">三枚同时 · 演示</span>
                   <span class="p-entry pill"><span data-ic="social"></span>社交媒体</span>
                   <span class="tm">2 小时前</span>
@@ -822,28 +820,35 @@ const FEEDS = {
   obs: {name:'Obsidian 更新日志', handle:'@obsidian.md', icon:'obsidian.md.ico', type:'article', unread:3},
 };
 
-/* 角标槽位（与设计规则一致） */
-function badgeSlots(f){
-  const out = [];
-  if (f.sync) out.push({slot:'br', kind:'sync', icon:ICON.sync, title:'同步源：Miniflux'});
-  if (f.badge) out.push({slot: f.sync ? 'tr' : 'br', kind:'img', img:f.badge, title:'图标徽标'});
-  return out;
+/* 左下叠堆层序：正面（第 1 枚）= 订阅身份（同步源优先，否则图标徽标），
+   其后是视图角标，最后是让位的图标徽标（同步源与图标徽标双存时） */
+function stackLayers(f, {view=false}={}){
+  const layers = [];
+  const sync = f.sync ? {kind:'sync', title:'同步源：Miniflux'} : null;
+  const img = f.badge ? {kind:'img', img:f.badge, title:'图标徽标'} : null;
+  const identity = sync || img;
+  if (identity) layers.push(identity);
+  if (view) layers.push({kind:'view', type:f.type, title:`视图：${CT[f.type].label}`});
+  if (sync && img) layers.push(img);
+  return layers;
 }
-function badgesHTML(f, {view=false, side=false}={}){
-  const wrapCls = side ? 'b-side' : 'b-entry';
-  let html = '';
-  if (view) html += `<span class="fb view bl" title="视图：${CT[f.type].label}">${CT[f.type].svg}</span>`;
-  for (const b of badgeSlots(f)) {
-    if (b.kind === 'sync') html += `<span class="fb sync ${b.slot}" title="${b.title}" data-ic="sync"></span>`;
-    else html += `<span class="fb img ${b.slot}" title="${b.title}"><img src="assets/${b.img}" alt=""></span>`;
-  }
-  return `<span class="${wrapCls}">${html}</span>`;
+function layerHTML(b, i){
+  if (b.kind === 'sync') return `<span class="fb sync" style="--i:${i}" title="${b.title}" data-ic="sync"></span>`;
+  if (b.kind === 'img') return `<span class="fb img" style="--i:${i}" title="${b.title}"><img src="assets/${b.img}" alt=""></span>`;
+  return `<span class="fb view" style="--i:${i}" title="${b.title}">${CT[b.type].svg}</span>`;
+}
+function stackHTML(f, opts={}){
+  const layers = stackLayers(f, {view:!!opts.view});
+  if (!layers.length) return '';
+  const cls = opts.cls !== undefined ? opts.cls : (opts.side ? 'b-side' : 'b-entry');
+  return `<span class="fb-stack${cls ? ' ' + cls : ''}" data-n="${layers.length}" style="--maxi:${layers.length-1}">${layers.map(layerHTML).join('')}</span>`;
 }
 function avatarHTML(f, cls='av16', opts={}){
-  return `<span class="av ${cls}">
+  const has = stackLayers(f, {view:!!opts.view}).length > 0;
+  return `<span class="av ${cls}${has ? ' has-stack' : ''}"${has ? ' tabindex="0"' : ''}>
     <img class="av-img" src="assets/${f.icon}" alt="">
     ${opts.unread ? '<span class="fb unread tl"></span>' : ''}
-    ${badgesHTML(f, opts)}
+    ${has ? stackHTML(f, opts) : ''}
   </span>`;
 }
 function pillHTML(type, extraCls=''){
@@ -879,7 +884,7 @@ function renderSideTree(){
    ============================================================ */
 const ENTRIES = [
   {feed:'tw', time:'14 分钟前', extra:'画像学习中 · 按新鲜度与订阅分排序', unread:true,
-   text:'把 Krss 推荐视图的视图标签收进头像左下角以后，侧栏和混排流清爽了不少：角标各占一角，名字旁边的文字药丸也省了。',
+   text:'把视图标签收进头像左下角、与其他角标叠成一摞以后，侧栏和混排流清爽了不少；悬浮或点一下头像，几枚角标就错开成一排。',
    shots:['a','b']},
   {feed:'gh', time:'28 分钟前', extra:'按新鲜度排序', unread:true,
    title:'v1.4.9-dev.53 · 同步源字段与插件角标布局',
@@ -888,9 +893,9 @@ const ENTRIES = [
    title:'少数派的一周精选：把 RSS 重新捡起来',
    text:'少数派的近期动态给 Apple 的 2026 打分，请你一起参与。立刻前往兼顾随身阅读与自主开发…',
    meta:'2 分钟阅读'},
-  {feed:'tri', time:'2 小时前', extra:'画像学习中 · 三枚角标示例', unread:true,
+  {feed:'tri', time:'2 小时前', extra:'画像学习中 · 三枚角标叠一摞', unread:true,
    title:'三枚徽标同时存在的订阅应该怎样显示？',
-   text:'视图角标在左下、同步源在右下、图标徽标让位到右上，头像不再被叠成一团。'},
+   text:'三枚角标叠在同一摞里：正面是同步源，后面垫着视图角标和图标徽标；悬浮或点击就错开成一排。'},
   {feed:'yt', time:'4 小时前', extra:'视频 · 14:32', unread:false,
    title:'从零做一个 RSS 阅读器：推荐视图与角标系统',
    video:true},
@@ -906,7 +911,7 @@ function renderEntries(){
     if (e.meta) body += `<div class="e-meta"><span data-ic="clock"></span>${e.meta}</div>`;
     if (e.shots) body += `<div class="e-shots"><div class="imgph a"></div><div class="imgph b"></div></div>`;
     if (e.video) body += `<div class="e-video"><div class="e-thumb"><span class="e-dur">14:32</span></div>
-      <p class="e-text" style="margin-top:0">这一期把推荐流的卡片结构、头像角标的分角规则，以及两个新设置项从头过了一遍。</p></div>`;
+      <p class="e-text" style="margin-top:0">这一期把推荐流的卡片结构、头像左下叠堆与错开交互，以及两个新设置项从头过了一遍。</p></div>`;
     return `<article class="entry">
       ${avatarHTML(f, 'av20', {view:true, unread:e.unread})}
       <div class="e-main">
@@ -929,9 +934,9 @@ function renderEntries(){
 function renderMobileList(){
   const col = document.getElementById('mList');
   const rows = [
-    {feed:'tw', time:'14 分钟前', unread:true, text:'把视图标签收进头像左下角以后，混排流清爽了不少：角标各占一角。', shots:true},
+    {feed:'tw', time:'14 分钟前', unread:true, text:'把视图标签收进头像左下角、和其他角标叠成一摞以后，混排流清爽了不少。', shots:true},
     {feed:'gh', time:'28 分钟前', unread:true, title:'v1.4.9-dev.53 · 同步源字段与插件角标布局', text:'同步源与插件声明的订阅字段可以在「来自插件」页签里查看与修改。'},
-    {feed:'tri', time:'2 小时前', unread:true, text:'三枚徽标同时存在的订阅应该怎样显示？左下视图、右下同步源、右上图标徽标。'},
+    {feed:'tri', time:'2 小时前', unread:true, text:'三枚徽标同时存在时也叠成一摞：正面同步源，后面是视图角标与图标徽标，悬浮或点击错开。'},
     {feed:'yt', time:'4 小时前', unread:false, video:true, title:'从零做一个 RSS 阅读器：推荐视图与角标系统'},
   ];
   col.innerHTML = rows.map(e => {
@@ -984,8 +989,8 @@ function wireDemoBar(){
   const board = document.querySelector('[data-board="desktop"]');
   const note = document.getElementById('demoNote');
   const notes = {
-    sidebar: '角标只在订阅栏显示；条目维持现状（文字药丸保留，头像无角标）',
-    all: '条目头像也挂角标，推荐流顶行文字药丸收进左下角标',
+    sidebar: '角标只在订阅栏显示；条目维持现状（文字药丸保留，头像无角标）· 把鼠标移到头像上或点一下，看角标错开',
+    all: '条目头像也挂同一套叠堆，推荐流顶行文字药丸收掉 · 把鼠标移到头像上或点一下，看角标错开',
     off: '关闭角标：所有角标隐藏，推荐视图恢复名称旁的文字药丸',
   };
   board.querySelectorAll('[data-demo]').forEach(btn => {
@@ -1000,6 +1005,31 @@ function wireDemoBar(){
   });
 }
 
+/* 点击钉住错开；点空白（或任意其它点击）与 Esc 收回（触屏点按同一条路径） */
+function wireStackPins(){
+  const closeAll = () => document.querySelectorAll('.av.is-open').forEach(x => x.classList.remove('is-open'));
+  document.addEventListener('click', e => {
+    const av = e.target.closest('.av.has-stack');
+    const stack = av && av.querySelector('.fb-stack');
+    if (!av || !stack || stack.getClientRects().length === 0) { closeAll(); return; }
+    const was = av.classList.contains('is-open');
+    closeAll();
+    if (!was) av.classList.add('is-open');
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { closeAll(); return; }
+    const av = document.activeElement;
+    if ((e.key === 'Enter' || e.key === ' ') && av && av.classList && av.classList.contains('av') && av.classList.contains('has-stack')) {
+      const stack = av.querySelector('.fb-stack');
+      if (!stack || stack.getClientRects().length === 0) return;
+      e.preventDefault();
+      const was = av.classList.contains('is-open');
+      closeAll();
+      if (!was) av.classList.add('is-open');
+    }
+  });
+}
+
 /* ============================================================
    Boot
    ============================================================ */
@@ -1009,12 +1039,26 @@ function wireDemoBar(){
   document.body.dataset.view = view;
   document.querySelectorAll('.sketch-nav a').forEach(a => a.classList.toggle('is-cur', a.dataset.nav === view));
 
-  hydrateIcons(document);
   renderSideTree();
   renderEntries();
   renderMobileList();
+  // 设置 / 移动画板的「效果预览」与看板用同一套 avatarHTML（含叠堆）
+  document.getElementById('pvSetSide').innerHTML = avatarHTML(FEEDS.tri, 'av16', {view:true, side:true});
+  document.getElementById('pvSetEntry').innerHTML = avatarHTML(FEEDS.gh, 'av20', {view:true});
+  document.getElementById('pvMobSide').innerHTML = avatarHTML(FEEDS.mp, 'av16', {view:true, side:true});
+  document.getElementById('pvMobEntry').innerHTML = avatarHTML(FEEDS.tri, 'av20', {view:true});
+  // 总览「枚数示例 · 真实尺寸」
+  const sizeRow = document.getElementById('sizeRow');
+  if (sizeRow) {
+    const pair = f => avatarHTML(f, 'av16', {view:true, cls:''}) + avatarHTML(f, 'av20', {view:true, cls:''});
+    sizeRow.innerHTML = `
+      <div class="size-item"><div class="avs">${pair(FEEDS.tw)}</div><em>1 枚 · 仅视图角标</em></div>
+      <div class="size-item"><div class="avs">${pair(FEEDS.gh)}</div><em>2 枚 · 图标徽标 + 视图</em></div>
+      <div class="size-item"><div class="avs">${pair(FEEDS.tri)}</div><em>3 枚 · 同步源 + 视图 + 图标徽标</em></div>`;
+  }
   hydrateIcons(document);
 
+  wireStackPins();
   wireDemoBar();
   wireToggle(document.querySelector('[data-board="settings"]'));
   wireToggle(document.querySelector('[data-board="mobile"]'));
