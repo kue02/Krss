@@ -221,3 +221,43 @@ UI settings 键（`useUISettings.ts`，同步登记默认值 / 归一化 / 导�
 - 文件夹批量角标四态（不修改 / 跟随全局 / 显示 / 隐藏）与编辑订阅三态（跟随全局 / 显示 / 隐藏）为当前实现。
 - 条目展开列在推荐流 / 文章列表中已验证可见；后续如果新增更矮的条目行样式（例如单行紧凑模式），需复查 `overflow-hidden` 与行高是否足够。
 - `Esc` 收起会移走焦点（键盘用户需 Tab 回来），这是为了避免 `:focus-visible` 残留导致「按了 Esc 还展开」。
+## 7.6 动态徽标排序与生命周期（子树 `feat/feed-badge-activity-20261229`，2026-12-29）
+
+### 需求与语义
+
+- **最新、有变化的排最前**：可见徽标不再固定身份优先；统一由 `orderFeedBadgeLayers` 排序：
+  1. 有 `changedAt` 且仍生效（`persistent` 或 `oneshot` 未消费）的动态徽标，按 `changedAt` 倒序；
+  2. 已消费的 `oneshot` 徽标，按 `changedAt` 倒序（沉到队尾）；
+  3. 无 `changedAt` 的静态徽标（`view` / 未变化 `sync` / 静态 `icon` 等）按原候选顺序垫底。
+  时间相同按原候选 index 稳定排序；最前一枚仍钉头像右下角，其余右叠，几何与 v7 一致。
+- **一次性 / 持续由插件声明**：manifest `badges[].lifecycle` 取 `persistent`（默认，省略等价）或 `oneshot`；宿主自带的 `sync` 角标固定 `oneshot`，`icon` / `view` 固定 `persistent`。非法值在 manifest 校验/规范化阶段拒绝（`plugin_icon.go`）。
+- **显示内容由插件控制**：`FeedBadgeProvider.FeedBadges` 返回 `[]FeedBadgeHit{id,label?,description?,revision?}`；`label` / `description` 非空时覆盖 manifest 静态文案（上限 64 / 280 字符，超限整枚跳过），`label` 缺省回落 manifest `label`，`description` 缺省回落 manifest `description` 或插件名兜底。
+- **变化判定**：`revision` 可选；后端 `updateFeedBadges` 对每个命中键比较 `Label / Description / Revision`，任一变化或徽标从无到有即写入新的 `changedAt`（UTC RFC3339Nano），否则保留原 `changedAt`；未返回 `revision` 的插件靠文案变化 / 新出现触发新变化。同步源（Miniflux 等）拉到新条目或更新条目时，由 `syncSourceService.postProcessTouched` → `markSyncBadgeChanged` 刷新 `sync:<pluginId>` 的 `changedAt`。
+- **消费时机**：前端在 `oneshot` 徽标的 Radix Tooltip 真正打开（悬浮延迟/聚焦）时记入 pending；多枚展开时等整组浮层收起（离开/外点/Esc/失焦）后一次性提交，避免鼠标停留时顺序跳动；单枚 tooltip 关闭即提交；组件卸载也会提交。跨订阅栏/条目栏按同一 `feedId` 共享消费记录（`localStorage["krss.feedBadgeConsumed.v1"]`，token = `changedAt|revision`）；token 变化（再次变化）自动作废旧消费记录并重新置顶。`persistent` 徽标悬浮不会写入消费记录。
+- **k 原句修正说明**：原话「比如 Miniflux，它就不是一次性的」结合前文「当它被消费之后…再到后面去，然后再显示主播正在直播」按口误处理——Miniflux 同步徽标为一次性，主播正在直播为持续动态；若 k 原意相反，改 manifest / `sync` 生命周期常量即可。
+
+### 数据与接口落点
+
+- SDK：`sdk/plugin/feed_badge.go` 增 `FeedBadgeLifecyclePersistent/Oneshot`、`FeedBadgeSpec.Lifecycle`、`FeedBadgeHit`；`FeedBadgeProvider.FeedBadges` 签名改为返回 `([]FeedBadgeHit, error)`；`sdk/serve.go` `/feed-badges` 响应 `{badges:[hits]}`；`sdk/plugin/remote.go` 兼容旧 `{badgeIds}` 响应。
+- 迁移 92：`feeds.badge_states TEXT`（JSON：徽标键 → `{label?,description?,revision?,changedAt?}`），`SchemaVersion=92`；`FeedRepository.UpdateBadgeStates/Get/List/Clear`；feed JSON 输出 `badgeStates`。
+- 后端：`service/feed_badge.go` 重写解析/状态保存；`plugin_sync_source_service.go` 的 `withSyncBadgeChanged` / `markSyncBadgeChanged` 在条目新增/更新时写 `sync:<pluginId>` 变化时间（保留其它 sync 字段、克隆不修改原 map）；`updateFeedBadges` 保留旧 `sync:*`、清掉不再命中的旧插件状态。
+- 前端：`types/api.ts` 增 `FeedBadgeState` / `Feed.badgeStates`；`plugins/types.ts` 增 `lifecycle`；`lib/feed-badges.ts` 增 layer 动态字段、`feedBadgeStateToken`、`isFeedBadgeConsumed`、`orderFeedBadgeLayers`；新 `lib/feed-badge-consumption.ts`；`FeedIconBadges.tsx` 接入排序/消费/卸载提交；`FeedItem` / `Sidebar` / `SmartViewFolder` 透传 `badgeStates`。
+
+### 验证记录
+
+- 前端：`tsc -b` EXIT=0；`bun run test` **386 文件 / 4047 用例通过 EXIT=0**（日志 `/tmp/krss-feed-badge-activity-fe-test.log`）；新增/更新 `feed-badges.test.ts`（动态文案覆盖、最新排序、消费沉底、再变化失效置顶、persistent 不消费、feed 隔离）、`feed-badge-consumption.test.ts`、`FeedIconBadges.test.tsx`（真实 Tooltip 打开/收起后消费并重排、changedAt 变新后重新置顶）。
+- 后端：`make test` 全量 **EXIT=0**（含 -race；日志 `/tmp/krss-feed-badge-activity-be-test.log`）；`make lint` **0 issues**；`make docs` 重新生成 swagger（`feedResponse.badgeStates`）已同步；SDK `go test ./...` 全 ok；新增 `TestWithSyncBadgeChanged`、handler/repository badgeStates round trip 与响应断言。
+- ego 预览实测（Vite 15194 + 新后端 18093，数据 `/tmp/krss-feed-badge-int-data`，假插件 `github` / `bilibili` 按订阅返回动态文案与 revision）：
+  - 初始 feed1（Miniflux 技术日报）订阅栏与条目栏均为 `sync:miniflux → bilibili:live → github:repo → icon → view`（`sync` 种子 changedAt 最新）；
+  - 真实鼠标悬浮展开 → 等动画结束（每枚延迟 30ms）→ 悬浮 `sync:miniflux` 显示「同步源：Miniflux / 同步源插件（如 Miniflux）的托管标记」→ 离开收起后顺序变为 `bilibili:live → github:repo → sync:miniflux → icon → view`，`localStorage` 记录 `{"1":{"sync:miniflux":"2026-12-29T14:50:00Z|"}}`；条目栏同样消费重排（截图 `activity-03/04/08`）；
+  - 后端把 feed1 `sync:miniflux.changedAt` 更新为 14:55 后刷新 → 旧消费 token 失效，重新 `sync:miniflux` 置顶（截图 `activity-05`）；
+  - 悬浮 `bilibili:live` 显示动态文案「主播正在直播 / 房间：今晚 8 点开播 · 已播 2 小时」，离开后顺序不变且 `localStorage` 无 `bilibili:live`（persistent 不消费，截图 `activity-06`）；
+  - 预览最终状态已清空消费记录、恢复 `sync:miniflux` 置顶；截图 `/tmp/feed-badge-shots/activity-09-final.png`。
+- 审查：见 §7.7（待独立子代理复核后补）。
+
+### 待观察
+
+- 前端 feed 列表依赖页面刷新/轮询拿到新 `badgeStates`；同步源后台拉取后若页面长时间不重新拉 feeds，需要等下一次 feeds 刷新才看到最新排序（与现有徽标刷新时机一致）。
+- 多枚展开时消费提交在整组浮层收起后触发，收起瞬间会重排；若 k 希望单枚 tooltip 一关闭即重排（即使浮层还开着），可调整提交时机。
+- `sync` 徽标的变化时间目前只在同步源 `newCount/updatedCnt > 0` 时刷新；仅元数据（标题/图标）变更不刷新。
+- 假插件仅用于预览演示，未提交入仓库。
