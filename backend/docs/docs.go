@@ -14938,7 +14938,10 @@ const docTemplate = `{
                 "app.command",
                 "view.toolbar",
                 "entry.detail.footer",
-                "feed.edit"
+                "feed.edit",
+                "add-feed.source",
+                "reader.sidebar",
+                "entry.detail.sidebar"
             ],
             "x-enum-varnames": [
                 "SurfaceEntryContextMenu",
@@ -14953,7 +14956,10 @@ const docTemplate = `{
                 "SurfaceAppCommand",
                 "SurfaceViewToolbar",
                 "SurfaceEntryDetailFooter",
-                "SurfaceFeedEdit"
+                "SurfaceFeedEdit",
+                "SurfaceAddFeedSource",
+                "SurfaceReaderSidebar",
+                "SurfaceEntryDetailSidebar"
             ]
         },
         "plugin.SyncCapabilities": {

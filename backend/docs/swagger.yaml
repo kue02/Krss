@@ -4646,6 +4646,9 @@ definitions:
     - view.toolbar
     - entry.detail.footer
     - feed.edit
+    - add-feed.source
+    - reader.sidebar
+    - entry.detail.sidebar
     type: string
     x-enum-varnames:
     - SurfaceEntryContextMenu
@@ -4661,6 +4664,9 @@ definitions:
     - SurfaceViewToolbar
     - SurfaceEntryDetailFooter
     - SurfaceFeedEdit
+    - SurfaceAddFeedSource
+    - SurfaceReaderSidebar
+    - SurfaceEntryDetailSidebar
   plugin.SyncCapabilities:
     properties:
       allowNestedFolders:
