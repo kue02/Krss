@@ -28,6 +28,8 @@ import {
   Puzzle,
   Rss,
   Search,
+  Trash2,
+  Unlink,
   Upload,
 } from "lucide-react";
 import {
@@ -1553,8 +1555,17 @@ export function PluginsSettings() {
           res.plugin?.name ||
           res.member.id,
       }));
+    const canRemoveSource = Boolean(
+      (item.sourceRemovable || item.imported || item.tier === "imported") &&
+      item.source,
+    );
+    const showBundleKindBadge = tab === "discover";
+    const hasFooterLeft =
+      (hasRecord && !item.error) ||
+      canRemoveSource ||
+      (!item.error && (!progress.allInstalled || memberErrorCount > 0));
 
-    let mainAction: ReactNode;
+    let mainAction: ReactNode = null;
     if (progress.pending.length > 0) {
       const installLabel = hasRecord
         ? t("plugins.bundle_install_missing", {
@@ -1593,14 +1604,8 @@ export function PluginsSettings() {
               : t("plugins.bundle_add_installed")}
           </Button>
         );
-      } else {
-        mainAction = (
-          <Button size="sm" variant="primary" isDisabled>
-            <Check className="size-4" />
-            {t("plugins.bundle_all_installed")}
-          </Button>
-        );
       }
+      // 已装齐且有安装记录：头部已显示「全部已安装」，底部不再放一个不可点的重复按钮。
     } else {
       mainAction = (
         <Button size="sm" variant="primary" isDisabled>
@@ -1614,7 +1619,9 @@ export function PluginsSettings() {
         key={item.id}
         data-testid={`plugin-bundle-item-${item.id}`}
         onClick={() => toggleBundle(item.id)}
-        className="overflow-hidden rounded-lg border border-border/60"
+        className={`overflow-hidden rounded-lg border border-border/60 bg-card transition-colors${
+          expanded ? " shadow-[0_1px_2px_rgb(0_0_0/0.03)]" : ""
+        }`}
       >
         <div
           role="button"
@@ -1631,7 +1638,7 @@ export function PluginsSettings() {
               toggleBundle(item.id);
             }
           }}
-          className="flex cursor-pointer flex-wrap items-start justify-between gap-3 p-3.5 text-left transition-colors hover:bg-default/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
+          className="flex cursor-pointer flex-wrap items-start justify-between gap-3 px-3.5 py-3 text-left transition-colors hover:bg-default/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
         >
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <BundleMemberStack resolutions={resolutions} />
@@ -1640,7 +1647,7 @@ export function PluginsSettings() {
                 <h3 className="text-sm font-medium text-foreground">
                   {item.error ? t("plugins.bundle_load_failed") : item.name}
                 </h3>
-                <PluginBundleChip />
+                {showBundleKindBadge && !item.error && <PluginBundleChip />}
                 {item.default && !item.error && (
                   <Chip
                     size="sm"
@@ -1652,7 +1659,7 @@ export function PluginsSettings() {
                 )}
                 {!item.error && <PluginTierChip tier={item.tier} />}
                 {!item.error && (
-                  <span className="text-[11px] text-muted-foreground/70">
+                  <span className="text-[11px] text-muted-foreground/75">
                     {t("plugins.bundle_members_count", {
                       count: resolutions.length,
                     })}
@@ -1665,14 +1672,14 @@ export function PluginsSettings() {
                 </p>
               ) : (
                 item.description && (
-                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                  <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
                     {item.description}
                   </p>
                 )
               )}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+          <div className="flex shrink-0 items-center gap-1.5 self-start pt-0.5 text-xs text-muted-foreground">
             {status}
             {expanded ? (
               <ChevronUp className="size-4" aria-hidden />
@@ -1692,15 +1699,20 @@ export function PluginsSettings() {
           >
             {!item.error &&
               (item.author || isSafeHref(item.homepage)) && (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3.5 pb-1 pt-3 text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3.5 pb-1.5 pt-2.5 text-xs text-muted-foreground">
                   {item.author && <span>{item.author}</span>}
+                  {item.author && isSafeHref(item.homepage) && (
+                    <span aria-hidden className="text-muted-foreground/35">
+                      ·
+                    </span>
+                  )}
                   {isSafeHref(item.homepage) && (
                     <a
                       href={item.homepage}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={(event) => event.stopPropagation()}
-                      className="inline-flex items-center gap-1 text-primary hover:underline"
+                      className="inline-flex items-center gap-1 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                     >
                       <ExternalLink className="size-3" aria-hidden />
                       {t("plugins.detail_homepage")}
@@ -1737,7 +1749,7 @@ export function PluginsSettings() {
                     <li
                       key={res.member.id}
                       data-testid={`bundle-member-${res.member.id}`}
-                      className={`flex flex-wrap items-start justify-between gap-3 px-3.5 py-3${
+                      className={`group flex flex-wrap items-start justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-muted/25${
                         res.unavailable ? " opacity-60" : ""
                       }`}
                     >
@@ -1747,7 +1759,7 @@ export function PluginsSettings() {
                           onClick={() => {
                             if (res.plugin) openDetail(res.plugin);
                           }}
-                          className="flex min-w-0 flex-1 items-start gap-2.5 rounded-sm text-left transition-colors hover:bg-default/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
+                          className="flex min-w-0 flex-1 items-start gap-2.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
                         >
                           <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                             <Icon className="size-3.5" aria-hidden />
@@ -1852,9 +1864,10 @@ export function PluginsSettings() {
                                 : t("plugins.market_install")}
                           </Button>
                         ) : (
-                          <Button size="sm" variant="ghost" isDisabled>
+                          <span className="inline-flex items-center gap-1 pr-1 text-xs text-muted-foreground">
+                            <Check className="size-3.5" aria-hidden />
                             {t("plugins.market_installed")}
-                          </Button>
+                          </span>
                         )}
                       </div>
                       {error && (
@@ -1874,53 +1887,55 @@ export function PluginsSettings() {
               </p>
             )}
 
-            <div className="flex flex-col gap-2 border-t border-border/50 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                {!item.error && (
-                  <span className="text-xs tabular-nums whitespace-nowrap text-muted-foreground">
-                    {t("plugins.bundle_installed_progress", {
-                      done: progress.done,
-                      total: progress.total,
-                    })}
-                    {memberErrorCount > 0 &&
-                      ` · ${t("plugins.bundle_failed_count", {
-                        count: memberErrorCount,
-                      })}`}
-                  </span>
-                )}
-                {hasRecord && !item.error && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="px-1.5 text-muted-foreground hover:text-destructive"
-                    isDisabled={actionsDisabled || removingSource}
-                    onPress={() => {
-                      setUninstallBundleMode("keep");
-                      setPendingBundleUninstall({
-                        item,
-                        installedMembers: installedMembersForUninstall,
-                      });
-                    }}
-                  >
-                    {t("plugins.bundle_uninstall")}
-                  </Button>
-                )}
-                {(item.sourceRemovable ||
-                  item.imported ||
-                  item.tier === "imported") &&
-                  item.source && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="px-1.5 text-muted-foreground hover:text-destructive"
-                    isDisabled={actionsDisabled || removingSource}
-                    onPress={() => setPendingRemoveSource(item)}
-                  >
-                    {t("plugins.bundle_remove_source")}
-                  </Button>
-                )}
-              </div>
-              {!item.error && (
+            <div className="flex flex-col gap-2 border-t border-border/50 bg-muted/20 px-3.5 py-2 sm:flex-row sm:items-center sm:justify-between">
+              {hasFooterLeft && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  {!item.error &&
+                    (!progress.allInstalled || memberErrorCount > 0) && (
+                      <span className="mr-1 text-xs tabular-nums whitespace-nowrap text-muted-foreground">
+                        {t("plugins.bundle_installed_progress", {
+                          done: progress.done,
+                          total: progress.total,
+                        })}
+                        {memberErrorCount > 0 &&
+                          ` · ${t("plugins.bundle_failed_count", {
+                            count: memberErrorCount,
+                          })}`}
+                      </span>
+                    )}
+                  {hasRecord && !item.error && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-8 gap-1.5 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      isDisabled={actionsDisabled || removingSource}
+                      onPress={() => {
+                        setUninstallBundleMode("keep");
+                        setPendingBundleUninstall({
+                          item,
+                          installedMembers: installedMembersForUninstall,
+                        });
+                      }}
+                    >
+                      <Trash2 className="size-3.5" aria-hidden />
+                      {t("plugins.bundle_uninstall")}
+                    </Button>
+                  )}
+                  {canRemoveSource && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-8 gap-1.5 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      isDisabled={actionsDisabled || removingSource}
+                      onPress={() => setPendingRemoveSource(item)}
+                    >
+                      <Unlink className="size-3.5" aria-hidden />
+                      {t("plugins.bundle_remove_source")}
+                    </Button>
+                  )}
+                </div>
+              )}
+              {!item.error && mainAction && (
                 <div className="flex justify-end">{mainAction}</div>
               )}
             </div>
@@ -1929,6 +1944,9 @@ export function PluginsSettings() {
       </div>
     );
   };
+
+  const hasUninstallMembers =
+    (pendingBundleUninstall?.installedMembers.length ?? 0) > 0;
 
   return (
     <div className="space-y-4">
@@ -2895,7 +2913,7 @@ export function PluginsSettings() {
               <AlertDialog.Footer>
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="outline"
                   onPress={() => setPendingBundleInstall(null)}
                 >
                   {t("actions.cancel")}
@@ -2929,7 +2947,7 @@ export function PluginsSettings() {
           }}
         >
           <AlertDialog.Container>
-            <AlertDialog.Dialog className="max-w-lg">
+            <AlertDialog.Dialog className="max-w-md">
               <AlertDialog.Header>
                 <AlertDialog.Heading>
                   {t("plugins.bundle_uninstall_title", {
@@ -2938,76 +2956,84 @@ export function PluginsSettings() {
                 </AlertDialog.Heading>
               </AlertDialog.Header>
               <AlertDialog.Body>
-                <div className="space-y-3 text-sm text-muted-foreground">
-                  <p className="text-xs leading-relaxed">
-                    {t("plugins.bundle_uninstall_intro")}
-                  </p>
-                  <RadioGroup
-                    value={uninstallBundleMode}
-                    onChange={(next: string) =>
-                      setUninstallBundleMode(next as "keep" | "members")
-                    }
-                    aria-label={t("plugins.bundle_uninstall_intro")}
-                    className="flex flex-col gap-2"
+                <RadioGroup
+                  value={uninstallBundleMode}
+                  onChange={(next: string) =>
+                    setUninstallBundleMode(next as "keep" | "members")
+                  }
+                  aria-label={t("plugins.bundle_uninstall_title", {
+                    name: pendingBundleUninstall?.item.name ?? "",
+                  })}
+                  className="flex flex-col gap-0 overflow-hidden rounded-xl border border-border/70 bg-card"
+                >
+                  <div
+                    className={`px-3.5 py-3 transition-colors ${
+                      uninstallBundleMode === "keep"
+                        ? "bg-muted/40"
+                        : "hover:bg-muted/20"
+                    }`}
                   >
-                    <div className="rounded-lg border border-border/60 px-3 py-2.5">
-                      <Radio value="keep" className="w-full">
-                        <Radio.Content className="w-full items-start">
-                          <Radio.Control className="mt-0.5">
+                    <Radio value="keep" className="w-full">
+                      <Radio.Content className="w-full items-start gap-3">
+                        <Radio.Control className="mt-0.5 border-muted-foreground">
+                          <Radio.Indicator />
+                        </Radio.Control>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm leading-5 font-medium text-foreground">
+                            {t("plugins.bundle_uninstall_keep")}
+                          </div>
+                          <div className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                            {t("plugins.bundle_uninstall_keep_desc")}
+                          </div>
+                        </div>
+                      </Radio.Content>
+                    </Radio>
+                  </div>
+                  {hasUninstallMembers && (
+                    <div
+                      className={`border-t border-border/50 px-3.5 py-3 transition-colors ${
+                        uninstallBundleMode === "members"
+                          ? "bg-muted/40"
+                          : "hover:bg-muted/20"
+                      }`}
+                    >
+                      <Radio value="members" className="w-full">
+                        <Radio.Content className="w-full items-start gap-3">
+                          <Radio.Control className="mt-0.5 border-muted-foreground">
                             <Radio.Indicator />
                           </Radio.Control>
                           <div className="min-w-0 flex-1">
-                            <div className="text-sm font-medium text-foreground">
-                              {t("plugins.bundle_uninstall_keep")}
+                            <div className="text-sm leading-5 font-medium text-foreground">
+                              {t("plugins.bundle_uninstall_members", {
+                                count:
+                                  pendingBundleUninstall?.installedMembers
+                                    .length ?? 0,
+                              })}
                             </div>
-                            <div className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                              {t("plugins.bundle_uninstall_keep_desc")}
+                            <div className="mt-0.5 text-pretty break-words text-xs leading-relaxed text-muted-foreground">
+                              {t("plugins.bundle_uninstall_members_desc", {
+                                names: (
+                                  pendingBundleUninstall?.installedMembers ?? []
+                                )
+                                  .map((m) => m.name)
+                                  .join(
+                                    i18n.language?.startsWith("zh")
+                                      ? "、"
+                                      : ", ",
+                                  ),
+                              })}
                             </div>
                           </div>
                         </Radio.Content>
                       </Radio>
                     </div>
-                    {(pendingBundleUninstall?.installedMembers.length ?? 0) >
-                      0 && (
-                      <div className="rounded-lg border border-border/60 px-3 py-2.5">
-                        <Radio value="members" className="w-full">
-                          <Radio.Content className="w-full items-start">
-                            <Radio.Control className="mt-0.5">
-                              <Radio.Indicator />
-                            </Radio.Control>
-                            <div className="min-w-0 flex-1">
-                              <div className="text-sm font-medium text-foreground">
-                                {t("plugins.bundle_uninstall_members", {
-                                  count:
-                                    pendingBundleUninstall?.installedMembers
-                                      .length ?? 0,
-                                })}
-                              </div>
-                              <div className="mt-0.5 break-words text-xs leading-relaxed text-muted-foreground">
-                                {t("plugins.bundle_uninstall_members_desc", {
-                                  names: (
-                                    pendingBundleUninstall?.installedMembers ?? []
-                                  )
-                                    .map((m) => m.name)
-                                    .join(
-                                      i18n.language?.startsWith("zh")
-                                        ? "、"
-                                        : ", ",
-                                    ),
-                                })}
-                              </div>
-                            </div>
-                          </Radio.Content>
-                        </Radio>
-                      </div>
-                    )}
-                  </RadioGroup>
-                </div>
+                  )}
+                </RadioGroup>
               </AlertDialog.Body>
               <AlertDialog.Footer>
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="outline"
                   onPress={() => {
                     setPendingBundleUninstall(null);
                     setUninstallBundleMode("keep");
@@ -3017,11 +3043,14 @@ export function PluginsSettings() {
                 </Button>
                 <Button
                   size="sm"
-                  variant="danger"
+                  variant={
+                    uninstallBundleMode === "members" && hasUninstallMembers
+                      ? "danger"
+                      : "primary"
+                  }
                   onPress={() => void confirmUninstallBundle()}
                 >
-                  {uninstallBundleMode === "members" &&
-                  (pendingBundleUninstall?.installedMembers.length ?? 0) > 0
+                  {uninstallBundleMode === "members" && hasUninstallMembers
                     ? t("plugins.bundle_uninstall_confirm_members")
                     : t("plugins.bundle_uninstall_confirm_keep")}
                 </Button>
@@ -3040,7 +3069,7 @@ export function PluginsSettings() {
           }}
         >
           <AlertDialog.Container>
-            <AlertDialog.Dialog className="max-w-lg">
+            <AlertDialog.Dialog className="max-w-md">
               <AlertDialog.Header>
                 <AlertDialog.Heading>
                   {t("plugins.bundle_remove_source_title")}
@@ -3054,7 +3083,7 @@ export function PluginsSettings() {
               <AlertDialog.Footer>
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="outline"
                   onPress={() => setPendingRemoveSource(null)}
                 >
                   {t("actions.cancel")}
