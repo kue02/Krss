@@ -224,15 +224,32 @@ describe("设置 → 插件（55-8）", () => {
     expect(screen.queryByText("订阅源健康检查")).toBeNull();
   });
 
-  it("列出插件：名称 + 已停用 + 开关未勾", async () => {
+  it("列出插件：名称 + 已停用 + 开关未勾；默认折叠，折叠箭头紧邻图标右侧", async () => {
     render(<PluginsSettings />);
 
     expect(await screen.findByText("Demo 插件")).toBeTruthy();
     expect(screen.getByText("plugins.disabled")).toBeTruthy();
+
+    const toggle = screen.getByTestId("plugin-group-toggle-demo");
+    const panel = document.querySelector("#plugin-panel-demo") as HTMLElement;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(panel.hidden).toBe(true);
+    // 折叠只隐藏、不卸载：说明仍在 DOM 里
+    expect(panel.textContent).toContain("演示用的内置插件");
+    // 折叠三角紧挨在图标盒右边（不是卡头最右侧）
+    const icon = toggle.querySelector('[data-slot="plugin-group-icon"]');
+    const chevron = toggle.querySelector('[data-slot="plugin-group-chevron"]');
+    expect(icon).toBeTruthy();
+    expect(chevron).toBeTruthy();
+    expect(icon?.nextElementSibling).toBe(chevron);
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(panel.hidden).toBe(false);
     expect(screen.getByText("演示用的内置插件")).toBeTruthy();
 
-    const toggle = screen.getByRole("switch") as HTMLInputElement;
-    expect(toggle.checked).toBe(false);
+    const switchControl = screen.getByRole("switch") as HTMLInputElement;
+    expect(switchControl.checked).toBe(false);
   });
 
   it("勾开关即落库：以 (id, true) 调 PATCH，随后卡片变「已启用」", async () => {
@@ -649,7 +666,10 @@ describe("设置 → 插件（55-8）", () => {
 
     // 行尾「⋯」菜单 → 「卸载」→ 二次确认弹窗
     fireEvent.click(screen.getByLabelText("automation.more_actions"));
-    fireEvent.click(await screen.findByText("plugins.uninstall"));
+    const uninstallLabel = await screen.findByText("plugins.uninstall");
+    const uninstallItem = uninstallLabel.closest('[role="menuitem"]');
+    expect(uninstallItem?.querySelector("svg")).toBeTruthy();
+    fireEvent.click(uninstallLabel);
     expect(
       await screen.findByText("plugins.uninstall_confirm_title"),
     ).toBeTruthy();
@@ -790,7 +810,7 @@ describe("设置 → 插件（55-8）", () => {
     expect(await screen.findByText("plugins.detail_empty")).toBeTruthy();
   });
 
-  it("已安装分组：展示大小 / SDK / Krss 要求，卡头可折叠并保留开关", async () => {
+  it("已安装分组：默认全部折叠，卡头展示大小 / SDK / Krss 要求，展开后可见说明且保留开关", async () => {
     mocks.fetchPlugins.mockResolvedValue([
       plugin({
         id: "ext",
@@ -811,24 +831,27 @@ describe("设置 → 插件（55-8）", () => {
     expect(screen.getByText("3.4 MB")).toBeTruthy();
     expect(screen.getByText("plugins.spec_sdk(version=0.1.6)")).toBeTruthy();
     expect(screen.getByText("plugins.spec_host(version=1.4.8)")).toBeTruthy();
-    expect(screen.getByText("扩展说明")).toBeTruthy();
 
     const toggle = screen.getByTestId("plugin-group-toggle-ext");
     const panel = document.querySelector("#plugin-panel-ext") as HTMLElement;
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(toggle.getAttribute("aria-controls")).toBe("plugin-panel-ext");
-    expect(panel.hidden).toBe(false);
-    fireEvent.click(toggle);
+    // 默认全部折叠：面板仍在 DOM（保留草稿），但 hidden 隐藏
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    // 折叠只隐藏、不卸载：面板与说明仍在 DOM 里，设置表单草稿与未保存提示不会丢。
+    expect(toggle.getAttribute("aria-controls")).toBe("plugin-panel-ext");
     expect(panel.hidden).toBe(true);
-    expect(screen.getByText("扩展说明")).toBeTruthy();
+    expect(panel.textContent).toContain("扩展说明");
     // 折叠不隐藏开关：停用/启用仍可直接操作
     expect(screen.getByRole("switch")).toBeTruthy();
+
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(panel.hidden).toBe(false);
     expect(screen.getByText("扩展说明")).toBeTruthy();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(panel.hidden).toBe(true);
+    expect(panel.textContent).toContain("扩展说明");
+    expect(screen.getByRole("switch")).toBeTruthy();
   });
 
   it("已安装分组：内置插件显示随宿主大小与未声明要求（不限）", async () => {

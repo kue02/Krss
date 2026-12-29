@@ -15,6 +15,7 @@ import {
   Puzzle,
   Rss,
   Search,
+  Trash2,
   Upload,
 } from "lucide-react";
 import {
@@ -908,6 +909,7 @@ function PluginRowMenu({
             textValue={t("plugins.uninstall")}
             variant="danger"
           >
+            <Trash2 className="size-4" aria-hidden />
             <Label>{t("plugins.uninstall")}</Label>
           </Dropdown.Item>
         </Dropdown.Menu>
@@ -978,10 +980,10 @@ export function PluginsSettings() {
   const [detailHtml, setDetailHtml] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailFailed, setDetailFailed] = useState(false);
-  // 已安装分组折叠状态（按插件 id 记，默认全部展开）：与编辑订阅「来自插件」分组一致。
-  const [collapsedPlugins, setCollapsedPlugins] = useState<Record<string, boolean>>({});
+  // 已安装分组展开状态（按插件 id 记，默认全部折叠）：卡头只保留图标、折叠箭头、名称/来源/版本/规格与右侧开关/菜单。
+  const [expandedPlugins, setExpandedPlugins] = useState<Record<string, boolean>>({});
   const togglePluginCollapsed = (id: string) =>
-    setCollapsedPlugins((prev) => ({ ...prev, [id]: !prev[id] }));
+    setExpandedPlugins((prev) => ({ ...prev, [id]: !prev[id] }));
 
   // 权限词人话说明：优先用后端下发的中英说明，缺省回落 i18n 文案，再回落原始词。
   const describePermission = (
@@ -1445,7 +1447,7 @@ export function PluginsSettings() {
                         plugin: plugin.id,
                         lang: pluginLang(i18n?.language),
                       }) || plugin.name;
-                    const collapsed = Boolean(collapsedPlugins[plugin.id]);
+                    const collapsed = !expandedPlugins[plugin.id];
                     const panelId = `plugin-panel-${plugin.id}`;
                     return (
                       <section
@@ -1454,7 +1456,7 @@ export function PluginsSettings() {
                         data-plugin-collapsed={collapsed ? "true" : "false"}
                         className="overflow-hidden rounded-lg border border-border/60"
                       >
-                        {/* 分组卡头（对齐编辑订阅「来自插件」）：图标盒 + 名称/来源/版本/规格 + 折叠箭头；开关与卸载独立在右侧 */}
+                        {/* 分组卡头：图标盒 + 紧邻其右的折叠箭头 + 名称/来源/版本/规格；开关与卸载独立在右侧 */}
                         <div className="flex flex-col transition-colors hover:bg-secondary/40 md:flex-row md:items-center md:gap-2 md:pr-4">
                           <button
                             type="button"
@@ -1465,9 +1467,20 @@ export function PluginsSettings() {
                             className="flex w-full min-w-0 items-center justify-between gap-2 px-3.5 pb-2 pt-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 md:flex-1 md:px-4 md:py-3"
                           >
                             <span className="flex min-w-0 flex-1 items-center gap-2">
-                              <span className="flex size-7 shrink-0 items-center justify-center rounded-[8px] border border-border/60 bg-secondary/50 text-muted-foreground">
+                              <span
+                                data-slot="plugin-group-icon"
+                                className="flex size-7 shrink-0 items-center justify-center rounded-[8px] border border-border/60 bg-secondary/50 text-muted-foreground"
+                              >
                                 <Icon className="size-4" aria-hidden />
                               </span>
+                              <ChevronDown
+                                data-slot="plugin-group-chevron"
+                                className={cn(
+                                  "size-4 shrink-0 text-muted-foreground transition-transform",
+                                  collapsed && "-rotate-90",
+                                )}
+                                aria-hidden
+                              />
                               <span className="min-w-0 flex-1">
                                 <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                                   <span className="min-w-0 truncate text-[13px] font-semibold text-foreground">
@@ -1490,13 +1503,6 @@ export function PluginsSettings() {
                                 />
                               </span>
                             </span>
-                            <ChevronDown
-                              className={cn(
-                                "size-4 shrink-0 text-muted-foreground transition-transform",
-                                collapsed && "-rotate-90",
-                              )}
-                              aria-hidden
-                            />
                           </button>
 
                           {/* 开关常驻；卸载是破坏性操作，收进行尾「⋯」菜单。
