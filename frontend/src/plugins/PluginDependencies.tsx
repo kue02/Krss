@@ -95,7 +95,7 @@ export function PluginDependenciesList({
   );
 }
 
-/** 头部警示行文案：缺少依赖：{id1}、{id2}（最多列 2 个，其余「等 N 个」）。 */
+/** 头部警示行文案：缺少依赖：{名称1}、{名称2}（优先插件显示名，最多列 2 个，其余「等 N 个」）。 */
 export function missingDependenciesSummary(
   missing: PluginDependencyStatus[],
   t: (key: string, options?: Record<string, unknown>) => string,

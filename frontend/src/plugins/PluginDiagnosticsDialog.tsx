@@ -33,6 +33,26 @@ function SectionTitle({ children, aside }: { children: ReactNode; aside?: React.
   );
 }
 
+/** 来源分级本地化：旧口径 thirdparty 归一为 community；未知值原样返回。 */
+function tierLabel(tier: string | undefined, t: (key: string) => string): string {
+  const normalized = tier?.trim().toLowerCase();
+  if (!normalized) return "";
+  switch (normalized === "thirdparty" ? "community" : normalized) {
+    case "official":
+      return t("plugins.tier_official");
+    case "community":
+      return t("plugins.tier_community");
+    case "local":
+      return t("plugins.tier_local");
+    case "imported":
+      return t("plugins.tier_imported");
+    case "builtin":
+      return t("plugins.builtin");
+    default:
+      return tier?.trim() ?? "";
+  }
+}
+
 /**
  * 插件诊断弹窗：打开时实时拉 GET /api/plugins/:id/diagnostics。
  * 概览 / 权限与站点 / 依赖 / 日志尾部四区发丝线分隔，无嵌套卡片；底部复制与下载 JSON。
@@ -227,7 +247,14 @@ export function PluginDiagnosticsDialog({
                       <OverviewRow label={t("plugins.diag_source")}>
                         {data.plugin.builtin
                           ? t("plugins.diag_transport_builtin")
-                          : [data.plugin.tier, data.plugin.source, data.plugin.repo]
+                          : [
+                              tierLabel(data.plugin.tier, t),
+                              data.plugin.source &&
+                              data.plugin.source !== data.plugin.tier
+                                ? data.plugin.source
+                                : "",
+                              data.plugin.repo,
+                            ]
                               .filter(Boolean)
                               .join(" · ") || "—"}
                       </OverviewRow>

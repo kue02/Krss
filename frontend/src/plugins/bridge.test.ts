@@ -937,6 +937,9 @@ describe("createPluginBridge · 沙箱桥原语（clipboard / external / file）
       value: execCommand,
       configurable: true,
     });
+    const previousFocus = document.createElement("button");
+    document.body.appendChild(previousFocus);
+    previousFocus.focus();
     const { bridge, frame } = setup();
     bridge.handleMessage(
       pluginMessage("plugin:clipboard.write", { id: "c1", text: "复制我" }, frame.win),
@@ -948,6 +951,8 @@ describe("createPluginBridge · 沙箱桥原语（clipboard / external / file）
       ),
     );
     expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(document.activeElement).toBe(previousFocus);
+    previousFocus.remove();
 
     const big = "x".repeat(1024 * 1024 + 1);
     bridge.handleMessage(

@@ -2458,6 +2458,7 @@ describe("设置 → 插件 · 依赖与诊断（宿主能力补齐）", () => {
         id: "demo",
         name: "Demo 插件",
         version: "1.0.0",
+        sdkVersion: "0.1.7",
         builtin: true,
         enabled: true,
         transport: "builtin",
@@ -2475,7 +2476,11 @@ describe("设置 → 插件 · 依赖与诊断（宿主能力补齐）", () => {
         hostsGranted: [],
         hostsMissing: [],
       },
-      replaces: { declared: [], granted: [], unknown: [] },
+      replaces: {
+        declared: ["entry.detail.footer"],
+        granted: ["entry.detail.footer"],
+        unknown: ["legacy-unknown"],
+      },
       dependencies: [
         {
           id: "core",
@@ -2504,6 +2509,78 @@ describe("设置 → 插件 · 依赖与诊断（宿主能力补齐）", () => {
     expect(screen.getByText("boom log line")).toBeTruthy();
     expect(screen.getByText("plugins.diag_logs_truncated")).toBeTruthy();
     expect(screen.getByText("plugins.dep_ok")).toBeTruthy();
+    // 内置插件来源不重复显示「内置 · 内置」；安装占用显示「随宿主」而非 0 B。
+    const sourceRow = screen.getByText("plugins.diag_source").closest("div");
+    expect(sourceRow?.textContent).toBe(
+      "plugins.diag_sourceplugins.diag_transport_builtin",
+    );
+    const installRow = screen.getByText("plugins.diag_install_size").closest("div");
+    expect(installRow?.textContent).toContain("plugins.diag_bundled");
+    expect(installRow?.textContent).not.toContain("0 B");
+    // 插件声明 SDK 与宿主 SDK 分开展示。
+    expect(screen.getByText("plugins.diag_plugin_sdk_version")).toBeTruthy();
+    expect(screen.getByText("plugins.diag_sdk_version")).toBeTruthy();
+    // 接管的宿主能力（含未知项）也展示出来。
+    expect(screen.getByText("entry.detail.footer")).toBeTruthy();
+    expect(screen.getByText(/legacy-unknown/)).toBeTruthy();
+  });
+
+  it("外部本地插件来源显示「本地」而非空占位；3 个以上缺失依赖汇总为「等 N 个」", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({
+        id: "ext-local",
+        name: "本地插件",
+        builtin: false,
+        transport: "http",
+        enabled: false,
+        dependencies: [
+          { id: "a", name: "A", installed: false, enabled: false, satisfied: false, code: "missing" },
+          { id: "b", name: "B", installed: false, enabled: false, satisfied: false, code: "missing" },
+          { id: "c", name: "C", installed: false, enabled: false, satisfied: false, code: "missing" },
+        ],
+      }),
+    ]);
+    mocks.fetchPluginDiagnostics.mockResolvedValue({
+      generatedAt: "2026-12-30T00:00:00Z",
+      hostVersion: "1.5.0",
+      sdkVersion: "0.1.7",
+      plugin: {
+        id: "ext-local",
+        name: "本地插件",
+        version: "0.2.0",
+        builtin: false,
+        enabled: false,
+        transport: "http",
+        tier: "local",
+        reviewed: false,
+      },
+      runtime: { running: false, restarts: 0, crashed: false },
+      compatibility: { compatible: true },
+      permissions: {
+        declared: [],
+        granted: [],
+        missing: [],
+        unknown: [],
+        hostsDeclared: [],
+        hostsGranted: [],
+        hostsMissing: [],
+      },
+      replaces: { declared: [], granted: [], unknown: [] },
+      dependencies: [],
+      storage: { installSizeBytes: 470, dataDirBytes: 0 },
+      logTail: "",
+      logTruncated: false,
+    });
+
+    render(<PluginsSettings />);
+    const card = await screen.findByTestId("plugin-item-ext-local");
+    expect(
+      within(card).getByTestId("plugin-missing-deps-ext-local").textContent,
+    ).toBe("plugins.dep_missing_header_more(names=Aplugins.dep_list_sepB,count=1)");
+    fireEvent.click(within(card).getByTestId("plugin-diagnostics-button-ext-local"));
+    expect(await screen.findByTestId("plugin-diagnostics-content")).toBeTruthy();
+    const sourceRow = screen.getByText("plugins.diag_source").closest("div");
+    expect(sourceRow?.textContent).toBe("plugins.diag_sourceplugins.tier_local");
   });
 
   it("诊断加载失败显示错误与重试按钮，重试成功后展示内容", async () => {

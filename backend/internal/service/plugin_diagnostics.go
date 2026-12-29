@@ -83,22 +83,14 @@ type PluginDiagnosticsStorage struct {
 	DataDirBytes     int64 `json:"dataDirBytes"`
 }
 
-// PluginDiagnosticsService 诊断可选能力（handler 用类型断言取，不往 PluginService 接口上加方法）。
-type PluginDiagnosticsService interface {
-	PluginDiagnostics(ctx context.Context, pluginID string) (*PluginDiagnostics, error)
-}
-
 // PluginDiagnostics 汇总一个插件的诊断信息：只读取状态、不写设置/凭证、不主动调用插件；
 // 为与清单接口口径一致会先确保内置/外部插件清单已同步（外部扫描可能启动已启用但尚未运行的插件）。
 func (s *pluginService) PluginDiagnostics(ctx context.Context, id string) (*PluginDiagnostics, error) {
-	if err := s.ensureBuiltin(ctx); err != nil {
+	// 走 Catalog 同一口径：确保内置/外部清单同步、以磁盘 manifest 覆盖版本/SDK，
+	// 并补齐来源分级（tier/source/repo/reviewed）——此前直接读 registry.Catalog 会把来源漏成空。
+	items, err := s.Catalog(ctx)
+	if err != nil {
 		return nil, err
-	}
-	s.ensureExternal(ctx)
-	items := s.registry.Catalog()
-	if s.host != nil {
-		// 与清单接口同一口径：外部插件的版本 / SDK / minHostVersion 以磁盘 manifest 覆盖。
-		s.host.Decorate(items)
 	}
 	item, ok := findCatalogItem(items, id)
 	if !ok {
