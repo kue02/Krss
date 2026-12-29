@@ -666,6 +666,9 @@ func pluginChildEnv(pluginDir, socketPath, token, id, apiBase string, remoteAcce
 		"SSL_CERT_FILE", "SSL_CERT_DIR",
 		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
 		"http_proxy", "https_proxy", "no_proxy", "all_proxy",
+		// 评论插件的本地调试上游（仅本地预览 / 端到端测试用；默认不设置，设置后插件直连
+		// 该 base 替代官方地址，不改变正常链路由宿主 /net 代抓）。
+		"KRSS_BILICOMMENTS_API_BASE", "KRSS_ZHIHUCOMMENTS_API_BASE", "KRSS_YOUTUBECOMMENTS_API_BASE",
 	}
 	proxyKeys := map[string]bool{
 		"HTTP_PROXY": true, "HTTPS_PROXY": true, "ALL_PROXY": true,
