@@ -613,6 +613,8 @@ export type MarketPlugin = {
   author?: string;
   /** 插件图标名（registry.json 的 icon 字段，如 bell / rss） */
   icon?: string;
+  /** 市场图标原始 https 地址（registry.json 的 iconUrl）；未安装时由宿主代理拉取缓存 */
+  iconUrl?: string;
   /** 插件主页（registry.json 的 homepage，通常是仓库里的插件目录） */
   homepage?: string;
   /** 插件自身 README 的原始地址（registry.json 的 readmeUrl）；详情弹窗按需拉取 */

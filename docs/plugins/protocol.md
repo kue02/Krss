@@ -30,6 +30,7 @@
 | POST | `/original-site/match` | 这个站点是否由本插件接管（`{url}` → `{match}`） |
 | POST | `/original-site/render` | 原文整页转可内嵌文档（`{url, body(base64)}` → `{html}` / `{error}`） |
 | POST | `/public` | 匿名公开只读路由转发（`PublicHTTPProvider`；宿主只在插件已启用、已授权 `public:http` 且 `/meta.capabilities` 自报 `public-http` 时调用） |
+| POST | `/events` | 宿主事件投递（`EventHandler`；插件在 manifest `events` 订阅后才收到）。请求体 `Event{name, pluginId, payload, occurredAt}`；回 `{}` 或 `{"error": ...}` |
 | GET | `/ui/<path>` | 插件自带界面资源 |
 | GET | `/remote-access` | 远程访问状态快照（`RemoteAccessProvider`；宿主只在插件声明并获授权 `remote.access` 时问） |
 
@@ -57,11 +58,32 @@ SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实�
   ],
   "entryProcessors": [{"id": "marker"}],
   "fetchClassifiers": [{"id": "rsshub"}],
+  "favoriteSources": [{"id": "self", "label": "书签"}],
+  "mcpTools": [{"id": "search", "label": "站内检索"}],
+  "searchProviders": [{"id": "web", "label": "网页"}],
+  "commentProviders": [{"id": "bilibili", "label": "B 站评论", "hosts": ["bilibili.com", "b23.tv"], "sorts": ["hot", "new"]}],
   "capabilities": ["decorator", "feed-icon", "readability", "original-site", "ui"]
 }
 ```
 
-`capabilities` 由 SDK 按插件实际实现的接口自动推导，取值有 `ui`（`UIAssets`）、`decorator`（`RenderDecorator`）、`feed-icon`（`FeedIconProvider`）、`readability`（`ReadabilityExtractor`）、`original-site`（`OriginalSiteRenderer`）、`remote-access`（`RemoteAccessProvider`）、`public-http`（`PublicHTTPProvider`）等，插件不用手写。
+`capabilities` 由 SDK 按插件实际实现的接口自动推导，取值有 `ui`（`UIAssets`）、`decorator`（`RenderDecorator`）、`feed-icon`（`FeedIconProvider`）、`readability`（`ReadabilityExtractor`）、`original-site`（`OriginalSiteRenderer`）、`remote-access`（`RemoteAccessProvider`）、`public-http`（`PublicHTTPProvider`）、`comments-provider`（`CommentProvider`）等，插件不用手写。
+
+### 收藏来源 / MCP 工具 / 搜索扩展（能力派发）
+
+这三类扩展点走**既有通用能力派发**（`/capabilities/<权限词>`），不另起进程间 RPC；清单来自 `/meta` 对应数组，调用体按载荷里的 `op` 区分动作。能力 key 与权限词同名：
+
+| 能力 key | 权限 | `op` | 载荷 | 响应 |
+| --- | --- | --- | --- | --- |
+| `favorites.sync` | `favorites.sync` | `pull` | `{op:"pull", sourceId, cursor}` | `{items:[{id,title,url,author,feedTitle,publishedAt,summary,imageUrl}], nextCursor, done}` |
+| `favorites.write` | `favorites.write` | `remove` | `{op:"remove", sourceId, ref:{itemId,url}}` | `{error}`（空 = 成功） |
+| `mcp.tool` | `mcp.tool` | `call` | `{op:"call", toolId, args}` | `{content:[...], error}` |
+| `search.provider` | `search.provider` | `search` | `{op:"search", query}` | `{hits:[{id,title,url,summary,author,sourceLabel}]}` |
+| `comments.provider` | `comments.provider` | `list` | `{op:"list", list:{providerId,target:{entryId,url,title,feedId,contentType},sort,cursor,limit}}` | `{page:{items:[{id,rootId,author:{id,name,avatarUrl,profileUrl},content,createdAt,createdAtText,likeCount,likeText,replyCount,repliesCursor}],total,nextCursor,hasMore,sort}}` |
+| `comments.provider` | `comments.provider` | `replies` | `{op:"replies", replies:{providerId,target,rootId,sort,cursor,limit}}` | 同上 `{page:...}`；失败回 `{error:{kind,message,retryable}}` |
+
+宿主在调用前先校验插件已启用且已授权对应权限；停用 / 卸载插件后其清单条目不再下发。MCP 工具名在宿主侧加 `<pluginId>.<toolId>` 前缀；搜索命中在条目搜索响应 `providerHits` 字段返回，单个插件失败 / 超时只跳过。
+
+评论来源（`comments.provider`）的失败不另起 RPC 错误：能力 handler 一律回 `Go error=nil`，失败归类写进 `payload.error`（`kind` / `message` / `retryable`）；成功 `payload.page` 的 `items` 恒非 null。
 
 宿主校验 `apiVersion`；不匹配时拒绝启动该插件（不进入崩溃重启循环）。
 
@@ -147,7 +169,7 @@ SDK 的 `sdk.Host` 提供只读数据 helper（见下），外部插件用 `sdk.
 
 ## 宿主只读数据 API（插件 token 域）
 
-插件进程用 `X-Krss-Plugin-Token` 回调宿主的通用只读数据端点，路径形如 `/api/plugins/<自己>/host/*`；中间件只放行自己的插件 id 且仅这四个固定端点（不开放子路径），其余路径仍要登录态 JWT。每个端点都校验插件已启用且用户已授予对应权限：
+插件进程用 `X-Krss-Plugin-Token` 回调宿主的通用只读数据端点，路径形如 `/api/plugins/<自己>/host/*`；中间件只放行自己的插件 id，首段为 `feeds` / `folders` / `filters` / `entries` / `credentials` 的路径及其子路径（只读端点用固定尾段，写操作走子路径），其余路径仍要登录态 JWT。每个端点都校验插件已启用且用户已授予对应权限：
 
 | 方法 | 路径 | 所需权限 | 返回 |
 | --- | --- | --- | --- |
@@ -155,6 +177,9 @@ SDK 的 `sdk.Host` 提供只读数据 helper（见下），外部插件用 `sdk.
 | GET | `/api/plugins/:id/host/folders` | `feeds:read` | `{"folders":[{"id","name","parentId"}]}` |
 | GET | `/api/plugins/:id/host/filters` | `filters:read` | `{"filters":[{"id","name","kind","enabled"}]}`（`kind`: `view` 智能文件夹 / `rule` 规则） |
 | GET | `/api/plugins/:id/host/entries` | `entries:read`（`content` 需 `entries:full`） | `{"entries":[{"id","feedId","feedTitle","title","url","author","publishedAt","summary","content?"}]}` |
+| GET | `/api/plugins/:id/host/themes` | `theme:read` | `{"themes":[{"id","name","mode","builtin"}]}` |
+| GET | `/api/plugins/:id/host/themes/:themeId` | `theme:read` | 主题详情 `{id,name,mode,builtin,detail}` |
+| DELETE | `/api/plugins/:id/host/themes/:themeId` | `theme.write` | 204；内置主题删除 403 |
 
 `host/entries` 的查询参数（四个目标必须且只能给一个）：
 
@@ -162,11 +187,54 @@ SDK 的 `sdk.Host` 提供只读数据 helper（见下），外部插件用 `sdk.
 - `folderId=<id>`：范围 = 该文件夹整棵子树（含自身与后代文件夹）。
 - `filterId=<id>`：只接受 `filters.kind = view` 的智能文件夹；规则 id 返回 404。
 - `feedIds=1,2,3`：可重复或逗号分隔，最多 100 个；已删除 / 查不到的订阅跳过；结果跨订阅去重后按发布时间倒序（同刻按 id 倒序，无时间排最后）。
+
+可叠加的组合筛选（缺省 = 不限；与上面的目标条件 AND 组合）：
+
+- `unread=true|false`：`true` 仅未读，`false` 仅已读；不带 = 不限已读状态。
+- `starred=true`：仅取已星标条目。
+- `q=<关键词>`：标题 / 正文 / 作者 / 链接检索；**仅支持全局视图或单个订阅范围**，文件夹 / 规则 / 多订阅 / 推荐范围带关键词返回 400。
+- `before=<RFC3339>`：只取发布时间早于该时刻的条目。
+- `after=<RFC3339>`：只取发布时间晚于该时刻的条目（与 `before` 组成区间）。
+- `offset=<n>`：分页偏移，缺省 0。
 - `limit`：默认 50，上限 100；必须是正整数。
 
 响应字段：`summary` 为纯文本（HTML 去标签后截断 300 字符，超出加 `…`）；`content` 仅在已授予 `entries:full` 时下发（优先可读正文，否则原始正文，不截断）；`publishedAt` 为 UTC RFC3339。不返回任何凭证、代理配置、正文以外的订阅私有字段。
 
-错误：插件不存在 404；停用 / 未授权对应权限 403；目标文件夹 / 视图不存在 404；参数非法（目标缺失/冲突、未知视图、非法 id、超 100 个订阅）400；推荐/数据服务不可用 503。SDK `sdk.Host` 提供 `HostFeeds/HostFolders/HostFilters/HostEntries` 客户端 helper。
+错误：插件不存在 404；停用 / 未授权对应权限 403；目标文件夹 / 视图不存在 404；参数非法（目标缺失/冲突、未知视图、非法 id、超 100 个订阅、关键词范围受限）400；推荐/数据服务不可用 503。SDK `sdk.Host` 提供 `HostFeeds/HostFolders/HostFilters/HostEntries` 客户端 helper。
+
+## 宿主站点凭证读写（插件 token 域）
+
+与前端登录态凭证接口同一凭证层（规范键 `site.<site>.credentials`，JSON 字段表 `{field: value}`，同站点跨插件共享），插件进程凭 token 直接读写自己声明过的站点：
+
+| 方法 | 路径 | 所需权限 | 返回 |
+| --- | --- | --- | --- |
+| GET | `/api/plugins/:id/host/credentials?site=<site>` | `credentials` | `{"values":{field: value}}`；未配置返回空表 |
+| PUT | `/api/plugins/:id/host/credentials?site=<site>` | `credentials` | `{"values":{field: value}}`；请求体 `{"values":{field: value}}`，空值字段删除 |
+
+门禁：插件存在且已启用、已授予 `credentials` 权限、站点在 manifest `credentialSites` 声明内；未声明站点读取返回空、写入返回 403（与既有 `PluginCredentials` 语义一致）。插件不存在 404；停用 / 未授权 403。
+
+## 宿主写操作 API（插件 token 域）
+
+各写操作复用宿主既有业务服务，不复制业务逻辑；统一校验插件已启用 + 对应权限已授予。ID 一律用 JSON 字符串传，避免大整数精度丢失。
+
+| 方法 | 路径 | 所需权限 |
+| --- | --- | --- |
+| POST | `/api/plugins/:id/host/entries/:entryId/read` | `entries:write`（body `{"read":bool}`） |
+| POST | `/api/plugins/:id/host/entries/:entryId/starred` | `entries:write`（body `{"starred":bool}`） |
+| POST | `/api/plugins/:id/host/feeds` | `feeds:write`（body `HostFeedInput`，返回创建后的订阅） |
+| PUT | `/api/plugins/:id/host/feeds/:feedId` | `feeds:write`（body `HostFeedUpdate`，nil 字段不改） |
+| POST | `/api/plugins/:id/host/feeds/:feedId/move` | `feeds:write`（body `{"folderId":""}`，空串 = 根目录） |
+| DELETE | `/api/plugins/:id/host/feeds/:feedId` | `feeds:write` |
+| POST | `/api/plugins/:id/host/folders` | `folders:write`（body `HostFolderInput`，返回创建后的文件夹） |
+| PUT | `/api/plugins/:id/host/folders/:folderId` | `folders:write`（body `HostFolderUpdate`，nil 字段不改） |
+| POST | `/api/plugins/:id/host/folders/:folderId/move` | `folders:write`（body `{"parentId":""}`，空串 = 根目录） |
+| DELETE | `/api/plugins/:id/host/folders/:folderId` | `folders:write` |
+| POST | `/api/plugins/:id/host/filters` | `filters:write`（body `HostFilterInput`，返回创建后的规则） |
+| PUT | `/api/plugins/:id/host/filters/:filterId` | `filters:write`（body `HostFilterInput`） |
+| POST | `/api/plugins/:id/host/filters/:filterId/toggle` | `filters:write`（body `{"enabled":bool}`） |
+| DELETE | `/api/plugins/:id/host/filters/:filterId?revert=true\|false` | `filters:write`（`revert=true` 撤销规则已施加到条目上的动作） |
+
+错误：插件不存在 404；停用 / 未授权对应权限 403；目标条目 / 订阅 / 文件夹 / 规则不存在 404；参数非法（非法 id、字段冲突等）400；宿主写服务暂不可用 503。请求体类型与 SDK 客户端方法见 [go-api.md](go-api.md) 的「宿主写操作」。
 
 ## 授权对照（前端 ↔ 宿主）
 
@@ -379,6 +447,13 @@ PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manif
 ```
 
 `start/end` 是纯文本 rune 下标。宿主校验越界并回填 `data["text"]`。
+
+## 流水线阶段与扩展 Provider
+
+流水线阶段（`fetch.request` / `fetch.response` / `extract` / `rank`）与扩展 Provider（`summary` / `quality` / `classify` / `asr` / `theme` / `notify`）都走通用能力派发入口 `POST /capabilities/<key>`：请求体 `CapabilityRequest{payload}`，响应 `CapabilityResult{payload}`。
+
+- 流水线阶段 key 为 `pipeline.<stage>`；请求 / 响应载荷是 `PipelineContext`（`feed` / `entry` / `payload` 及阶段回填字段）。宿主逐阶段调度，超时 / 错误隔离。
+- Provider 类别 key 与权限词同名（`summary.generate` / `quality.judge` / `classify.tag` / `asr.transcribe` / `theme.write` / `notify.send`）；请求载荷是对应 `*Request` JSON，响应反序列化 `*Response`。宿主只调用当前选中且已授权的 Provider，未选中 / 失败回落内置逻辑。
 
 ## 界面资源
 

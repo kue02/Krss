@@ -1868,6 +1868,7 @@
     "compat_sdk_minor": "需要 SDK v{{required}}，当前内置 SDK v{{current}}（0.x 次版本不匹配）",
     "compat_sdk_too_old": "需要 SDK v{{required}}，当前内置 SDK v{{current}}",
     "compat_host_too_old": "需要 Krss v{{required}}，当前 v{{current}}",
+    "compat_version_invalid": "版本号 {{required}} 不是合法的语义化版本",
     "compat_issue_generic": "当前宿主不满足该插件的版本要求",
     "compat_blocked_title": "暂时无法安装",
     "compat_blocked_label": "{{action}}不可用：{{reason}}",
@@ -3060,5 +3061,30 @@
     "qr_title": "扫码访问",
     "qr_hint": "用手机或另一台设备扫码访问该地址。",
     "load_failed": "远程访问清单加载失败"
+  },
+  "comments": {
+    "title": "评论",
+    "title_with_count": "评论 · {{count}}",
+    "sort_hot": "最热",
+    "sort_new": "最新",
+    "view_replies": "查看回复 ({{count}})",
+    "view_replies_plain": "查看回复",
+    "loading_replies": "加载回复…",
+    "load_more_replies": "加载更多回复",
+    "retry": "重试",
+    "empty": "暂无评论",
+    "empty_hint": "这条条目还没有人留言。",
+    "error_auth": "登录后查看评论，请在设置 → 插件中完成登录。",
+    "error_risk": "评论被平台风控拦截，稍后重试。",
+    "error_network": "评论加载失败，请检查网络后重试。",
+    "error_unknown": "评论暂时不可用，请稍后重试。",
+    "error_unavailable": "当前条目暂不支持评论。",
+    "open_settings": "前往设置",
+    "author_profile_tooltip": "访问原平台主页",
+    "back_to_comments": "回到评论区顶部",
+    "back_to_top_page": "回到页面顶部",
+    "end_of_list": "没有更多评论了",
+    "loading_more": "加载更多…",
+    "hide_replies": "收起回复"
   }
 }

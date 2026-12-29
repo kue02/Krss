@@ -88,7 +88,7 @@ import {
   PluginRemoteAccessSection,
   REMOTE_ACCESS_PERMISSION,
 } from "@/plugins/PluginRemoteAccessSection";
-import { PluginLogo } from "@/plugins/plugin-icon";
+import { marketPluginIconURL, PluginLogo } from "@/plugins/plugin-icon";
 import { PluginConsentDialog } from "@/plugins/PluginConsentDialog";
 import { refreshPluginAreas, usePluginAreas } from "@/plugins/useAreas";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
@@ -190,6 +190,8 @@ function compatIssueText(issue: PluginCompatIssue, t: Translate): string {
       return t("plugins.compat_sdk_too_old", vars);
     case "host_too_old":
       return t("plugins.compat_host_too_old", vars);
+    case "version_invalid":
+      return t("plugins.compat_version_invalid", vars);
     default:
       return t("plugins.compat_issue_generic");
   }
@@ -2690,7 +2692,11 @@ export function PluginsSettings() {
                         const local = installed.get(item.id);
                         const isInstalled = local !== undefined || item.installed;
                         const localVersion = local?.version ?? item.installedVersion;
-                        const icon = local?.icon || item.icon;
+                        // 本机已装条目优先用本机图标；未安装/缺本机图标时回落到市场代理图标，
+                        // 再退回旧的 icon 名；加载失败由 PluginLogo 统一回退 Puzzle。
+                        const icon =
+                          local?.icon ??
+                          (item.iconUrl ? marketPluginIconURL(item.id) : item.icon);
                         const incompatIssues = item.compatibility?.compatible === false
                           ? item.compatibility.issues
                           : undefined;

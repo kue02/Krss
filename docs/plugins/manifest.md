@@ -27,6 +27,7 @@
 | `id` | 是 | 全局唯一，规则/设置/数据都用它。只允许 `[A-Za-z0-9][A-Za-z0-9._-]*`，不能包含 `.removed-`。必须与目录名一致。 |
 | `name` | 是 | 设置页显示名。 |
 | `version` | 是 | 插件版本，建议语义化版本。 |
+| `icon` | 否 | 插件图标，两种来源二选一：包内相对路径文件（如 `"icon.svg"`），或外部 `https://` 网址（详见下文 [icon](#icon)）。未声明 / 来源非法时前端统一显示默认图标。 |
 | `sdkVersion` | 否 | 插件构建所用 SDK 的语义版本（如 `0.1.4`）。宿主在安装/更新时校验内嵌 SDK 是否兼容；缺省 = 声明该字段之前的旧插件，按现状放行。规则见下文 [兼容声明](#兼容声明)。 |
 | `minHostVersion` | 否 | 插件要求的最低宿主应用版本（如 `1.4.8`）。宿主版本低于它时安装/更新被拒绝并提示升级宿主；缺省 = 不限制。 |
 | `transport` | 否 | 空值按 `http` 处理；外部插件固定 `http`。 |
@@ -42,6 +43,15 @@
 | `views` | 否 | 视图声明，见 [ui.md](ui.md)。 |
 | `sync` | 否 | 同步源通用订阅能力声明（写操作、额外字段、文件夹约束、新增订阅路由），见下文 [sync](#sync)。 |
 
+## icon
+
+`icon` 是插件图标，作者可以把图标打包进插件目录，也可以挂一个外部 `https://` 网址：
+
+- **包内相对路径**：如 `"icon.svg"` / `"assets/logo.png"`。只接受插件目录内的相对路径；越界（`..`）、绝对路径、符号链接、非图片扩展名、文件不存在或超过 2MB 都按没提供图标处理。允许的扩展名：`.svg` `.png` `.jpg` `.jpeg` `.webp` `.gif` `.ico` `.avif`。
+- **外部 https 网址**：如 `"https://example.com/icons/logo.svg"`。仅接受 `https://`；拒绝 `http` / `data` / `file` / `javascript` 等 scheme、含 userinfo（`user:pass@`）、空白或非法 host 的地址。图标由宿主代理拉取并按 URL 内存缓存，不 302 把用户 IP 暴露给第三方；拉取时会做 SSRF 防护（拒绝私网 / 回环 / 链路本地地址与非 https 重定向），超时 10 秒、上限 2MB、仅接受图片内容。
+
+两种来源对外都解析成宿主公开地址 `/api/plugin-icons/<id>`；拉取失败 / 未声明时前端回落统一默认 Puzzle 图标。
+
 ## permissions
 
 词表唯一出处是 SDK `sdk/plugin/permissions.go`（`PermissionWords()`），插件级 `permissions` 只能从下表取值：
@@ -52,14 +62,30 @@
 | `credentials` | 使用宿主站点凭证库：插件凭证接口（`credentialSites`）与 bridge `credentials.get/set`、`loginVerify.createSession/resume`（内嵌登录安全验证）的能力门；跨插件共享按站点一对多的账号。 |
 | `entries:read` | 读取条目（标题与摘要）；界面直调可拿到标题、链接、摘要，不含正文。 |
 | `entries:full` | 读取条目全文；在 `entries:read` 基础上包含正文，蕴含 `entries:read`。 |
+| `entries:write` | 写入条目状态：标记已读 / 未读 / 星标。 |
 | `feeds:read` | 读取订阅列表。 |
-| `feeds:write` | 修改订阅（合并 / 改地址）；不隐含 `feeds:read`，读也要显式声明。 |
+| `feeds:write` | 写入订阅：新建 / 修改（标题、地址、文件夹）/ 移动文件夹 / 删除；不隐含 `feeds:read`，读也要显式声明。 |
+| `folders:write` | 写入文件夹：新建 / 重命名 / 移动 / 删除。 |
 | `filters:read` | 读取过滤规则信息。 |
+| `filters:write` | 写入过滤规则：新建 / 修改 / 删除 / 启停。 |
 | `export` | 可通过 `InvokeResult.Files` 产出导出文件。 |
 | `network` | 访问网络（由宿主代抓，只限 `network.hosts` 声明的域名）；bridge `net.get` 与后端 `/api/plugins/:id/net` 都以此为门。 |
 | `sync.source` | 充当同步源（如自托管 Miniflux）：注册并处理 `sync.source` 能力，供宿主拉取（`op=pull`）与回写（`op=push`）订阅和条目状态；用户需在授权面板显式授权后宿主才会调用，详见 [sync-source.md](sync-source.md)。 |
 | `public:http` | 提供匿名公开只读路由：允许宿主把 `publicRoutes` 匹配的匿名请求（仅 GET/HEAD）转给插件 `PublicHTTPProvider`（协议 `POST /public`）。宿主统一做限流、安全头、超时与响应体上限；未授权 / 停用插件时公开路由返回 403 / 404，不落进 SPA。 |
-| `theme.write` | 写入主题（应用 VS Code 配色，按能力 key 派发）。 |
+| `translate.text` | 充当翻译通道：接收待翻译文本并返回译文（`translate` Provider 类别，按能力 key 派发）。 |
+| `remote.access` | 提供远程访问（把 Krss 通过隧道 / 组网开放到外网或 Tailnet；按能力 key 派发 `/remote-access`，见 [protocol.md](protocol.md)）。 |
+| `theme.write` | 写入主题（应用 VS Code 配色，按能力 key 派发）；删除主题库条目也以此为门。 |
+| `summary.generate` | 充当摘要生成通道：宿主把标题 / 正文交给插件取回一段摘要（`summary` Provider 类别）。 |
+| `quality.judge` | 充当质量打分通道：宿主把标题 / 正文交给插件取回分值判定（`quality` Provider 类别）。 |
+| `classify.tag` | 充当条目分类通道：宿主把条目交给插件取回标签 / 分类（`classify` Provider 类别）。 |
+| `asr.transcribe` | 充当音频转写通道：宿主把音频地址交给插件取回转写文本（`asr` Provider 类别）。 |
+| `notify.send` | 充当通知推送通道：宿主把通知内容交给插件发出（`notify` Provider 类别）。 |
+| `theme:read` | 读取宿主主题库（列出 / 读取导入主题）。 |
+| `favorites.sync` | 提供收藏来源并分页拉取收藏（只读）；按 `favorites.sync` 能力派发。 |
+| `favorites.write` | 取消其收藏来源下的收藏；按 `favorites.write` 能力派发。 |
+| `mcp.tool` | 提供 MCP 出站工具：声明工具并响应 `call`；按 `mcp.tool` 能力派发。 |
+| `search.provider` | 提供条目搜索之外的补充结果 / 建议；按 `search.provider` 能力派发。 |
+| `comments.provider` | 提供评论数据（声明评论来源并响应顶层评论 / 楼中楼回复拉取）；按 `comments.provider` 能力派发，契约见 [go-api.md](go-api.md)「评论区来源」。 |
 | `ui:custom` | 自绘界面面板：允许注册 `kind: "custom"` 视图、声明 `feed.edit` 等 `page` 富面板并访问 `/api/plugins/<id>/ui/*` 沙箱资源（`host:init` 会携带当前 `entry` / `feed` 上下文）。 |
 | `settings` | **宿主内部词**，不是可向用户授予的能力：不出现在授权面板 / 安装确认清单里。它是 bridge `settings.get/set` 的读写门（凭证读写改由 `credentials` 门禁）；写进 manifest 时上传校验与契约自检都放行。 |
 
@@ -69,6 +95,18 @@
 - **动作级 `permissions`**：`settings.schema.groups[].actions[].permissions`（归一为贡献的 `requirePermissions`）。它声明「这个动作执行需要哪些插件级权限」，必须逐条是上表内的合法词，且 ⊆ 插件级 `permissions`；未满足的贡献不渲染，Invoke 时也被动作级门拒绝。动作级门只在直调该动作时施加，不放大插件整体能力。
 
 `permissions` 不是沙箱：外部插件终究是本机进程。它只决定宿主在直调、bridge 和视图资源上**给不给数据/入口**。
+
+## events
+
+`events` 声明插件订阅的宿主事件名（缺省 = 不订阅，向后兼容）。宿主只向已启用且在本清单声明了对应事件的插件异步投递；事件名非法时忽略。
+
+| 值 | 触发点 |
+| --- | --- |
+| `entry.created` | 新条目入库后（RSS 刷新与新建订阅两条路径）。 |
+| `refresh.done` | 一轮刷新结束（携带新 / 更新 / 失败摘要）。 |
+| `filter.matched` | 过滤规则命中一条条目并记账后。 |
+
+事件载荷结构与 `EventHandler` 接口见 [go-api.md](go-api.md) 的「宿主事件订阅」。
 
 ## replaces
 
@@ -184,9 +222,9 @@
 `sdkVersion` / `minHostVersion` 是可选的向后兼容声明；缺省时宿主不据此拦截（声明字段之前的存量旧插件照常安装）。
 
 - `sdkVersion`：插件编译时所用的 SDK 版本。宿主内嵌 SDK 与它不兼容时拒绝安装/更新：major 必须一致；SDK 0.x 阶段 minor 也视为破坏性变更，必须一致；patch 段向前兼容。
-- `minHostVersion`：插件要求的最低宿主应用版本。宿主版本低于它时拒绝安装/更新，提示升级宿主。
+- `minHostVersion`：插件要求的最低宿主应用版本。**只有当插件依赖某个宿主专属能力时才需要声明**，填首个包含该能力的开发版号；SDK 能力已经覆盖的功能不要写 `minHostVersion`。宿主版本低于它时拒绝安装/更新，提示升级宿主。
 - 校验发生在安装 / 更新时，市场安装与本地上传 zip 两条路径都走；已安装的存量插件不因新增字段被阻断。
-- 版本号写法：SemVer 2.0.0 三段，可带 `v` 前缀；预发布标识 / 构建元数据按 SemVer 规则比较。
+- **版本号写法（严格 SemVer 2.0.0）**：`MAJOR.MINOR.PATCH` 三段数字，可附 `-prerelease` 与 `+build` 元数据（如 `1.4.9`、`1.4.9-dev.54`、`1.5.0-alpha.1+build.123`）。禁止 `v` 前缀、四段版本、缺段 / 空段、非数字段与非法字符；形状非法时安装 / 上传会被明确拒绝并报错，不会静默通过或崩溃。比较时按 SemVer 规则：数字段按数值比较（`dev.9` < `dev.10`），稳定版高于同号预发布，构建元数据不参与优先级。
 
 ## 上传包限制
 

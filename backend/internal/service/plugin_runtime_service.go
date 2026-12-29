@@ -86,11 +86,23 @@ func (s *pluginService) Providers(ctx context.Context, kind string) ([]ProviderI
 	return out, nil
 }
 
+// providerKindPermission 各类 Provider 必须持有的权限词（描述符 Caps 漏写时补齐检查；
+// 与 sdk/plugin providers_extra.go / translate.go 同源）。
+var providerKindRequiredPermission = map[string]string{
+	plugin.ProviderKindTranslate: plugin.PermissionTranslateText,
+	plugin.ProviderKindSummary:   plugin.PermissionSummaryGenerate,
+	plugin.ProviderKindQuality:   plugin.PermissionQualityJudge,
+	plugin.ProviderKindClassify:  plugin.PermissionClassifyTag,
+	plugin.ProviderKindASR:       plugin.PermissionASRTranscribe,
+	plugin.ProviderKindTheme:     plugin.PermissionThemeWrite,
+	plugin.ProviderKindNotify:    plugin.PermissionNotifySend,
+}
+
 // providerAuthorized 判断一个 Provider 当前是否满足授权前提（通用规则，不给任何插件开特例）。
 func (s *pluginService) providerAuthorized(ctx context.Context, info ProviderInfo) bool {
 	required := info.Caps
-	if info.Kind == plugin.ProviderKindTranslate && !slices.Contains(required, plugin.PermissionTranslateText) {
-		required = append(append([]string(nil), required...), plugin.PermissionTranslateText)
+	if perm, ok := providerKindRequiredPermission[info.Kind]; ok && !slices.Contains(required, perm) {
+		required = append(append([]string(nil), required...), perm)
 	}
 	for _, capWord := range required {
 		if !plugin.IsValidPermission(capWord) {

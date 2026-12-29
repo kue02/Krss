@@ -79,6 +79,8 @@ var (
 	ErrPluginHostDataUnavailable = errors.New("插件宿主数据接口不可用")
 	// ErrPluginHostDataRecommendUnavailable 推荐服务未装配（recommended 视图明确 503，不兜底空列表）。
 	ErrPluginHostDataRecommendUnavailable = errors.New("推荐服务不可用")
+	// ErrPluginHostWriteUnavailable 宿主写 API 未装配（部署未接对应业务服务）。
+	ErrPluginHostWriteUnavailable = errors.New("插件宿主写接口不可用")
 	// ErrPluginHostNotGranted 插件声明了这个域名，但用户没授权（403）。
 	ErrPluginHostNotGranted = errors.New("插件未获授权访问该域名")
 	// ErrPluginCapabilityUnknown 插件没有注册这个能力（404）。

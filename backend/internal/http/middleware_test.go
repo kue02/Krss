@@ -315,13 +315,14 @@ func TestJWTAuthMiddleware_PluginDataToken(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, call("/api/plugins/annotate/net/audit", "good-token-123456"), "/net/audit 是登录态路由，插件 token 不认")
 	require.Equal(t, http.StatusUnauthorized, call("/api/entries", "good-token-123456"), "非插件路由不认插件 token")
 
-	// 通用宿主只读数据 API：只放行自己的 /host/{feeds,folders,filters,entries}，其余路径仍要登录或 401。
-	for _, ep := range []string{"feeds", "folders", "filters", "entries"} {
+	// 通用宿主数据 / 凭证 / 写 API / 主题库：放行自己的 /host/{feeds,folders,filters,entries,credentials,themes}
+	// 及其子路径（写操作走子路径）；未知首段仍要登录或 401。
+	for _, ep := range []string{"feeds", "folders", "filters", "entries", "credentials", "themes"} {
 		path := "/api/plugins/annotate/host/" + ep
 		require.Equal(t, http.StatusOK, call(path, "good-token-123456"), "自己的 host/%s 放行", ep)
 		require.Equal(t, http.StatusUnauthorized, call("/api/plugins/bark/host/"+ep, "good-token-123456"), "别人的 host/%s 不许碰", ep)
 	}
-	require.Equal(t, http.StatusUnauthorized, call("/api/plugins/annotate/host/feeds/extra", "good-token-123456"), "host 子路径不认插件 token")
+	require.Equal(t, http.StatusOK, call("/api/plugins/annotate/host/feeds/extra", "good-token-123456"), "host 写子路径过中间件（service/handler 再门禁）")
 	require.Equal(t, http.StatusUnauthorized, call("/api/plugins/annotate/host/other", "good-token-123456"), "未知 host 端点不认插件 token")
 	require.Equal(t, http.StatusUnauthorized, call("/api/plugins/annotate/host", "good-token-123456"), "缺少端点不认插件 token")
 }

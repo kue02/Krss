@@ -175,6 +175,10 @@ func main() {
 	decisionScorer := service.NewReadingDecisionScorer(aiService, decisionRepo, entryRepo, settingsService, entryRepo)
 	// P4-5 流水线编排器：两条入库路径（feedService / refreshService）共用同一个。
 	pipelineRunner := service.NewPipelineRunner(pluginRegistry)
+	// 宿主事件总线（entry.created / refresh.done / filter.matched）：异步投递、超时隔离。
+	eventBus := service.NewPluginEventBus(pluginRegistry)
+	eventBus.Start()
+	service.SetPluginEventBus(eventBus)
 	// P4-3 异步任务调度器 + P4-4 Provider 注册表宿主侧。
 	taskManager := service.NewTaskManager(pluginRegistry, pluginTaskRepo)
 	// §2.6 周期任务调度器：按插件自报 TaskSchedule 自动提交后台任务。
@@ -198,7 +202,9 @@ func main() {
 		WithAIQuality(aiQualityRepo)
 	readabilityService := service.NewReadabilityService(entryRepo, clientFactory, anubisSolver).
 		// 55-24：阅读模式正文抽取先问插件（由插件接管的站点）。
-		WithPlugins(pluginRegistry)
+		WithPlugins(pluginRegistry).
+		// P4-5：extract 阶段插件清洗 / 改写阅读模式正文。
+		WithPipeline(pipelineRunner)
 	domainRateLimitService := service.NewDomainRateLimitService(domainRateLimitRepo)
 	refreshService := service.NewRefreshService(feedRepo, entryRepo, settingsService, iconService, clientFactory, anubisSolver, domainRateLimitService, filterService, mcpService).
 		// 55-17：抓取失败分类走插件链（RSSHub 错误页归类在 rsshub 插件里）。
@@ -260,6 +266,8 @@ func main() {
 	// 站点共享凭证由下方与收藏视图一起装配（需要 pluginHost/pluginService，而插件服务又要读它），
 	// 用闭包延迟取，破初始化环。
 	var siteCredentialService service.SiteCredentialService
+	// 收藏仓储先于插件服务创建：收藏详情评论目标（favorite:<id>）按收藏原站 URL 匹配评论来源。
+	favoriteRepo := repository.NewFavoriteRepository(dbConn)
 	pluginService := service.NewPluginService(pluginRegistry, pluginRepo, settingsRepo,
 		service.WithPluginHost(pluginHost),
 		// 界面直调（56-5）要按选择补条目/订阅/规则明细；只读 GetByID，走现成仓储。
@@ -280,6 +288,8 @@ func main() {
 		service.WithPipelineRunner(pipelineRunner),
 		// 评论插件代抓复用统一出网客户端：按条目所属订阅解析代理（订阅→文件夹→全局，含智能档）。
 		service.WithPluginNetOutboundClient(clientFactory),
+		// 收藏详情评论区：favorite:<id> 解析收藏原站 URL（与条目共用同一套 provider 匹配）。
+		service.WithFavoriteCommentReader(favoriteRepo),
 		// 站点共享凭证（契约 v2）：/plugins/:id/credentials 按 manifest.credentialSites 出参。
 		service.WithSiteCredentialsProvider(func() service.SiteCredentialService { return siteCredentialService }),
 		// 插件设置保存后，若该插件是已启用的 FeedIconProvider（如 GitHub 头像主头像切换），
@@ -308,12 +318,27 @@ func main() {
 			Feeds:     feedRepo,
 			Filters:   filterRepo,
 			Recommend: recommendService,
+		}),
+		// 通用宿主写 API（/api/plugins/:id/host/*）：条目状态 / 订阅 / 文件夹 / 规则，复用现成业务服务。
+		service.WithPluginHostWrite(service.PluginHostWriteDeps{
+			Entries:    entryService,
+			Feeds:      feedService,
+			Folders:    folderService,
+			FolderRepo: folderRepo,
+			Filters:    filterService,
 		}))
+	// 扩展点桥接（收藏来源 / MCP 工具 / 搜索来源）：收藏服务、MCP 出站、条目搜索懒取本桥接。
+	// 未实现这些接口的插件不出现在枚举里；桥接未装配时消费方保持旧行为（零回归）。
+	if extBridge, ok := pluginService.(service.PluginExtensionBridge); ok {
+		service.SetPluginExtensionBridge(extBridge)
+	}
 	// 插件翻译通道（translate.text）：AI 设置里的插件翻译 Provider（如 DeepL）经通用能力派发调用。
 	if invoker, ok := pluginService.(interface {
 		InvokeCapability(ctx context.Context, pluginID, key string, payload json.RawMessage) (plugin.CapabilityResult, error)
 	}); ok {
 		service.SetPluginTextTranslator(service.NewPluginCapabilityTextTranslator(invoker.InvokeCapability))
+		// P4-4 扩展类别：summary / quality / classify / asr / theme / notify 选中 Provider 通用派发。
+		service.SetProviderInvoker(service.NewProviderInvoker(providerService, invoker.InvokeCapability))
 	}
 	// P4-1 级联：条目批量删除 / 合并订阅删掉重复条目后，清掉残留的条目级插件数据。
 	entryService.WithPluginDataCleaner(pluginService)
@@ -422,7 +447,6 @@ func main() {
 		service.WithSiteCredentialProfileResolver(service.NewHTTPSiteProfileResolver(clientFactory)),
 	)
 	bilibiliPlayService.SetSiteCredential(siteCredentialService)
-	favoriteRepo := repository.NewFavoriteRepository(dbConn)
 	favoriteService := service.FavoriteService(service.NewFavoriteService(favoriteRepo, settingsRepo, siteCredentialService, clientFactory).
 		WithReadability(readabilityService).
 		WithAudioResolver(bilibiliPlayService).
@@ -459,6 +483,7 @@ func main() {
 		defer cancel()
 
 		sched.Stop()
+		eventBus.Close()
 		readabilityService.Close()
 		proxyService.Close()
 		// 外部插件子进程要跟着走（SIGTERM → 5s 宽限 → SIGKILL），不留孤儿进程。

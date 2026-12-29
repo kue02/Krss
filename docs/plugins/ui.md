@@ -1,10 +1,10 @@
 # 界面贡献、视图与沙箱 bridge v2
 
-插件可以往 13 个固定挂点插入界面项，也可以注册整个视图页面。外部插件在 `plugin.json` 的 `contributions` / `views` 里声明；编译进二进制的插件实现 `ContributionsProvider` / `ViewProvider` 后由宿主聚合，两者走同一套结构。
+插件可以往 16 个固定挂点插入界面项，也可以注册整个视图页面。外部插件在 `plugin.json` 的 `contributions` / `views` 里声明；编译进二进制的插件实现 `ContributionsProvider` / `ViewProvider` 后由宿主聚合，两者走同一套结构。
 
 沙箱页面与宿主之间的 postMessage 协议当前为 **bridge v2**：`krss.version === 2`，与宿主 `BRIDGE_VERSION = 2`（`frontend/src/plugins/bridge.ts`）对齐。SDK 脚本在 `sdk/ui/bridge.js`，不引依赖、不给插件塞构建链，`<script src="./bridge.js">` 之后直接用 `window.krss`。
 
-## 13 个挂点（surface）
+## 16 个挂点（surface）
 
 | Surface | 位置 |
 | --- | --- |
@@ -21,10 +21,13 @@
 | `view.toolbar` | 条目列表工具栏 |
 | `entry.detail.footer` | 条目详情页底部富面板（沙箱 iframe，不是按钮） |
 | `feed.edit` | 订阅编辑弹窗富面板（沙箱 iframe，不是按钮） |
+| `add-feed.source` | 添加订阅源页面的插件来源入口（动作按钮 / 声明式 Modal / 沙箱面板；无条目上下文，`selection` 传空） |
+| `reader.sidebar` | 文章阅读器正文栏侧边区块（动作入口 / 沙箱面板，位于评论面板之上） |
+| `entry.detail.sidebar` | 条目详情页侧边区块（动作入口 / 沙箱面板，与 `entry.detail.footer` 并存、位于其上） |
 
-以上 12 个普通挂点是「按钮 / 菜单项」，点下去走 `action` → `Invoke`；其中 `settings.section` 也可声明为**富面板**或**宿主声明式面板**（见下）。`entry.detail.footer` / `feed.edit` 固定是**富面板**：贡献带 `page` 指向插件自带的 HTML，宿主渲染成 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` 的 iframe，不带 `action`。`page` 只允许出现在 `entry.detail.footer`、`settings.section` 与 `feed.edit` 三个挂点，塞进别的挂点（或 `feed.edit` 上不带 `page` 的动作类贡献）会被宿主丢弃并留一条 warn。`page` 富面板还要求插件声明 `ui:custom` 权限；`settings.section` 的宿主声明式面板（`"panel": true` + `action`）不需要 `ui:custom`，不加载 iframe，由宿主用 HeroUI 原生控件直接渲染。
+除富面板挂点外，其余挂点是「按钮 / 菜单项」，点下去走 `action` → `Invoke`；其中 `settings.section` 也可声明为**富面板**或**宿主声明式面板**（见下）。`entry.detail.footer` / `feed.edit` / `reader.sidebar` / `entry.detail.sidebar` / `add-feed.source` 可承载**富面板**：贡献带 `page` 指向插件自带的 HTML，宿主渲染成 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` 的 iframe；这些挂点上不带 `page` 的动作类贡献仍渲染为按钮入口。`page` 只允许出现在 `entry.detail.footer`、`settings.section`、`feed.edit`、`add-feed.source`、`reader.sidebar`、`entry.detail.sidebar`，塞进别的挂点（或 `feed.edit` 上不带 `page` 的动作类贡献）会被宿主丢弃并留一条 warn。`page` 富面板还要求插件声明 `ui:custom` 权限；`settings.section` 的宿主声明式面板（`"panel": true` + `action`）不需要 `ui:custom`，不加载 iframe，由宿主用 HeroUI 原生控件直接渲染。
 
-十一个挂点前端都已接上渲染：
+全部挂点前端都已接上渲染：
 
 - `entry.contextmenu` / `feed.contextmenu` / `folder.contextmenu` / `filter.contextmenu` / `entry.reader.toolbar` / `entry.reader.body` / `entry.list.toolbar` / `filter.editor.footer` → 右键菜单项 / 工具栏按钮（`PluginSlot`）。
 - `settings.section` → 「设置 → 插件」里该插件的设置区：带 `panel: true` + `action` 的渲染成宿主声明式内嵌面板（按 `order` 排序，位于该插件授权区下方，无 iframe/独立滚动容器）；带 `page` 的渲染成沙箱面板；其余交给动作机制。
@@ -32,6 +35,9 @@
 - `view.toolbar` → 条目列表工具栏，接在宿主按钮之后（应用级动作，`selection` 传空）。
 - `entry.detail.footer` → 条目详情页底部富面板。
 - `feed.edit` → 订阅编辑弹窗内的富面板（`SandboxFrame`，`host:init` 带当前订阅上下文 `feed`）。
+- `add-feed.source` → 添加订阅源页面（`FeedUrlForm` 之后）的插件来源入口：动作按钮走 `PluginSlot`，沙箱面板走 `PluginPanel`；无条目 / 订阅上下文，`selection` 传空。
+- `reader.sidebar` → 文章阅读器正文栏侧边区块（`EntryContentBody` 内，评论面板之上；动作入口与沙箱面板，无贡献时整块不占位）。
+- `entry.detail.sidebar` → 视频 / 播客 / 收藏条目详情页侧边区块（`entry.detail.footer` 之上，与评论插件并存；动作入口与沙箱面板，无贡献时整块不占位）。
 
 ## Contribution
 
@@ -66,7 +72,7 @@
 | `fields` | 需要用户填的参数 |
 | `selection` | `none` / `single` / `multi`，缺省 `none` |
 | `refresh` | 调用成功后前端失效哪些缓存 |
-| `page` | 富面板的 HTML 入口（相对 `/api/plugins/<id>/ui/`），只能配 `entry.detail.footer`、`settings.section` 与 `feed.edit` |
+| `page` | 富面板的 HTML 入口（相对 `/api/plugins/<id>/ui/`），只能配 `entry.detail.footer`、`settings.section`、`feed.edit`、`add-feed.source`、`reader.sidebar`、`entry.detail.sidebar` |
 | `panel` | 布尔值，仅 `settings.section`：声明为宿主声明式内嵌面板（配合 `action`，与 `page` 互斥、且不能带 `op`）；宿主调 `action` 取 `kind: "panel"` 的 `PanelSpec` 渲染表单/链接列表，不用 `ui:custom`、不渲染 iframe |
 | `order` | 可选排序；同一挂点内按升序排列（`settings.section` 的富面板用它定先后） |
 | `height` | 可选，仅 `settings.section` 富面板：建议 iframe 高度（px）；宿主收敛到 240–720，缺省 420 |
@@ -214,6 +220,17 @@
 
 `net.get` 只在宿主侧做形状校验（http/https 绝对地址、GET/POST）；白名单 / SSRF / 超时 / 大小上限都在后端代抓端点。当前条目所属订阅会随请求带给宿主，按订阅解析代抓代理（含智能档）。
 
+### 后台任务（`tasks`）
+
+| 调用 | 参数 | 返回 | 所需权限 |
+| --- | --- | --- | --- |
+| `krss.tasks.submit(handler, input?)` | `handler` 非空；`input` 可选（缺省 `null`） | `Promise<Task>`（初始 `queued`） | 无独立权限词；后端按插件归属校验，只操作本插件任务 |
+| `krss.tasks.get(taskId)` | `taskId` 非空 | `Promise<Task>` | 同上 |
+| `krss.tasks.cancel(taskId)` | `taskId` 非空 | `Promise<Task>`（状态 `cancelled`） | 同上 |
+| `krss.tasks.list()` | — | `Promise<Task[]>` | 同上 |
+
+任务处理器由插件在代码 / manifest 声明；bridge 只把沙箱侧调用转成一次带插件令牌的请求，状态轮询与错误透传在后端。`Task` 形状见 `frontend/src/plugins/types.ts`（`id` / `handler` / `status` / `progress` / `output` / `error`）。
+
 ### 界面与导航（`ui` / `navigate`）
 
 | 调用 | 参数 | 返回 | 所需权限 |
@@ -244,6 +261,7 @@ bridge 每条消息对应的权限门（宿主 `frontend/src/plugins/bridge.ts`�
 | `feeds.list` | `plugin:feeds.list` | `feeds:read` 或 `feeds:write` | `permission denied` |
 | `net.get` | `plugin:net.get` | `network` | `permission denied: network` |
 | `actions.invoke` | `plugin:actions.invoke` | 无（限本插件声明动作） | 非本插件动作回 `unknown action` |
+| `tasks.submit/get/cancel/list` | `plugin:tasks.*` | 无（后端按插件归属校验） | 缺 `handler` / `taskId` 本地回错误 |
 | `ui.toast` / `ui.confirm` / `ui.close` / `navigate` | `plugin:ui.toast` / `plugin:ui.confirm` / `plugin:ui.close` / `plugin:navigate` | 无 | — |
 
 `ui:custom` 不对应某条 bridge 消息：它是「能不能访问 `/api/plugins/<id>/ui/*` 沙箱资源、能不能注册 custom 视图」的入口门。
@@ -266,6 +284,10 @@ plugin:entries.query                 {id, filter?, limit?, offset?}
 plugin:feeds.list                    {id}
 plugin:panels.list                   {id, entryId}
 plugin:actions.invoke                {id, actionId, params?}
+plugin:tasks.submit                  {id, handler, input?}
+plugin:tasks.get                     {id, taskId}
+plugin:tasks.cancel                  {id, taskId}
+plugin:tasks.list                    {id}
 plugin:net.get                       {id, url, method?, headers?, body?}
 plugin:ui.toast                      {message}
 plugin:ui.confirm                    {id, title, body}
@@ -288,6 +310,7 @@ host:entries.query.result            {id, entries?, error?}
 host:feeds.result                    {id, feeds?, error?}
 host:panels.result                   {id, panels?, error?}
 host:actions.result                  {id, kind?, message?, payload?, error?}
+host:tasks.result                    {id, task? | tasks?, error?}
 host:confirm.result                  {id, confirmed, error?}
 host:settings.result                 {id, values?, error?}
 host:net.result                      {id, status?, headers?, body?, error?}

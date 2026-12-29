@@ -16,6 +16,22 @@ func TestCheckPluginCompat_MissingFieldsPassThrough(t *testing.T) {
 	require.NoError(t, checkPluginCompat("  ", ""))
 }
 
+func TestCheckPluginCompat_RejectsInvalidSemVer(t *testing.T) {
+	// 形状非法（v 前缀 / 四段 / 缺段 / 非数字）直接拒收，而不是静默通过或崩在分段比较。
+	for _, v := range []string{"v1.4.9", "1.4", "1.4.9.1", "1.4.x", "1.4.9-"} {
+		require.ErrorIs(t, checkPluginCompat(v, ""), ErrPluginVersionInvalid, "sdkVersion=%q", v)
+		require.ErrorIs(t, checkPluginCompat("", v), ErrPluginVersionInvalid, "minHostVersion=%q", v)
+	}
+}
+
+func TestCheckPluginCompatibility_VersionInvalidIssue(t *testing.T) {
+	compat := CheckPluginCompatibility("1.4", "")
+	require.False(t, compat.Compatible)
+	require.Len(t, compat.Issues, 1)
+	require.Equal(t, PluginCompatVersionInvalid, compat.Issues[0].Code)
+	require.Equal(t, "1.4", compat.Issues[0].RequiredVersion)
+}
+
 func TestCheckPluginCompat_MinHostVersion(t *testing.T) {
 	// 当前宿主版本见 config.AppVersion；低于它才拦，等于/高于放行。
 	require.NoError(t, checkPluginCompat("", "0.0.1"))

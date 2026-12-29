@@ -99,6 +99,8 @@ type pluginManifest struct {
 	// Sync 同步源通用订阅能力声明（manifest "sync" 段）：订阅写操作、额外字段、文件夹约束、
 	// 新增订阅路由。宿主只按声明通用路由/渲染/校验，不解释字段语义。
 	Sync *plugin.SyncCapabilities `json:"sync,omitempty"`
+	// Events 插件订阅的宿主事件名（events.go）；缺省 = 不订阅，向后兼容。
+	Events []string `json:"events,omitempty"`
 	// I18n 插件自带字典：lang → key → 文案（K0 · F1）。宿主下发，贡献里用 {"$t":"key"} 引用。
 	I18n map[string]map[string]string `json:"i18n,omitempty"`
 	// Title 插件卡片标题的可选文本引用（审查 P2-10）：`{"$t":"key"}` 或普通字符串。
@@ -437,11 +439,13 @@ func (h *PluginHost) readManifestLocked(dirName string) (pluginManifest, error) 
 		return pluginManifest{}, fmt.Errorf("插件 %s 的 transport=%q 不支持（v1 只有 http）", manifest.ID, manifest.Transport)
 	}
 	manifest.Network = plugin.NormalizeNetworkConfig(manifest.Network)
-	// 图标是插件作者自带资源：manifest.icon 写包内相对路径，解析成宿主公开图标地址；
-	// 没写 / 不是包内合法图片文件 ⇒ 空图标，前端统一渲染默认图标（绝不因图标跳过插件）。
+	// 图标是插件作者声明的资源：manifest.icon 可为包内相对路径或外部 https 网址，
+	// 都解析成宿主公开图标地址；没写 / 来源非法 ⇒ 空图标，前端统一渲染默认图标（绝不因图标跳过插件）。
 	rawIcon := strings.TrimSpace(manifest.Icon)
 	manifest.Icon = ""
-	if _, err := pluginIconAssetPath(filepath.Join(h.dir, dirName), rawIcon); err == nil {
+	if _, extOK := pluginIconExternalURL(rawIcon); extOK {
+		manifest.Icon = pluginIconURL(dirName)
+	} else if _, err := pluginIconAssetPath(filepath.Join(h.dir, dirName), rawIcon); err == nil {
 		manifest.Icon = pluginIconURL(dirName)
 	}
 	for i := range manifest.PublicRoutes {
@@ -662,6 +666,9 @@ func pluginChildEnv(pluginDir, socketPath, token, id, apiBase string, remoteAcce
 		"SSL_CERT_FILE", "SSL_CERT_DIR",
 		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
 		"http_proxy", "https_proxy", "no_proxy", "all_proxy",
+		// 评论插件的本地调试上游（仅本地预览 / 端到端测试用；默认不设置，设置后插件直连
+		// 该 base 替代官方地址，不改变正常链路由宿主 /net 代抓）。
+		"KRSS_BILICOMMENTS_API_BASE", "KRSS_ZHIHUCOMMENTS_API_BASE", "KRSS_YOUTUBECOMMENTS_API_BASE",
 	}
 	proxyKeys := map[string]bool{
 		"HTTP_PROXY": true, "HTTPS_PROXY": true, "ALL_PROXY": true,
@@ -888,6 +895,7 @@ func (h *PluginHost) registerLocked(p *externalPluginProcess) error {
 	remote = plugin.AttachTitle(remote, p.manifest.Title)
 	remote = plugin.AttachIcon(remote, p.manifest.Icon)
 	remote = plugin.AttachPublicRoutes(remote, p.manifest.PublicRoutes)
+	remote = plugin.AttachEvents(remote, p.manifest.Events)
 	h.registry.Unregister(p.id) // 幂等：换一份适配器（旧 client 可能已死）
 	if err := h.registry.Register(remote); err != nil {
 		return fmt.Errorf("注册外部插件失败: %w", err)
@@ -1215,14 +1223,25 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	if manifest.Name == "" || manifest.Version == "" {
 		return "", fmt.Errorf("%w：plugin.json 的 name/version 不能为空", ErrPluginPackageInvalid)
 	}
-	// 图标不做白名单/路径校验拒收：icon 只是包内图标文件引用，安装后由 host 解析；
-	// 没提供或文件不存在时前端统一显示默认图标，不影响安装。
+	if err := ValidateStrictSemVer(manifest.Version); err != nil {
+		return "", fmt.Errorf("%w: version %v", ErrPluginPackageInvalid, err)
+	}
+	// 图标不做白名单/路径校验拒收：icon 可为包内相对路径或外部 https 网址，安装后由
+	// host 解析；没提供或来源非法时前端统一显示默认图标，不影响安装。
 	manifest.Icon = strings.TrimSpace(manifest.Icon)
 	if manifest.Transport == "" {
 		manifest.Transport = plugin.TransportHTTP
 	}
 	if manifest.Transport != plugin.TransportHTTP {
 		return "", fmt.Errorf("%w：transport=%q 不支持（v1 只有 http）", ErrPluginPackageInvalid, manifest.Transport)
+	}
+	// 兼容声明形状校验：sdkVersion / minHostVersion 必须是严格 SemVer（缺省放行旧插件）；
+	// 非法形状在安装前就拒收并给出明确错误，而不是静默通过或走到分段比较时崩。
+	if err := ValidateStrictSemVer(manifest.SDKVersion); err != nil {
+		return "", fmt.Errorf("%w: sdkVersion %v", ErrPluginPackageInvalid, err)
+	}
+	if err := ValidateStrictSemVer(manifest.MinHostVersion); err != nil {
+		return "", fmt.Errorf("%w: minHostVersion %v", ErrPluginPackageInvalid, err)
 	}
 	// 兼容校验：SDK 版本 / 最低宿主版本不满足直接拒收（字段缺省的旧插件放行）。
 	if err := checkPluginCompat(manifest.SDKVersion, manifest.MinHostVersion); err != nil {

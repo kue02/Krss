@@ -49,6 +49,7 @@
   不继承真实用户 HOME / 临时目录；插件凭环境变量定位到用户配置 / 缓存目录的路径被切断。
 - 代理 URL 里内嵌的 `user:pass@` 会被**剥掉**再下发，避免把宿主代理凭据泄漏给插件。
 - 宿主注入四个 `KRSS_PLUGIN_SOCKET / TOKEN / ID / API`，其余宿主变量（数据库口令、第三方 key 等）不进插件环境。
+- 仅 `KRSS_BILICOMMENTS_API_BASE` / `KRSS_ZHIHUCOMMENTS_API_BASE` / `KRSS_YOUTUBECOMMENTS_API_BASE` 三个**本地预览调试变量**按白名单透传（默认未设置；设置后评论插件直连该上游 base 替代官方地址，不携带任何宿主机密，正常生产链路不设置、仍走宿主 `/net` 代抓）。
 
 ### 2.4 资源限制（宿主侧强制，覆盖旧 SDK 插件）
 
@@ -107,8 +108,9 @@
 - 中间件只在以下三条路径放行插件 token，且 token 换回的插件 id **必须等于路径里的 id**（一枚 token 只能碰自己）：
   - `GET/PUT/DELETE /api/plugins/<自己>/data/...`（插件专属 KV）
   - `POST /api/plugins/<自己>/net`（宿主代抓出网）
-  - `GET /api/plugins/<自己>/host/{feeds,folders,filters,entries}`（宿主通用只读数据 API；只放行这四个固定端点、不开放子路径，且按插件启用状态 + 用户已授予的 `feeds:read` / `filters:read` / `entries:read` / `entries:full` 逐项门禁，不返回凭证 / 代理配置）
-- 其余路由（`/settings`、`/net/audit`、`/net/hosts`、`/entries`、市场 / 授权 / 凭证接口等）一律要登录态 JWT，插件 token 不认。
+  - `/api/plugins/<自己>/host/{feeds,folders,filters,entries,credentials,themes}...`（宿主数据 / 凭证 / 写 API / 主题库；首段为这六类及其子路径，且按插件启用状态 + 用户已授予的对应权限逐项门禁：只读 `feeds:read` / `filters:read` / `entries:read` / `entries:full` / `theme:read`，写 `entries:write` / `feeds:write` / `folders:write` / `filters:write`，凭证 `credentials`，主题删除 `theme.write`（内置主题不可删）；不返回凭证 / 代理配置）
+- 其余路由（`/settings`、`/net/audit`、`/net/hosts`、`/entries`、市场 / 授权 / 前端登录态凭证接口 `/api/plugins/:id/credentials` 等）一律要登录态 JWT，插件 token 不认。
+- 宿主写 API（条目状态、订阅 / 文件夹 / 规则增删改移）与插件 token 凭证读写走同一套启用 + 权限门禁：未声明或未授予对应权限返回 403，目标实体不存在返回 404；插件进程不会改动未授权的宿主数据。
 - 用户显式放行主机的读写接口 `GET/POST/DELETE /api/plugins/:id/net/hosts` 挂在 JWT 登录态组里，只能由本机用户在插件页操作；插件进程自己不能调。
 - socket 上每个请求都校验 `X-Krss-Plugin-Token`；token 每次 spawn 重新生成，停用 / 崩溃后旧 token 失效。
 
@@ -121,6 +123,14 @@
 - **公开链接基地址**：`baseUrl` 由宿主按 `X-Forwarded-Proto` / `X-Forwarded-Host`（仅语法校验）回退 `Host` 拼出，用于 Atom 自链接等；直连部署不要信任客户端传入的转发头，反向代理必须回写并剥离客户端伪造值。单个尾斜杠（`<prefix>/<path>/`）允许透传，双斜杠仍拒绝。
 - **前缀冲突**：保留顶层段（`api` / `swagger` / `mcp` / `health` / `ws` / `pprof` / `icons` / `fonts` / `static` / `assets`）禁止声明；多插件前缀相等或互为嵌套时在安装校验与注册表注册两处直接拒绝，避免路由劫持 / 归属歧义。
 - **插件侧责任**：公开 HTML 必须自行转义所有用户/订阅数据、不把 token 或设置写进页面；建议按 `Cache-Control: no-store` 语义处理撤销 / 过期（过期 410、撤销 / 目标缺失 404）。
+
+### 2.5.2 收藏来源 / MCP 工具 / 搜索扩展 / 评论来源的授权与隔离
+
+- **授权门在调用处生效**：宿主枚举与调用前都校验插件已启用且已授予对应权限词——收藏拉取 `favorites.sync`、取消收藏 `favorites.write`、MCP 工具 `mcp.tool`、搜索补充 `search.provider`、评论数据 `comments.provider`；主题库只读 `theme:read`、删除 `theme.write`。未授权不出现在清单里，直调对应能力 403。
+- **停用即消失**：插件停用 / 卸载后，其收藏来源、MCP 工具、搜索来源、评论来源从宿主枚举移除；本地已落库的收藏条目不再由该来源刷新。
+- **故障隔离**：MCP 工具按工具名路由；搜索 / 收藏拉取中单插件失败或超时只跳过该插件并记日志，不拖垮本地搜索与其它来源。搜索命中单独放在 `providerHits` 字段，不混入本地条目结果。评论拉取单插件失败 / 超时 / panic 归一成 `CommentError` 随 200 返回，不抛 5xx。
+- **数据边界**：收藏条目投影只取标题 / 链接 / 作者 / 摘要 / 配图等展示字段；插件拿不到站点凭证、Cookie 或其它订阅私有字段。主题库只能读 / 删导入条目，内置主题受保护不可删。
+- **评论渲染口径**：评论正文按**纯文本**渲染（换行保留），宿主不解析其中的 HTML / Markdown；头像与主页 URL 仅放行 http/https，`javascript:` / `data:` 等 scheme 一律清空；评论插件所需站点登录态走宿主站点凭证库（`credentials` 门），插件不直接接触 Cookie。
 
 ### 2.6 包签名与本地上传确认
 
@@ -141,6 +151,17 @@
 **本地上传确认**：本地 zip 不携带 detached 签名，一律按未签名包处理，不再被自动视为显式信任。`enforce` 策略下未签名上传直接拒绝；`off` 策略显式不要求签名、不卡确认；`warn` 策略下必须由用户在前端确认弹窗里显式同意，请求带 `acknowledgeUnsigned=true`（表单字段）才放行，缺确认回 400（`code=plugin_upload_unsigned_ack_required`）。装上后仍默认停用，需用户再手动启用。
 
 > 剩余边界：内置官方公钥要在真正发布签名体系落地后，由发布流水线把对应公钥经 ldflags 注入发布构建；仓库内不存放官方私钥，也不伪造测试签名冒充生产签名。
+
+### 2.7 外部图标拉取（manifest `icon` / 市场 `iconUrl`）
+
+插件 manifest 的外部 `https://` 图标与发现页 registry 的 `iconUrl`，都由宿主代理拉取并按 URL 内存缓存，**不 302 跳转**——避免把用户 IP / 网络环境暴露给第三方站点。
+
+- **Scheme / 形态**：仅 `https://`；拒绝 `http` / `data` / `file` / `javascript` / `ftp` 等 scheme，拒绝含 userinfo（`user:pass@`）、空白、超长与非法 host 的地址。
+- **SSRF 防护**：出网前用主机守卫校验目标地址，解析后拒绝回环 / 私网 / ULA / 链路本地 / 保留段；每条重定向逐跳复核，跳到非 https 或私网地址即拒绝；拨号阶段复用出网客户端的 `GuardedDialContext`（校验后 IP 直连），堵住预检查与真正拨号两次解析之间的 DNS rebinding 窗口。
+- **资源上限**：单次超时 10 秒；响应体上限 2MB；仅接受 `image/*` 图片类型，缺省 / octet-stream 时按内容嗅探 SVG，其它类型（`text/plain`、HTML 等）拒绝。
+- **缓存**：成功结果缓存 10 分钟，失败结果短缓存 30 秒（避免刷新即回源打第三方）；插件被卸载 / 停用后对应本机图标直接 404，外部缓存条目随 TTL 自然过期。
+- **响应头**：与包内图标一致——`X-Content-Type-Options: nosniff`、`Cache-Control: no-cache`；SVG 额外挂 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`，防止直接打开 SVG 文档时跑脚本 / 偷登录态。
+- **失败口径**：未配置地址、拉取失败、类型 / 大小不合规一律 404，前端回落统一默认图标，不阻断插件安装或市场展示。
 
 ## 3. OS 级沙箱现状
 

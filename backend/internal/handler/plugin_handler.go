@@ -9,8 +9,6 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -66,6 +64,9 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins", h.List)
 	// 远程访问（Cloudflare 隧道 / Tailscale）插件清单（与 /plugins 同一鉴权作用域）。
 	g.GET("/remote-access", h.RemoteAccess)
+	// 评论区（comments.provider）：条目顶层评论 + 楼中楼回复。
+	g.POST("/entries/:id/comments", h.EntryComments)
+	g.POST("/entries/:id/comments/replies", h.EntryCommentReplies)
 	// 清单里的固定段：必须在 /plugins/:id 之前注册
 	g.GET("/plugins/contributions", h.ListContributions)
 	g.GET("/plugins/views", h.ListViews)
@@ -83,6 +84,7 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/market", h.Market)
 	g.GET("/plugins/market/search", h.SearchMarket)
 	g.GET("/plugins/market/readme", h.MarketReadme)
+	g.GET("/plugins/market/icon/:id", h.MarketIcon)
 	g.GET("/plugins/market/mirrors", h.MarketMirrors)
 	g.PUT("/plugins/market/mirrors", h.MarketMirrors)
 	g.POST("/plugins/market/install", h.InstallFromMarket)
@@ -112,6 +114,28 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/:id/host/folders", h.PluginHostFolders)
 	g.GET("/plugins/:id/host/filters", h.PluginHostFilters)
 	g.GET("/plugins/:id/host/entries", h.PluginHostEntries)
+	// 站点凭证（插件 token 域，复用站点共享凭证层）：GET 读声明站点字段，PUT 写字段。
+	g.GET("/plugins/:id/host/credentials", h.PluginHostCredentials)
+	g.PUT("/plugins/:id/host/credentials", h.PluginHostSaveCredentials)
+	// 通用宿主写 API（插件 token 域）：条目状态 / 订阅 / 文件夹 / 规则，按权限门执行。
+	g.POST("/plugins/:id/host/entries/:entryId/read", h.PluginHostEntryMarkRead)
+	g.POST("/plugins/:id/host/entries/:entryId/starred", h.PluginHostEntryMarkStarred)
+	g.POST("/plugins/:id/host/feeds", h.PluginHostCreateFeed)
+	g.PUT("/plugins/:id/host/feeds/:feedId", h.PluginHostUpdateFeed)
+	g.POST("/plugins/:id/host/feeds/:feedId/move", h.PluginHostMoveFeed)
+	g.DELETE("/plugins/:id/host/feeds/:feedId", h.PluginHostDeleteFeed)
+	g.POST("/plugins/:id/host/folders", h.PluginHostCreateFolder)
+	g.PUT("/plugins/:id/host/folders/:folderId", h.PluginHostUpdateFolder)
+	g.POST("/plugins/:id/host/folders/:folderId/move", h.PluginHostMoveFolder)
+	g.DELETE("/plugins/:id/host/folders/:folderId", h.PluginHostDeleteFolder)
+	g.POST("/plugins/:id/host/filters", h.PluginHostCreateFilter)
+	g.PUT("/plugins/:id/host/filters/:filterId", h.PluginHostUpdateFilter)
+	g.POST("/plugins/:id/host/filters/:filterId/toggle", h.PluginHostToggleFilter)
+	g.DELETE("/plugins/:id/host/filters/:filterId", h.PluginHostDeleteFilter)
+	// 主题库（token 域）：列出 / 读取 / 删除导入主题（theme:read；删除需 theme.write）。
+	g.GET("/plugins/:id/host/themes", h.PluginHostThemes)
+	g.GET("/plugins/:id/host/themes/:themeId", h.PluginHostTheme)
+	g.DELETE("/plugins/:id/host/themes/:themeId", h.PluginHostDeleteTheme)
 	// 网络代抓（视频评论插件的地基，规格 §3）：同 /plugins/:id/data/* 一样走登录态 JWT。
 	// 插件在沙箱里不能联网，由宿主按白名单 + SSRF 拦截代抓第三方 API。
 	g.POST("/plugins/:id/net", h.PluginNet)
@@ -148,56 +172,65 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/:id/ui/*", h.GetUIAssets)
 }
 
-// RegisterPublicRoutes 公开只读路由：插件包内图标给 <img> 用，不能带 Authorization 头。
-// 只暴露插件作者打包进插件目录的静态图片文件，不暴露插件数据 / 设置 / 动作。
+// RegisterPublicRoutes 公开只读路由：插件图标（包内文件或宿主代理的外部网址）给 <img> 用，
+// 不能带 Authorization 头。只暴露图标字节，不暴露插件数据 / 设置 / 动作。
 func (h *PluginHandler) RegisterPublicRoutes(g *echo.Group) {
 	g.GET("/plugin-icons/:id", h.GetPluginIcon)
 }
 
-type pluginIconFileProvider interface {
-	PluginIconFile(id string) (string, error)
+type pluginIconAssetProvider interface {
+	PluginIconAsset(ctx context.Context, id string) (service.IconAsset, error)
 }
 
-var pluginIconTypes = map[string]string{
-	".svg":  "image/svg+xml",
-	".png":  "image/png",
-	".jpg":  "image/jpeg",
-	".jpeg": "image/jpeg",
-	".webp": "image/webp",
-	".gif":  "image/gif",
-	".ico":  "image/x-icon",
-	".avif": "image/avif",
-}
-
-func (h *PluginHandler) GetPluginIcon(c echo.Context) error {
-	provider, ok := h.service.(pluginIconFileProvider)
-	if !ok {
-		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
-	}
-	path, err := provider.PluginIconFile(c.Param("id"))
-	if err != nil {
-		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
-	}
-	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 2<<20 {
-		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
-	}
-	contentType, ok := pluginIconTypes[strings.ToLower(filepath.Ext(path))]
-	if !ok {
-		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
-	}
-	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
-	c.Response().Header().Set("Cache-Control", "no-cache")
+// pluginIconHeaders 图标响应统一安全头：禁 MIME 嗅探、不缓存；SVG 额外挂 CSP 禁脚本 / 外链。
+func pluginIconHeaders(contentType string, h *echo.Response) {
+	h.Header().Set("X-Content-Type-Options", "nosniff")
+	h.Header().Set("Cache-Control", "no-cache")
 	if contentType == "image/svg+xml" {
 		// SVG 作为图片被 <img> 加载时不会执行脚本；但用户直接打开图标地址时是同源 SVG 文档，
 		// 用 CSP 禁掉脚本 / 外链，避免恶意插件借图标页偷宿主登录态。
-		c.Response().Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+		h.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
 	}
-	return c.Blob(http.StatusOK, contentType, data)
+}
+
+func (h *PluginHandler) GetPluginIcon(c echo.Context) error {
+	provider, ok := h.service.(pluginIconAssetProvider)
+	if !ok {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	asset, err := provider.PluginIconAsset(c.Request().Context(), c.Param("id"))
+	if err != nil {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	pluginIconHeaders(asset.ContentType, c.Response())
+	return c.Blob(http.StatusOK, asset.ContentType, asset.Data)
+}
+
+// pluginMarketIconProvider 发现页（未安装插件）市场图标的代理拉取入口。
+type pluginMarketIconProvider interface {
+	FetchPluginMarketIcon(ctx context.Context, id string) (service.IconAsset, error)
+}
+
+// MarketIcon godoc
+// @Summary 按需拉取发现页市场图标（registry iconUrl）
+// @Description 清单里只放 iconUrl，打开发现页时由宿主代理拉取并按 URL 缓存；返回图片字节，未配置 / 拉取失败返回 404。
+// @Tags plugins
+// @Produce image/*
+// @Param id path string true "市场条目插件 id"
+// @Success 200 {file} binary
+// @Failure 404 {object} errorResponse "未配置图标或拉取失败"
+// @Router /api/plugins/market/icon/{id} [get]
+func (h *PluginHandler) MarketIcon(c echo.Context) error {
+	provider, ok := h.service.(pluginMarketIconProvider)
+	if !ok {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "market icon not found"})
+	}
+	asset, err := provider.FetchPluginMarketIcon(c.Request().Context(), c.Param("id"))
+	if err != nil {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "market icon not found"})
+	}
+	pluginIconHeaders(asset.ContentType, c.Response())
+	return c.Blob(http.StatusOK, asset.ContentType, asset.Data)
 }
 
 type pluginCatalogResponse struct {

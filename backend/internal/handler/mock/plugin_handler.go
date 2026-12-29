@@ -19,43 +19,82 @@ import (
 	gomock "go.uber.org/mock/gomock"
 )
 
-// MockpluginIconFileProvider is a mock of pluginIconFileProvider interface.
-type MockpluginIconFileProvider struct {
+// MockpluginIconAssetProvider is a mock of pluginIconAssetProvider interface.
+type MockpluginIconAssetProvider struct {
 	ctrl     *gomock.Controller
-	recorder *MockpluginIconFileProviderMockRecorder
+	recorder *MockpluginIconAssetProviderMockRecorder
 	isgomock struct{}
 }
 
-// MockpluginIconFileProviderMockRecorder is the mock recorder for MockpluginIconFileProvider.
-type MockpluginIconFileProviderMockRecorder struct {
-	mock *MockpluginIconFileProvider
+// MockpluginIconAssetProviderMockRecorder is the mock recorder for MockpluginIconAssetProvider.
+type MockpluginIconAssetProviderMockRecorder struct {
+	mock *MockpluginIconAssetProvider
 }
 
-// NewMockpluginIconFileProvider creates a new mock instance.
-func NewMockpluginIconFileProvider(ctrl *gomock.Controller) *MockpluginIconFileProvider {
-	mock := &MockpluginIconFileProvider{ctrl: ctrl}
-	mock.recorder = &MockpluginIconFileProviderMockRecorder{mock}
+// NewMockpluginIconAssetProvider creates a new mock instance.
+func NewMockpluginIconAssetProvider(ctrl *gomock.Controller) *MockpluginIconAssetProvider {
+	mock := &MockpluginIconAssetProvider{ctrl: ctrl}
+	mock.recorder = &MockpluginIconAssetProviderMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockpluginIconFileProvider) EXPECT() *MockpluginIconFileProviderMockRecorder {
+func (m *MockpluginIconAssetProvider) EXPECT() *MockpluginIconAssetProviderMockRecorder {
 	return m.recorder
 }
 
-// PluginIconFile mocks base method.
-func (m *MockpluginIconFileProvider) PluginIconFile(id string) (string, error) {
+// PluginIconAsset mocks base method.
+func (m *MockpluginIconAssetProvider) PluginIconAsset(ctx context.Context, id string) (service.IconAsset, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "PluginIconFile", id)
-	ret0, _ := ret[0].(string)
+	ret := m.ctrl.Call(m, "PluginIconAsset", ctx, id)
+	ret0, _ := ret[0].(service.IconAsset)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// PluginIconFile indicates an expected call of PluginIconFile.
-func (mr *MockpluginIconFileProviderMockRecorder) PluginIconFile(id any) *gomock.Call {
+// PluginIconAsset indicates an expected call of PluginIconAsset.
+func (mr *MockpluginIconAssetProviderMockRecorder) PluginIconAsset(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PluginIconFile", reflect.TypeOf((*MockpluginIconFileProvider)(nil).PluginIconFile), id)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PluginIconAsset", reflect.TypeOf((*MockpluginIconAssetProvider)(nil).PluginIconAsset), ctx, id)
+}
+
+// MockpluginMarketIconProvider is a mock of pluginMarketIconProvider interface.
+type MockpluginMarketIconProvider struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginMarketIconProviderMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginMarketIconProviderMockRecorder is the mock recorder for MockpluginMarketIconProvider.
+type MockpluginMarketIconProviderMockRecorder struct {
+	mock *MockpluginMarketIconProvider
+}
+
+// NewMockpluginMarketIconProvider creates a new mock instance.
+func NewMockpluginMarketIconProvider(ctrl *gomock.Controller) *MockpluginMarketIconProvider {
+	mock := &MockpluginMarketIconProvider{ctrl: ctrl}
+	mock.recorder = &MockpluginMarketIconProviderMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginMarketIconProvider) EXPECT() *MockpluginMarketIconProviderMockRecorder {
+	return m.recorder
+}
+
+// FetchPluginMarketIcon mocks base method.
+func (m *MockpluginMarketIconProvider) FetchPluginMarketIcon(ctx context.Context, id string) (service.IconAsset, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FetchPluginMarketIcon", ctx, id)
+	ret0, _ := ret[0].(service.IconAsset)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FetchPluginMarketIcon indicates an expected call of FetchPluginMarketIcon.
+func (mr *MockpluginMarketIconProviderMockRecorder) FetchPluginMarketIcon(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchPluginMarketIcon", reflect.TypeOf((*MockpluginMarketIconProvider)(nil).FetchPluginMarketIcon), ctx, id)
 }
 
 // MockpluginSizeProvider is a mock of pluginSizeProvider interface.

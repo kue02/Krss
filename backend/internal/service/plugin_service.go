@@ -83,6 +83,11 @@ type PluginService interface {
 	DeleteOrphanPluginData(ctx context.Context) (int64, error)
 	// RemoteAccessList 聚合全部声明 remote.access 的插件及其隧道状态（按 pluginId 排序）。
 	RemoteAccessList(ctx context.Context) (RemoteAccessListResult, error)
+	// EntryComments 拉取某条目顶层评论（comments.provider）。未命中可用来源回 available:false；
+	// 命中后插件失败 / 超时 / panic 归一成 CommentError 写进 result.Error（HTTP 仍 200，available:true）。
+	EntryComments(ctx context.Context, entryID int64, req CommentQuery) (*CommentsResult, error)
+	// EntryCommentReplies 拉取某顶层评论的楼中楼回复；rootID 为空回 ErrInvalid。
+	EntryCommentReplies(ctx context.Context, entryID int64, req CommentReplyQuery) (*CommentsResult, error)
 }
 
 type pluginService struct {
@@ -100,6 +105,8 @@ type pluginService struct {
 	feedHost PluginFeedHost
 	// feedStats 按 feed id 统计条目数/星标数（RSSHub review detail 展示用）。
 	feedStats PluginFeedStatsReader
+	// favorites 收藏读取（收藏详情评论区按 favorite:<id> 定位原站 URL）；nil = 不支持收藏评论目标。
+	favorites FavoriteCommentReader
 	// data 插件专属数据（56-19，迁移 34 的表）。nil = 该部署没开这块（调用回 ErrPluginDataUnavailable）。
 	data repository.PluginDataRepository
 	// net 插件网络代抓（评论插件的地基，规格 §3）：handler 只取插件 + 转调，SSRF / 白名单 / 超时在这里。
@@ -153,6 +160,8 @@ type pluginService struct {
 	pipeline *PipelineRunner
 	// hostData 通用宿主只读数据 API 依赖（feeds/folders/filters/entries）。nil = 未装配。
 	hostData *PluginHostDataDeps
+	// hostWrite 通用宿主写 API 依赖（entries/feeds/folders/filters 写操作）。nil = 未装配。
+	hostWrite *PluginHostWriteDeps
 	// verifySessions 内嵌登录安全验证的短期会话（token → 插件 + 验证描述）。
 	verifyMu       sync.Mutex
 	verifySessions map[string]*pluginLoginVerifySession
@@ -1180,11 +1189,14 @@ const invokeEntryLimit = 100
 
 // 权限名（Meta.Permissions 的合法值，只对外部插件生效）。
 const (
-	permEntriesRead = "entries:read"
-	permEntriesFull = "entries:full"
-	permFeedsRead   = "feeds:read"
-	permFeedsWrite  = "feeds:write"
-	permFiltersRead = "filters:read"
+	permEntriesRead  = "entries:read"
+	permEntriesFull  = "entries:full"
+	permEntriesWrite = "entries:write"
+	permFeedsRead    = "feeds:read"
+	permFeedsWrite   = "feeds:write"
+	permFiltersRead  = "filters:read"
+	permFiltersWrite = "filters:write"
+	permFoldersWrite = "folders:write"
 )
 
 // findContribution 该插件是否在 surface 上声明了这个动作。

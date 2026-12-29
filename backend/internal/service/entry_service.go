@@ -20,8 +20,10 @@ type EntryListParams struct {
 	FolderID    *int64
 	ContentType *string
 	// ViewID 按「保存筛选视图」取条目（filters.kind = view）：作用域与条件都来自视图
-	ViewID       *int64
-	UnreadOnly   bool
+	ViewID     *int64
+	UnreadOnly bool
+	// ReadOnly 仅取已读条目（与 UnreadOnly 互斥）。
+	ReadOnly     bool
 	StarredOnly  bool
 	HasThumbnail bool
 	// IncludeMuted 为 true 时把被规则静音的条目也列出来（默认隐藏）。
@@ -32,8 +34,10 @@ type EntryListParams struct {
 	FoldedOnly bool
 	// PublishedBefore 只取发布时间早于该时刻的条目（MCP mark_all_read 等时间范围筛选用）。
 	PublishedBefore *time.Time
-	Limit           int
-	Offset          int
+	// PublishedAfter 只取发布时间晚于该时刻的条目（与 PublishedBefore 组成区间）。
+	PublishedAfter *time.Time
+	Limit          int
+	Offset         int
 }
 
 // EntrySearchParams 搜索增强的参数（service 层自有的类型，避免把 repository 类型暴露到 handler）。
@@ -58,6 +62,8 @@ type EntrySearchHit struct {
 type EntrySearchResult struct {
 	Hits  []EntrySearchHit
 	Total int
+	// ProviderHits 插件扩展来源补充命中（search.provider）；本地搜索失败不影响这里。
+	ProviderHits []plugin.SearchHit
 }
 
 // ViewMatchedFeed 「保存筛选视图」当前命中的订阅聚合：某订阅在这个视图下当前有多少条内容。
@@ -291,6 +297,12 @@ func (s *entryService) SearchEntries(ctx context.Context, params EntrySearchPara
 	for i, hit := range repoResult.Hits {
 		result.Hits[i] = EntrySearchHit{Entry: hit.Entry, Snippet: hit.Snippet}
 	}
+	// 插件搜索扩展来源（search.provider）：失败 / 超时的插件已在桥接内跳过，这里不阻断本地结果。
+	if bridge := pluginExtBridge(); bridge != nil {
+		if hits, err := bridge.SearchQuery(ctx, params.Keyword); err == nil {
+			result.ProviderHits = hits
+		}
+	}
 	return result, nil
 }
 
@@ -349,12 +361,14 @@ func (s *entryService) List(ctx context.Context, params EntryListParams) ([]mode
 		FolderID:        params.FolderID,
 		ContentType:     params.ContentType,
 		UnreadOnly:      params.UnreadOnly,
+		ReadOnly:        params.ReadOnly,
 		StarredOnly:     params.StarredOnly,
 		HasThumbnail:    params.HasThumbnail,
 		IncludeMuted:    params.IncludeMuted,
 		MutedOnly:       params.MutedOnly,
 		FoldedOnly:      params.FoldedOnly,
 		PublishedBefore: params.PublishedBefore,
+		PublishedAfter:  params.PublishedAfter,
 		Limit:           limit,
 		Offset:          params.Offset,
 		ContentTruncate: contentTruncate,
@@ -365,8 +379,17 @@ func (s *entryService) List(ctx context.Context, params EntryListParams) ([]mode
 		logger.Error("entry list failed", "module", "service", "action", "list", "resource", "entry", "result", "failed", "error", err)
 		return nil, err
 	}
+	entries = s.applyRankPipeline(ctx, entries)
 	logger.Debug("entry list", "module", "service", "action", "list", "resource", "entry", "result", "ok", "count", len(entries))
 	return entries, nil
+}
+
+// applyRankPipeline 跑 rank 阶段：插件按权重调整条目顺序。无编排器 / 未表态时原样返回（零回归）。
+func (s *entryService) applyRankPipeline(ctx context.Context, entries []model.Entry) []model.Entry {
+	if s.pipeline == nil || len(entries) == 0 {
+		return entries
+	}
+	return s.pipeline.RankEntries(ctx, model.Feed{}, entries)
 }
 
 // Count 返回与 List 同口径的命中总条数（忽略分页参数）。
@@ -387,12 +410,14 @@ func (s *entryService) Count(ctx context.Context, params EntryListParams) (int, 
 		FolderID:        params.FolderID,
 		ContentType:     params.ContentType,
 		UnreadOnly:      params.UnreadOnly,
+		ReadOnly:        params.ReadOnly,
 		StarredOnly:     params.StarredOnly,
 		HasThumbnail:    params.HasThumbnail,
 		IncludeMuted:    params.IncludeMuted,
 		MutedOnly:       params.MutedOnly,
 		FoldedOnly:      params.FoldedOnly,
 		PublishedBefore: params.PublishedBefore,
+		PublishedAfter:  params.PublishedAfter,
 	}
 	total, err := s.entries.Count(ctx, filter)
 	if err != nil {
