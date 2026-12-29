@@ -59,7 +59,7 @@ func TestPluginMarketHandler_MarketIcon(t *testing.T) {
 		} `json:"plugins"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &list))
-	require.Len(t, list.Plugins, 3, "内置默认包 + 两个市场插件")
+	require.Len(t, list.Plugins, 2, "两个市场插件")
 	barkIndex := -1
 	for i, item := range list.Plugins {
 		if item.ID == "bark" {

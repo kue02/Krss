@@ -691,6 +691,21 @@ func (mr *MockpluginMarketMockRecorder) InstallFromMarket(ctx, id, version any) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InstallFromMarket", reflect.TypeOf((*MockpluginMarket)(nil).InstallFromMarket), ctx, id, version)
 }
 
+// InstallFromMarketSource mocks base method.
+func (m *MockpluginMarket) InstallFromMarketSource(ctx context.Context, id, version, source string) ([]plugin.CatalogItem, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InstallFromMarketSource", ctx, id, version, source)
+	ret0, _ := ret[0].([]plugin.CatalogItem)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// InstallFromMarketSource indicates an expected call of InstallFromMarketSource.
+func (mr *MockpluginMarketMockRecorder) InstallFromMarketSource(ctx, id, version, source any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InstallFromMarketSource", reflect.TypeOf((*MockpluginMarket)(nil).InstallFromMarketSource), ctx, id, version, source)
+}
+
 // Market mocks base method.
 func (m *MockpluginMarket) Market(ctx context.Context) ([]service.MarketItem, error) {
 	m.ctrl.T.Helper()
@@ -812,21 +827,6 @@ func (m *MockpluginBundleManager) ImportBundle(ctx context.Context, rawURL strin
 func (mr *MockpluginBundleManagerMockRecorder) ImportBundle(ctx, rawURL any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ImportBundle", reflect.TypeOf((*MockpluginBundleManager)(nil).ImportBundle), ctx, rawURL)
-}
-
-// InstallDefaultBundleMember mocks base method.
-func (m *MockpluginBundleManager) InstallDefaultBundleMember(ctx context.Context, bundleID, pluginID, version string) ([]plugin.CatalogItem, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "InstallDefaultBundleMember", ctx, bundleID, pluginID, version)
-	ret0, _ := ret[0].([]plugin.CatalogItem)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// InstallDefaultBundleMember indicates an expected call of InstallDefaultBundleMember.
-func (mr *MockpluginBundleManagerMockRecorder) InstallDefaultBundleMember(ctx, bundleID, pluginID, version any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InstallDefaultBundleMember", reflect.TypeOf((*MockpluginBundleManager)(nil).InstallDefaultBundleMember), ctx, bundleID, pluginID, version)
 }
 
 // RemoveImportedBundle mocks base method.

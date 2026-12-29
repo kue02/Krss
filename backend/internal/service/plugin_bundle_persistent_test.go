@@ -28,8 +28,6 @@ type bundlePersistentManager interface {
 	RemoveImportedBundle(ctx context.Context, rawURL string) error
 	AddInstalledBundle(ctx context.Context, id string) (service.MarketItem, error)
 	RemoveInstalledBundle(ctx context.Context, id string, uninstallMembers bool) (service.BundleRemoveResult, error)
-	InstallDefaultBundleMember(ctx context.Context, bundleID, pluginID, version string) ([]plugin.CatalogItem, error)
-	EnsureDefaultBundle(ctx context.Context)
 }
 
 func findBundleMarketItem(items []service.MarketItem, id string) *service.MarketItem {
@@ -125,23 +123,10 @@ func (f *bundleMarketFixture) addPlugin(t *testing.T, id, version string, permis
 	f.mu.Unlock()
 }
 
-func (f *bundleMarketFixture) removePlugin(id string) {
-	f.mu.Lock()
-	delete(f.plugins, id)
-	f.mu.Unlock()
-}
-
 func (f *bundleMarketFixture) setBundles(bundles []map[string]any) {
 	f.mu.Lock()
 	f.bundles = bundles
 	f.mu.Unlock()
-}
-
-func (f *bundleMarketFixture) addDefaultMembers(t *testing.T) {
-	t.Helper()
-	for _, id := range []string{"bilicomments", "youtubecomments", "zhihucomments", "rsshub", "githubavatar"} {
-		f.addPlugin(t, id, "1.0.0", []string{"network"}, []string{"api.example.com"})
-	}
 }
 
 type persistentBundleEnv struct {
@@ -206,174 +191,17 @@ func (e *persistentBundleEnv) manager(t *testing.T) bundlePersistentManager {
 	return m
 }
 
-func TestDefaultBundle_NewInstanceAutoInstallsAndEnables(t *testing.T) {
-	fx := newBundleMarketFixture(t)
-	fx.addDefaultMembers(t)
-	env := newPersistentBundleEnv(t, fx, nil)
-	ctx := context.Background()
-	m := env.manager(t)
-
-	m.EnsureDefaultBundle(ctx)
-
-	catalog, err := env.svc.Catalog(ctx)
-	require.NoError(t, err)
-	require.Len(t, catalog, 5, "默认包 5 个成员都应装上")
-	for _, it := range catalog {
-		require.True(t, it.Enabled, "默认包成员应自动启用：%s", it.ID)
-	}
-	items, err := env.mkt.Market(ctx)
-	require.NoError(t, err)
-	def := findBundleMarketItem(items, service.BuiltinDefaultBundleID)
-	require.NotNil(t, def)
-	require.True(t, def.Default)
-	require.True(t, def.BundleInstalled)
-	require.False(t, def.Installing)
-	require.Empty(t, def.Error)
-	require.Len(t, def.Plugins, 5)
-
-	grants, err := env.grantRepo.List(ctx, "bilicomments")
-	require.NoError(t, err)
-	require.NotEmpty(t, grants, "默认包自动启用应写入授权行")
-	for _, g := range grants {
-		require.Equal(t, "default-bundle", g.GrantedBy)
-	}
-
-	// 移除默认包（仅移除记录保留插件）：之后即使再次启动也不自动重装。
-	res, err := m.RemoveInstalledBundle(ctx, service.BuiltinDefaultBundleID, false)
-	require.NoError(t, err)
-	require.Len(t, res.Plugins, 5, "仅移除插件包应保留已装插件")
-	m.EnsureDefaultBundle(ctx)
-	items, err = env.mkt.Market(ctx)
-	require.NoError(t, err)
-	def = findBundleMarketItem(items, service.BuiltinDefaultBundleID)
-	require.NotNil(t, def)
-	require.False(t, def.BundleInstalled, "用户移除默认包后不应自动重装")
-}
-
-func TestDefaultBundle_ExistingInstanceDoesNotAutoInstall(t *testing.T) {
-	fx := newBundleMarketFixture(t)
-	fx.addDefaultMembers(t)
-	fx.addPlugin(t, "bark", "1.0.0", nil, nil)
-	env := newPersistentBundleEnv(t, fx, nil)
-	ctx := context.Background()
-	_, err := env.mkt.InstallFromMarket(ctx, "bark", "")
-	require.NoError(t, err)
-	m := env.manager(t)
-
-	m.EnsureDefaultBundle(ctx)
-	items, err := env.mkt.Market(ctx)
-	require.NoError(t, err)
-	def := findBundleMarketItem(items, service.BuiltinDefaultBundleID)
-	require.NotNil(t, def)
-	require.False(t, def.BundleInstalled, "老实例升级不自动安装默认包")
-	catalog, err := env.svc.Catalog(ctx)
-	require.NoError(t, err)
-	require.Len(t, catalog, 1)
-
-	// 处理标记已写：即使用户把已有插件卸光，再启动也不会误判成全新实例。
-	_, err = env.svc.Uninstall(ctx, "bark")
-	require.NoError(t, err)
-	m.EnsureDefaultBundle(ctx)
-	items, err = env.mkt.Market(ctx)
-	require.NoError(t, err)
-	def = findBundleMarketItem(items, service.BuiltinDefaultBundleID)
-	require.NotNil(t, def)
-	require.False(t, def.BundleInstalled)
-}
-
-func TestDefaultBundle_PartialInstallRetryOnNextStart(t *testing.T) {
-	fx := newBundleMarketFixture(t)
-	fx.addDefaultMembers(t)
-	fx.removePlugin("zhihucomments") // 首启时官方包尚未上架 / 下载失败
-	env := newPersistentBundleEnv(t, fx, nil)
-	ctx := context.Background()
-	m := env.manager(t)
-
-	m.EnsureDefaultBundle(ctx)
-	catalog, err := env.svc.Catalog(ctx)
-	require.NoError(t, err)
-	require.Len(t, catalog, 4)
-	items, err := env.mkt.Market(ctx)
-	require.NoError(t, err)
-	def := findBundleMarketItem(items, service.BuiltinDefaultBundleID)
-	require.NotNil(t, def)
-	require.True(t, def.BundleInstalled, "失败也要保留安装记录")
-	require.Len(t, def.Plugins, 5)
-
-	// 市场恢复 + 重启后按安装记录快照重试：把缺的成员补上并自动启用。
-	fx.addPlugin(t, "zhihucomments", "1.0.0", []string{"network"}, []string{"api.example.com"})
-	env.rebuildService(t)
-	env.manager(t).EnsureDefaultBundle(ctx)
-	catalog, err = env.svc.Catalog(ctx)
-	require.NoError(t, err)
-	require.Len(t, catalog, 5)
-	for _, it := range catalog {
-		require.True(t, it.Enabled)
-	}
-}
-
-func TestDefaultBundle_UserUninstalledMemberIsNotReinstalledOnRestart(t *testing.T) {
-	fx := newBundleMarketFixture(t)
-	fx.addDefaultMembers(t)
-	env := newPersistentBundleEnv(t, fx, nil)
-	ctx := context.Background()
-	env.manager(t).EnsureDefaultBundle(ctx)
-	catalog, err := env.svc.Catalog(ctx)
-	require.NoError(t, err)
-	require.Len(t, catalog, 5)
-
-	// 用户主动卸载默认包里的一个成员（插件包记录仍在），重启后不得静默重装。
-	_, err = env.svc.Uninstall(ctx, "zhihucomments")
-	require.NoError(t, err)
-	env.rebuildService(t)
-	env.manager(t).EnsureDefaultBundle(ctx)
-	catalog, err = env.svc.Catalog(ctx)
-	require.NoError(t, err)
-	require.Len(t, catalog, 4)
-	for _, it := range catalog {
-		require.NotEqual(t, "zhihucomments", it.ID)
-		require.True(t, it.Enabled)
-	}
-}
-
-func TestDefaultBundle_PendingInstalledMemberRetriesAutoEnable(t *testing.T) {
-	fx := newBundleMarketFixture(t)
-	fx.addPlugin(t, "bilicomments", "1.0.0", []string{"network"}, []string{"api.example.com"})
-	env := newPersistentBundleEnv(t, fx, nil)
-	ctx := context.Background()
-	_, err := env.mkt.InstallFromMarket(ctx, "bilicomments", "")
-	require.NoError(t, err)
-	catalog, err := env.svc.Catalog(ctx)
-	require.NoError(t, err)
-	require.False(t, catalog[0].Enabled, "市场安装默认停用")
-
-	seed := []map[string]any{{
-		"id": service.BuiltinDefaultBundleID, "name": "开箱即用", "tier": "official",
-		"source": "builtin", "default": true,
-		"members":            []map[string]any{{"id": "bilicomments"}},
-		"autoInstallPending": []string{"bilicomments"},
-		"installedAt":        "2026-01-01T00:00:00Z",
-	}}
-	raw, err := json.Marshal(seed)
-	require.NoError(t, err)
-	require.NoError(t, env.settings.Set(ctx, "market.installed_bundles", string(raw)))
-	// 市场里把成员下架，证明补启用路径不需要重新下载安装。
-	fx.removePlugin("bilicomments")
-	env.rebuildService(t)
-	env.manager(t).EnsureDefaultBundle(ctx)
-	catalog, err = env.svc.Catalog(ctx)
-	require.NoError(t, err)
-	require.Len(t, catalog, 1)
-	require.True(t, catalog[0].Enabled, "已装未启用的待补装成员应在下次启动补启用")
-}
-
 func TestRemoveInstalledBundle_UninstallsMergedMembersBeyondSnapshot(t *testing.T) {
 	fx := newBundleMarketFixture(t)
 	fx.addPlugin(t, "bark", "1.0.0", nil, nil)
 	fx.addPlugin(t, "bilicomments", "1.0.0", nil, nil)
+	regURL := fx.server.URL
 	fx.setBundles([]map[string]any{{
 		"id": "combo", "name": "组合",
-		"plugins": []any{map[string]any{"id": "bark"}, map[string]any{"id": "bilicomments"}},
+		"plugins": []any{
+			map[string]any{"url": regURL + "#bark"},
+			map[string]any{"url": regURL + "#bilicomments"},
+		},
 	}})
 	env := newPersistentBundleEnv(t, fx, nil)
 	ctx := context.Background()
@@ -383,7 +211,7 @@ func TestRemoveInstalledBundle_UninstallsMergedMembersBeyondSnapshot(t *testing.
 	require.NoError(t, err)
 	// 本地快照只有 bark；市场合并成员里有 bilicomments（单独安装过），同时卸载应把两者都卸掉。
 	require.NoError(t, env.settings.Set(ctx, "market.installed_bundles",
-		`[{"id":"combo","name":"组合","tier":"official","members":[{"id":"bark"}]}]`))
+		`[{"id":"combo","name":"组合","tier":"official","members":[{"url":"`+regURL+`#bark"}]}]`))
 
 	res, err := env.manager(t).RemoveInstalledBundle(ctx, "combo", true)
 	require.NoError(t, err)
@@ -391,98 +219,14 @@ func TestRemoveInstalledBundle_UninstallsMergedMembersBeyondSnapshot(t *testing.
 	require.Empty(t, res.Plugins, "合并成员里已装的外部插件都应被卸载")
 }
 
-func TestDefaultBundle_UpgradeSnapshotOnlyRetriesExistingMembers(t *testing.T) {
-	fx := newBundleMarketFixture(t)
-	fx.addDefaultMembers(t)
-	env := newPersistentBundleEnv(t, fx, nil)
-	ctx := context.Background()
-	// 模拟旧版本默认包只有两个成员的安装记录（新版本内置清单另外 3 个属于「新增成员」）。
-	seed := []map[string]any{{
-		"id": service.BuiltinDefaultBundleID, "name": "开箱即用", "tier": "official",
-		"source": "builtin", "default": true,
-		"members":            []map[string]any{{"id": "bilicomments"}, {"id": "githubavatar"}},
-		"autoInstallPending": []string{"bilicomments", "githubavatar"},
-		"installedAt":        "2026-01-01T00:00:00Z",
-	}}
-	raw, err := json.Marshal(seed)
-	require.NoError(t, err)
-	require.NoError(t, env.settings.Set(ctx, "market.installed_bundles", string(raw)))
-
-	m := env.manager(t)
-	m.EnsureDefaultBundle(ctx)
-	catalog, err := env.svc.Catalog(ctx)
-	require.NoError(t, err)
-	ids := make([]string, 0, len(catalog))
-	for _, it := range catalog {
-		ids = append(ids, it.ID)
-		require.True(t, it.Enabled)
-	}
-	require.ElementsMatch(t, []string{"bilicomments", "githubavatar"}, ids, "新版内置清单新增成员不应被启动任务静默安装")
-
-	items, err := env.mkt.Market(ctx)
-	require.NoError(t, err)
-	def := findBundleMarketItem(items, service.BuiltinDefaultBundleID)
-	require.NotNil(t, def)
-	require.Len(t, def.Plugins, 5, "详情应合并展示新版内置清单，供用户点补装")
-
-	// 用户确认补装前先更新快照：AddInstalledBundle 把当前并入的新版内置成员写进快照。
-	_, err = m.AddInstalledBundle(ctx, service.BuiltinDefaultBundleID)
-	require.NoError(t, err)
-	items, err = env.mkt.Market(ctx)
-	require.NoError(t, err)
-	def = findBundleMarketItem(items, service.BuiltinDefaultBundleID)
-	require.Len(t, def.Plugins, 5)
-	require.True(t, def.BundleInstalled)
-}
-
-func TestDefaultBundleMemberInstall_AutoEnablesOnlyDefault(t *testing.T) {
-	fx := newBundleMarketFixture(t)
-	fx.addDefaultMembers(t)
-	fx.addPlugin(t, "bark", "1.0.0", []string{"network"}, []string{"api.day.app"})
-	env := newPersistentBundleEnv(t, fx, nil)
-	ctx := context.Background()
-	m := env.manager(t)
-
-	_, err := m.InstallDefaultBundleMember(ctx, "community:other", "bilicomments", "")
-	require.ErrorIs(t, err, service.ErrPluginBundleInvalid)
-	_, err = m.InstallDefaultBundleMember(ctx, service.BuiltinDefaultBundleID, "bark", "")
-	require.ErrorIs(t, err, service.ErrPluginBundleInvalid)
-
-	// 单成员安装（默认包）自动启用，但不会创建插件包安装记录。
-	_, err = m.InstallDefaultBundleMember(ctx, service.BuiltinDefaultBundleID, "bilicomments", "1.0.0")
-	require.NoError(t, err)
-	catalog, err := env.svc.Catalog(ctx)
-	require.NoError(t, err)
-	require.Len(t, catalog, 1)
-	require.True(t, catalog[0].Enabled)
-	items, err := env.mkt.Market(ctx)
-	require.NoError(t, err)
-	def := findBundleMarketItem(items, service.BuiltinDefaultBundleID)
-	require.NotNil(t, def)
-	require.False(t, def.BundleInstalled, "单独装成员不创建包记录")
-
-	// 非默认包 / 普通安装仍保持新装停用。
-	_, err = env.mkt.InstallFromMarket(ctx, "bark", "1.0.0")
-	require.NoError(t, err)
-	catalog, err = env.svc.Catalog(ctx)
-	require.NoError(t, err)
-	var bark plugin.CatalogItem
-	for _, it := range catalog {
-		if it.ID == "bark" {
-			bark = it
-		}
-	}
-	require.Equal(t, "bark", bark.ID)
-	require.False(t, bark.Enabled, "普通插件新装仍默认停用")
-}
-
 func TestAddAndRemoveInstalledBundle(t *testing.T) {
 	fx := newBundleMarketFixture(t)
 	fx.addPlugin(t, "foo", "1.0.0", nil, nil)
 	fx.addPlugin(t, "bar", "1.0.0", nil, nil)
+	regURL := fx.server.URL
 	fx.setBundles([]map[string]any{{
 		"id": "starter", "name": "测试组合", "description": "组合包",
-		"plugins": []map[string]any{{"id": "foo"}, {"id": "bar"}},
+		"plugins": []map[string]any{{"url": regURL + "#foo"}, {"url": regURL + "#bar"}},
 	}})
 	env := newPersistentBundleEnv(t, fx, nil)
 	ctx := context.Background()
@@ -538,8 +282,9 @@ func TestAddAndRemoveInstalledBundle(t *testing.T) {
 func TestRemoveInstalledBundle_SkipsBuiltinMembers(t *testing.T) {
 	fx := newBundleMarketFixture(t)
 	fx.addPlugin(t, "foo", "1.0.0", nil, nil)
+	regURL := fx.server.URL
 	fx.setBundles([]map[string]any{{
-		"id": "with-builtin", "name": "含内置成员", "plugins": []map[string]any{{"id": "foo"}},
+		"id": "with-builtin", "name": "含内置成员", "plugins": []map[string]any{{"url": regURL + "#foo"}},
 	}})
 	env := newPersistentBundleEnv(t, fx, func(reg *plugin.Registry) {
 		require.NoError(t, reg.Register(fakePluginWithAction{
@@ -555,7 +300,7 @@ func TestRemoveInstalledBundle_SkipsBuiltinMembers(t *testing.T) {
 	// 也不应作为失败项返回；外部成员照常卸载。
 	seed := []map[string]any{{
 		"id": "with-builtin", "name": "含内置成员", "tier": "official",
-		"members":     []map[string]any{{"id": "core"}, {"id": "foo"}},
+		"members":     []map[string]any{{"url": regURL + "#core"}, {"url": regURL + "#foo"}},
 		"installedAt": "2026-01-01T00:00:00Z",
 	}}
 	raw, err := json.Marshal(seed)
@@ -582,13 +327,14 @@ func TestImportedBundleRecordSurvivesSourceRemovalAndFailure(t *testing.T) {
 	fx := newBundleMarketFixture(t)
 	fx.addPlugin(t, "bark", "1.0.0", nil, nil)
 	fx.addPlugin(t, "bilicomments", "1.0.0", nil, nil)
+	regURL := fx.server.URL
 	var fail bool
 	bundleSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if fail {
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = w.Write([]byte(`{"schemaVersion":1,"id":"combo","name":"导入组合","description":"说明","plugins":[{"id":"bark"},{"id":"bilicomments"}]}`))
+		_, _ = w.Write([]byte(`{"schemaVersion":1,"id":"combo","name":"导入组合","description":"说明","plugins":[{"url":"`+regURL+`#bark"},{"url":"`+regURL+`#bilicomments"}]}`))
 	}))
 	defer bundleSrv.Close()
 	bundleURL := bundleSrv.URL + "/bundle.json"
@@ -636,7 +382,7 @@ func TestMarket_DegradesToLocalBundlesWhenRegistryUnavailable(t *testing.T) {
 	fx.addPlugin(t, "bark", "1.0.0", nil, nil)
 	env := newPersistentBundleEnv(t, fx, nil)
 	ctx := context.Background()
-	require.NoError(t, env.settings.Set(ctx, "market.installed_bundles", `[{"id":"imported:old","name":"旧组合","tier":"official","source":"https://example.com/old.json","members":[{"id":"bark"}]}]`))
+	require.NoError(t, env.settings.Set(ctx, "market.installed_bundles", `[{"id":"imported:old","name":"旧组合","tier":"official","source":"https://example.com/old.json","members":[{"url":"https://example.com/registry.json#bark"}]}]`))
 
 	fx.server.Close()
 	items, err := env.mkt.Market(ctx)
@@ -659,8 +405,9 @@ func TestSearchMarket_CommunityBundleInstallRecordAndSnapshotUpgrade(t *testing.
 	fx := newBundleMarketFixture(t)
 	fx.addPlugin(t, "bark", "1.0.0", nil, nil)
 	fx.addPlugin(t, "rsshub", "1.0.0", nil, nil)
+	regURL := fx.server.URL
 	var rawMu sync.Mutex
-	rawBody := `{"id":"starter","name":"社区组合","description":"社区发现的组合","author":"alice","plugins":[{"id":"bark"}]}`
+	rawBody := `{"id":"starter","name":"社区组合","description":"社区发现的组合","author":"alice","plugins":[{"url":"`+regURL+`#bark"}]}`
 	rawSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/community-raw/alice/demo/main/bundle.json" {
 			rawMu.Lock()
@@ -701,22 +448,201 @@ func TestSearchMarket_CommunityBundleInstallRecordAndSnapshotUpgrade(t *testing.
 	require.True(t, bundle.BundleInstalled, "安装社区包后搜索应带出已安装标记")
 	require.Equal(t, "community", bundle.Tier)
 
-	// 常规市场清单里也能看到已装社区包（本地快照），来源失败/不搜索时不会消失。
+	// 常规市场清单里也能看到已装社区包；社区源可达时带来源徽标，来源失败时回退本地快照。
 	items, err := env.mkt.Market(ctx)
 	require.NoError(t, err)
 	fallback := findBundleMarketItem(items, "alice/demo")
 	require.NotNil(t, fallback)
 	require.True(t, fallback.BundleInstalled)
-	require.Equal(t, "local", fallback.Tier)
 
 	// 社区源更新清单新增 rsshub + 重启清缓存：补装前 AddInstalledBundle 应刷新快照合并出 2 个成员。
 	rawMu.Lock()
-	rawBody = `{"id":"starter","name":"社区组合","description":"社区发现的组合","author":"alice","plugins":[{"id":"bark"},{"id":"rsshub"}]}`
+	rawBody = `{"id":"starter","name":"社区组合","description":"社区发现的组合","author":"alice","plugins":[{"url":"`+regURL+`#bark"},{"url":"`+regURL+`#rsshub"}]}`
 	rawMu.Unlock()
 	env.rebuildService(t)
 	added, err := env.manager(t).AddInstalledBundle(ctx, "alice/demo")
 	require.NoError(t, err)
 	require.True(t, added.BundleInstalled)
 	require.Len(t, added.Plugins, 2, "补装前应合入社区源新增成员")
-	require.Equal(t, "rsshub", added.Plugins[1].ID)
+	require.Equal(t, regURL+"#rsshub", added.Plugins[1].URL)
+}
+
+// TestLegacyDefaultBundle_CleanupOnStartup 旧版本遗留的内置默认包记录与处理标记在升级后被清理：
+// 已装插件保留，不再自动安装任何包；清理幂等。
+func TestLegacyDefaultBundle_CleanupOnStartup(t *testing.T) {
+	fx := newBundleMarketFixture(t)
+	fx.addPlugin(t, "bark", "1.0.0", nil, nil)
+	env := newPersistentBundleEnv(t, fx, nil)
+	ctx := context.Background()
+	_, err := env.mkt.InstallFromMarket(ctx, "bark", "")
+	require.NoError(t, err)
+
+	// 模拟旧版本遗留：内置默认包安装记录 + 处理标记。
+	require.NoError(t, env.settings.Set(ctx, "market.installed_bundles",
+		`[{"id":"builtin:starter","name":"开箱即用","members":[{"url":"https://example.com/r.json#bark"}]}]`))
+	require.NoError(t, env.settings.Set(ctx, "plugin.default_bundle.handled", "1"))
+
+	env.rebuildService(t) // 模拟重启：新服务首轮 Market 触发兼容清理
+	items, err := env.mkt.Market(ctx)
+	require.NoError(t, err)
+	for _, it := range items {
+		require.NotEqual(t, "builtin:starter", it.ID)
+	}
+
+	st, err := env.settings.Get(ctx, "plugin.default_bundle.handled")
+	require.NoError(t, err)
+	require.Nil(t, st, "旧处理标记应被删除")
+
+	catalog, err := env.svc.Catalog(ctx)
+	require.NoError(t, err)
+	require.Len(t, catalog, 1, "已装插件 bark 应保留")
+	require.Equal(t, "bark", catalog[0].ID)
+}
+
+// TestFreshInstance_NoDefaultBundleAutoInstall 新实例不自动安装任何包，也不存在内置默认包条目。
+func TestFreshInstance_NoDefaultBundleAutoInstall(t *testing.T) {
+	fx := newBundleMarketFixture(t)
+	fx.addPlugin(t, "bark", "1.0.0", nil, nil)
+	env := newPersistentBundleEnv(t, fx, nil)
+
+	items, err := env.mkt.Market(context.Background())
+	require.NoError(t, err)
+	for _, it := range items {
+		require.NotEqual(t, "builtin:starter", it.ID)
+	}
+	catalog, err := env.svc.Catalog(context.Background())
+	require.NoError(t, err)
+	require.Empty(t, catalog, "新实例不应自动安装任何插件")
+}
+
+// TestBundleMemberResolution_CrossRepoAndDegradation 包成员可跨仓库引用：官方包引用第三方 registry，
+// 成员条目 tier/source 按来源实时判定；单个成员找不到 / 拉取失败只标该成员，不影响其它成员。
+func TestBundleMemberResolution_CrossRepoAndDegradation(t *testing.T) {
+	fx := newBundleMarketFixture(t)
+	fx.addPlugin(t, "bark", "1.0.0", nil, nil)
+	fx.addPlugin(t, "shared", "2.0.0", nil, nil)
+	third := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/pkg/shared.zip" {
+			_, _ = w.Write(fx.plugins["shared"].pkg)
+			return
+		}
+		_, _ = w.Write([]byte(`{"version":1,"plugins":[{"id":"shared","name":"第三方共享","version":"2.0.0","platforms":{}}]}`))
+	}))
+	defer third.Close()
+
+	fx.setBundles([]map[string]any{{
+		"id":   "combo",
+		"name": "组合",
+		"plugins": []any{
+			map[string]any{"url": third.URL + "#shared"},
+			map[string]any{"url": third.URL + "#missing"},
+		},
+	}})
+	env := newPersistentBundleEnv(t, fx, nil)
+
+	items, err := env.mkt.Market(context.Background())
+	require.NoError(t, err)
+	var bundle *service.MarketItem
+	for i := range items {
+		if items[i].ID == "combo" {
+			bundle = &items[i]
+		}
+	}
+	require.NotNil(t, bundle)
+	require.Len(t, bundle.Plugins, 2)
+
+	ok := bundle.Plugins[0]
+	require.NotNil(t, ok.Plugin)
+	require.Equal(t, "shared", ok.Plugin.ID)
+	require.Equal(t, "community", ok.Plugin.Tier)
+	require.Equal(t, third.URL, ok.Plugin.Source)
+
+	bad := bundle.Plugins[1]
+	require.Nil(t, bad.Plugin)
+	require.NotEmpty(t, bad.Error)
+}
+
+// TestInstallFromMarketSource_PicksSourceEntry 同 id 不同来源：指定 source 只从该 registry 定位条目，
+// tier 按官方源匹配实时判定，安装记录 Source 写该来源；不带来源保持旧行为。
+func TestInstallFromMarketSource_PicksSourceEntry(t *testing.T) {
+	fx := newBundleMarketFixture(t)
+	fx.addPlugin(t, "shared", "2.0.0", nil, nil)
+	pkg := fx.plugins["shared"].pkg
+	sum := sha256.Sum256(pkg)
+	var third *httptest.Server
+	third = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/pkg/shared.zip" {
+			_, _ = w.Write(pkg)
+			return
+		}
+		entry := map[string]any{
+			"id": "shared", "name": "第三方共享", "version": "2.0.0",
+			"platforms": map[string]any{platformKey(): map[string]any{
+				"url": third.URL + "/pkg/shared.zip", "size": len(pkg),
+				"sha256": hex.EncodeToString(sum[:]),
+			}},
+		}
+		body, _ := json.Marshal(map[string]any{"version": 1, "plugins": []any{entry}})
+		_, _ = w.Write(body)
+	}))
+	defer third.Close()
+
+	env := newPersistentBundleEnv(t, fx, nil)
+	ctx := context.Background()
+
+	// 指定第三方来源：装 2.0.0，来源记 third.URL，tier 归 community。
+	catalog, err := env.mkt.InstallFromMarketSource(ctx, "shared", "", third.URL)
+	require.NoError(t, err)
+	var shared *plugin.CatalogItem
+	for i := range catalog {
+		if catalog[i].ID == "shared" {
+			shared = &catalog[i]
+		}
+	}
+	require.NotNil(t, shared)
+	require.Equal(t, "2.0.0", shared.Version)
+	require.Equal(t, third.URL, shared.Source)
+	require.Equal(t, "community", shared.Tier)
+
+	// 同一来源重复安装同版本：允许（不触发降级拦截）。
+	_, err = env.mkt.InstallFromMarketSource(ctx, "shared", "2.0.0", third.URL)
+	require.NoError(t, err)
+}
+
+// TestMarket_DiscoversCommunityBundles 社区 topic 仓同时探测 registry.json 的 bundles[] 与仓库根 bundle.json，
+// 社区包直接进入发现列表；同仓两条路径去重为一个条目。
+func TestMarket_DiscoversCommunityBundles(t *testing.T) {
+	fx := newBundleMarketFixture(t)
+	fx.addPlugin(t, "bark", "1.0.0", nil, nil)
+	rawSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/alice/demo/main/registry.json":
+			_, _ = w.Write([]byte(`{"version":1,"plugins":[],"bundles":[{"id":"reg-combo","name":"源内组合","plugins":[{"url":"` + fx.server.URL + `#bark"}]}]}`))
+		case "/alice/demo/main/bundle.json":
+			_, _ = w.Write([]byte(`{"id":"root-combo","name":"根包","plugins":[{"url":"` + fx.server.URL + `#bark"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer rawSrv.Close()
+	topic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"items":[{"full_name":"alice/demo","name":"demo","default_branch":"main"}]}`))
+	}))
+	defer topic.Close()
+
+	env := newPersistentBundleEnv(t, fx, nil)
+	env.topicURL = topic.URL + "/topics/krss-plugin"
+	env.rawBase = rawSrv.URL + "/"
+	env.rebuildService(t)
+
+	items, err := env.mkt.Market(context.Background())
+	require.NoError(t, err)
+	var ids []string
+	for _, it := range items {
+		if it.Kind == "bundle" {
+			ids = append(ids, it.ID)
+		}
+	}
+	require.Contains(t, ids, "alice/demo", "根 bundle.json 包应进入发现列表")
+	require.GreaterOrEqual(t, len(ids), 2, "registry bundles[] 与根 bundle.json 两条路径都应被探测到")
 }

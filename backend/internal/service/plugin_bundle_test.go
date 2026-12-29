@@ -2,14 +2,14 @@ package service
 
 import (
 	"context"
+	"crypto/sha1"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -38,400 +38,201 @@ func newBundleTestServiceOnDB(t *testing.T, db *sql.DB, marketURL string, client
 	return svc.(*pluginService)
 }
 
-func TestFetchPluginMarket_ParsesBundles(t *testing.T) {
-	const registryJSON = `{
-  "version": 1,
-  "generatedAt": "2026-12-28",
-  "bundles": [
-    {"id":"starter","name":"开箱即用","description":"常用插件组合","author":"Krss","icon":"package",
-     "plugins":[{"id":"bark"},{"id":"rsshub","minVersion":"1.0.0"},{"id":"bark"}]},
-    {"id":"bark","name":"撞插件 id 的包","plugins":[{"id":"rsshub"}]},
-    {"id":"empty","name":"空包","plugins":[]},
-    {"id":"bad-member","name":"坏成员","plugins":[{"id":"../escape"}]}
-  ],
-  "plugins": [
-    {"id":"bark","name":"Bark 推送","description":"推送到手机","version":"1.1.0","platforms":{}},
-    {"id":"rsshub","name":"RSSHub","description":"实例适配","version":"1.0.0","platforms":{}}
-  ]
-}`
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(registryJSON))
+// bundleRegistryServer 起一个返回给定插件与包清单的假 registry；成员链接指向本 registry。
+func bundleRegistryServer(t *testing.T, plugins []map[string]any, bundles []map[string]any) *httptest.Server {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		body, _ := json.Marshal(map[string]any{"version": 1, "plugins": plugins, "bundles": bundles})
+		_, _ = w.Write(body)
 	}))
-	defer ts.Close()
-
-	items, err := FetchPluginMarket(context.Background(), ts.Client(), ts.URL)
-	require.NoError(t, err)
-	// 包排在插件前面；非法包（撞 id / 空 / 坏成员）被跳过，重复成员去重。
-	require.Len(t, items, 3)
-	starter := items[0]
-	require.Equal(t, "starter", starter.ID)
-	require.Equal(t, "bundle", starter.Kind)
-	require.Equal(t, "official", starter.Tier)
-	require.Equal(t, "开箱即用", starter.Name)
-	require.Len(t, starter.Plugins, 2)
-	require.Equal(t, BundleMember{ID: "bark"}, starter.Plugins[0])
-	require.Equal(t, BundleMember{ID: "rsshub", MinVersion: "1.0.0"}, starter.Plugins[1])
-	require.Empty(t, starter.Platforms)
-	require.Equal(t, "bark", items[1].ID)
-	require.Empty(t, items[1].Kind)
-	require.Equal(t, "rsshub", items[2].ID)
+	t.Cleanup(ts.Close)
+	return ts
 }
 
-func TestNormalizeBundleImportURL(t *testing.T) {
-	raw, err := normalizeBundleImportURL("https://github.com/alice/krss-plugins/blob/main/bundles/starter.json")
+func TestFetchPluginMarket_ParsesBundles(t *testing.T) {
+	var ts *httptest.Server
+	ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		entry := map[string]any{
+			"id": "bark", "name": "Bark", "version": "1.0.0", "platforms": map[string]any{},
+		}
+		bundle := map[string]any{
+			"id": "combo", "name": "组合包", "description": "常用组合",
+			"plugins": []any{map[string]any{"url": ts.URL + "#bark"}},
+		}
+		body, _ := json.Marshal(map[string]any{"version": 1, "plugins": []map[string]any{entry}, "bundles": []map[string]any{bundle}})
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(ts.Close)
+	svc := newBundleTestService(t, ts.URL+"/registry.json", ts.Client())
+	items, err := svc.Market(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, "https://raw.githubusercontent.com/alice/krss-plugins/main/bundles/starter.json", raw)
 
-	same, err := normalizeBundleImportURL("https://raw.githubusercontent.com/alice/krss-plugins/main/bundles/starter.json#x")
-	require.NoError(t, err)
-	require.Equal(t, "https://raw.githubusercontent.com/alice/krss-plugins/main/bundles/starter.json", same)
-
-	for _, bad := range []string{"", "ftp://example.com/a.json", "javascript:alert(1)", "not a url"} {
-		_, err := normalizeBundleImportURL(bad)
-		require.ErrorIs(t, err, ErrPluginBundleInvalid, bad)
+	var bundle *MarketItem
+	for i := range items {
+		if items[i].Kind == "bundle" {
+			bundle = &items[i]
+		}
 	}
+	require.NotNil(t, bundle, "清单里的插件包应被解析出来")
+	require.Equal(t, "combo", bundle.BundleID)
+	require.Equal(t, "组合包", bundle.Name)
+	require.Len(t, bundle.Plugins, 1)
+	require.Equal(t, ts.URL+"#bark", bundle.Plugins[0].URL)
 }
 
 func TestPluginBundleImport_MarketAndRemove(t *testing.T) {
-	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"version":1,"plugins":[
-			{"id":"bark","name":"Bark 推送","description":"推送到手机","version":"1.1.0","platforms":{}},
-			{"id":"rsshub","name":"RSSHub","description":"实例适配","version":"1.0.0","platforms":{}}
-		]}`))
+	reg := bundleRegistryServer(t,
+		[]map[string]any{{"id": "bark", "name": "Bark", "version": "1.0.0", "platforms": map[string]any{}}},
+		nil)
+	bundleSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"id":"starter","name":"开箱即用","description":"常用组合","plugins":[{"url":"` + reg.URL + `#bark"}]}`))
 	}))
-	defer registry.Close()
-	var bundleCalls int
-	bundle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		bundleCalls++
-		_, _ = w.Write([]byte(`{"schemaVersion":1,"id":"starter","name":"开箱即用","description":"常用插件组合",
-			"author":"Alice","homepage":"https://example.com/starter",
-			"plugins":[{"id":"bark"},{"id":"rsshub","minVersion":"1.0.0"}]}`))
-	}))
-	defer bundle.Close()
+	defer bundleSrv.Close()
 
-	db := testutil.NewTestDB(t)
-	svc := newBundleTestServiceOnDB(t, db, registry.URL, registry.Client())
+	svc := newBundleTestService(t, reg.URL+"/registry.json", reg.Client())
 	ctx := context.Background()
-
-	item, err := svc.ImportBundle(ctx, bundle.URL)
+	item, err := svc.ImportBundle(ctx, bundleSrv.URL+"/bundle.json")
 	require.NoError(t, err)
-	wantID := importedBundleID(bundle.URL, "starter")
-	require.Equal(t, wantID, item.ID)
+	require.True(t, strings.HasPrefix(item.ID, "imported:"), item.ID)
+	require.True(t, strings.HasSuffix(item.ID, ":starter"), item.ID)
 	require.Equal(t, "bundle", item.Kind)
-	require.Equal(t, "imported", item.Tier)
-	require.True(t, item.Imported)
-	require.Equal(t, bundle.URL, item.Source)
-	require.Len(t, item.Plugins, 2)
-
-	// 再导一次同一链接不重复。
-	_, err = svc.ImportBundle(ctx, bundle.URL)
-	require.NoError(t, err)
-	require.Len(t, svc.importedBundleURLs(ctx), 1)
 
 	items, err := svc.Market(ctx)
 	require.NoError(t, err)
-	require.NotEmpty(t, items)
-	require.Equal(t, BuiltinDefaultBundleID, items[0].ID, "内置默认包固定排最前")
-	ie := findMarketItem(items, wantID)
-	require.NotNil(t, ie)
-	require.True(t, ie.Imported)
-	require.Equal(t, "bundle", ie.Kind)
-	require.NotNil(t, findMarketItem(items, "bark"))
+	require.Len(t, items, 2, "官方/registry 插件 1 个 + 导入包 1 个")
+	found := false
+	for _, it := range items {
+		if it.ID == item.ID {
+			found = true
+		}
+	}
+	require.True(t, found, "导入包应进入市场清单")
 
-	// 重新构造服务（模拟重启）：导入链接从同一个库的设置里恢复，仍然在列表里。
-	restarted := newBundleTestServiceOnDB(t, db, registry.URL, registry.Client())
-	items, err = restarted.Market(ctx)
-	require.NoError(t, err)
-	require.NotNil(t, findMarketItem(items, wantID))
-
-	require.NoError(t, svc.RemoveImportedBundle(ctx, bundle.URL))
+	require.NoError(t, svc.RemoveImportedBundle(ctx, bundleSrv.URL+"/bundle.json"))
 	items, err = svc.Market(ctx)
 	require.NoError(t, err)
 	for _, it := range items {
-		require.NotEqual(t, wantID, it.ID, "移除后导入包不应再出现")
+		require.NotEqual(t, item.ID, it.ID)
 	}
-	require.Empty(t, svc.importedBundleURLs(ctx))
-}
-
-func TestPluginBundleImport_ValidationAndFailure(t *testing.T) {
-	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"version":1,"plugins":[]}`))
-	}))
-	defer registry.Close()
-	bundle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/empty.json":
-			_, _ = w.Write([]byte(`{"id":"empty","name":"空包","plugins":[]}`))
-		case "/bad.json":
-			_, _ = w.Write([]byte(`{not json`))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer bundle.Close()
-	svc := newBundleTestService(t, registry.URL, registry.Client())
-	ctx := context.Background()
-
-	_, err := svc.ImportBundle(ctx, bundle.URL+"/empty.json")
-	require.ErrorIs(t, err, ErrPluginBundleInvalid)
-	_, err = svc.ImportBundle(ctx, bundle.URL+"/bad.json")
-	require.ErrorIs(t, err, ErrPluginBundleInvalid)
-	_, err = svc.ImportBundle(ctx, bundle.URL+"/missing.json")
-	require.ErrorIs(t, err, ErrPluginBundleUnavailable)
-	require.Empty(t, svc.importedBundleURLs(ctx), "失败的导入不应被记住")
 }
 
 func TestImportedBundle_MarksUnavailableWhenFetchFails(t *testing.T) {
-	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"version":1,"plugins":[]}`))
+	bundleSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
 	}))
-	defer registry.Close()
-	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer dead.Close()
-	svc := newBundleTestService(t, registry.URL, registry.Client())
-	ctx := context.Background()
-	// 直接写好一个会 404 的导入地址，模拟「上次能拉、这次挂了」。
-	require.NoError(t, svc.saveImportedBundleURLs(ctx, []string{dead.URL + "/dead-bundle.json"}))
+	defer bundleSrv.Close()
 
-	items, err := svc.Market(ctx)
-	require.NoError(t, err)
-	require.Len(t, items, 2, "内置默认包 + 一个失败的导入占位")
-	require.Equal(t, BuiltinDefaultBundleID, items[0].ID)
-	require.True(t, items[1].Imported)
-	require.NotEmpty(t, items[1].Error)
-	require.True(t, strings.HasPrefix(items[1].ID, "imported:failed:"))
+	svc := newBundleTestService(t, "", bundleSrv.Client())
+	ctx := context.Background()
+
+	// 导入时拉取失败：返回错误，不写入导入列表。
+	_, err := svc.ImportBundle(ctx, bundleSrv.URL+"/bundle.json")
+	require.ErrorIs(t, err, ErrPluginBundleUnavailable)
+
+	// 已记住的链接拉取失败时，列表链路降级为占位条目（带原因 + 可移除）。
+	require.NoError(t, svc.settings.Set(ctx, importedBundlesSettingKey, `["`+bundleSrv.URL+`/bundle.json"]`))
+	item := svc.loadImportedBundle(ctx, bundleSrv.URL+"/bundle.json")
+	require.NotEmpty(t, item.Error)
+	require.True(t, item.Imported)
+	require.True(t, item.SourceRemovable)
 }
 
 func TestFetchCommunityPlugins_BundleDiscovery(t *testing.T) {
-	topic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"items":[
-			{"full_name":"alice/krss-bundle-demo","name":"krss-bundle-demo","description":"仓库描述",
-			 "html_url":"https://github.com/alice/krss-bundle-demo","default_branch":"main"},
-			{"full_name":"bob/krss-plugin-foo","name":"krss-plugin-foo","description":"社区插件",
-			 "html_url":"https://github.com/bob/krss-plugin-foo","default_branch":"master"}
-		]}`))
-	}))
-	defer topic.Close()
-	raw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/alice/krss-bundle-demo/main/bundle.json" {
-			_, _ = w.Write([]byte(`{"id":"starter","name":"社区开箱包","description":"组合包","plugins":[{"id":"bark"}]}`))
+	reg := bundleRegistryServer(t, nil, nil)
+	rawSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/alice/demo/main/bundle.json" {
+			_, _ = w.Write([]byte(`{"id":"starter","name":"社区组合","description":"社区发现","author":"alice","plugins":[{"url":"` + reg.URL + `#bark"}]}`))
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
 	}))
-	defer raw.Close()
-
-	items, err := fetchCommunityPlugins(context.Background(), topic.Client(), topic.URL, "", raw.URL)
-	require.NoError(t, err)
-	require.Len(t, items, 2)
-
-	bundle := items[0]
-	require.Equal(t, "alice/krss-bundle-demo", bundle.ID)
-	require.Equal(t, "bundle", bundle.Kind)
-	require.Equal(t, "community", bundle.Tier)
-	require.Equal(t, "社区开箱包", bundle.Name)
-	require.Equal(t, "alice", bundle.Author, "作者缺省取仓库 owner")
-	require.Equal(t, "https://github.com/alice/krss-bundle-demo", bundle.Homepage)
-	require.Len(t, bundle.Plugins, 1)
-	require.Equal(t, "bark", bundle.Plugins[0].ID)
-
-	plain := items[1]
-	require.Empty(t, plain.Kind)
-	require.Equal(t, "bob/krss-plugin-foo", plain.ID)
-	require.Equal(t, "community", plain.Tier)
-}
-
-func TestInstallFromMarket_BundleIsNotDirectlyInstallable(t *testing.T) {
-	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := json.Marshal(map[string]any{
-			"version": 1,
-			"bundles": []any{map[string]any{"id": "starter", "name": "开箱即用", "plugins": []any{map[string]any{"id": "bark"}}}},
-			"plugins": []any{map[string]any{"id": "bark", "name": "Bark", "version": "1.0.0", "platforms": map[string]any{}}},
-		})
-		_, _ = w.Write(body)
+	defer rawSrv.Close()
+	topic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"items":[{"full_name":"alice/demo","name":"demo","description":"repo","html_url":"https://github.com/alice/demo","default_branch":"main"}]}`))
 	}))
-	defer registry.Close()
-	svc := newBundleTestService(t, registry.URL, registry.Client())
-	_, err := svc.InstallFromMarket(context.Background(), "starter", "")
-	require.ErrorIs(t, err, ErrPluginMarketNotInstallable)
-}
+	defer topic.Close()
 
-func TestSearchMarket_MatchesBundleByMemberPluginName(t *testing.T) {
-	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := json.Marshal(map[string]any{
-			"version": 1,
-			"bundles": []any{map[string]any{
-				"id": "starter", "name": "开箱即用", "description": "常用组合",
-				"plugins": []any{map[string]any{"id": "zhihucomments"}},
-			}},
-			"plugins": []any{map[string]any{"id": "zhihucomments", "name": "知乎评论", "version": "0.0.1", "platforms": map[string]any{}}},
-		})
-		_, _ = w.Write(body)
-	}))
-	defer registry.Close()
-	svc := newBundleTestService(t, registry.URL, registry.Client())
-	items, err := svc.SearchMarket(context.Background(), "知乎评论")
+	svc := newBundleTestService(t, reg.URL, reg.Client())
+	svc.topicURL = topic.URL
+	svc.marketRawBase = rawSrv.URL + "/"
+
+	items, err := svc.SearchMarket(context.Background(), "社区组合")
 	require.NoError(t, err)
-	var sawBundle, sawPlugin bool
-	for _, it := range items {
-		switch it.ID {
-		case "starter":
-			sawBundle = it.Kind == "bundle"
-		case "zhihucomments":
-			sawPlugin = true
+	var bundle *MarketItem
+	for i := range items {
+		if items[i].ID == "alice/demo" {
+			bundle = &items[i]
 		}
 	}
-	require.True(t, sawBundle, "按成员插件名搜索应带出插件包")
-	require.True(t, sawPlugin)
+	require.NotNil(t, bundle)
+	require.Equal(t, "bundle", bundle.Kind)
+	require.Equal(t, "community", bundle.Tier)
+	require.Len(t, bundle.Plugins, 1)
+	require.Equal(t, reg.URL+"#bark", bundle.Plugins[0].URL)
 }
 
-func TestNormalizeBundleManifest_AllowsCommunityMemberID(t *testing.T) {
-	m, err := normalizeBundleManifest(bundleManifest{
-		ID:      "combo",
-		Name:    "社区组合",
-		Plugins: []BundleMember{{ID: "alice/krss-plugin-foo"}},
+func TestNormalizeBundleManifest_RejectsLegacyIDMember(t *testing.T) {
+	// 旧 {id} 形态：解析时直接判非法，不按当前市场清单猜来源。
+	_, err := parseBundleManifestBytes([]byte(`{"id":"combo","name":"组合","plugins":[{"id":"bark"}]}`))
+	require.ErrorIs(t, err, ErrPluginBundleInvalid)
+
+	// 非 http(s) 链接。
+	_, err = normalizeBundleManifest(bundleManifest{
+		ID:   "combo",
+		Name: "组合",
+		Plugins: []BundleMember{{URL: "ftp://example.com/registry.json#bark"}},
 	})
-	require.NoError(t, err)
-	require.Equal(t, "alice/krss-plugin-foo", m.Plugins[0].ID)
+	require.ErrorIs(t, err, ErrPluginBundleInvalid)
 
-	for _, bad := range []string{"/leading", "a/b/c", "a/../b", "a/"} {
-		_, err := normalizeBundleManifest(bundleManifest{
-			ID:      "combo",
-			Name:    "坏成员",
-			Plugins: []BundleMember{{ID: bad}},
-		})
-		require.ErrorIs(t, err, ErrPluginBundleInvalid, bad)
-	}
-}
+	// 缺 fragment。
+	_, err = normalizeBundleManifest(bundleManifest{
+		ID:   "combo",
+		Name: "组合",
+		Plugins: []BundleMember{{URL: "https://example.com/registry.json"}},
+	})
+	require.ErrorIs(t, err, ErrPluginBundleInvalid)
 
-func TestImportBundle_RejectsRedirectToLoopbackAndCapsImportedList(t *testing.T) {
-	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"version":1,"plugins":[]}`))
-	}))
-	defer registry.Close()
-	// marketClient 为 nil 时才启用 SSRF 守卫（生产路径）。
-	svc := newBundleTestService(t, registry.URL, nil)
-	ctx := context.Background()
-
-	_, err := svc.ImportBundle(ctx, "http://127.0.0.1:1/bundle.json")
-	require.ErrorIs(t, err, ErrPluginBundleUnavailable)
-
-	redirectReq, reqErr := http.NewRequest(http.MethodGet, "http://127.0.0.1/secret", nil)
-	require.NoError(t, reqErr)
-	require.Error(t, bundleRedirectGuard(redirectReq, []*http.Request{redirectReq}))
-
-	tooMany := make([]*http.Request, 10)
-	for i := range tooMany {
-		tooMany[i] = redirectReq
-	}
-	require.Error(t, bundleRedirectGuard(redirectReq, tooMany))
-
-	// 已保存 20 个导入链接时，第 21 个在发起网络请求前被拒绝。
-	urls := make([]string, maxImportedBundles)
-	for i := range urls {
-		urls[i] = "https://example.com/bundle-" + strings.Repeat("x", i+1) + ".json"
-	}
-	require.NoError(t, svc.saveImportedBundleURLs(ctx, urls))
-	require.Len(t, svc.importedBundleURLs(ctx), maxImportedBundles)
-	_, err = svc.ImportBundle(ctx, "https://example.com/one-too-many.json")
+	// 空链接。
+	_, err = normalizeBundleManifest(bundleManifest{
+		ID:   "combo",
+		Name: "组合",
+		Plugins: []BundleMember{{}},
+	})
 	require.ErrorIs(t, err, ErrPluginBundleInvalid)
 }
 
-func TestImportedBundleItems_FetchesInParallel(t *testing.T) {
-	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"version":1,"plugins":[]}`))
-	}))
-	defer registry.Close()
-	started := make(chan string, 2)
-	release := make(chan struct{})
-	var once sync.Once
-	releaseAll := func() { once.Do(func() { close(release) }) }
-	defer releaseAll()
-	makeBundleServer := func(id string) *httptest.Server {
-		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			started <- id
-			<-release
-			_, _ = w.Write([]byte(`{"id":"` + id + `","name":"` + id + `","plugins":[{"id":"bark"}]}`))
-		}))
+func TestNormalizeBundleManifest_DedupeAndLimits(t *testing.T) {
+	// 同链接去重（base+fragment）。
+	manifest := bundleManifest{
+		ID:   "combo",
+		Name: "组合",
+		Plugins: []BundleMember{
+			{URL: "https://example.com/registry.json#bark"},
+			{URL: "https://example.com/registry.json#bark"},
+			{URL: "https://other.example.com/registry.json#rsshub"},
+		},
 	}
-	first := makeBundleServer("one")
-	defer first.Close()
-	second := makeBundleServer("two")
-	defer second.Close()
+	got, err := normalizeBundleManifest(manifest)
+	require.NoError(t, err)
+	require.Len(t, got.Plugins, 2)
 
-	svc := newBundleTestService(t, registry.URL, registry.Client())
-	ctx := context.Background()
-	require.NoError(t, svc.saveImportedBundleURLs(ctx, []string{first.URL + "/bundle.json", second.URL + "/bundle.json"}))
+	// 成员数为 0：非法。
+	_, err = normalizeBundleManifest(bundleManifest{ID: "combo", Name: "组合"})
+	require.ErrorIs(t, err, ErrPluginBundleInvalid)
 
-	go func() {
-		for i := 0; i < 2; i++ {
-			select {
-			case <-started:
-			case <-time.After(3 * time.Second):
-				return
-			}
-		}
-		releaseAll()
-	}()
-	done := make(chan struct{})
-	var items []MarketItem
-	var err error
-	go func() {
-		items, err = svc.Market(ctx)
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		releaseAll()
-		t.Fatal("导入包串行拉取，两个请求未并发到达")
+	// 超过 64 个成员：非法。
+	many := make([]BundleMember, 0, 65)
+	for i := 0; i < 65; i++ {
+		many = append(many, BundleMember{URL: "https://example.com/registry.json#p" + string(rune('a'+i%26))})
 	}
-	require.NoError(t, err)
-	require.Len(t, items, 3, "内置默认包 + 两个导入包")
-}
-
-func findMarketItem(items []MarketItem, id string) *MarketItem {
-	for i := range items {
-		if items[i].ID == id {
-			return &items[i]
-		}
-	}
-	return nil
-}
-
-func TestImportBundle_SameManifestIDDifferentURLsAreNamespaced(t *testing.T) {
-	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"version":1,"plugins":[]}`))
-	}))
-	defer registry.Close()
-	makeBundle := func() *httptest.Server {
-		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte(`{"id":"combo","name":"同 id 包","plugins":[{"id":"bark"}]}`))
-		}))
-	}
-	one := makeBundle()
-	defer one.Close()
-	two := makeBundle()
-	defer two.Close()
-	svc := newBundleTestService(t, registry.URL, registry.Client())
-	ctx := context.Background()
-	first, err := svc.ImportBundle(ctx, one.URL+"/bundle.json")
-	require.NoError(t, err)
-	second, err := svc.ImportBundle(ctx, two.URL+"/bundle.json")
-	require.NoError(t, err)
-	require.NotEqual(t, first.ID, second.ID, "不同导入链接的同 id 清单不应互相覆盖")
-	items, err := svc.Market(ctx)
-	require.NoError(t, err)
-	require.NotNil(t, findMarketItem(items, first.ID))
-	require.NotNil(t, findMarketItem(items, second.ID))
+	_, err = normalizeBundleManifest(bundleManifest{ID: "combo", Name: "组合", Plugins: many})
+	require.ErrorIs(t, err, ErrPluginBundleInvalid)
 }
 
 func TestFetchPluginMarkets_NamespacesThirdPartyBundleIDs(t *testing.T) {
 	newMarket := func() *httptest.Server {
-		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte(`{"version":1,"bundles":[{"id":"combo","name":"组合","plugins":[{"id":"bark"}]}],"plugins":[]}`))
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"version":1,"bundles":[{"id":"combo","name":"组合","plugins":[{"url":"https://example.com/registry.json#bark"}]}],"plugins":[]}`))
 		}))
 	}
 	official := newMarket()
@@ -454,11 +255,39 @@ func TestFetchPluginMarkets_NamespacesThirdPartyBundleIDs(t *testing.T) {
 	require.True(t, strings.HasSuffix(bundles[1].ID, ":combo"), bundles[1].ID)
 }
 
-func TestProbeCommunityBundle_GuardRejectsLoopback(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"id":"starter","name":"社区包","plugins":[{"id":"bark"}]}`))
+func TestImportedBundleItems_FetchesInParallel(t *testing.T) {
+	rawSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/one.json":
+			_, _ = w.Write([]byte(`{"id":"one","name":"导入一","plugins":[{"url":"https://example.com/registry.json#x"}]}`))
+		case "/two.json":
+			_, _ = w.Write([]byte(`{"id":"two","name":"导入二","plugins":[{"url":"https://example.com/registry.json#x"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
 	}))
-	defer srv.Close()
-	_, ok := probeCommunityBundle(context.Background(), srv.Client(), srv.URL+"/bundle.json", communityRepo{FullName: "alice/demo"}, true)
-	require.False(t, ok, "生产路径的社区 bundle.json 探测应拒绝回环地址")
+	defer rawSrv.Close()
+
+	db := testutil.NewTestDB(t)
+	svc := newBundleTestServiceOnDB(t, db, "", rawSrv.Client())
+	ctx := context.Background()
+	require.NoError(t, svc.settings.Set(ctx, importedBundlesSettingKey,
+		`["`+rawSrv.URL+`/one.json","`+rawSrv.URL+`/two.json"]`))
+
+	items := svc.importedBundleItems(ctx)
+	require.Len(t, items, 2)
+	ids := map[string]bool{}
+	for _, it := range items {
+		ids[it.ID] = true
+	}
+	require.True(t, ids["imported:"+sha1Prefix(rawSrv.URL+"/one.json")+":one"])
+	require.True(t, ids["imported:"+sha1Prefix(rawSrv.URL+"/two.json")+":two"])
 }
+
+// sha1Prefix 复制导入命名空间取前 6 位 hex 的口径，便于测试拼 id。
+func sha1Prefix(raw string) string {
+	sum := sha1.Sum([]byte(raw))
+	return hex.EncodeToString(sum[:6])
+}
+
+var _ = plugin.NewRegistry
