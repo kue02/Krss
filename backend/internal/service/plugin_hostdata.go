@@ -176,6 +176,11 @@ func (s *pluginService) PluginHostEntries(ctx context.Context, pluginID string, 
 	if limit > pluginHostEntriesMaxLimit {
 		limit = pluginHostEntriesMaxLimit
 	}
+	base, err := hostEntryQueryParams(q)
+	if err != nil {
+		return nil, err
+	}
+	base.Limit = limit
 
 	view := strings.TrimSpace(q.View)
 	folderRaw := strings.TrimSpace(q.FolderID)
@@ -203,8 +208,35 @@ func (s *pluginService) PluginHostEntries(ctx context.Context, pluginID string, 
 		return nil, fmt.Errorf("%w: view / folderId / filterId / feedIds 必须且只能指定一个", ErrInvalid)
 	}
 
+	keyword := strings.TrimSpace(q.Keyword)
 	var entries []model.Entry
 	switch {
+	case keyword != "":
+		// 关键词检索走 SearchEntries；folder / filter / 多订阅 / recommended 范围暂不支持。
+		if folderRaw != "" || filterRaw != "" || len(feedIDsRaw) > 1 || view == "recommended" {
+			return nil, fmt.Errorf("%w: 关键词检索暂不支持该范围", ErrInvalid)
+		}
+		search := EntrySearchParams{
+			Keyword:     keyword,
+			Limit:       limit,
+			Offset:      base.Offset,
+			UnreadOnly:  base.UnreadOnly,
+			StarredOnly: base.StarredOnly,
+		}
+		if len(feedIDsRaw) == 1 {
+			fid, err := parseHostPositiveID(feedIDsRaw[0], "feedIds")
+			if err != nil {
+				return nil, err
+			}
+			search.FeedID = &fid
+		}
+		res, err := deps.Entries.SearchEntries(ctx, search)
+		if err != nil {
+			return nil, err
+		}
+		for _, hit := range res.Hits {
+			entries = append(entries, hit.Entry)
+		}
 	case view != "":
 		if !plugin.IsHostViewKey(view) {
 			return nil, fmt.Errorf("%w: 未知内容视图 %q", ErrInvalid, view)
@@ -213,7 +245,7 @@ func (s *pluginService) PluginHostEntries(ctx context.Context, pluginID string, 
 			if deps.Recommend == nil {
 				return nil, ErrPluginHostDataRecommendUnavailable
 			}
-			result, err := deps.Recommend.ListRecommended(ctx, limit, 0, RecommendQuery{})
+			result, err := deps.Recommend.ListRecommended(ctx, limit, base.Offset, RecommendQuery{})
 			if err != nil {
 				return nil, err
 			}
@@ -222,7 +254,9 @@ func (s *pluginService) PluginHostEntries(ctx context.Context, pluginID string, 
 			}
 		} else {
 			contentType := view
-			entries, err = deps.Entries.List(ctx, EntryListParams{ContentType: &contentType, Limit: limit})
+			params := base
+			params.ContentType = &contentType
+			entries, err = deps.Entries.List(ctx, params)
 			if err != nil {
 				return nil, err
 			}
@@ -235,7 +269,9 @@ func (s *pluginService) PluginHostEntries(ctx context.Context, pluginID string, 
 		if _, err := deps.Folders.GetByID(ctx, folderID); err != nil {
 			return nil, mapHostLookupError(err)
 		}
-		entries, err = deps.Entries.List(ctx, EntryListParams{FolderID: &folderID, Limit: limit})
+		params := base
+		params.FolderID = &folderID
+		entries, err = deps.Entries.List(ctx, params)
 		if err != nil {
 			return nil, err
 		}
@@ -251,8 +287,10 @@ func (s *pluginService) PluginHostEntries(ctx context.Context, pluginID string, 
 		if filter.Kind != model.FilterKindView {
 			return nil, ErrNotFound
 		}
+		params := base
 		viewID := filterID
-		entries, err = deps.Entries.List(ctx, EntryListParams{ViewID: &viewID, Limit: limit})
+		params.ViewID = &viewID
+		entries, err = deps.Entries.List(ctx, params)
 		if err != nil {
 			return nil, err
 		}
@@ -261,13 +299,41 @@ func (s *pluginService) PluginHostEntries(ctx context.Context, pluginID string, 
 		if err != nil {
 			return nil, err
 		}
-		entries, err = listHostFeedEntries(ctx, deps, feedIDs, limit)
+		entries, err = listHostFeedEntries(ctx, deps, feedIDs, base)
 		if err != nil {
 			return nil, err
 		}
 	}
 
 	return s.hostEntriesOut(ctx, deps, entries, hasFull)
+}
+
+// hostEntryQueryParams 把插件查询的组合筛选维度映射到 EntryListParams；时间用 RFC3339 解析。
+func hostEntryQueryParams(q plugin.HostEntriesQuery) (EntryListParams, error) {
+	params := EntryListParams{Offset: q.Offset}
+	if q.UnreadOnly != nil {
+		if *q.UnreadOnly {
+			params.UnreadOnly = true
+		} else {
+			params.ReadOnly = true
+		}
+	}
+	params.StarredOnly = q.StarredOnly
+	if v := strings.TrimSpace(q.Before); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			return EntryListParams{}, fmt.Errorf("%w: before 时间非法", ErrInvalid)
+		}
+		params.PublishedBefore = &t
+	}
+	if v := strings.TrimSpace(q.After); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			return EntryListParams{}, fmt.Errorf("%w: after 时间非法", ErrInvalid)
+		}
+		params.PublishedAfter = &t
+	}
+	return params, nil
 }
 
 func (s *pluginService) hostEntriesOut(ctx context.Context, deps *PluginHostDataDeps, entries []model.Entry, hasFull bool) ([]plugin.HostEntry, error) {
@@ -344,11 +410,13 @@ func normalizeHostFeedIDs(raw []string) ([]int64, error) {
 }
 
 // listHostFeedEntries 与旧只读分享 / 列表同口径：逐订阅取→按条目 ID 去重→发布时间倒序（同刻 ID 倒序，nil 最后）→截断。
-func listHostFeedEntries(ctx context.Context, deps *PluginHostDataDeps, feedIDs []int64, limit int) ([]model.Entry, error) {
+func listHostFeedEntries(ctx context.Context, deps *PluginHostDataDeps, feedIDs []int64, base EntryListParams) ([]model.Entry, error) {
 	seen := make(map[int64]struct{})
 	merged := make([]model.Entry, 0)
 	for _, id := range feedIDs {
-		list, err := deps.Entries.List(ctx, EntryListParams{FeedID: &id, Limit: limit})
+		params := base
+		params.FeedID = &id
+		list, err := deps.Entries.List(ctx, params)
 		if errors.Is(err, ErrNotFound) || errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -378,8 +446,8 @@ func listHostFeedEntries(ctx context.Context, deps *PluginHostDataDeps, feedIDs 
 			return merged[i].ID > merged[j].ID
 		}
 	})
-	if len(merged) > limit {
-		merged = merged[:limit]
+	if base.Limit > 0 && len(merged) > base.Limit {
+		merged = merged[:base.Limit]
 	}
 	return merged, nil
 }

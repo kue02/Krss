@@ -107,8 +107,9 @@
 - 中间件只在以下三条路径放行插件 token，且 token 换回的插件 id **必须等于路径里的 id**（一枚 token 只能碰自己）：
   - `GET/PUT/DELETE /api/plugins/<自己>/data/...`（插件专属 KV）
   - `POST /api/plugins/<自己>/net`（宿主代抓出网）
-  - `GET /api/plugins/<自己>/host/{feeds,folders,filters,entries}`（宿主通用只读数据 API；只放行这四个固定端点、不开放子路径，且按插件启用状态 + 用户已授予的 `feeds:read` / `filters:read` / `entries:read` / `entries:full` 逐项门禁，不返回凭证 / 代理配置）
-- 其余路由（`/settings`、`/net/audit`、`/net/hosts`、`/entries`、市场 / 授权 / 凭证接口等）一律要登录态 JWT，插件 token 不认。
+  - `/api/plugins/<自己>/host/{feeds,folders,filters,entries,credentials}...`（宿主数据 / 凭证 / 写 API；首段为这五类及其子路径，且按插件启用状态 + 用户已授予的对应权限逐项门禁：只读 `feeds:read` / `filters:read` / `entries:read` / `entries:full`，写 `entries:write` / `feeds:write` / `folders:write` / `filters:write`，凭证 `credentials`；不返回凭证 / 代理配置）
+- 其余路由（`/settings`、`/net/audit`、`/net/hosts`、`/entries`、市场 / 授权 / 前端登录态凭证接口 `/api/plugins/:id/credentials` 等）一律要登录态 JWT，插件 token 不认。
+- 宿主写 API（条目状态、订阅 / 文件夹 / 规则增删改移）与插件 token 凭证读写走同一套启用 + 权限门禁：未声明或未授予对应权限返回 403，目标实体不存在返回 404；插件进程不会改动未授权的宿主数据。
 - 用户显式放行主机的读写接口 `GET/POST/DELETE /api/plugins/:id/net/hosts` 挂在 JWT 登录态组里，只能由本机用户在插件页操作；插件进程自己不能调。
 - socket 上每个请求都校验 `X-Krss-Plugin-Token`；token 每次 spawn 重新生成，停用 / 崩溃后旧 token 失效。
 

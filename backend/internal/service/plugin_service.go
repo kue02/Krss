@@ -134,6 +134,8 @@ type pluginService struct {
 	pipeline *PipelineRunner
 	// hostData 通用宿主只读数据 API 依赖（feeds/folders/filters/entries）。nil = 未装配。
 	hostData *PluginHostDataDeps
+	// hostWrite 通用宿主写 API 依赖（entries/feeds/folders/filters 写操作）。nil = 未装配。
+	hostWrite *PluginHostWriteDeps
 	// verifySessions 内嵌登录安全验证的短期会话（token → 插件 + 验证描述）。
 	verifyMu       sync.Mutex
 	verifySessions map[string]*pluginLoginVerifySession
@@ -1130,11 +1132,14 @@ const invokeEntryLimit = 100
 
 // 权限名（Meta.Permissions 的合法值，只对外部插件生效）。
 const (
-	permEntriesRead = "entries:read"
-	permEntriesFull = "entries:full"
-	permFeedsRead   = "feeds:read"
-	permFeedsWrite  = "feeds:write"
-	permFiltersRead = "filters:read"
+	permEntriesRead   = "entries:read"
+	permEntriesFull   = "entries:full"
+	permEntriesWrite  = "entries:write"
+	permFeedsRead     = "feeds:read"
+	permFeedsWrite    = "feeds:write"
+	permFiltersRead   = "filters:read"
+	permFiltersWrite  = "filters:write"
+	permFoldersWrite  = "folders:write"
 )
 
 // findContribution 该插件是否在 surface 上声明了这个动作。

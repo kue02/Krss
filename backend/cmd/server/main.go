@@ -314,6 +314,14 @@ func main() {
 			Feeds:     feedRepo,
 			Filters:   filterRepo,
 			Recommend: recommendService,
+		}),
+		// 通用宿主写 API（/api/plugins/:id/host/*）：条目状态 / 订阅 / 文件夹 / 规则，复用现成业务服务。
+		service.WithPluginHostWrite(service.PluginHostWriteDeps{
+			Entries:    entryService,
+			Feeds:      feedService,
+			Folders:    folderService,
+			FolderRepo: folderRepo,
+			Filters:    filterService,
 		}))
 	// 插件翻译通道（translate.text）：AI 设置里的插件翻译 Provider（如 DeepL）经通用能力派发调用。
 	if invoker, ok := pluginService.(interface {

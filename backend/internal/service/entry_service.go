@@ -22,6 +22,8 @@ type EntryListParams struct {
 	// ViewID 按「保存筛选视图」取条目（filters.kind = view）：作用域与条件都来自视图
 	ViewID       *int64
 	UnreadOnly   bool
+	// ReadOnly 仅取已读条目（与 UnreadOnly 互斥）。
+	ReadOnly     bool
 	StarredOnly  bool
 	HasThumbnail bool
 	// IncludeMuted 为 true 时把被规则静音的条目也列出来（默认隐藏）。
@@ -32,6 +34,8 @@ type EntryListParams struct {
 	FoldedOnly bool
 	// PublishedBefore 只取发布时间早于该时刻的条目（MCP mark_all_read 等时间范围筛选用）。
 	PublishedBefore *time.Time
+	// PublishedAfter 只取发布时间晚于该时刻的条目（与 PublishedBefore 组成区间）。
+	PublishedAfter *time.Time
 	Limit           int
 	Offset          int
 }
@@ -349,12 +353,14 @@ func (s *entryService) List(ctx context.Context, params EntryListParams) ([]mode
 		FolderID:        params.FolderID,
 		ContentType:     params.ContentType,
 		UnreadOnly:      params.UnreadOnly,
+		ReadOnly:        params.ReadOnly,
 		StarredOnly:     params.StarredOnly,
 		HasThumbnail:    params.HasThumbnail,
 		IncludeMuted:    params.IncludeMuted,
 		MutedOnly:       params.MutedOnly,
 		FoldedOnly:      params.FoldedOnly,
 		PublishedBefore: params.PublishedBefore,
+		PublishedAfter:  params.PublishedAfter,
 		Limit:           limit,
 		Offset:          params.Offset,
 		ContentTruncate: contentTruncate,
@@ -396,12 +402,14 @@ func (s *entryService) Count(ctx context.Context, params EntryListParams) (int, 
 		FolderID:        params.FolderID,
 		ContentType:     params.ContentType,
 		UnreadOnly:      params.UnreadOnly,
+		ReadOnly:        params.ReadOnly,
 		StarredOnly:     params.StarredOnly,
 		HasThumbnail:    params.HasThumbnail,
 		IncludeMuted:    params.IncludeMuted,
 		MutedOnly:       params.MutedOnly,
 		FoldedOnly:      params.FoldedOnly,
 		PublishedBefore: params.PublishedBefore,
+		PublishedAfter:  params.PublishedAfter,
 	}
 	total, err := s.entries.Count(ctx, filter)
 	if err != nil {

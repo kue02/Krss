@@ -148,7 +148,7 @@ SDK 的 `sdk.Host` 提供只读数据 helper（见下），外部插件用 `sdk.
 
 ## 宿主只读数据 API（插件 token 域）
 
-插件进程用 `X-Krss-Plugin-Token` 回调宿主的通用只读数据端点，路径形如 `/api/plugins/<自己>/host/*`；中间件只放行自己的插件 id 且仅这四个固定端点（不开放子路径），其余路径仍要登录态 JWT。每个端点都校验插件已启用且用户已授予对应权限：
+插件进程用 `X-Krss-Plugin-Token` 回调宿主的通用只读数据端点，路径形如 `/api/plugins/<自己>/host/*`；中间件只放行自己的插件 id，首段为 `feeds` / `folders` / `filters` / `entries` / `credentials` 的路径及其子路径（只读端点用固定尾段，写操作走子路径），其余路径仍要登录态 JWT。每个端点都校验插件已启用且用户已授予对应权限：
 
 | 方法 | 路径 | 所需权限 | 返回 |
 | --- | --- | --- | --- |
@@ -163,11 +163,54 @@ SDK 的 `sdk.Host` 提供只读数据 helper（见下），外部插件用 `sdk.
 - `folderId=<id>`：范围 = 该文件夹整棵子树（含自身与后代文件夹）。
 - `filterId=<id>`：只接受 `filters.kind = view` 的智能文件夹；规则 id 返回 404。
 - `feedIds=1,2,3`：可重复或逗号分隔，最多 100 个；已删除 / 查不到的订阅跳过；结果跨订阅去重后按发布时间倒序（同刻按 id 倒序，无时间排最后）。
+
+可叠加的组合筛选（缺省 = 不限；与上面的目标条件 AND 组合）：
+
+- `unread=true|false`：`true` 仅未读，`false` 仅已读；不带 = 不限已读状态。
+- `starred=true`：仅取已星标条目。
+- `q=<关键词>`：标题 / 正文 / 作者 / 链接检索；**仅支持全局视图或单个订阅范围**，文件夹 / 规则 / 多订阅 / 推荐范围带关键词返回 400。
+- `before=<RFC3339>`：只取发布时间早于该时刻的条目。
+- `after=<RFC3339>`：只取发布时间晚于该时刻的条目（与 `before` 组成区间）。
+- `offset=<n>`：分页偏移，缺省 0。
 - `limit`：默认 50，上限 100；必须是正整数。
 
 响应字段：`summary` 为纯文本（HTML 去标签后截断 300 字符，超出加 `…`）；`content` 仅在已授予 `entries:full` 时下发（优先可读正文，否则原始正文，不截断）；`publishedAt` 为 UTC RFC3339。不返回任何凭证、代理配置、正文以外的订阅私有字段。
 
-错误：插件不存在 404；停用 / 未授权对应权限 403；目标文件夹 / 视图不存在 404；参数非法（目标缺失/冲突、未知视图、非法 id、超 100 个订阅）400；推荐/数据服务不可用 503。SDK `sdk.Host` 提供 `HostFeeds/HostFolders/HostFilters/HostEntries` 客户端 helper。
+错误：插件不存在 404；停用 / 未授权对应权限 403；目标文件夹 / 视图不存在 404；参数非法（目标缺失/冲突、未知视图、非法 id、超 100 个订阅、关键词范围受限）400；推荐/数据服务不可用 503。SDK `sdk.Host` 提供 `HostFeeds/HostFolders/HostFilters/HostEntries` 客户端 helper。
+
+## 宿主站点凭证读写（插件 token 域）
+
+与前端登录态凭证接口同一凭证层（规范键 `site.<site>.credentials`，JSON 字段表 `{field: value}`，同站点跨插件共享），插件进程凭 token 直接读写自己声明过的站点：
+
+| 方法 | 路径 | 所需权限 | 返回 |
+| --- | --- | --- | --- |
+| GET | `/api/plugins/:id/host/credentials?site=<site>` | `credentials` | `{"values":{field: value}}`；未配置返回空表 |
+| PUT | `/api/plugins/:id/host/credentials?site=<site>` | `credentials` | `{"values":{field: value}}`；请求体 `{"values":{field: value}}`，空值字段删除 |
+
+门禁：插件存在且已启用、已授予 `credentials` 权限、站点在 manifest `credentialSites` 声明内；未声明站点读取返回空、写入返回 403（与既有 `PluginCredentials` 语义一致）。插件不存在 404；停用 / 未授权 403。
+
+## 宿主写操作 API（插件 token 域）
+
+各写操作复用宿主既有业务服务，不复制业务逻辑；统一校验插件已启用 + 对应权限已授予。ID 一律用 JSON 字符串传，避免大整数精度丢失。
+
+| 方法 | 路径 | 所需权限 |
+| --- | --- | --- |
+| POST | `/api/plugins/:id/host/entries/:entryId/read` | `entries:write`（body `{"read":bool}`） |
+| POST | `/api/plugins/:id/host/entries/:entryId/starred` | `entries:write`（body `{"starred":bool}`） |
+| POST | `/api/plugins/:id/host/feeds` | `feeds:write`（body `HostFeedInput`，返回创建后的订阅） |
+| PUT | `/api/plugins/:id/host/feeds/:feedId` | `feeds:write`（body `HostFeedUpdate`，nil 字段不改） |
+| POST | `/api/plugins/:id/host/feeds/:feedId/move` | `feeds:write`（body `{"folderId":""}`，空串 = 根目录） |
+| DELETE | `/api/plugins/:id/host/feeds/:feedId` | `feeds:write` |
+| POST | `/api/plugins/:id/host/folders` | `folders:write`（body `HostFolderInput`，返回创建后的文件夹） |
+| PUT | `/api/plugins/:id/host/folders/:folderId` | `folders:write`（body `HostFolderUpdate`，nil 字段不改） |
+| POST | `/api/plugins/:id/host/folders/:folderId/move` | `folders:write`（body `{"parentId":""}`，空串 = 根目录） |
+| DELETE | `/api/plugins/:id/host/folders/:folderId` | `folders:write` |
+| POST | `/api/plugins/:id/host/filters` | `filters:write`（body `HostFilterInput`，返回创建后的规则） |
+| PUT | `/api/plugins/:id/host/filters/:filterId` | `filters:write`（body `HostFilterInput`） |
+| POST | `/api/plugins/:id/host/filters/:filterId/toggle` | `filters:write`（body `{"enabled":bool}`） |
+| DELETE | `/api/plugins/:id/host/filters/:filterId?revert=true\|false` | `filters:write`（`revert=true` 撤销规则已施加到条目上的动作） |
+
+错误：插件不存在 404；停用 / 未授权对应权限 403；目标条目 / 订阅 / 文件夹 / 规则不存在 404；参数非法（非法 id、字段冲突等）400；宿主写服务暂不可用 503。请求体类型与 SDK 客户端方法见 [go-api.md](go-api.md) 的「宿主写操作」。
 
 ## 授权对照（前端 ↔ 宿主）
 
