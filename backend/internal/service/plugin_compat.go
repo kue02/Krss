@@ -24,6 +24,8 @@ const (
 	PluginCompatSDKMinor   = "sdk_minor"
 	PluginCompatSDKTooOld  = "sdk_too_old"
 	PluginCompatHostTooOld = "host_too_old"
+	// PluginCompatVersionInvalid 声明的版本号不是合法 SemVer（形状非法，无法参与比较）。
+	PluginCompatVersionInvalid = "version_invalid"
 )
 
 // PluginCompatIssue 一条不满足的版本要求：只下结构化事实，文案由调用方按界面语言组织。
@@ -43,10 +45,22 @@ type PluginCompatibility struct {
 // 判定规则与 checkPluginCompat 共用同一组 helper，避免界面提示与安装拦截口径漂移。
 func CheckPluginCompatibility(sdkVersion, minHostVersion string) PluginCompatibility {
 	issues := make([]PluginCompatIssue, 0, 2)
-	if issue := sdkCompatIssue(sdkVersion); issue != nil {
+	if v := strings.TrimSpace(sdkVersion); v != "" && ValidateStrictSemVer(v) != nil {
+		issues = append(issues, PluginCompatIssue{
+			Code:            PluginCompatVersionInvalid,
+			RequiredVersion: v,
+			CurrentVersion:  plugin.SDKVersion,
+		})
+	} else if issue := sdkCompatIssue(sdkVersion); issue != nil {
 		issues = append(issues, *issue)
 	}
-	if issue := hostCompatIssue(minHostVersion); issue != nil {
+	if v := strings.TrimSpace(minHostVersion); v != "" && ValidateStrictSemVer(v) != nil {
+		issues = append(issues, PluginCompatIssue{
+			Code:            PluginCompatVersionInvalid,
+			RequiredVersion: v,
+			CurrentVersion:  config.AppVersion,
+		})
+	} else if issue := hostCompatIssue(minHostVersion); issue != nil {
 		issues = append(issues, *issue)
 	}
 	return PluginCompatibility{Compatible: len(issues) == 0, Issues: issues}
@@ -59,6 +73,13 @@ func CheckPluginCompatibility(sdkVersion, minHostVersion string) PluginCompatibi
 //   - 显式声明后才校验：宿主内嵌 SDK 低于要求、major 不匹配（0.x 连 minor 都视为破坏性），
 //     或宿主应用版本低于 minHostVersion 时拒绝安装/更新，并给出明确提示。
 func checkPluginCompat(sdkVersion, minHostVersion string) error {
+	// 形状校验先于兼容性比较：非法 SemVer 直接拒收，避免拿怪版本号去做分段数值比较。
+	if err := ValidateStrictSemVer(sdkVersion); err != nil {
+		return err
+	}
+	if err := ValidateStrictSemVer(minHostVersion); err != nil {
+		return err
+	}
 	if v := strings.TrimSpace(sdkVersion); v != "" {
 		if err := checkSDKCompat(v); err != nil {
 			return err
