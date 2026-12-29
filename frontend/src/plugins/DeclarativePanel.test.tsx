@@ -371,3 +371,140 @@ describe("PluginDeclarativePanel · 设置卡片内嵌宿主面板", () => {
     expect(container.querySelector('[data-slot="plugin-panel-row"]')).not.toBeNull();
   });
 });
+describe("PluginDeclarativePanel · info 分节", () => {
+  function infoPanelSpec(url = "https://krss.example/api/greader.php"): Record<string, unknown> {
+    return {
+      sections: [
+        {
+          type: "info",
+          title: "客户端接入",
+          description: "在阅读器里添加以下任一接口。",
+          groups: [
+            {
+              key: "greader",
+              title: "Google Reader API",
+              description: "适用于 Reeder、FeedMe 等客户端。",
+              badges: [{ label: "已开启", tone: "success" }],
+              items: [
+                {
+                  key: "url",
+                  label: "服务器地址",
+                  value: url,
+                  hint: "完整地址含 /api/greader.php",
+                  mono: true,
+                  copyable: true,
+                },
+                { key: "user", label: "用户名", value: "krss", copyable: false },
+              ],
+            },
+            {
+              key: "fever",
+              title: "Fever API",
+              badges: [{ label: "已关闭", tone: "neutral" }],
+              items: [{ label: "服务器地址", value: "https://krss.example/api/fever.php" }],
+            },
+          ],
+          actions: [
+            {
+              id: "rotate",
+              action: "rotatePassword",
+              label: "重新生成专用密码",
+              style: "secondary",
+              surface: "settings.section",
+              confirm: "旧密码立即失效，所有客户端需要重新填写。",
+              confirmLabel: "确认重置",
+              cancelLabel: "取消",
+            },
+          ],
+        },
+        {
+          type: "form",
+          title: "账号",
+          fields: [{ key: "username", type: "text", label: "用户名", default: "krss" }],
+          submit: { action: "saveSettings", label: "保存", style: "primary", surface: "settings.section" },
+        },
+      ],
+      refresh: { action: "settingsPanel", label: "刷新", surface: "settings.section" },
+    };
+  }
+
+  it("渲染分组/徽标/等宽值/复制按钮与表单；无 iframe，组间发丝线而非嵌套卡片", async () => {
+    mocks.invokePluginAction.mockResolvedValue({ kind: "panel", payload: infoPanelSpec() });
+    const { container } = render(
+      <PluginDeclarativePanel plugin="reader-api" loadAction="settingsPanel" surface="settings.section" />,
+    );
+    expect(await screen.findByText("客户端接入")).toBeTruthy();
+    expect(screen.getByText("Google Reader API")).toBeTruthy();
+    expect(screen.getByText("Fever API")).toBeTruthy();
+    expect(screen.getByText("已开启")).toBeTruthy();
+    expect(screen.getByText("已关闭")).toBeTruthy();
+    expect(screen.getByText("完整地址含 /api/greader.php")).toBeTruthy();
+    expect(container.querySelectorAll('[data-slot="plugin-info-group"]')).toHaveLength(2);
+    expect(container.querySelectorAll('[data-slot="plugin-info-item"]')).toHaveLength(3);
+    expect(container.querySelectorAll("iframe")).toHaveLength(0);
+    expect(container.querySelector(".overflow-y-auto,.overflow-auto")).toBeNull();
+    const urlText = screen.getByText("https://krss.example/api/greader.php");
+    expect(urlText.className).toContain("font-mono");
+    expect(screen.getByText("账号")).toBeTruthy();
+    // 仅 copyable=true 的条目有复制按钮
+    expect(screen.getAllByRole("button", { name: /plugin_area\.info\.copy_aria/i })).toHaveLength(1);
+  });
+
+  it("复制值为纯文本；info 动作两段确认、失败行内报错、成功后重拉面板", async () => {
+    let failRotate = true;
+    mocks.invokePluginAction.mockImplementation(async (_plugin: string, action: string) => {
+      if (action === "rotatePassword") {
+        if (failRotate) {
+          failRotate = false;
+          throw new Error("重置失败");
+        }
+        return { kind: "data", payload: {}, message: "已重新生成专用密码" };
+      }
+      return { kind: "panel", payload: infoPanelSpec() };
+    });
+    const { container } = render(
+      <PluginDeclarativePanel plugin="reader-api" loadAction="settingsPanel" surface="settings.section" />,
+    );
+    await screen.findByText("客户端接入");
+
+    press(screen.getByRole("button", { name: /plugin_area\.info\.copy_aria/i }));
+    await waitFor(() =>
+      expect(mocks.copyToClipboard).toHaveBeenCalledWith(
+        "https://krss.example/api/greader.php",
+        "plugin_area.info.copied_toast",
+        "actions.copy_failed",
+      ),
+    );
+    await screen.findByText("plugin_area.info.copied");
+
+    // 确认条：取消不调接口
+    press(screen.getByRole("button", { name: "重新生成专用密码" }));
+    const confirmBox = container.querySelector('[data-slot="plugin-panel-confirm"]');
+    expect(confirmBox?.textContent).toContain("旧密码立即失效");
+    press(screen.getByRole("button", { name: "取消" }));
+    expect(container.querySelector('[data-slot="plugin-panel-confirm"]')).toBeNull();
+    expect(mocks.invokePluginAction.mock.calls.some((call) => call[1] === "rotatePassword")).toBe(false);
+
+    // 确认后首次失败：保留确认条与内容并显示行内错误
+    press(screen.getByRole("button", { name: "重新生成专用密码" }));
+    press(screen.getByRole("button", { name: "确认重置" }));
+    expect(await screen.findByText("重置失败")).toBeTruthy();
+    expect(container.querySelector('[data-slot="plugin-panel-confirm"]')).not.toBeNull();
+
+    // 再确认成功：toast + 重拉面板
+    const before = mocks.invokePluginAction.mock.calls.filter((call) => call[1] === "settingsPanel").length;
+    press(screen.getByRole("button", { name: "确认重置" }));
+    await waitFor(() =>
+      expect(mocks.invokePluginAction.mock.calls.filter((call) => call[1] === "settingsPanel").length).toBe(
+        before + 1,
+      ),
+    );
+    expect(mocks.showToast).toHaveBeenCalledWith("已重新生成专用密码");
+    expect(mocks.invokePluginAction).toHaveBeenCalledWith(
+      "reader-api",
+      "rotatePassword",
+      expect.objectContaining({ surface: "settings.section", selection: {}, lang: "zh" }),
+    );
+    expect(container.querySelector('[data-slot="plugin-panel-confirm"]')).toBeNull();
+  });
+});

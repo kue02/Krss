@@ -27,6 +27,14 @@ const MAX_OPTIONS_PER_FIELD = 2000;
 const MAX_RULES = 32;
 const MAX_PANEL_SECTIONS = 16;
 const MAX_LIST_ROWS = 500;
+const MAX_INFO_GROUPS = 16;
+const MAX_INFO_ITEMS = 24;
+const MAX_INFO_ACTIONS = 4;
+const MAX_INFO_VALUE_LENGTH = 4096;
+const MAX_INFO_HINT_LENGTH = 512;
+const MAX_BADGES = 8;
+// eslint-disable-next-line no-control-regex -- 拒绝值里的控制字符（URL/密码/用户名不应含换行或 NUL）
+const INFO_VALUE_CONTROL_RE = /[\u0000-\u001F\u007F-\u009F]/;
 const MAX_ROW_BADGES = 8;
 const MAX_ROW_META = 16;
 const MAX_ROW_LINKS = 8;
@@ -160,7 +168,32 @@ export interface PanelListSection {
   emptyDescription?: PluginText;
 }
 
-export type PanelSectionSpec = PanelFormSection | PanelListSection;
+export interface InfoItemSpec {
+  key?: string;
+  label: PluginText;
+  value: string;
+  hint?: PluginText;
+  mono?: boolean;
+  copyable?: boolean;
+}
+
+export interface InfoGroupSpec {
+  key?: string;
+  title: PluginText;
+  description?: PluginText;
+  badges: PanelBadgeSpec[];
+  items: InfoItemSpec[];
+}
+
+export interface PanelInfoSection {
+  type: "info";
+  title?: PluginText;
+  description?: PluginText;
+  groups: InfoGroupSpec[];
+  actions: DeclarativeActionSpec[];
+}
+
+export type PanelSectionSpec = PanelFormSection | PanelListSection | PanelInfoSection;
 
 export interface PanelSpec {
   sections: PanelSectionSpec[];
@@ -595,7 +628,104 @@ function parseRow(raw: unknown, keys: Set<string>): PanelRowSpec | null {
   return row;
 }
 
-/** 解析设置卡片内嵌面板规格（form / linkList 至少一段；所有数量与 URL 从严校验）。 */
+function parseInfoItem(raw: unknown, keys: Set<string>): InfoItemSpec | null {
+  const record = asRecord(raw);
+  if (!record) return null;
+  const label = asText(record.label);
+  if (label === undefined) return null;
+  if (typeof record.value !== "string") return null;
+  const value = record.value;
+  if (value.length > MAX_INFO_VALUE_LENGTH || INFO_VALUE_CONTROL_RE.test(value)) return null;
+  const item: InfoItemSpec = { label, value };
+  const key = asString(record.key);
+  if (key !== undefined) {
+    if (!key || !ROW_KEY_RE.test(key) || keys.has(key)) return null;
+    keys.add(key);
+    item.key = key;
+  }
+  const hint = asText(record.hint);
+  if (hint !== undefined) {
+    const hintLength = typeof hint === "string" ? hint.length : hint.$t.length;
+    if (hintLength > MAX_INFO_HINT_LENGTH) return null;
+    item.hint = hint;
+  }
+  if (record.mono !== undefined) {
+    if (typeof record.mono !== "boolean") return null;
+    if (record.mono) item.mono = true;
+  }
+  if (record.copyable !== undefined) {
+    if (typeof record.copyable !== "boolean") return null;
+    if (record.copyable) item.copyable = true;
+  }
+  return item;
+}
+
+function parseInfoGroup(raw: unknown, keys: Set<string>): InfoGroupSpec | null {
+  const record = asRecord(raw);
+  if (!record) return null;
+  const title = asText(record.title);
+  if (title === undefined) return null;
+  if (!Array.isArray(record.items) || record.items.length === 0 || record.items.length > MAX_INFO_ITEMS) {
+    return null;
+  }
+  const group: InfoGroupSpec = { title, badges: [], items: [] };
+  const key = asString(record.key);
+  if (key !== undefined) {
+    if (!key || !ROW_KEY_RE.test(key) || keys.has(key)) return null;
+    keys.add(key);
+    group.key = key;
+  }
+  const description = asText(record.description);
+  if (description !== undefined) group.description = description;
+  if (record.badges !== undefined && record.badges !== null) {
+    if (!Array.isArray(record.badges) || record.badges.length > MAX_BADGES) return null;
+    for (const rawBadge of record.badges) {
+      const badge = parseBadge(rawBadge);
+      if (!badge) return null;
+      group.badges.push(badge);
+    }
+  }
+  for (const rawItem of record.items) {
+    const item = parseInfoItem(rawItem, keys);
+    if (!item) return null;
+    group.items.push(item);
+  }
+  return group;
+}
+
+function parseInfoSection(raw: Record<string, unknown>): PanelInfoSection | null {
+  if (!Array.isArray(raw.groups) || raw.groups.length === 0 || raw.groups.length > MAX_INFO_GROUPS) {
+    return null;
+  }
+  const keys = new Set<string>();
+  const groups: InfoGroupSpec[] = [];
+  for (const rawGroup of raw.groups) {
+    const group = parseInfoGroup(rawGroup, keys);
+    if (!group) return null;
+    groups.push(group);
+  }
+  const section: PanelInfoSection = { type: "info", groups, actions: [] };
+  const title = asText(raw.title);
+  if (title !== undefined) section.title = title;
+  const description = asText(raw.description);
+  if (description !== undefined) section.description = description;
+  if (raw.actions !== undefined && raw.actions !== null) {
+    if (!Array.isArray(raw.actions) || raw.actions.length > MAX_INFO_ACTIONS) return null;
+    const actionIds = new Set<string>();
+    for (const rawAction of raw.actions) {
+      const action = parseAction(rawAction);
+      if (!action) return null;
+      const id = action.id ?? action.action;
+      if (actionIds.has(id)) return null;
+      actionIds.add(id);
+      action.id = id;
+      section.actions.push(action);
+    }
+  }
+  return section;
+}
+
+/** 解析设置卡片内嵌面板规格（form / linkList / info 至少一段；所有数量与 URL 从严校验）。 */
 export function parsePanelSpec(raw: unknown): PanelSpec | null {
   const record = asRecord(raw);
   if (!record) return null;
@@ -611,6 +741,12 @@ export function parsePanelSpec(raw: unknown): PanelSpec | null {
       const form = parseFormObject(section);
       if (!form) return null;
       sections.push({ ...form, type: "form" });
+      continue;
+    }
+    if (type === "info") {
+      const info = parseInfoSection(section);
+      if (!info) return null;
+      sections.push(info);
       continue;
     }
     if (type !== "linkList") return null;

@@ -1959,6 +1959,7 @@
     "permission_theme.write": "Write themes (apply VS Code color themes)",
     "permission_ui:custom": "Custom UI panels",
     "permission_public:http": "Serve public read-only routes (rate-limited and proxied by host)",
+    "permission_api:http": "Serve authenticated external API routes (plugin-authenticated read/write)",
     "consent_title": "Confirm plugin permissions",
     "consent_name": "Enabling “{{name}}”. It declares the following permissions:",
     "consent_body": "Allow to enable this plugin and grant all its declared capabilities and hosts.",
@@ -2653,6 +2654,12 @@
       "copied_short": "Copied",
       "open": "Open",
       "open_aria": "Open {{label}}"
+    },
+    "info": {
+      "copy": "Copy",
+      "copied": "Copied",
+      "copied_toast": "Copied to clipboard",
+      "copy_aria": "Copy {{label}}"
     },
     "panel": {
       "title": "Plugin panel",
