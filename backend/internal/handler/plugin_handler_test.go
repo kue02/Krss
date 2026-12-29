@@ -91,6 +91,84 @@ func TestPluginHandler_List(t *testing.T) {
 	require.True(t, resp.Plugins[0].Actions[0].Enabled)
 }
 
+func TestPluginHandler_ListIncludesRequirementsAndCompatibility(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	items := []plugin.CatalogItem{{
+		Meta: plugin.Meta{
+			ID:             "future",
+			Name:           "Future",
+			Version:        "1.0.0",
+			SDKVersion:     "0.2.0",
+			MinHostVersion: "99.99.99",
+		},
+		Enabled: true,
+	}}
+	svc := mock.NewMockPluginService(ctrl)
+	svc.EXPECT().Catalog(gomock.Any()).Return(items, nil)
+
+	h := handler.NewPluginHandler(svc)
+	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins", nil)
+	require.NoError(t, h.List(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp struct {
+		Plugins []struct {
+			SDKVersion     string                      `json:"sdkVersion"`
+			MinHostVersion string                      `json:"minHostVersion"`
+			Compatibility  service.PluginCompatibility `json:"compatibility"`
+		} `json:"plugins"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp.Plugins, 1)
+	require.Equal(t, "0.2.0", resp.Plugins[0].SDKVersion)
+	require.Equal(t, "99.99.99", resp.Plugins[0].MinHostVersion)
+	require.False(t, resp.Plugins[0].Compatibility.Compatible)
+	require.Len(t, resp.Plugins[0].Compatibility.Issues, 2)
+	require.Equal(t, service.PluginCompatSDKMinor, resp.Plugins[0].Compatibility.Issues[0].Code)
+	require.Equal(t, service.PluginCompatHostTooOld, resp.Plugins[0].Compatibility.Issues[1].Code)
+}
+
+type pluginSizeStubService struct {
+	*mock.MockPluginService
+	sizes map[string]int64
+}
+
+func (s pluginSizeStubService) PluginSizeBytes(id string) int64 { return s.sizes[id] }
+
+func TestPluginHandler_ListIncludesExternalPluginSize(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	items := []plugin.CatalogItem{
+		{Meta: plugin.Meta{ID: "builtin", Name: "Builtin", Builtin: true}, Enabled: true},
+		{Meta: plugin.Meta{ID: "ext", Name: "Ext", Builtin: false}, Enabled: true},
+	}
+	svc := mock.NewMockPluginService(ctrl)
+	svc.EXPECT().Catalog(gomock.Any()).Return(items, nil)
+
+	// 只给真实现补 PluginSizeBytes；内置插件即便目录存在也不走大小统计。
+	h := handler.NewPluginHandler(pluginSizeStubService{
+		MockPluginService: svc,
+		sizes:             map[string]int64{"ext": 25320497, "builtin": 999},
+	})
+	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins", nil)
+	require.NoError(t, h.List(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp struct {
+		Plugins []struct {
+			ID   string `json:"id"`
+			Size int64  `json:"size"`
+		} `json:"plugins"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp.Plugins, 2)
+	require.Zero(t, resp.Plugins[0].Size)
+	require.Equal(t, int64(25320497), resp.Plugins[1].Size)
+}
+
 // TestPluginHandler_List_CarriesSettings 目录项必须带出 settings（契约 v2 §3.2）：
 // 之前手写投影漏了 Settings 字段，前端拿不到 schema 就 fallback legacy。
 func TestPluginHandler_List_CarriesSettings(t *testing.T) {

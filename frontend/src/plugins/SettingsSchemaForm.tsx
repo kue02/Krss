@@ -51,6 +51,8 @@ import type {
  */
 export interface SettingsSchemaFormProps {
   plugin: PluginMeta;
+  /** 设置保存成功后的回调（调用方可借此刷新依赖设置的清单 / 状态）。 */
+  onSaved?: () => void;
 }
 
 type Values = Record<string, string>;
@@ -84,7 +86,7 @@ function isHostHookAction(action: SettingsAction): boolean {
   return action.result === URL_REWRITE_RESULT;
 }
 
-export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
+export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
 
@@ -213,6 +215,7 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
       // 插件设置（含开关 / 凭证）变化会影响新增订阅路由策略，保存后失效策略缓存让新增页重拉。
       void queryClient.invalidateQueries({ queryKey: SYNC_ADD_POLICY_QUERY_KEY });
       showToast(t("plugins.settings_saved"));
+      onSaved?.();
       return true;
     } catch (error) {
       showToast(
@@ -223,7 +226,7 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
     } finally {
       setSaving(false);
     }
-  }, [plugin.id, values, credentials, snapshot, schema, t]);
+  }, [plugin.id, values, credentials, snapshot, schema, t, onSaved]);
 
   const handleReset = useCallback(() => {
     setValues({ ...snapshot.values });

@@ -1822,6 +1822,18 @@
     "market_installed_version_update": "已装 v{{from}} → v{{to}}",
     "market_updating": "处理中…",
     "market_unavailable": "暂不可安装",
+    "spec_sdk": "SDK {{version}}",
+    "spec_sdk_any": "SDK 不限",
+    "spec_host": "Krss ≥ {{version}}",
+    "spec_host_any": "Krss 不限",
+    "size_bundled": "随宿主",
+    "compat_sdk_major": "需要 SDK v{{required}}，当前内置 SDK v{{current}}（主版本不匹配）",
+    "compat_sdk_minor": "需要 SDK v{{required}}，当前内置 SDK v{{current}}（0.x 次版本不匹配）",
+    "compat_sdk_too_old": "需要 SDK v{{required}}，当前内置 SDK v{{current}}",
+    "compat_host_too_old": "需要 Krss v{{required}}，当前 v{{current}}",
+    "compat_issue_generic": "当前宿主不满足该插件的版本要求",
+    "compat_blocked_title": "暂时无法安装",
+    "compat_blocked_label": "{{action}}不可用：{{reason}}",
     "market_empty": "暂时没有可用的插件",
     "market_load_failed": "加载插件市场失败：{{reason}}",
     "tier_official": "官方",
@@ -1917,7 +1929,6 @@
     "uninstall_failed": "卸载失败：{{reason}}",
     "detail_open": "查看详情",
     "detail_homepage": "插件主页",
-    "detail_requires_host": "需要宿主 ≥ v{{version}}",
     "detail_readme": "说明",
     "detail_empty": "这个插件没有提供说明。",
     "bark": {
@@ -2050,7 +2061,8 @@
     "credential_clear_success": "已清除凭证",
     "credential_clear_confirm": "确认清除",
     "schema_clear_credential_warning": "将同时删除凭证库中「{{site}}」的全部 {{count}} 个已保存账号，收藏登录、播放器和其他插件都会失去该站点登录态。",
-    "schema_clear_credential_empty": "凭证库中「{{site}}」目前没有已保存账号，只会清除插件侧选择。"
+    "schema_clear_credential_empty": "凭证库中「{{site}}」目前没有已保存账号，只会清除插件侧选择。",
+    "compat_incompatible": "不兼容"
   },
   "automation": {
     "title": "自动化",
@@ -2928,5 +2940,24 @@
     "unnamed_account": "未命名账号",
     "no_remark": "未填写备注",
     "footer_note": "凭证只保存在本机设置，只随对应站点的请求发往该站点。"
+  },
+  "remote_access": {
+    "title": "远程访问",
+    "state_running": "运行中",
+    "state_starting": "启动中",
+    "state_needs_login": "等待登录",
+    "state_unconfigured": "未配置",
+    "state_stopped": "已停止",
+    "state_disabled": "未启用",
+    "state_unauthorized": "未授权",
+    "state_error": "出错",
+    "state_unknown": "未知状态",
+    "login_link": "前往登录",
+    "copied": "链接已复制",
+    "copy_failed": "复制失败，请手动复制",
+    "copy": "复制链接",
+    "qr_title": "扫码访问",
+    "qr_hint": "用手机或另一台设备扫码访问该地址。",
+    "load_failed": "远程访问清单加载失败"
   }
 }

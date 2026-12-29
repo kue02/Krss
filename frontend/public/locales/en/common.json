@@ -1822,6 +1822,18 @@
     "market_installed_version_update": "Installed v{{from}} → v{{to}}",
     "market_updating": "Working…",
     "market_unavailable": "Not installable yet",
+    "spec_sdk": "SDK {{version}}",
+    "spec_sdk_any": "SDK: any",
+    "spec_host": "Krss ≥ {{version}}",
+    "spec_host_any": "Krss: any",
+    "size_bundled": "Bundled",
+    "compat_sdk_major": "Requires SDK v{{required}}, but the built-in SDK is v{{current}} (major version mismatch)",
+    "compat_sdk_minor": "Requires SDK v{{required}}, but the built-in SDK is v{{current}} (0.x minor version mismatch)",
+    "compat_sdk_too_old": "Requires SDK v{{required}}, but the built-in SDK is v{{current}}",
+    "compat_host_too_old": "Requires Krss v{{required}}, current v{{current}}",
+    "compat_issue_generic": "The current host does not meet this plugin's version requirements",
+    "compat_blocked_title": "Can't install yet",
+    "compat_blocked_label": "{{action}} unavailable: {{reason}}",
     "market_empty": "No plugins available yet",
     "market_load_failed": "Failed to load plugin market: {{reason}}",
     "tier_official": "Official",
@@ -1917,7 +1929,6 @@
     "uninstall_failed": "Uninstall failed: {{reason}}",
     "detail_open": "Details",
     "detail_homepage": "Plugin homepage",
-    "detail_requires_host": "Requires host ≥ v{{version}}",
     "detail_readme": "About",
     "detail_empty": "This plugin has no description.",
     "bark": {
@@ -2050,7 +2061,8 @@
     "credential_clear_success": "Credential cleared",
     "credential_clear_confirm": "Clear",
     "schema_clear_credential_warning": "This also deletes all {{count}} saved account(s) for {{site}} in the credential library. Favorites sign-in, the player, and other plugins will lose that site login.",
-    "schema_clear_credential_empty": "The credential library has no saved accounts for {{site}}; only the plugin selection will be cleared."
+    "schema_clear_credential_empty": "The credential library has no saved accounts for {{site}}; only the plugin selection will be cleared.",
+    "compat_incompatible": "Incompatible"
   },
   "automation": {
     "title": "Automation",
@@ -2928,5 +2940,24 @@
     "unnamed_account": "Unnamed account",
     "no_remark": "No note",
     "footer_note": "Credentials are stored only in local settings and sent only to the site they belong to."
+  },
+  "remote_access": {
+    "title": "Remote access",
+    "state_running": "Running",
+    "state_starting": "Starting",
+    "state_needs_login": "Waiting for login",
+    "state_unconfigured": "Not configured",
+    "state_stopped": "Stopped",
+    "state_disabled": "Disabled",
+    "state_unauthorized": "Not authorized",
+    "state_error": "Error",
+    "state_unknown": "Unknown",
+    "login_link": "Go to login",
+    "copied": "Link copied",
+    "copy_failed": "Copy failed — copy the URL manually",
+    "copy": "Copy link",
+    "qr_title": "Scan to open",
+    "qr_hint": "Scan this code with a phone or another device to open the URL.",
+    "load_failed": "Failed to load the remote-access list"
   }
 }

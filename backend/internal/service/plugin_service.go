@@ -80,6 +80,8 @@ type PluginService interface {
 	DeleteDataCollection(ctx context.Context, pluginID, collection string, entryID int64) error
 	// DeleteOrphanPluginData 清理已删条目残留的条目级插件数据（P4-1 级联，内部口径）。
 	DeleteOrphanPluginData(ctx context.Context) (int64, error)
+	// RemoteAccessList 聚合全部声明 remote.access 的插件及其隧道状态（按 pluginId 排序）。
+	RemoteAccessList(ctx context.Context) (RemoteAccessListResult, error)
 }
 
 type pluginService struct {
@@ -103,6 +105,8 @@ type pluginService struct {
 	net *PluginNetService
 	// netClientFactory 代抓的出网客户端工厂（与 RSS 抓取同一套代理配置，含智能档）。
 	netClientFactory *network.ClientFactory
+	// sizeCache 已安装插件目录静态占用缓存（key=插件目录，value=pluginSizeCacheEntry，按目录 mtime 失效）。
+	sizeCache sync.Map
 	// 插件市场（P3）：registry.json 地址与 HTTP 客户端，nil 用默认/环境变量。
 	marketURL    string
 	marketClient *http.Client
