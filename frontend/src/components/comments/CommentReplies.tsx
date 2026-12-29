@@ -82,8 +82,9 @@ export function CommentReplies({ entryId, root, sort }: CommentRepliesProps) {
     if (items.length === 0 && !error) void loadReplies();
   };
 
-  const replyLabel =
-    typeof root.replyCount === "number" && root.replyCount > 0
+  const replyLabel = open
+    ? t("comments.hide_replies")
+    : typeof root.replyCount === "number" && root.replyCount > 0
       ? t("comments.view_replies", { count: root.replyCount })
       : t("comments.view_replies_plain");
 

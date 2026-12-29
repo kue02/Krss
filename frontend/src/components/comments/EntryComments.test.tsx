@@ -113,6 +113,14 @@ describe("EntryComments 首屏状态", () => {
     await screen.findByRole("alert");
     expect(screen.getByText("请先在插件设置登录")).not.toBeNull();
     expect(screen.queryByText("comments.retry")).toBeNull();
+    // auth 态提供可点击「前往设置」入口：打开设置弹窗并落到插件页
+    const openSettings = screen.getByText("comments.open_settings");
+    openSettings.click();
+    const { useSettingsModalStore } = await import("@/stores/settings-modal-store");
+    expect(useSettingsModalStore.getState().open).toBe(true);
+    expect(useSettingsModalStore.getState().initialTab).toBe("plugins");
+    useSettingsModalStore.getState().close();
+    useSettingsModalStore.getState().consumeInitialTab();
   });
 
   it("可重试错误态：点击重试重新拉取首屏", async () => {

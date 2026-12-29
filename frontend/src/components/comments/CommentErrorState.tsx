@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@heroui/react";
 import { ErrorIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
+import { useSettingsModalStore } from "@/stores/settings-modal-store";
 import type { CommentError, CommentErrorKind } from "./comments.types";
 
 /** 各错误归类的宿主兜底文案（插件 error.message 非空时优先用插件文案）。 */
@@ -44,6 +45,7 @@ export function CommentErrorState({
   const message = error?.message?.trim() || t(FALLBACK_KEY[resolvedKind]);
   const retryable = error?.retryable ?? DEFAULT_RETRYABLE[resolvedKind];
   const isRisk = resolvedKind === "risk";
+  const isAuth = resolvedKind === "auth";
 
   return (
     <div
@@ -62,7 +64,17 @@ export function CommentErrorState({
         >
           {message}
         </p>
-        {retryable && onRetry && (
+        {isAuth && (
+          <Button
+            size="sm"
+            variant="secondary"
+            onPress={() => useSettingsModalStore.getState().openWithTab("plugins")}
+            className="mt-2 h-7 rounded-lg px-2.5 text-xs"
+          >
+            {t("comments.open_settings")}
+          </Button>
+        )}
+        {!isAuth && retryable && onRetry && (
           <Button
             size="sm"
             variant="ghost"

@@ -65,9 +65,15 @@ describe("CommentReplies 楼中楼", () => {
     render(<CommentReplies entryId="e1" root={root} />);
     screen.getByText("comments.view_replies").click();
     await screen.findByText("回复一");
+    // 展开后按钮文案切成「收起回复」
+    expect(screen.queryByText("comments.view_replies")).toBeNull();
+    expect(screen.getByText("comments.hide_replies")).not.toBeNull();
 
-    act(() => screen.getByText("comments.view_replies").click());
+    act(() => screen.getByText("comments.hide_replies").click());
     expect(screen.queryByText("回复一")).toBeNull();
+    // 收起后恢复「查看回复(N)」
+    expect(screen.queryByText("comments.hide_replies")).toBeNull();
+    expect(screen.getByText("comments.view_replies")).not.toBeNull();
   });
 
   it("hasMore 时展示加载更多回复按钮，点击追加下一页", async () => {

@@ -5,23 +5,29 @@ import { FeedAvatar } from "@/components/ui/feed-avatar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { CommentAuthor as CommentAuthorType } from "./comments.types";
 
-interface CommentAuthorProps {
+interface CommentAvatarProps {
   author: CommentAuthorType;
-  /** 头像边长 px；顶层 40 / 楼中楼 32 */
+  /** 头像边长 px；顶层 40 / 楼中楼 28 */
   size?: number;
   className?: string;
 }
 
-/**
- * 评论作者：头像 + 名字。`profileUrl` 合法（http/https）时整组包裹成新标签外链；
- * 无主页标识时头像与名字都是静态元素，不可点、无 hover 下划线、无 tooltip。
- * 顶层评论与楼中楼回复共用本组件。
- */
-export function CommentAuthor({ author, size = 40, className }: CommentAuthorProps) {
-  const { t } = useTranslation();
+interface CommentAuthorProps {
+  author: CommentAuthorType;
+  className?: string;
+}
 
-  const safeProfile =
-    author.profileUrl && isSafeUrl(author.profileUrl) ? author.profileUrl : undefined;
+function safeProfileUrl(author: CommentAuthorType): string | undefined {
+  return author.profileUrl && isSafeUrl(author.profileUrl) ? author.profileUrl : undefined;
+}
+
+/**
+ * 评论头像（左列单独渲染，不携带名字/时间/动作）。
+ * `profileUrl` 合法时头像本身是新标签外链；无主页标识时是静态头像。
+ */
+export function CommentAvatar({ author, size = 40, className }: CommentAvatarProps) {
+  const { t } = useTranslation();
+  const safeProfile = safeProfileUrl(author);
   const avatarUrl =
     author.avatarUrl && isSafeUrl(author.avatarUrl) ? author.avatarUrl : undefined;
 
@@ -36,6 +42,38 @@ export function CommentAuthor({ author, size = 40, className }: CommentAuthorPro
     />
   );
 
+  if (!safeProfile) {
+    return (
+      <span data-slot="comment-avatar" className={cn("inline-flex shrink-0", className)}>
+        {avatar}
+      </span>
+    );
+  }
+
+  return (
+    <a
+      data-slot="comment-avatar-link"
+      href={safeProfile}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={t("comments.author_profile_tooltip")}
+      className={cn(
+        "inline-flex shrink-0 rounded-full transition-opacity hover:opacity-80",
+        className,
+      )}
+    >
+      {avatar}
+    </a>
+  );
+}
+
+/**
+ * 评论作者名（右列作者行）。`profileUrl` 合法时名字是新标签外链并带主页 tooltip；
+ * 无主页标识时是静态文本。顶层评论与楼中楼回复共用。
+ */
+export function CommentAuthor({ author, className }: CommentAuthorProps) {
+  const { t } = useTranslation();
+  const safeProfile = safeProfileUrl(author);
   const name = (
     <span className="min-w-0 truncate text-sm font-medium text-foreground">
       {author.name}
@@ -46,9 +84,8 @@ export function CommentAuthor({ author, size = 40, className }: CommentAuthorPro
     return (
       <div
         data-slot="comment-author"
-        className={cn("flex min-w-0 items-center gap-2.5", className)}
+        className={cn("flex min-w-0 items-center", className)}
       >
-        {avatar}
         {name}
       </div>
     );
@@ -60,9 +97,8 @@ export function CommentAuthor({ author, size = 40, className }: CommentAuthorPro
       href={safeProfile}
       target="_blank"
       rel="noopener noreferrer"
-      className="flex min-w-0 items-center gap-2.5 rounded-sm transition-colors hover:underline underline-offset-2"
+      className="flex min-w-0 items-center rounded-sm transition-colors hover:underline underline-offset-2"
     >
-      {avatar}
       {name}
     </a>
   );

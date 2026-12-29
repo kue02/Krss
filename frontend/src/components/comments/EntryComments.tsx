@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { PluginPanel } from "@/plugins/PluginPanel";
 import { fetchEntryComments } from "./comments-api";
 import type {
@@ -12,7 +12,6 @@ import { CommentList } from "./CommentList";
 import { CommentSkeleton } from "./CommentSkeleton";
 import { CommentEmptyState } from "./CommentEmptyState";
 import { CommentErrorState } from "./CommentErrorState";
-import { CommentsBackToTopButton } from "./CommentsBackToTopButton";
 
 type Status = "loading" | "ready" | "empty" | "error" | "unavailable";
 
@@ -28,8 +27,8 @@ export interface CommentSlotEntry {
 interface EntryCommentsProps {
   entry: CommentSlotEntry;
   scrollNode?: HTMLElement | null;
-  /** 两段式按钮显隐上报：宿主据此隐藏旧单段式回顶按钮。 */
-  onButtonVisibleChange?: (visible: boolean) => void;
+  /** 宿主统一回到顶部按钮（BackToTopButton）用：指向评论 section 根节点。 */
+  commentRootRef?: RefObject<HTMLElement | null>;
   /** 宿主评论 provider 未命中 / 接口不可用时回落的旧 iframe 兼容通道 */
   legacyFallback?: ReactNode;
 }
@@ -37,7 +36,7 @@ interface EntryCommentsProps {
 export function EntryComments({
   entry,
   scrollNode,
-  onButtonVisibleChange,
+  commentRootRef,
   legacyFallback,
 }: EntryCommentsProps) {
   const [status, setStatus] = useState<Status>("loading");
@@ -53,7 +52,8 @@ export function EntryComments({
   const [loadMoreError, setLoadMoreError] = useState<CommentError | null>(null);
   const [reloading, setReloading] = useState(false);
 
-  const rootRef = useRef<HTMLDivElement>(null);
+  const internalRootRef = useRef<HTMLElement | null>(null);
+  const rootRef = commentRootRef ?? internalRootRef;
   const seqRef = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
 
@@ -201,11 +201,6 @@ export function EntryComments({
           <div className="h-3 w-2/3 rounded-md bg-secondary/60" />
         </div>
       )}
-      <CommentsBackToTopButton
-        commentRootRef={rootRef}
-        scrollNode={scrollNode}
-        onVisibleChange={onButtonVisibleChange}
-      />
     </section>
   );
 }
@@ -217,17 +212,17 @@ export function EntryComments({
 export function EntryCommentSlot({
   entry,
   scrollNode,
-  onButtonVisibleChange,
+  commentRootRef,
 }: {
   entry: CommentSlotEntry;
   scrollNode?: HTMLElement | null;
-  onButtonVisibleChange?: (visible: boolean) => void;
+  commentRootRef?: RefObject<HTMLElement | null>;
 }) {
   return (
     <EntryComments
       entry={entry}
       scrollNode={scrollNode ?? null}
-      onButtonVisibleChange={onButtonVisibleChange}
+      commentRootRef={commentRootRef}
       legacyFallback={<PluginPanel surface="entry.detail.footer" entry={entry} />}
     />
   );

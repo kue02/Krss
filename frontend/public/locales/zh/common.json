@@ -3043,6 +3043,7 @@
     "back_to_comments": "回到评论区顶部",
     "back_to_top_page": "回到页面顶部",
     "end_of_list": "没有更多评论了",
-    "loading_more": "加载更多…"
+    "loading_more": "加载更多…",
+    "hide_replies": "收起回复"
   }
 }

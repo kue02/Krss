@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { CommentAuthor } from "./CommentAuthor";
+import { CommentAuthor, CommentAvatar } from "./CommentAuthor";
 import { ThumbsUpIcon } from "./comments-icons";
 import { formatCommentLike, formatCommentTime } from "./comments-utils";
 import type { CommentItem as CommentItemType } from "./comments.types";
 
 interface CommentRowProps {
   item: CommentItemType;
-  /** 头像边长 px；顶层 40 / 楼中楼 32 */
+  /** 头像边长 px；顶层 40 / 楼中楼 28 */
   avatarSize?: number;
   replies?: ReactNode;
 }
@@ -19,25 +19,30 @@ export function CommentRow({ item, avatarSize = 40, replies }: CommentRowProps) 
   const like = formatCommentLike(item, i18n?.language || "zh-CN");
 
   return (
-    <li className="py-3 first:pt-0 last:pb-0">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <CommentAuthor author={item.author} size={avatarSize} />
-          {time && (
-            <span className="text-[13px] text-muted-foreground">{time}</span>
-          )}
+    <li data-slot="comment-row" className="py-3 first:pt-0 last:pb-0">
+      <div className="flex items-start gap-2.5">
+        <CommentAvatar author={item.author} size={avatarSize} />
+        <div data-slot="comment-body" className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <CommentAuthor author={item.author} />
+              {time && (
+                <span className="shrink-0 text-[13px] text-muted-foreground">{time}</span>
+              )}
+            </div>
+            {like && (
+              <span className="inline-flex shrink-0 items-center gap-1 text-[13px] text-muted-foreground">
+                <ThumbsUpIcon className="size-3.5" />
+                <span className="tabular-nums">{like}</span>
+              </span>
+            )}
+          </div>
+          <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-6 text-foreground/80">
+            {item.content}
+          </p>
+          {replies}
         </div>
-        {like && (
-          <span className="inline-flex shrink-0 items-center gap-1 text-[13px] text-muted-foreground">
-            <ThumbsUpIcon className="size-3.5" />
-            <span className="tabular-nums">{like}</span>
-          </span>
-        )}
       </div>
-      <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-6 text-foreground/80">
-        {item.content}
-      </p>
-      {replies}
     </li>
   );
 }
