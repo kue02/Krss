@@ -1188,7 +1188,7 @@ function AreaPageModalView({ view }: { view: PageModalView }) {
       data-testid="plugin-page-modal"
     >
       <div
-        className="h-[min(64dvh,540px)] min-h-[300px] w-full overflow-hidden"
+        className="h-[min(56dvh,360px)] min-h-[320px] w-full overflow-hidden"
         data-testid="plugin-page-modal-body"
       >
         <SandboxFrame

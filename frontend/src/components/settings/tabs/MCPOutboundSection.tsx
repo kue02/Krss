@@ -359,7 +359,8 @@ export function MCPOutboundSection() {
                       onChange={(event) => setBaseUrlDraft(event.target.value)}
                       placeholder="http://192.0.2.1:8082"
                       className={cn(
-                        "h-9 w-full min-w-0 flex-1 rounded-field border border-border bg-background px-3 font-mono text-xs text-foreground",
+                        // flex-1 只在桌面横排生效；移动端竖排时 flex-1 会把输入框高度压成内容高度
+                        "h-9 w-full min-w-0 sm:flex-1 rounded-field border border-border bg-background px-3 font-mono text-xs text-foreground",
                         "placeholder:text-muted-foreground/60",
                         "focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30",
                       )}
