@@ -275,6 +275,46 @@ type Invoker      interface { Invoke(ctx context.Context, req InvokeRequest) (In
 
 完整载荷类型（`SyncRequest` / `SyncResponse` / `SyncPullResult` / `SyncFeed` / `SyncEntry` / `SyncChange` / `SyncPushResult` / `SyncPushFailure` / `SyncFeedCreateRequest` / `SyncFeedUpdateRequest` / `SyncFeedDeleteRequest` / `SyncError`）见 SDK `sdk/plugin/sync.go`；语义、宿主行为与 HTTP 接口见 [sync-source.md](sync-source.md)。
 
+## 流水线阶段 PipelineStage
+
+插件实现可选接口 `PipelineStage`（`StageName() string` / `Process(ctx, PipelineContext) (PipelineContext, error)`），在 `PipelineStages() []PipelineStage` 里挂出。宿主按阶段顺序调度，单阶段超时（默认 2s，可配）、panic 恢复、错误隔离记日志；失败跳过，不写库、不影响主流程。
+
+| 阶段常量 | 落点 | 插件回填字段 |
+| --- | --- | --- |
+| `StageFetchRequest` | 发抓取 HTTP 请求前 | `Context.FetchRequest`（改写 URL / 请求头 / `Skip` 跳过本次抓取） |
+| `StageFetchResponse` | 拿到响应后（状态码 + 响应体摘要） | `Context.FetchResponse`（`Accept` 接受/拒绝、`RejectReason`） |
+| `StageExtract` | 阅读模式抽出正文后 | `Entry.Content`（清洗 / 改写正文 HTML） |
+| `StageRank` | 条目列表排序前 | `Context.RankWeight`（权重数值越大越靠前；未表态保持原顺序） |
+
+`PipelineContext` 跨阶段透传：`Feed`、`Entry`、`Payload`（不透明载荷）；`ResponseStatusCode` / `ResponseBodyHead` 为 fetch.response 阶段的宿主输入。内置既有 `entry.enrich` / `entry.classify` 阶段行为不变。
+
+## 扩展 Provider 类别
+
+除 `translate.text` 外，Provider 注册表（`ProviderProvider.Providers()`，`ProviderDescriptor.Kind`）支持以下类别；宿主在业务点解析「选中 Provider」，经通用能力派发入口调用，未选中 / 插件失败 / 超时回落内置逻辑，零回归。
+
+| Kind 常量 | 权限词 | 请求 / 响应类型 | 宿主消费点 |
+| --- | --- | --- | --- |
+| `ProviderKindSummary` | `summary.generate` | `SummaryRequest` / `SummaryResponse` | 条目一句话摘要（`SummarizeLocal` 优先走选中插件，失败回落本地规则摘要） |
+| `ProviderKindQuality` | `quality.judge` | `QualityRequest` / `QualityResponse` | 质量打分 judge（`JudgeQuality` 优先走选中插件，失败回落内置模型） |
+| `ProviderKindClassify` | `classify.tag` | `ClassifyRequest` / `ClassifyResponse` | 入库前 `entry.classify` 阶段后调用；标签 / 保留建议写入流水线载荷（`plugin.classify.tags` / `plugin.classify.keep`）供下游阶段读取，不落新库字段 |
+| `ProviderKindASR` | `asr.transcribe` | `ASRRequest` / `ASRResponse` | 播客字幕生成：下载音频前先问选中插件，返回文本即落库；未选 / 失败回落既有云端 / 本机识别 |
+| `ProviderKindTheme` | `theme.write`（既有） | `ThemeRequest` / `ThemeResponse` | Provider 通道形态的主题供给；既有插件动作 `hostEffects` 主题落库路径不变 |
+| `ProviderKindNotify` | `notify.send` | `NotifyRequest` / `NotifyResponse` | 过滤规则命中条目后转发给选中通知通道；未选 / 失败只记日志，既有 webhook 与插件动作路径不变 |
+
+请求载荷经 `CapabilityRequest.Payload`（JSON）派发；响应 `Payload` 反序列化对应类型。`QualityResponse.Score` 兼容 0–1 与 0–100 口径。读路径单调用超时 3s，通知 10s，转写 30s；插件 panic / 超时 / 报文坏由宿主隔离记日志，不中断主流程。
+
+## 宿主事件订阅
+
+插件实现可选接口 `EventHandler`（`HandleEvent(ctx, Event) error`），并在 manifest `events` 声明订阅的事件名（或内置轨实现 `EventProvider.SubscribedEvents()`）。宿主异步投递：单事件超时（默认 5s）、panic 恢复、有界队列满丢弃记日志；未启用 / 未订阅不投递。事件载荷只含公开安全字段，不含凭证 / 密钥。
+
+| 事件常量 | 触发点 | 载荷类型 |
+| --- | --- | --- |
+| `EventEntryCreated` | 两条入库路径（RSS 刷新 / 新建订阅）新条目入库后 | `EventEntryCreatedPayload{Feed, Entry}` |
+| `EventRefreshDone` | 一轮刷新结束（带新 / 更新 / 失败摘要） | `EventRefreshDonePayload{Total, New, Updated, Failed, OK}` |
+| `EventFilterMatched` | 过滤规则命中一条条目并记账后 | `EventFilterMatchedPayload{Feed, Entry, FilterID, Actions}` |
+
+`Event` 结构：`Name`、`PluginID`、`Payload`（JSON）、`OccurredAt`。处理出错由宿主记 warning 跳过，不影响其他插件。
+
 ## 错误约定
 
 - 联系不上插件（进程没起 / socket 连不上 / 超时 / 报文坏）→ 宿主回 502。

@@ -175,6 +175,10 @@ func main() {
 	decisionScorer := service.NewReadingDecisionScorer(aiService, decisionRepo, entryRepo, settingsService, entryRepo)
 	// P4-5 流水线编排器：两条入库路径（feedService / refreshService）共用同一个。
 	pipelineRunner := service.NewPipelineRunner(pluginRegistry)
+	// 宿主事件总线（entry.created / refresh.done / filter.matched）：异步投递、超时隔离。
+	eventBus := service.NewPluginEventBus(pluginRegistry)
+	eventBus.Start()
+	service.SetPluginEventBus(eventBus)
 	// P4-3 异步任务调度器 + P4-4 Provider 注册表宿主侧。
 	taskManager := service.NewTaskManager(pluginRegistry, pluginTaskRepo)
 	// §2.6 周期任务调度器：按插件自报 TaskSchedule 自动提交后台任务。
@@ -198,7 +202,9 @@ func main() {
 		WithAIQuality(aiQualityRepo)
 	readabilityService := service.NewReadabilityService(entryRepo, clientFactory, anubisSolver).
 		// 55-24：阅读模式正文抽取先问插件（由插件接管的站点）。
-		WithPlugins(pluginRegistry)
+		WithPlugins(pluginRegistry).
+		// P4-5：extract 阶段插件清洗 / 改写阅读模式正文。
+		WithPipeline(pipelineRunner)
 	domainRateLimitService := service.NewDomainRateLimitService(domainRateLimitRepo)
 	refreshService := service.NewRefreshService(feedRepo, entryRepo, settingsService, iconService, clientFactory, anubisSolver, domainRateLimitService, filterService, mcpService).
 		// 55-17：抓取失败分类走插件链（RSSHub 错误页归类在 rsshub 插件里）。
@@ -314,6 +320,8 @@ func main() {
 		InvokeCapability(ctx context.Context, pluginID, key string, payload json.RawMessage) (plugin.CapabilityResult, error)
 	}); ok {
 		service.SetPluginTextTranslator(service.NewPluginCapabilityTextTranslator(invoker.InvokeCapability))
+		// P4-4 扩展类别：summary / quality / classify / asr / theme / notify 选中 Provider 通用派发。
+		service.SetProviderInvoker(service.NewProviderInvoker(providerService, invoker.InvokeCapability))
 	}
 	// P4-1 级联：条目批量删除 / 合并订阅删掉重复条目后，清掉残留的条目级插件数据。
 	entryService.WithPluginDataCleaner(pluginService)
@@ -452,6 +460,7 @@ func main() {
 		defer cancel()
 
 		sched.Stop()
+		eventBus.Close()
 		readabilityService.Close()
 		proxyService.Close()
 		// 外部插件子进程要跟着走（SIGTERM → 5s 宽限 → SIGKILL），不留孤儿进程。

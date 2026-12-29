@@ -30,6 +30,7 @@
 | POST | `/original-site/match` | 这个站点是否由本插件接管（`{url}` → `{match}`） |
 | POST | `/original-site/render` | 原文整页转可内嵌文档（`{url, body(base64)}` → `{html}` / `{error}`） |
 | POST | `/public` | 匿名公开只读路由转发（`PublicHTTPProvider`；宿主只在插件已启用、已授权 `public:http` 且 `/meta.capabilities` 自报 `public-http` 时调用） |
+| POST | `/events` | 宿主事件投递（`EventHandler`；插件在 manifest `events` 订阅后才收到）。请求体 `Event{name, pluginId, payload, occurredAt}`；回 `{}` 或 `{"error": ...}` |
 | GET | `/ui/<path>` | 插件自带界面资源 |
 | GET | `/remote-access` | 远程访问状态快照（`RemoteAccessProvider`；宿主只在插件声明并获授权 `remote.access` 时问） |
 
@@ -379,6 +380,13 @@ PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manif
 ```
 
 `start/end` 是纯文本 rune 下标。宿主校验越界并回填 `data["text"]`。
+
+## 流水线阶段与扩展 Provider
+
+流水线阶段（`fetch.request` / `fetch.response` / `extract` / `rank`）与扩展 Provider（`summary` / `quality` / `classify` / `asr` / `theme` / `notify`）都走通用能力派发入口 `POST /capabilities/<key>`：请求体 `CapabilityRequest{payload}`，响应 `CapabilityResult{payload}`。
+
+- 流水线阶段 key 为 `pipeline.<stage>`；请求 / 响应载荷是 `PipelineContext`（`feed` / `entry` / `payload` 及阶段回填字段）。宿主逐阶段调度，超时 / 错误隔离。
+- Provider 类别 key 与权限词同名（`summary.generate` / `quality.judge` / `classify.tag` / `asr.transcribe` / `theme.write` / `notify.send`）；请求载荷是对应 `*Request` JSON，响应反序列化 `*Response`。宿主只调用当前选中且已授权的 Provider，未选中 / 失败回落内置逻辑。
 
 ## 界面资源
 

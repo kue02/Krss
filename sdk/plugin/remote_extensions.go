@@ -39,6 +39,25 @@ func (p *remotePlugin) PipelineStages() []PipelineStage {
 	return out
 }
 
+// HandleEvent 实现 EventHandler：把宿主事件经 RPC 推给插件进程（外部轨与内置轨同形）。
+func (p *remotePlugin) HandleEvent(ctx context.Context, ev Event) error {
+	return p.client.deliverEvent(ctx, ev)
+}
+
+// deliverEvent 把一次宿主事件 POST 给插件进程的 /events。
+func (c *RemoteClient) deliverEvent(ctx context.Context, ev Event) error {
+	var out struct {
+		Error string `json:"error"`
+	}
+	if err := c.do(ctx, http.MethodPost, RouteEvents, ev, &out); err != nil {
+		return err
+	}
+	if out.Error != "" {
+		return errors.New(out.Error)
+	}
+	return nil
+}
+
 // remoteTaskHandler 把一个外部插件任务处理器包成进程内 TaskHandler。
 type remoteTaskHandler struct {
 	client   *RemoteClient
@@ -91,8 +110,11 @@ func (s *remotePipelineStage) Process(ctx context.Context, req PipelineContext) 
 		return req, err
 	}
 	var back struct {
-		Entry *model.Entry `json:"entry"`
-		Feed  *model.Feed  `json:"feed"`
+		Entry        *model.Entry           `json:"entry"`
+		Feed         *model.Feed            `json:"feed"`
+		FetchRequest *FetchRequestOverride  `json:"fetchRequest"`
+		FetchResponse *FetchResponseDecision `json:"fetchResponse"`
+		RankWeight   *float64               `json:"rankWeight"`
 	}
 	if len(res.Payload) > 0 {
 		if err := json.Unmarshal(res.Payload, &back); err != nil {
@@ -104,6 +126,15 @@ func (s *remotePipelineStage) Process(ctx context.Context, req PipelineContext) 
 	}
 	if back.Feed != nil {
 		req.Feed = *back.Feed
+	}
+	if back.FetchRequest != nil {
+		req.FetchRequest = back.FetchRequest
+	}
+	if back.FetchResponse != nil {
+		req.FetchResponse = back.FetchResponse
+	}
+	if back.RankWeight != nil {
+		req.RankWeight = back.RankWeight
 	}
 	return req, nil
 }

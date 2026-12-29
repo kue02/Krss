@@ -34,18 +34,22 @@ import { getEntry, listEntries, listFeeds, listFolders } from "@/api";
 import { showToast } from "@/stores/toast-store";
 import type { ContentType, Entry, EntryListParams } from "@/types/api";
 import {
+  cancelPluginTask,
   createPluginLoginVerifySession,
   deletePluginData,
   fetchPluginCredentialBundle,
   fetchPluginData,
   fetchPluginNet,
   fetchPluginSettings,
+  fetchPluginTask,
+  fetchPluginTasks,
   listPluginData,
   putPluginData,
   resumePluginLoginVerify,
   savePluginCredential,
   savePluginCredentialAccount,
   savePluginSettings,
+  submitPluginTask,
 } from "./api";
 import type { PluginCredentialAccount } from "./api";
 import { fetchPluginContributions, invokePluginAction } from "./api";
@@ -629,6 +633,74 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
   }
 
   /**
+   * 后台任务通道（plugin:tasks.submit/get/cancel/list）。
+   *
+   * 复用宿主既有的插件任务接口（/api/plugins/:id/tasks），归属校验、状态轮询、错误透传都在后端；
+   * bridge 只把沙箱侧调用转成一次带插件令牌的请求。任务处理器由插件在 manifest / 代码里声明，
+   * 桥闭包里的 pluginId 宿主给定，插件传不进来。
+   * 消息形状：plugin→host `plugin:tasks.<action> {id, handler?, taskId?, input?}`；
+   * host→plugin `host:tasks.result {id, task? | tasks?, error?}`。
+   */
+  async function handleTasks(
+    action: "submit" | "get" | "cancel" | "list",
+    payload: Record<string, unknown>,
+    id: string,
+  ): Promise<void> {
+    const reply = (body: Record<string, unknown>): void =>
+      post("host:tasks.result", { id, ...body });
+    try {
+      if (action === "list") {
+        const outcome = await withTimeout(fetchPluginTasks(pluginId), timeoutMs);
+        if (!outcome.ok) {
+          reply({ error: outcome.error });
+          return;
+        }
+        reply({ tasks: outcome.value ?? [] });
+        return;
+      }
+      const taskId = str(payload.taskId);
+      if (action !== "submit" && !taskId) {
+        reply({ error: "taskId is required" });
+        return;
+      }
+      if (action === "submit") {
+        const handler = str(payload.handler);
+        if (!handler) {
+          reply({ error: "handler is required" });
+          return;
+        }
+        const outcome = await withTimeout(
+          submitPluginTask(pluginId, handler, payload.input ?? null),
+          timeoutMs,
+        );
+        if (!outcome.ok) {
+          reply({ error: outcome.error });
+          return;
+        }
+        reply({ task: outcome.value });
+        return;
+      }
+      if (action === "cancel") {
+        const outcome = await withTimeout(cancelPluginTask(pluginId, taskId), timeoutMs);
+        if (!outcome.ok) {
+          reply({ error: outcome.error });
+          return;
+        }
+        reply({ task: { id: taskId, status: "cancelled" } });
+        return;
+      }
+      const outcome = await withTimeout(fetchPluginTask(pluginId, taskId), timeoutMs);
+      if (!outcome.ok) {
+        reply({ error: outcome.error });
+        return;
+      }
+      reply({ task: outcome.value });
+    } catch (error) {
+      reply({ error: errorMessage(error) });
+    }
+  }
+
+  /**
    * 站点凭证读写（plugin:credentials.get/set）。
    *
    * 凭证按「站点」存、跨插件共享（契约 v2 §1.2）：插件读自己声明的站点拿到真值去请求站点；
@@ -1154,6 +1226,18 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
         return;
       case "plugin:actions.invoke":
         void handleActionInvoke(payload, id);
+        return;
+      case "plugin:tasks.submit":
+        void handleTasks("submit", payload, id);
+        return;
+      case "plugin:tasks.get":
+        void handleTasks("get", payload, id);
+        return;
+      case "plugin:tasks.cancel":
+        void handleTasks("cancel", payload, id);
+        return;
+      case "plugin:tasks.list":
+        void handleTasks("list", payload, id);
         return;
       case "plugin:net.get":
         void handleNet(payload, id);

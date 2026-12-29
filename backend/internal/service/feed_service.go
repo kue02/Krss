@@ -355,6 +355,7 @@ func (s *feedService) Add(ctx context.Context, feedURL string, folderID *int64, 
 			continue
 		}
 		newEntries = append(newEntries, entry)
+		PluginEventBusFn().Publish(plugin.EventEntryCreated, plugin.EventEntryCreatedPayload{Feed: created, Entry: entry})
 	}
 
 	// 规则引擎挂在入库之后：新订阅的第一批条目也要过一遍
@@ -477,6 +478,7 @@ func (s *feedService) AddMCP(ctx context.Context, input MCPFeedAddInput) (model.
 			continue
 		}
 		newEntries = append(newEntries, entry)
+		PluginEventBusFn().Publish(plugin.EventEntryCreated, plugin.EventEntryCreatedPayload{Feed: created, Entry: entry})
 	}
 
 	// 规则引擎挂在入库之后（与 Add 同一处）：MCP 订阅的第一批条目也要过一遍

@@ -120,6 +120,77 @@ func (r *Registry) LookupTaskHandler(pluginID, handlerID string) (TaskHandler, b
 	return nil, false
 }
 
+// subscribedEventsOf 一个插件声明订阅的事件：manifest Meta.Events 优先；
+// 内置轨实现 EventProvider 时作为兜底（外部轨以磁盘 manifest 为准）。
+func subscribedEventsOf(p Plugin) []string {
+	meta := p.Meta()
+	if len(meta.Events) > 0 {
+		return meta.Events
+	}
+	if ep, ok := p.(EventProvider); ok {
+		return ep.SubscribedEvents()
+	}
+	return nil
+}
+
+// EventSubscriptions 全部**已启用**插件订阅的事件（pluginID → 事件名，去重稳定排序）。
+func (r *Registry) EventSubscriptions() map[string][]string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make(map[string][]string, len(r.plugins))
+	for id, p := range r.plugins {
+		if !r.enabled[id] {
+			continue
+		}
+		events := subscribedEventsOf(p)
+		kept := make([]string, 0, len(events))
+		seen := map[string]bool{}
+		for _, e := range events {
+			if ValidEvent(e) && !seen[e] {
+				seen[e] = true
+				kept = append(kept, e)
+			}
+		}
+		if len(kept) > 0 {
+			sort.Strings(kept)
+			out[id] = kept
+		}
+	}
+	return out
+}
+
+// SubscribedPlugins 订阅了某事件的**已启用**插件 ID（稳定排序）。
+func (r *Registry) SubscribedPlugins(event string) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]string, 0)
+	for id, p := range r.plugins {
+		if !r.enabled[id] {
+			continue
+		}
+		for _, e := range subscribedEventsOf(p) {
+			if e == event {
+				out = append(out, id)
+				break
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// LookupEventHandler 取一个插件的事件处理器（**不管启停**；宿主投递前再单独校验启用位）。
+func (r *Registry) LookupEventHandler(pluginID string) (EventHandler, bool) {
+	r.mu.RLock()
+	p, ok := r.plugins[pluginID]
+	r.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	handler, ok := p.(EventHandler)
+	return handler, ok
+}
+
 // PipelineStagesByPlugin 全部**已启用**插件注册的流水线阶段（pluginID → 阶段列表）。
 // 阶段顺序由宿主流水线编排器按 PipelineStages 固定顺序调度，这里只负责收集。
 func (r *Registry) PipelineStagesByPlugin() map[string][]PipelineStage {

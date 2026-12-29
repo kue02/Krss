@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/kue02/krss/sdk/model"
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/localsummary"
 	"krss/backend/internal/repository"
 	"krss/backend/internal/service/ai"
@@ -442,8 +443,43 @@ func translateSegmentsIndividuallyGated(ctx context.Context, client *http.Client
 	return ai.ApplySegmentedTranslation(blockHTML, parts)
 }
 
+// summarizeViaProvider 走选中的 summary Provider 生成一句话摘要；未选中或失败返回 ok=false。
+func (s *aiService) summarizeViaProvider(ctx context.Context, entryID int64, title, content, language string) (string, bool) {
+	inv := ProviderInvokerFn()
+	if !inv.HasSelected(ctx, plugin.ProviderKindSummary) {
+		return "", false
+	}
+	res, err := inv.Invoke(ctx, plugin.ProviderKindSummary, plugin.SummaryRequest{Title: title, Content: content, Language: language})
+	if err != nil {
+		logger.Warn("summary provider failed, fallback local", "module", "service", "action", "summary", "error", err)
+		return "", false
+	}
+	resp := plugin.SummaryResponse{}
+	if len(res.Payload) > 0 {
+		if jerr := json.Unmarshal(res.Payload, &resp); jerr != nil {
+			logger.Warn("summary provider payload decode failed", "module", "service", "action", "summary", "error", jerr)
+			return "", false
+		}
+	}
+	if strings.TrimSpace(resp.Error) != "" {
+		return "", false
+	}
+	out := strings.TrimSpace(resp.Summary)
+	if out == "" {
+		return "", false
+	}
+	return out, true
+}
+
 func (s *aiService) SummarizeLocal(ctx context.Context, entryID int64, content, title string, isReadability bool) (string, error) {
 	language := s.GetSummaryLanguage(ctx)
+	// 选中 summary Provider 时先走插件生成；未选中 / 失败回落本地规则摘要（零回归）。
+	if summary, ok := s.summarizeViaProvider(ctx, entryID, title, content, language); ok {
+		if err := s.SaveSummary(ctx, entryID, isReadability, summary); err != nil {
+			return "", err
+		}
+		return summary, nil
+	}
 	plain := strings.TrimSpace(ai.HTMLToText(content))
 	summaryTitle := title
 	// 摘要场景「只用免费」：先复用已缓存译文，否则用免费通道翻译再交给本地规则；
@@ -1508,7 +1544,50 @@ var qualityCategoryOptions = map[string]string{
 // JudgeQuality 对一篇文章做质量打分/分类（issue #12）。只计算、不落库。
 // 场景配置指向 TypeSafe 时走 Jev System One 的四个类型化问题；否则用普通提供商的 Complete()
 // 发 JSON 提示词并解析兜底。正文截断约 6000 rune，单次调用 30s 超时。
+// judgeQualityViaProvider 走选中的 quality Provider 打分；未选中或插件失败返回 ok=false。
+// 插件返回的 Score 口径兼容 0–1 与 0–100：≤1 时线性放大到 0–100。
+func (s *aiService) judgeQualityViaProvider(ctx context.Context, title, content string) (*QualityScore, bool) {
+	inv := ProviderInvokerFn()
+	if !inv.HasSelected(ctx, plugin.ProviderKindQuality) {
+		return nil, false
+	}
+	res, err := inv.Invoke(ctx, plugin.ProviderKindQuality, plugin.QualityRequest{Title: title, Content: content})
+	if err != nil {
+		logger.Warn("quality provider failed, fallback builtin", "module", "service", "action", "quality", "error", err)
+		return nil, false
+	}
+	resp := plugin.QualityResponse{}
+	if len(res.Payload) > 0 {
+		if jerr := json.Unmarshal(res.Payload, &resp); jerr != nil {
+			logger.Warn("quality provider payload decode failed", "module", "service", "action", "quality", "error", jerr)
+			return nil, false
+		}
+	}
+	if strings.TrimSpace(resp.Error) != "" {
+		return nil, false
+	}
+	score := resp.Score
+	if score <= 1 {
+		score = score * 100
+	}
+	category := strings.TrimSpace(resp.Label)
+	if category == "" {
+		category = qualityCategoryUnknown
+	}
+	return &QualityScore{
+		Quality:      int(math.Round(score)),
+		Category:     category,
+		Confidence:   1,
+		ProviderName: "plugin",
+		Details:      map[string]any{"provider": "plugin", "reason": resp.Reason},
+	}, true
+}
+
 func (s *aiService) JudgeQuality(ctx context.Context, title, content string) (*QualityScore, error) {
+	// 选中 quality Provider 时先走插件；未选中 / 失败 / 超时回落内置模型路径（零回归）。
+	if score, ok := s.judgeQualityViaProvider(ctx, title, content); ok {
+		return score, nil
+	}
 	cfg, err := s.getAIConfigForScene(ctx, SceneQuality)
 	if err != nil {
 		return nil, err

@@ -46,6 +46,11 @@ var permissionTable = []permissionEntry{
 	{PermissionThemeWrite, PermissionText{Zh: "写入主题（应用 VS Code 配色）", En: "Write themes (apply VS Code color themes)"}},
 	{PermissionSyncSource, PermissionText{Zh: "作为外部同步源（拉取订阅与条目、回写已读/星标状态）", En: "Act as an external sync source (pull feeds & entries, write back read/starred state)"}},
 	{PermissionTranslateText, PermissionText{Zh: "作为翻译通道（接收待翻译文本并返回译文）", En: "Act as a translation channel (receive texts and return translations)"}},
+	{PermissionSummaryGenerate, PermissionText{Zh: "作为摘要生成通道（接收标题与正文并返回摘要）", En: "Act as a summary channel (receive title and content and return a summary)"}},
+	{PermissionQualityJudge, PermissionText{Zh: "作为质量打分通道（接收标题与正文并返回分值判定）", En: "Act as a quality judge (receive title and content and return a score)"}},
+	{PermissionClassifyTag, PermissionText{Zh: "作为条目分类通道（接收条目并返回标签 / 分类）", En: "Act as a classifier (receive an entry and return tags)"}},
+	{PermissionASRTranscribe, PermissionText{Zh: "作为音频转写通道（接收音频地址并返回转写文本）", En: "Act as an ASR channel (receive an audio URL and return a transcript)"}},
+	{PermissionNotifySend, PermissionText{Zh: "作为通知推送通道（接收通知内容并发出）", En: "Act as a notify channel (receive a message and deliver it)"}},
 	{PermissionUICustom, PermissionText{Zh: "自绘界面面板", En: "Custom UI panels"}},
 }
 

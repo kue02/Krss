@@ -365,8 +365,17 @@ func (s *entryService) List(ctx context.Context, params EntryListParams) ([]mode
 		logger.Error("entry list failed", "module", "service", "action", "list", "resource", "entry", "result", "failed", "error", err)
 		return nil, err
 	}
+	entries = s.applyRankPipeline(ctx, entries)
 	logger.Debug("entry list", "module", "service", "action", "list", "resource", "entry", "result", "ok", "count", len(entries))
 	return entries, nil
+}
+
+// applyRankPipeline 跑 rank 阶段：插件按权重调整条目顺序。无编排器 / 未表态时原样返回（零回归）。
+func (s *entryService) applyRankPipeline(ctx context.Context, entries []model.Entry) []model.Entry {
+	if s.pipeline == nil || len(entries) == 0 {
+		return entries
+	}
+	return s.pipeline.RankEntries(ctx, model.Feed{}, entries)
 }
 
 // Count 返回与 List 同口径的命中总条数（忽略分页参数）。
