@@ -453,7 +453,7 @@ describe("PluginDeclarativePanel · info 分节", () => {
   it("表单保存后等新 PanelSpec 到达再重置：开关显示刷新后的值而非旧默认值", async () => {
     let saved = false;
     const specWith = (greaderDefault: boolean) => {
-      const base = infoPanelSpec();
+      const base = infoPanelSpec() as { sections: unknown[] };
       base.sections[1] = {
         type: "form",
         title: "访问设置",
