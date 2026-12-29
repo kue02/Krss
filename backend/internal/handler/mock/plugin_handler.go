@@ -564,3 +564,101 @@ func (mr *MockpluginReadmeMockRecorder) FetchPluginReadme(ctx, rawURL any) *gomo
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchPluginReadme", reflect.TypeOf((*MockpluginReadme)(nil).FetchPluginReadme), ctx, rawURL)
 }
+
+// MockpluginBundleManager is a mock of pluginBundleManager interface.
+type MockpluginBundleManager struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginBundleManagerMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginBundleManagerMockRecorder is the mock recorder for MockpluginBundleManager.
+type MockpluginBundleManagerMockRecorder struct {
+	mock *MockpluginBundleManager
+}
+
+// NewMockpluginBundleManager creates a new mock instance.
+func NewMockpluginBundleManager(ctrl *gomock.Controller) *MockpluginBundleManager {
+	mock := &MockpluginBundleManager{ctrl: ctrl}
+	mock.recorder = &MockpluginBundleManagerMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginBundleManager) EXPECT() *MockpluginBundleManagerMockRecorder {
+	return m.recorder
+}
+
+// AddInstalledBundle mocks base method.
+func (m *MockpluginBundleManager) AddInstalledBundle(ctx context.Context, id string) (service.MarketItem, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AddInstalledBundle", ctx, id)
+	ret0, _ := ret[0].(service.MarketItem)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// AddInstalledBundle indicates an expected call of AddInstalledBundle.
+func (mr *MockpluginBundleManagerMockRecorder) AddInstalledBundle(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddInstalledBundle", reflect.TypeOf((*MockpluginBundleManager)(nil).AddInstalledBundle), ctx, id)
+}
+
+// ImportBundle mocks base method.
+func (m *MockpluginBundleManager) ImportBundle(ctx context.Context, rawURL string) (service.MarketItem, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ImportBundle", ctx, rawURL)
+	ret0, _ := ret[0].(service.MarketItem)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ImportBundle indicates an expected call of ImportBundle.
+func (mr *MockpluginBundleManagerMockRecorder) ImportBundle(ctx, rawURL any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ImportBundle", reflect.TypeOf((*MockpluginBundleManager)(nil).ImportBundle), ctx, rawURL)
+}
+
+// InstallDefaultBundleMember mocks base method.
+func (m *MockpluginBundleManager) InstallDefaultBundleMember(ctx context.Context, bundleID, pluginID, version string) ([]plugin.CatalogItem, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InstallDefaultBundleMember", ctx, bundleID, pluginID, version)
+	ret0, _ := ret[0].([]plugin.CatalogItem)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// InstallDefaultBundleMember indicates an expected call of InstallDefaultBundleMember.
+func (mr *MockpluginBundleManagerMockRecorder) InstallDefaultBundleMember(ctx, bundleID, pluginID, version any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InstallDefaultBundleMember", reflect.TypeOf((*MockpluginBundleManager)(nil).InstallDefaultBundleMember), ctx, bundleID, pluginID, version)
+}
+
+// RemoveImportedBundle mocks base method.
+func (m *MockpluginBundleManager) RemoveImportedBundle(ctx context.Context, rawURL string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RemoveImportedBundle", ctx, rawURL)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RemoveImportedBundle indicates an expected call of RemoveImportedBundle.
+func (mr *MockpluginBundleManagerMockRecorder) RemoveImportedBundle(ctx, rawURL any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoveImportedBundle", reflect.TypeOf((*MockpluginBundleManager)(nil).RemoveImportedBundle), ctx, rawURL)
+}
+
+// RemoveInstalledBundle mocks base method.
+func (m *MockpluginBundleManager) RemoveInstalledBundle(ctx context.Context, id string, uninstallMembers bool) (service.BundleRemoveResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RemoveInstalledBundle", ctx, id, uninstallMembers)
+	ret0, _ := ret[0].(service.BundleRemoveResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RemoveInstalledBundle indicates an expected call of RemoveInstalledBundle.
+func (mr *MockpluginBundleManagerMockRecorder) RemoveInstalledBundle(ctx, id, uninstallMembers any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoveInstalledBundle", reflect.TypeOf((*MockpluginBundleManager)(nil).RemoveInstalledBundle), ctx, id, uninstallMembers)
+}

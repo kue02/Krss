@@ -1503,6 +1503,31 @@ definitions:
       url:
         type: string
     type: object
+  internal_handler.pluginBundleInstalledRequest:
+    properties:
+      id:
+        type: string
+    type: object
+  internal_handler.pluginBundleMemberInstallRequest:
+    properties:
+      bundleId:
+        type: string
+      id:
+        type: string
+      version:
+        type: string
+    type: object
+  internal_handler.pluginBundleRemoveResponse:
+    properties:
+      failed:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.BundleMemberFailure'
+        type: array
+      plugins:
+        items:
+          $ref: '#/definitions/internal_handler.pluginCatalogItem'
+        type: array
+    type: object
   internal_handler.pluginBundleResponse:
     properties:
       bundle:
@@ -2538,6 +2563,15 @@ definitions:
       minVersion:
         type: string
     type: object
+  krss_backend_internal_service.BundleMemberFailure:
+    properties:
+      error:
+        type: string
+      id:
+        type: string
+      name:
+        type: string
+    type: object
   krss_backend_internal_service.ExportFile:
     properties:
       content:
@@ -2824,6 +2858,12 @@ definitions:
     properties:
       author:
         type: string
+      bundleInstalled:
+        description: BundleInstalled 本地已有这个插件包的安装记录（记录与来源解耦，来源失效仍保留）。
+        type: boolean
+      default:
+        description: Default 内置默认插件包（随 Krss 版本内置、固定排最前、新实例自动装并自动启用）。
+        type: boolean
       description:
         type: string
       error:
@@ -2846,6 +2886,9 @@ definitions:
         type: boolean
       installedVersion:
         type: string
+      installing:
+        description: Installing 后台/批量安装进行中（界面显示安装中 x/y，并禁止重复触发）。
+        type: boolean
       kind:
         description: |-
           Kind 条目类型：plugin（缺省，省略不写）或 bundle（插件包）。
@@ -2889,6 +2932,9 @@ definitions:
       source:
         description: 来自哪个源（registry 地址）；只由宿主按来源填
         type: string
+      sourceRemovable:
+        description: SourceRemovable 导入来源仍可「移除来源」（只有导入链接支持；本地快照与其它来源为 false）。
+        type: boolean
       tier:
         type: string
       updateAvailable:
@@ -6529,6 +6575,98 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 移除导入的插件包（?url=）
+      tags:
+      - plugins
+  /api/plugins/market/bundles/install:
+    post:
+      consumes:
+      - application/json
+      description: 只允许官方内置默认插件包成员；安装后按默认包口径自动授权并启用，不弹逐插件权限确认。
+      parameters:
+      - description: 默认包 id、成员插件 id 与版本
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.pluginBundleMemberInstallRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.pluginCatalogResponse'
+        "400":
+          description: 参数不合法或不是默认包成员
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: 市场里没有这个插件
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "409":
+          description: 自动启用失败
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 安装 / 更新默认插件包成员并自动启用
+      tags:
+      - plugins
+  /api/plugins/market/bundles/installed:
+    delete:
+      description: 默认只移除本地安装记录、保留已装插件；uninstallMembers=true 时一并逐个卸载包内已装插件成员（单个失败不阻断）。
+      parameters:
+      - description: 插件包 id
+        in: query
+        name: id
+        required: true
+        type: string
+      - description: 是否同时卸载包内已装插件（true/false）
+        in: query
+        name: uninstallMembers
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.pluginBundleRemoveResponse'
+        "400":
+          description: 缺少插件包 id
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: 没有这个插件包的安装记录
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 移除已安装插件包记录（?id=&uninstallMembers=）
+      tags:
+      - plugins
+    post:
+      consumes:
+      - application/json
+      description: 记录当前来源与成员清单快照；来源失效/移除后仍可在发现与已安装页查看管理。
+      parameters:
+      - description: 插件包 id
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.pluginBundleInstalledRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.pluginBundleResponse'
+        "400":
+          description: 参数或插件包内容不合法
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: 找不到这个插件包
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 把插件包加入「已安装」（只写本地安装记录，不安装插件）
       tags:
       - plugins
   /api/plugins/market/install:

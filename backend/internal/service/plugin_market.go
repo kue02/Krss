@@ -52,6 +52,12 @@ var (
 	ErrPluginBundleInvalid = errors.New("插件包格式不合法")
 	// ErrPluginBundleUnavailable 导入插件包拉取失败（网络 / 非 200 / 响应过大）。
 	ErrPluginBundleUnavailable = errors.New("插件包加载失败")
+	// ErrPluginBundleNotFound 市场里找不到这个插件包（刷新过或来源已失效）。
+	ErrPluginBundleNotFound = errors.New("插件包不存在")
+	// ErrPluginBundleRecordNotFound 本地没有这个插件包的安装记录。
+	ErrPluginBundleRecordNotFound = errors.New("未找到这个已安装的插件包")
+	// ErrPluginBundleAutoEnableFailed 默认包成员已落盘但自动启用失败。
+	ErrPluginBundleAutoEnableFailed = errors.New("插件已安装，但自动启用失败")
 )
 
 // MarketPlatform 某个平台（<os>-<arch>）的插件包下载信息。
@@ -96,6 +102,14 @@ type MarketItem struct {
 	// Imported / Error 只用于通过链接导入的插件包：卡片标「导入」，拉取失败时保留占位并可移除。
 	Imported bool   `json:"imported,omitempty"`
 	Error    string `json:"error,omitempty"`
+	// Default 内置默认插件包（随 Krss 版本内置、固定排最前、新实例自动装并自动启用）。
+	Default bool `json:"default,omitempty"`
+	// BundleInstalled 本地已有这个插件包的安装记录（记录与来源解耦，来源失效仍保留）。
+	BundleInstalled bool `json:"bundleInstalled,omitempty"`
+	// Installing 后台/批量安装进行中（界面显示安装中 x/y，并禁止重复触发）。
+	Installing bool `json:"installing,omitempty"`
+	// SourceRemovable 导入来源仍可「移除来源」（只有导入链接支持；本地快照与其它来源为 false）。
+	SourceRemovable bool `json:"sourceRemovable,omitempty"`
 }
 
 // BundleMember 插件包里的一个成员插件引用。
@@ -812,34 +826,84 @@ func (s *pluginService) githubToken(ctx context.Context) string {
 }
 
 // Market 官方市场清单（含本机安装/更新状态），带 5 分钟缓存。
-// 通过链接导入的插件包排在最前（带 imported 标记），后接 registry 清单（其中包在插件之前）。
+// 内置默认包固定排最前，导入包次之，再是市场清单（包在插件之前）与仅剩本地快照的已安装包。
+// 安装记录与来源解耦：来源失效/移除后仍以「本地」快照出现在列表里。
 func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 	s.applyMirrorSettings(ctx)
 	client := s.marketHTTPClient(ctx, 20*time.Second)
 	urls := s.marketRegistryURLs()
-	registryItems, err := s.market.get(func() ([]MarketItem, error) {
-		return FetchPluginMarkets(ctx, client, urls)
-	}, marketCacheTTL)
-	if err != nil {
-		return nil, err
+	records := s.listInstalledBundleRecords(ctx)
+	recordByID := make(map[string]installedBundleRecord, len(records))
+	for _, rec := range records {
+		recordByID[rec.ID] = rec
 	}
 	imported := s.importedBundleItems(ctx)
-	merged := make([]MarketItem, 0, len(imported)+len(registryItems))
-	seen := make(map[string]bool, len(imported)+len(registryItems))
+	importedURLs := s.installedBundleURLSet(ctx)
+
+	registryItems, regErr := s.market.get(func() ([]MarketItem, error) {
+		return FetchPluginMarkets(ctx, client, urls)
+	}, marketCacheTTL)
+	if regErr != nil {
+		// 来源整体不可用时，只要还有内置默认包记录 / 导入包 / 本地安装记录，就降级展示这些条目，
+		// 不让已安装的插件包因为市场源短暂故障而从「已安装」里消失。
+		if len(imported) == 0 && len(records) == 0 {
+			return nil, regErr
+		}
+		slog.Warn("plugin market: 市场源拉取失败，降级为本地插件包视图", "err", regErr)
+		registryItems = nil
+	}
+
+	merged := make([]MarketItem, 0, 1+len(imported)+len(registryItems)+len(records))
+	seen := make(map[string]bool, cap(merged))
+	usedRecords := make(map[string]bool, len(records))
+	addBundle := func(item MarketItem) {
+		if item.ID == "" || seen[item.ID] {
+			return
+		}
+		seen[item.ID] = true
+		if rec, ok := recordByID[item.ID]; ok {
+			usedRecords[item.ID] = true
+			if item.Error != "" {
+				// 导入源这次拉取失败但本地有安装记录：改用本地快照展示，仍可管理 / 补装。
+				item = localBundleItem(rec, importedURLs)
+			} else {
+				applyBundleRecord(&item, rec)
+			}
+		}
+		if item.Kind == "bundle" {
+			item.Installing = s.isBundleInstalling(item.ID)
+			if item.Imported && item.Source != "" {
+				item.SourceRemovable = true
+			}
+		}
+		merged = append(merged, item)
+	}
+
+	// 内置默认包固定最前（无论是否已安装都一直在发现页，装好后显示全部已安装）。
+	addBundle(builtinDefaultBundleItem())
 	for _, it := range imported {
+		addBundle(it)
+	}
+	for _, it := range registryItems {
+		if it.Kind == "bundle" {
+			addBundle(it)
+			continue
+		}
 		if seen[it.ID] {
 			continue
 		}
 		seen[it.ID] = true
 		merged = append(merged, it)
 	}
-	// 复制一份，避免缓存切片被就地改写状态。
-	for _, it := range registryItems {
-		if seen[it.ID] {
+	// 来源已移除 / 失效（社区源未刷新、市场下架等）的已安装包：以本地快照补齐，避免已安装集合凭空消失。
+	for _, rec := range records {
+		if usedRecords[rec.ID] || seen[rec.ID] {
 			continue
 		}
-		seen[it.ID] = true
-		merged = append(merged, it)
+		seen[rec.ID] = true
+		item := localBundleItem(rec, importedURLs)
+		item.Installing = s.isBundleInstalling(rec.ID)
+		merged = append(merged, item)
 	}
 	catalog, err := s.Catalog(ctx)
 	if err != nil {
@@ -910,18 +974,48 @@ func (s *pluginService) SearchMarket(ctx context.Context, query string) ([]Marke
 		return strings.Contains(strings.ToLower(b.String()), q)
 	}
 
+	records := s.listInstalledBundleRecords(ctx)
+	recordByID := make(map[string]installedBundleRecord, len(records))
+	for _, rec := range records {
+		recordByID[rec.ID] = rec
+	}
 	out := make([]MarketItem, 0, len(items)+len(community))
+	indexByID := make(map[string]int, len(items)+len(community))
 	for _, it := range items {
-		if match(it) {
-			out = append(out, it)
+		if !match(it) {
+			continue
 		}
+		if _, exists := indexByID[it.ID]; exists {
+			continue
+		}
+		indexByID[it.ID] = len(out)
+		out = append(out, it)
 	}
 	added := 0
 	for _, c := range community {
-		if match(c) {
-			out = append(out, c)
-			added++
+		if !match(c) {
+			continue
 		}
+		if idx, exists := indexByID[c.ID]; exists {
+			// 已安装的社区包在 Market 里先是本地快照；搜索发现社区源仍在时升级为带来源徽标的条目（保留安装记录与快照）。
+			if c.Kind == "bundle" && out[idx].Tier == "local" {
+				if rec, ok := recordByID[c.ID]; ok {
+					applyBundleRecord(&c, rec)
+				}
+				c.Installing = s.isBundleInstalling(c.ID)
+				out[idx] = c
+			}
+			continue
+		}
+		if c.Kind == "bundle" {
+			if rec, ok := recordByID[c.ID]; ok {
+				applyBundleRecord(&c, rec)
+			}
+			c.Installing = s.isBundleInstalling(c.ID)
+		}
+		indexByID[c.ID] = len(out)
+		out = append(out, c)
+		added++
 	}
 	if len(community) > 0 {
 		slog.Debug("plugin market: 社区发现", "total", len(community), "matched", added)
@@ -1239,6 +1333,12 @@ func (s *pluginService) clearLegacyPluginMigrationPending(ctx context.Context, i
 // 返回 skippedRevoked=true 表示当前声明里有被用户手工撤销的项：只补未撤销的缺失授权，
 // 保留用户已有授权（不 Sync 删除），调用方应尊重撤销、不自动启用。
 func (s *pluginService) grantLegacyMigration(ctx context.Context, id string) (bool, error) {
+	return s.grantDeclaredPluginGrants(ctx, id, legacyMigrationGrantedBy)
+}
+
+// grantDeclaredPluginGrants 按插件当前声明的能力 / 域名 / 替换设施补齐授权行并写入同意快照，
+// 供旧内置插件迁移与默认插件包自动启用复用；保留已有授权行，不覆盖用户撤销，返回是否有被撤销而跳过的项。
+func (s *pluginService) grantDeclaredPluginGrants(ctx context.Context, id, grantedBy string) (bool, error) {
 	if s.grants == nil {
 		return false, nil
 	}
@@ -1260,7 +1360,7 @@ func (s *pluginService) grantLegacyMigration(ctx context.Context, id string) (bo
 		}
 		desired = append(desired, repository.PluginGrant{
 			PluginID: id, Kind: kind, Value: value,
-			Source: repository.PluginGrantSourceMigration, GrantedAt: now, GrantedBy: legacyMigrationGrantedBy,
+			Source: repository.PluginGrantSourceMigration, GrantedAt: now, GrantedBy: grantedBy,
 		})
 	}
 	for _, perm := range declared {

@@ -130,17 +130,18 @@ func TestPluginBundleImport_MarketAndRemove(t *testing.T) {
 	items, err := svc.Market(ctx)
 	require.NoError(t, err)
 	require.NotEmpty(t, items)
-	require.Equal(t, "imported:starter", items[0].ID)
-	require.True(t, items[0].Imported)
-	require.Equal(t, "bundle", items[0].Kind)
-	require.Equal(t, "bark", items[1].ID)
+	require.Equal(t, BuiltinDefaultBundleID, items[0].ID, "内置默认包固定排最前")
+	ie := findMarketItem(items, "imported:starter")
+	require.NotNil(t, ie)
+	require.True(t, ie.Imported)
+	require.Equal(t, "bundle", ie.Kind)
+	require.NotNil(t, findMarketItem(items, "bark"))
 
 	// 重新构造服务（模拟重启）：导入链接从同一个库的设置里恢复，仍然在列表里。
 	restarted := newBundleTestServiceOnDB(t, db, registry.URL, registry.Client())
 	items, err = restarted.Market(ctx)
 	require.NoError(t, err)
-	require.NotEmpty(t, items)
-	require.Equal(t, "imported:starter", items[0].ID)
+	require.NotNil(t, findMarketItem(items, "imported:starter"))
 
 	require.NoError(t, svc.RemoveImportedBundle(ctx, bundle.URL))
 	items, err = svc.Market(ctx)
@@ -195,10 +196,11 @@ func TestImportedBundle_MarksUnavailableWhenFetchFails(t *testing.T) {
 
 	items, err := svc.Market(ctx)
 	require.NoError(t, err)
-	require.Len(t, items, 1)
-	require.True(t, items[0].Imported)
-	require.NotEmpty(t, items[0].Error)
-	require.True(t, strings.HasPrefix(items[0].ID, "imported:failed:"))
+	require.Len(t, items, 2, "内置默认包 + 一个失败的导入占位")
+	require.Equal(t, BuiltinDefaultBundleID, items[0].ID)
+	require.True(t, items[1].Imported)
+	require.NotEmpty(t, items[1].Error)
+	require.True(t, strings.HasPrefix(items[1].ID, "imported:failed:"))
 }
 
 func TestFetchCommunityPlugins_BundleDiscovery(t *testing.T) {
@@ -386,5 +388,14 @@ func TestImportedBundleItems_FetchesInParallel(t *testing.T) {
 		t.Fatal("导入包串行拉取，两个请求未并发到达")
 	}
 	require.NoError(t, err)
-	require.Len(t, items, 2)
+	require.Len(t, items, 3, "内置默认包 + 两个导入包")
+}
+
+func findMarketItem(items []MarketItem, id string) *MarketItem {
+	for i := range items {
+		if items[i].ID == id {
+			return &items[i]
+		}
+	}
+	return nil
 }

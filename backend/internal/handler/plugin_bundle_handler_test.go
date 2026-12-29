@@ -107,7 +107,14 @@ func TestPluginBundleHandler_ImportAndRemove(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &market))
 	require.NotEmpty(t, market.Plugins)
-	require.Equal(t, "imported:starter", market.Plugins[0].ID)
+	require.Equal(t, service.BuiltinDefaultBundleID, market.Plugins[0].ID)
+	foundImported := false
+	for _, it := range market.Plugins {
+		if it.ID == "imported:starter" {
+			foundImported = true
+		}
+	}
+	require.True(t, foundImported, "导入包应进入市场清单")
 
 	// 移除导入：204，清单里不再有它。
 	req := httptest.NewRequest(http.MethodDelete, "/api/plugins/market/bundles/imported?url="+url.QueryEscape(bundle.URL), nil)
@@ -132,4 +139,79 @@ func TestPluginBundleHandler_ImportBadRequest(t *testing.T) {
 	rec = doPOSTJSON(t, e, "/api/plugins/market/bundles/import", `{not json`)
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), "请求格式不正确")
+}
+
+func TestPluginBundleHandler_InstalledRecordAndRemove(t *testing.T) {
+	bundle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"schemaVersion":1,"id":"combo","name":"测试组合","description":"组合包","plugins":[{"id":"bark"}]}`))
+	}))
+	defer bundle.Close()
+	e := newBundleHandlerServer(t)
+
+	rec := doPOSTJSON(t, e, "/api/plugins/market/bundles/import", `{"url":"`+bundle.URL+`"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	// 加入已安装：返回带 bundleInstalled 的条目。
+	rec = doPOSTJSON(t, e, "/api/plugins/market/bundles/installed", `{"id":"imported:combo"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var added struct {
+		Bundle service.MarketItem `json:"bundle"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &added))
+	require.True(t, added.Bundle.BundleInstalled)
+	require.Equal(t, "imported:combo", added.Bundle.ID)
+
+	// 移除已安装记录（仅移除包）：200，返回 plugins 数组（该环境没有已装插件）。
+	req := httptest.NewRequest(http.MethodDelete, "/api/plugins/market/bundles/installed?id=imported:combo", nil)
+	delRec := httptest.NewRecorder()
+	e.ServeHTTP(delRec, req)
+	require.Equal(t, http.StatusOK, delRec.Code, delRec.Body.String())
+	var removed struct {
+		Plugins []json.RawMessage             `json:"plugins"`
+		Failed  []service.BundleMemberFailure `json:"failed"`
+	}
+	require.NoError(t, json.Unmarshal(delRec.Body.Bytes(), &removed))
+	require.NotNil(t, removed.Plugins)
+	require.Empty(t, removed.Failed)
+
+	// 再移除同一条记录：404。
+	req = httptest.NewRequest(http.MethodDelete, "/api/plugins/market/bundles/installed?id=imported:combo", nil)
+	delRec = httptest.NewRecorder()
+	e.ServeHTTP(delRec, req)
+	require.Equal(t, http.StatusNotFound, delRec.Code, delRec.Body.String())
+
+	// 未知插件包：404；缺 id / 非法 JSON：400。
+	rec = doPOSTJSON(t, e, "/api/plugins/market/bundles/installed", `{"id":"nope"}`)
+	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+	rec = doPOSTJSON(t, e, "/api/plugins/market/bundles/installed", `{}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "缺少插件包 id")
+	rec = doPOSTJSON(t, e, "/api/plugins/market/bundles/installed", `{bad`)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "请求格式不正确")
+
+	req = httptest.NewRequest(http.MethodDelete, "/api/plugins/market/bundles/installed", nil)
+	delRec = httptest.NewRecorder()
+	e.ServeHTTP(delRec, req)
+	require.Equal(t, http.StatusBadRequest, delRec.Code, delRec.Body.String())
+}
+
+func TestPluginBundleHandler_InstallDefaultMemberValidation(t *testing.T) {
+	e := newBundleHandlerServer(t)
+
+	// 非默认包 id：400。
+	rec := doPOSTJSON(t, e, "/api/plugins/market/bundles/install", `{"bundleId":"imported:x","id":"bark"}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "默认插件包")
+	// 缺字段：400。
+	rec = doPOSTJSON(t, e, "/api/plugins/market/bundles/install", `{"bundleId":"builtin:starter"}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "缺少插件包 id 或插件 id")
+	rec = doPOSTJSON(t, e, "/api/plugins/market/bundles/install", `{bad`)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "请求格式不正确")
+	// 默认包但不属于清单的成员：400。
+	rec = doPOSTJSON(t, e, "/api/plugins/market/bundles/install", `{"bundleId":"builtin:starter","id":"bark"}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "不属于默认插件包")
 }

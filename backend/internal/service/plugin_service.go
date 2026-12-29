@@ -115,6 +115,13 @@ type pluginService struct {
 	// importedMu 保护 importedCache：按 URL 缓存导入插件包的解析结果（成功/失败都缓存短暂）。
 	importedMu    sync.Mutex
 	importedCache map[string]importedBundleCacheEntry
+	// bundlesMu 保护 plugins.bundles 设置（已安装插件包记录）的读改写。
+	bundlesMu sync.Mutex
+	// defaultBundleMu 防止默认插件包首启 / 重试补装并发执行。
+	defaultBundleMu sync.Mutex
+	// bundleStateMu 保护 bundleInstalling：后台默认包安装中状态（界面据此显示安装中 x/y）。
+	bundleStateMu    sync.Mutex
+	bundleInstalling map[string]bool
 	// communityMu 保护 communityCache：GitHub topic 社区发现（含 bundle.json 探测）的短缓存。
 	communityMu    sync.Mutex
 	communityCache map[string]communityCacheEntry

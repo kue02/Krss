@@ -1,9 +1,22 @@
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ComponentProps, ComponentType } from "react";
+import type { ComponentProps, ComponentType, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertDialog, Button, Chip, Dropdown, Label, Modal, Tabs } from "@heroui/react";
+import {
+  AlertDialog,
+  Button,
+  Chip,
+  Dropdown,
+  Label,
+  Modal,
+  Radio,
+  RadioGroup,
+  Tabs,
+} from "@heroui/react";
 import type { Components } from "hast-util-to-jsx-runtime";
 import {
+  Check,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Download,
   ExternalLink,
@@ -16,16 +29,18 @@ import {
   Rss,
   Search,
   Upload,
-  X,
 } from "lucide-react";
 import {
   fetchPluginGrants,
   fetchPluginMarket,
   fetchPluginSettings,
+  addInstalledPluginBundle,
   fetchPlugins,
   importPluginBundle,
+  installDefaultBundleMember,
   installFromMarket,
   removeImportedPluginBundle,
+  removeInstalledPluginBundle,
   rescanPlugins,
   savePluginGrants,
   savePluginSettings,
@@ -773,22 +788,43 @@ export function PluginsSettings() {
   const [detailHtml, setDetailHtml] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailFailed, setDetailFailed] = useState(false);
-  // 插件包文件夹详情：存 id，从 market 实时解析成员与安装态（装完刷新市场后状态自动跟着变）。
-  const [bundleDetailId, setBundleDetailId] = useState<string | null>(null);
-  // 正在安装的插件包成员 id（逐个装，同一时间只有一个在装；用于禁用其余按钮与显示处理中）。
-  const [bundleInstallingId, setBundleInstallingId] = useState<string | null>(
+  // 展开中的插件包 id（内联下拉，各包独立，可同时展开多个；不弹包级 Modal，避免成员详情叠框）。
+  const [expandedBundles, setExpandedBundles] = useState<Set<string>>(
+    () => new Set(),
+  );
+  // 正在执行的插件包批量/单成员操作；安装按包串行，防重复触发。
+  const [bundleBusy, setBundleBusy] = useState<{
+    bundleId: string;
+    memberId?: string;
+  } | null>(null);
+  // 正在写安装记录（添加到已安装 / 安装前写快照）的插件包 id。
+  const [bundleRecordBusyId, setBundleRecordBusyId] = useState<string | null>(
     null,
   );
-  // 当前打开的插件包内的成员级失败原因（按成员 id；单成员失败不中断其他成员）。
-  const [bundleErrors, setBundleErrors] = useState<Record<string, string>>({});
-  // 正在移除的导入包来源 URL（防重复点击；只删记住的链接，不动已装插件）。
+  // 插件包成员级失败原因：bundleId → memberId → 原因（单成员失败不中断其他成员）。
+  const [bundleErrors, setBundleErrors] = useState<
+    Record<string, Record<string, string>>
+  >({});
+  // 正在移除的导入包来源 URL（防重复点击；只删记住的来源链接，不动安装记录/已装插件）。
   const [removingBundleUrl, setRemovingBundleUrl] = useState<string | null>(
     null,
   );
+  // 卸载插件包确认弹窗：默认仅移除包记录，也可同时卸载包内已装插件。
+  const [pendingBundleUninstall, setPendingBundleUninstall] = useState<{
+    item: MarketPlugin;
+    installedMembers: { id: string; name: string }[];
+  } | null>(null);
+  const [uninstallBundleMode, setUninstallBundleMode] = useState<
+    "keep" | "members"
+  >("keep");
+  // 移除来源确认弹窗（不再像旧版点 X 直接删卡片）。
+  const [pendingRemoveSource, setPendingRemoveSource] =
+    useState<MarketPlugin | null>(null);
   // 批量/单成员安装前的权限确认：确认的不是「装哪些」（成员列表已定），只是亮权限后点头。
   const [pendingBundleInstall, setPendingBundleInstall] = useState<{
     bundle: MarketPlugin;
     members: BundleMemberResolution[];
+    addRecord: boolean;
   } | null>(null);
   // 导入插件包弹窗。
   const [importOpen, setImportOpen] = useState(false);
@@ -1119,92 +1155,211 @@ export function PluginsSettings() {
     }
   }, [pendingUninstall, refreshMarket, t]);
 
-  const openBundle = useCallback((item: MarketPlugin) => {
-    setBundleErrors({});
-    setBundleDetailId(item.id);
+  const toggleBundle = useCallback((id: string) => {
+    setExpandedBundles((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   }, []);
 
-  // 逐个调用现有单插件安装接口；单个失败只记在对应成员行，不中断其他成员。
-  const runBundleInstall = useCallback(
-    async (members: BundleMemberResolution[]) => {
-      setBundleErrors({});
-      let installedAny = false;
-      for (const res of members) {
-        const plugin = res.plugin;
-        if (!plugin) continue;
-        setBundleInstallingId(plugin.id);
-        try {
-          const list = await installFromMarket(plugin.id, plugin.version);
-          setPlugins(list);
-          installedAny = true;
-          setBundleErrors((prev) => {
-            if (!(plugin.id in prev)) return prev;
-            const next = { ...prev };
-            delete next[plugin.id];
-            return next;
-          });
-        } catch (e: unknown) {
-          setBundleErrors((prev) => ({
-            ...prev,
-            [plugin.id]: e instanceof Error ? e.message : String(e),
-          }));
+  const setBundleMemberError = useCallback(
+    (bundleId: string, memberId: string, message?: string) => {
+      setBundleErrors((prev) => {
+        const current = prev[bundleId] ?? {};
+        if (message === undefined) {
+          if (!(memberId in current)) return prev;
+          const next = { ...current };
+          delete next[memberId];
+          if (Object.keys(next).length > 0) {
+            return { ...prev, [bundleId]: next };
+          }
+          const rest = { ...prev };
+          delete rest[bundleId];
+          return rest;
         }
-      }
-      setBundleInstallingId(null);
-      if (installedAny) {
-        void queryClient.invalidateQueries({
-          queryKey: PLUGIN_CONTRIBUTIONS_QUERY_KEY,
-        });
-        void queryClient.invalidateQueries({
-          queryKey: PLUGIN_VIEWS_QUERY_KEY,
-        });
-        void refreshPluginAreas();
-      }
-      await refreshMarket().catch((e: unknown) => {
-        setMarketError(e instanceof Error ? e.message : String(e));
+        return { ...prev, [bundleId]: { ...current, [memberId]: message } };
       });
     },
-    [refreshMarket],
+    [],
+  );
+
+  // 逐个安装成员：先写安装记录（安装全部/补装时），默认包成员走自动启用接口，
+  // 其他来源走现有单插件安装（新装默认停用）；单个失败只记在该成员行，不中断其余成员。
+  const runBundleInstall = useCallback(
+    async (
+      bundle: MarketPlugin,
+      members: BundleMemberResolution[],
+      addRecord: boolean,
+    ) => {
+      const bundleId = bundle.id;
+      setBundleErrors((prev) => {
+        if (!(bundleId in prev)) return prev;
+        const next = { ...prev };
+        delete next[bundleId];
+        return next;
+      });
+      setBundleBusy({ bundleId });
+      let installedAny = false;
+      try {
+        if (addRecord) {
+          setBundleRecordBusyId(bundleId);
+          try {
+            await addInstalledPluginBundle(bundleId);
+            await refreshMarket().catch(() => undefined);
+          } catch (e: unknown) {
+            setBundleMemberError(
+              bundleId,
+              "__bundle__",
+              t("plugins.install_failed", {
+                reason: e instanceof Error ? e.message : String(e),
+              }),
+            );
+          } finally {
+            setBundleRecordBusyId(null);
+          }
+        }
+        for (const res of members) {
+          const plugin = res.plugin;
+          if (!plugin) continue;
+          setBundleBusy({ bundleId, memberId: plugin.id });
+          try {
+            const list = bundle.default
+              ? await installDefaultBundleMember(
+                  bundleId,
+                  plugin.id,
+                  plugin.version,
+                )
+              : await installFromMarket(plugin.id, plugin.version);
+            setPlugins(list);
+            installedAny = true;
+            setBundleMemberError(bundleId, plugin.id);
+          } catch (e: unknown) {
+            setBundleMemberError(
+              bundleId,
+              plugin.id,
+              e instanceof Error ? e.message : String(e),
+            );
+          }
+        }
+      } finally {
+        setBundleBusy(null);
+        if (installedAny) invalidateAfterChange();
+        await refreshMarket().catch((e: unknown) => {
+          setMarketError(e instanceof Error ? e.message : String(e));
+        });
+      }
+    },
+    [invalidateAfterChange, refreshMarket, setBundleMemberError, t],
   );
 
   const requestBundleInstall = useCallback(
-    (members: BundleMemberResolution[]) => {
-      const bundle = bundleDetailId
-        ? (market ?? []).find(
-            (it) => it.kind === "bundle" && it.id === bundleDetailId,
-          )
-        : undefined;
-      if (!bundle || members.length === 0) return;
-      setPendingBundleInstall({ bundle, members });
+    (
+      bundle: MarketPlugin,
+      members: BundleMemberResolution[],
+      addRecord: boolean,
+    ) => {
+      if (members.length === 0) return;
+      setPendingBundleInstall({ bundle, members, addRecord });
     },
-    [bundleDetailId, market],
+    [],
   );
 
   const confirmBundleInstall = useCallback(() => {
     const pending = pendingBundleInstall;
     if (!pending) return;
     setPendingBundleInstall(null);
-    void runBundleInstall(pending.members);
+    void runBundleInstall(pending.bundle, pending.members, pending.addRecord);
   }, [pendingBundleInstall, runBundleInstall]);
 
-  const removeImportedBundle = useCallback(
+  const addBundleToInstalled = useCallback(
     async (item: MarketPlugin) => {
-      const source = item.source;
-      if (!source) return;
-      setRemovingBundleUrl(source);
+      setBundleRecordBusyId(item.id);
       setMarketError(null);
+      setBundleMemberError(item.id, "__bundle__");
       try {
-        await removeImportedPluginBundle(source);
-        setBundleDetailId((current) => (current === item.id ? null : current));
-        await refreshMarket();
+        await addInstalledPluginBundle(item.id);
+        await refreshMarket().catch((e: unknown) => {
+          setMarketError(e instanceof Error ? e.message : String(e));
+        });
       } catch (e: unknown) {
-        setMarketError(e instanceof Error ? e.message : String(e));
+        const message = t("plugins.install_failed", {
+          reason: e instanceof Error ? e.message : String(e),
+        });
+        setBundleMemberError(item.id, "__bundle__", message);
       } finally {
-        setRemovingBundleUrl(null);
+        setBundleRecordBusyId(null);
       }
     },
-    [refreshMarket],
+    [refreshMarket, setBundleMemberError, t],
   );
+
+  const submitRemoveSource = useCallback(async () => {
+    const item = pendingRemoveSource;
+    setPendingRemoveSource(null);
+    const source = item?.source;
+    if (!item || !source) return;
+    setRemovingBundleUrl(source);
+    setMarketError(null);
+    try {
+      await removeImportedPluginBundle(source);
+      await refreshMarket();
+    } catch (e: unknown) {
+      setMarketError(
+        t("plugins.install_failed", {
+          reason: e instanceof Error ? e.message : String(e),
+        }),
+      );
+    } finally {
+      setRemovingBundleUrl(null);
+    }
+  }, [pendingRemoveSource, refreshMarket, t]);
+
+  const confirmUninstallBundle = useCallback(async () => {
+    const pending = pendingBundleUninstall;
+    if (!pending) return;
+    const uninstallMembers =
+      uninstallBundleMode === "members" && pending.installedMembers.length > 0;
+    setPendingBundleUninstall(null);
+    setListError(null);
+    setBundleRecordBusyId(pending.item.id);
+    try {
+      const result = await removeInstalledPluginBundle(
+        pending.item.id,
+        uninstallMembers,
+      );
+      setPlugins(result.plugins);
+      invalidateAfterChange();
+      if (result.failed.length > 0) {
+        const message = t("plugins.bundle_uninstall_failed", {
+          details: result.failed
+            .map((f) => `${f.name || f.id}: ${f.error}`)
+            .join("；"),
+        });
+        if (tab === "discover") setMarketError(message);
+        else setListError(message);
+      }
+      await refreshMarket().catch((e: unknown) => {
+        setMarketError(e instanceof Error ? e.message : String(e));
+      });
+    } catch (e: unknown) {
+      const message = t("plugins.install_failed", {
+        reason: e instanceof Error ? e.message : String(e),
+      });
+      if (tab === "discover") setMarketError(message);
+      else setListError(message);
+    } finally {
+      setBundleRecordBusyId(null);
+    }
+  }, [
+    invalidateAfterChange,
+    pendingBundleUninstall,
+    refreshMarket,
+    t,
+    tab,
+    uninstallBundleMode,
+  ]);
 
   const submitImportBundle = useCallback(async () => {
     const raw = importUrl.trim();
@@ -1232,8 +1387,14 @@ export function PluginsSettings() {
         ]);
       }
       setMarket(next);
-      setBundleErrors({});
-      setBundleDetailId(imported.id);
+      setBundleErrors((prev) => {
+        if (!(imported.id in prev)) return prev;
+        const nextErrors = { ...prev };
+        delete nextErrors[imported.id];
+        return nextErrors;
+      });
+      // 导入成功后自动展开该包，方便立即查看成员并安装。
+      setExpandedBundles((prev) => new Set(prev).add(imported.id));
     } catch (e: unknown) {
       setImportError(
         t("plugins.bundle_import_failed", {
@@ -1265,30 +1426,451 @@ export function PluginsSettings() {
     return map;
   }, [marketIndex]);
 
-  // 文件夹详情按 id 从 market 实时取：装完刷新市场后成员状态自动更新；导入包被移除也会自然关闭。
-  const bundleDetail = useMemo(() => {
-    if (!bundleDetailId) return null;
-    return (
-      (market ?? []).find(
-        (item) => item.kind === "bundle" && item.id === bundleDetailId,
-      ) ?? null
-    );
-  }, [bundleDetailId, market]);
-  const bundleDetailMembers = useMemo(
+  // 已安装页的插件包区：只列本地有安装记录（或后台正在装）的包；顺序沿用市场清单（默认包最前）。
+  const installedBundles = useMemo(
     () =>
-      bundleDetail
-        ? resolveBundleMembers(bundleDetail, marketPluginsById, installed)
-        : [],
-    [bundleDetail, marketPluginsById, installed],
+      (market ?? []).filter(
+        (item) =>
+          item.kind === "bundle" && (item.bundleInstalled || item.installing),
+      ),
+    [market],
   );
-  const bundleDetailInfo = useMemo(
-    () => bundleProgress(bundleDetailMembers),
-    [bundleDetailMembers],
-  );
-  const bundleDetailFailures = Object.keys(bundleErrors).length;
+
+  // 默认包后台安装中（任一来源标了 installing）：轮询市场与本地清单，实时刷新进度与已装列表。
+  const anyBundleInstalling = useMemo(() => {
+    const seen = new Map<string, MarketPlugin>();
+    for (const item of [...(market ?? []), ...marketIndex]) {
+      if (item.kind === "bundle" && item.installing) seen.set(item.id, item);
+    }
+    return seen.size > 0;
+  }, [market, marketIndex]);
+  useEffect(() => {
+    if (!anyBundleInstalling) return;
+    let alive = true;
+    const tick = () => {
+      void Promise.allSettled([fetchPlugins(), refreshMarket()]).then(
+        ([pluginsResult]) => {
+          if (alive && pluginsResult.status === "fulfilled") {
+            setPlugins(pluginsResult.value);
+          }
+        },
+      );
+    };
+    const timer = window.setInterval(tick, 1500);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [anyBundleInstalling, refreshMarket]);
+
   // 发现页只列「还能装或能更新」的（已装且最新的一律不列，避免一屏都是已安装），
   // 搜索时例外：用户主动搜某个名字，已装的也要能搜到、看到版本。
   const discovering = marketQuery.trim() !== "";
+
+  // 插件包卡片：发现页与已安装页共用；点击头部原位内联展开，成员行点开现有插件详情 Modal。
+  const renderBundleCard = (item: MarketPlugin) => {
+    const expanded = expandedBundles.has(item.id);
+    const resolutions = resolveBundleMembers(item, marketPluginsById, installed);
+    const progress = bundleProgress(resolutions);
+    const errors = bundleErrors[item.id] ?? {};
+    const memberErrorCount = Object.keys(errors).filter(
+      (key) => key !== "__bundle__",
+    ).length;
+    const hasRecord = Boolean(item.bundleInstalled);
+    const busyHere = bundleBusy?.bundleId === item.id;
+    const installing = Boolean(item.installing) || busyHere;
+    const recordBusy = bundleRecordBusyId === item.id;
+    const actionsDisabled = installing || bundleBusy !== null || recordBusy;
+    const removingSource = Boolean(
+      item.source && removingBundleUrl === item.source,
+    );
+    const status = (() => {
+      if (item.error) return null;
+      if (installing) {
+        return (
+          <span className="tabular-nums">
+            {t("plugins.bundle_installing_progress", {
+              done: progress.done,
+              total: progress.total,
+            })}
+          </span>
+        );
+      }
+      if (progress.allInstalled) {
+        return (
+          <span className="inline-flex items-center gap-1 text-foreground">
+            <Check className="size-3.5" aria-hidden />
+            {t("plugins.bundle_all_installed")}
+          </span>
+        );
+      }
+      if (progress.done > 0 || hasRecord) {
+        return (
+          <span className="tabular-nums">
+            {t("plugins.bundle_installed_progress", {
+              done: progress.done,
+              total: progress.total,
+            })}
+          </span>
+        );
+      }
+      return <span>{t("plugins.bundle_status_uninstalled")}</span>;
+    })();
+
+    const installedMembersForUninstall = resolutions
+      .filter(
+        (res) =>
+          res.installed && installed.get(res.member.id)?.transport === "http",
+      )
+      .map((res) => ({
+        id: res.member.id,
+        name:
+          installed.get(res.member.id)?.name ||
+          res.plugin?.name ||
+          res.member.id,
+      }));
+
+    let mainAction: ReactNode;
+    if (progress.pending.length > 0) {
+      const installLabel = hasRecord
+        ? t("plugins.bundle_install_missing", {
+            count: progress.pending.length,
+          })
+        : t("plugins.bundle_install_all", {
+            count: progress.pending.length,
+          });
+      mainAction = (
+        <Button
+          size="sm"
+          variant="primary"
+          isDisabled={actionsDisabled}
+          onPress={() => requestBundleInstall(item, progress.pending, true)}
+        >
+          <Download className="size-4" />
+          {installing
+            ? t("plugins.bundle_installing_progress", {
+                done: progress.done,
+                total: progress.total,
+              })
+            : installLabel}
+        </Button>
+      );
+    } else if (progress.allInstalled) {
+      if (!hasRecord) {
+        mainAction = (
+          <Button
+            size="sm"
+            variant="primary"
+            isDisabled={actionsDisabled}
+            onPress={() => void addBundleToInstalled(item)}
+          >
+            {recordBusy
+              ? t("plugins.market_updating")
+              : t("plugins.bundle_add_installed")}
+          </Button>
+        );
+      } else {
+        mainAction = (
+          <Button size="sm" variant="primary" isDisabled>
+            <Check className="size-4" />
+            {t("plugins.bundle_all_installed")}
+          </Button>
+        );
+      }
+    } else {
+      mainAction = (
+        <Button size="sm" variant="primary" isDisabled>
+          {t("plugins.market_unavailable")}
+        </Button>
+      );
+    }
+
+    return (
+      <div
+        key={item.id}
+        data-testid={`plugin-bundle-item-${item.id}`}
+        onClick={() => toggleBundle(item.id)}
+        className="overflow-hidden rounded-lg border border-border/60"
+      >
+        <div
+          role="button"
+          tabIndex={0}
+          aria-expanded={expanded}
+          onClick={(event) => {
+            event.stopPropagation();
+            toggleBundle(item.id);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              toggleBundle(item.id);
+            }
+          }}
+          className="flex cursor-pointer flex-wrap items-start justify-between gap-3 p-3.5 text-left transition-colors hover:bg-default/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <BundleMemberStack resolutions={resolutions} />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <h3 className="text-sm font-medium text-foreground">
+                  {item.error ? t("plugins.bundle_load_failed") : item.name}
+                </h3>
+                <PluginBundleChip />
+                {item.default && !item.error && (
+                  <Chip
+                    size="sm"
+                    variant="tertiary"
+                    className="border border-border text-foreground"
+                  >
+                    {t("plugins.bundle_default_badge")}
+                  </Chip>
+                )}
+                {!item.error && <PluginTierChip tier={item.tier} />}
+                {!item.error && (
+                  <span className="text-[11px] text-muted-foreground/70">
+                    {t("plugins.bundle_members_count", {
+                      count: resolutions.length,
+                    })}
+                  </span>
+                )}
+              </div>
+              {item.error ? (
+                <p className="mt-1 break-all text-xs leading-relaxed text-destructive">
+                  {item.error}
+                </p>
+              ) : (
+                item.description && (
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                    {item.description}
+                  </p>
+                )
+              )}
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+            {status}
+            {expanded ? (
+              <ChevronUp className="size-4" aria-hidden />
+            ) : (
+              <ChevronDown className="size-4" aria-hidden />
+            )}
+          </div>
+        </div>
+
+        {expanded && (
+          <div
+            className="border-t border-border/50"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {!item.error &&
+              (item.author || isSafeHref(item.homepage)) && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3.5 pb-1 pt-3 text-xs text-muted-foreground">
+                  {item.author && <span>{item.author}</span>}
+                  {isSafeHref(item.homepage) && (
+                    <a
+                      href={item.homepage}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(event) => event.stopPropagation()}
+                      className="inline-flex items-center gap-1 text-primary hover:underline"
+                    >
+                      <ExternalLink className="size-3" aria-hidden />
+                      {t("plugins.detail_homepage")}
+                    </a>
+                  )}
+                </div>
+              )}
+
+            {item.error ? (
+              <div className="px-3.5 py-3">
+                <div className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 px-3.5 py-3 text-sm text-destructive">
+                  <p className="break-all">{item.error}</p>
+                  {item.source && (
+                    <p className="break-all text-[11px] text-muted-foreground">
+                      {item.source}
+                    </p>
+                  )}
+                </div>
+              </div>
+            ) : resolutions.length === 0 ? (
+              <p className="px-3.5 py-3 text-xs text-muted-foreground">
+                {t("plugins.bundle_empty_members")}
+              </p>
+            ) : (
+              <ul className="divide-y divide-border/40">
+                {resolutions.map((res) => {
+                  const Icon = pluginIcon(res.plugin?.icon);
+                  const name = res.plugin?.name || res.member.id;
+                  const memberInstalling =
+                    busyHere && bundleBusy?.memberId === res.member.id;
+                  const error = errors[res.member.id];
+                  const clickable = Boolean(res.plugin);
+                  return (
+                    <li
+                      key={res.member.id}
+                      data-testid={`bundle-member-${res.member.id}`}
+                      role={clickable ? "button" : undefined}
+                      tabIndex={clickable ? 0 : undefined}
+                      onClick={() => {
+                        if (res.plugin) openDetail(res.plugin);
+                      }}
+                      onKeyDown={(event) => {
+                        if (
+                          clickable &&
+                          (event.key === "Enter" || event.key === " ")
+                        ) {
+                          event.preventDefault();
+                          if (res.plugin) openDetail(res.plugin);
+                        }
+                      }}
+                      className={`flex flex-wrap items-start justify-between gap-3 px-3.5 py-3${
+                        res.unavailable ? " opacity-60" : ""
+                      }${clickable ? " cursor-pointer transition-colors hover:bg-default/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50" : ""}`}
+                    >
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                          <Icon className="size-3.5" aria-hidden />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                            <span className="text-sm font-medium text-foreground">
+                              {name}
+                            </span>
+                            {res.plugin && (
+                              <PluginTierChip tier={res.plugin.tier} />
+                            )}
+                            {res.installedVersion ? (
+                              <span className="text-[11px] tabular-nums text-muted-foreground/70">
+                                v{res.installedVersion}
+                              </span>
+                            ) : res.plugin?.version ? (
+                              <span className="text-[11px] tabular-nums text-muted-foreground/70">
+                                v{res.plugin.version}
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className="mt-0.5 truncate text-xs leading-relaxed text-muted-foreground">
+                            {res.unavailable === "missing"
+                              ? t("plugins.bundle_member_missing_desc")
+                              : res.unavailable === "minVersion"
+                                ? t("plugins.bundle_member_min_version", {
+                                    version: res.member.minVersion ?? "",
+                                  })
+                                : res.unavailable === "notInstallable"
+                                  ? t("plugins.bundle_member_not_installable_desc")
+                                  : res.plugin?.description || res.member.id}
+                          </p>
+                        </div>
+                      </div>
+                      <div
+                        className="flex shrink-0 items-center"
+                        onClick={(event) => event.stopPropagation()}
+                        onKeyDown={(event) => event.stopPropagation()}
+                      >
+                        {res.unavailable === "missing" ? (
+                          <span className="text-xs text-muted-foreground">
+                            {t("plugins.bundle_member_unavailable")}
+                          </span>
+                        ) : res.unavailable ? (
+                          <span className="text-xs text-muted-foreground">
+                            {t("plugins.market_unavailable")}
+                          </span>
+                        ) : res.installable ? (
+                          <Button
+                            size="sm"
+                            variant={
+                              res.needsUpdate ? "secondary" : "primary"
+                            }
+                            isDisabled={actionsDisabled}
+                            onPress={() =>
+                              requestBundleInstall(item, [res], false)
+                            }
+                          >
+                            <Download className="size-4" />
+                            {memberInstalling
+                              ? t("plugins.market_updating")
+                              : res.needsUpdate
+                                ? t("plugins.market_update")
+                                : t("plugins.market_install")}
+                          </Button>
+                        ) : (
+                          <Button size="sm" variant="ghost" isDisabled>
+                            {t("plugins.market_installed")}
+                          </Button>
+                        )}
+                      </div>
+                      {error && (
+                        <p className="w-full break-all pl-[42px] text-xs text-destructive">
+                          {t("plugins.install_failed", { reason: error })}
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {errors.__bundle__ && (
+              <p className="break-all px-3.5 pt-2 text-xs text-destructive">
+                {errors.__bundle__}
+              </p>
+            )}
+
+            <div className="flex flex-col gap-2 border-t border-border/50 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                {!item.error && (
+                  <span className="text-xs tabular-nums whitespace-nowrap text-muted-foreground">
+                    {t("plugins.bundle_installed_progress", {
+                      done: progress.done,
+                      total: progress.total,
+                    })}
+                    {memberErrorCount > 0 &&
+                      ` · ${t("plugins.bundle_failed_count", {
+                        count: memberErrorCount,
+                      })}`}
+                  </span>
+                )}
+                {hasRecord && !item.error && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="px-1.5 text-muted-foreground hover:text-destructive"
+                    isDisabled={actionsDisabled || removingSource}
+                    onPress={() => {
+                      setUninstallBundleMode("keep");
+                      setPendingBundleUninstall({
+                        item,
+                        installedMembers: installedMembersForUninstall,
+                      });
+                    }}
+                  >
+                    {t("plugins.bundle_uninstall")}
+                  </Button>
+                )}
+                {(item.sourceRemovable ||
+                  item.imported ||
+                  item.tier === "imported") &&
+                  item.source && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="px-1.5 text-muted-foreground hover:text-destructive"
+                    isDisabled={actionsDisabled || removingSource}
+                    onPress={() => setPendingRemoveSource(item)}
+                  >
+                    {t("plugins.bundle_remove_source")}
+                  </Button>
+                )}
+              </div>
+              {!item.error && (
+                <div className="flex justify-end">{mainAction}</div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -1417,11 +1999,11 @@ export function PluginsSettings() {
                 </p>
               )}
 
-              {!plugins ? (
+              {!plugins || market === null ? (
                 <p className="px-1.5 py-4 text-xs text-muted-foreground">
                   {t("common.loading")}
                 </p>
-              ) : plugins.length === 0 ? (
+              ) : plugins.length === 0 && installedBundles.length === 0 ? (
                 <div className="flex flex-col items-start gap-3 px-1.5 py-6">
                   <div>
                     <p className="text-sm font-medium text-foreground">
@@ -1441,6 +2023,30 @@ export function PluginsSettings() {
                 </div>
               ) : (
                 <div className="space-y-3 py-1.5">
+                  {installedBundles.length > 0 && (
+                    <section className="space-y-2">
+                      <h3 className="flex items-center gap-1.5 px-1.5 text-xs font-medium text-muted-foreground">
+                        {t("plugins.bundle_installed_section")}
+                        <span className="rounded-full bg-default/50 px-1.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+                          {installedBundles.length}
+                        </span>
+                      </h3>
+                      <div className="space-y-3">
+                        {installedBundles.map((item) => renderBundleCard(item))}
+                      </div>
+                    </section>
+                  )}
+                  {plugins.length > 0 && (
+                    <section className="space-y-2">
+                      {installedBundles.length > 0 && (
+                        <h3 className="flex items-center gap-1.5 px-1.5 text-xs font-medium text-muted-foreground">
+                          {t("plugins.bundle_plugins_section")}
+                          <span className="rounded-full bg-default/50 px-1.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+                            {plugins.length}
+                          </span>
+                        </h3>
+                      )}
+                      <div className="space-y-3">
                   {plugins.map((plugin) => {
                     const Icon = pluginIcon(plugin.icon);
                     // 卡片标题走插件字典（manifest 的可选 title：`{"$t":"key"}` 或字符串），缺省回落 name。
@@ -1535,6 +2141,9 @@ export function PluginsSettings() {
                       </div>
                     );
                   })}
+                      </div>
+                    </section>
+                  )}
                 </div>
               )}
             </>
@@ -1574,92 +2183,7 @@ export function PluginsSettings() {
                     <div className="space-y-3 py-1.5">
                       {rows.map((item) => {
                         if (item.kind === "bundle") {
-                          const resolutions = resolveBundleMembers(
-                            item,
-                            marketPluginsById,
-                            installed,
-                          );
-                          const progress = bundleProgress(resolutions);
-                          const removing = item.source
-                            ? removingBundleUrl === item.source
-                            : false;
-                          return (
-                            <div
-                              key={item.id}
-                              data-testid={`plugin-bundle-item-${item.id}`}
-                              role="button"
-                              tabIndex={0}
-                              onClick={() => openBundle(item)}
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter" || event.key === " ") {
-                                  event.preventDefault();
-                                  openBundle(item);
-                                }
-                              }}
-                              className="flex cursor-pointer flex-wrap items-start justify-between gap-3 rounded-lg border border-border/60 p-3.5 text-left transition-colors hover:bg-default/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
-                            >
-                              <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                                <BundleMemberStack resolutions={resolutions} />
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                                    <h3 className="text-sm font-medium text-foreground">
-                                      {item.error
-                                        ? t("plugins.bundle_load_failed")
-                                        : item.name}
-                                    </h3>
-                                    <PluginBundleChip />
-                                    {!item.error && (
-                                      <PluginTierChip tier={item.tier} />
-                                    )}
-                                    {!item.error && (
-                                      <span className="text-[11px] text-muted-foreground/70">
-                                        {t("plugins.bundle_members_count", {
-                                          count: resolutions.length,
-                                        })}
-                                      </span>
-                                    )}
-                                  </div>
-                                  {item.error ? (
-                                    <p className="mt-1 break-all text-xs leading-relaxed text-destructive">
-                                      {item.error}
-                                    </p>
-                                  ) : (
-                                    item.description && (
-                                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                                        {item.description}
-                                      </p>
-                                    )
-                                  )}
-                                </div>
-                              </div>
-                              <div
-                                className="flex shrink-0 items-center gap-1"
-                                onClick={(event) => event.stopPropagation()}
-                                onKeyDown={(event) => event.stopPropagation()}
-                              >
-                                {!item.error && (
-                                  <span className="px-1 text-[11px] tabular-nums text-muted-foreground">
-                                    {t("plugins.bundle_installed_progress", {
-                                      done: progress.done,
-                                      total: progress.total,
-                                    })}
-                                  </span>
-                                )}
-                                {item.imported && item.source && (
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    isIconOnly
-                                    aria-label={t("plugins.bundle_remove")}
-                                    isDisabled={removing}
-                                    onPress={() => void removeImportedBundle(item)}
-                                  >
-                                    <X className="size-4" />
-                                  </Button>
-                                )}
-                              </div>
-                            </div>
-                          );
+                          return renderBundleCard(item);
                         }
                         // 本机清单优先：卸载 / 启停后立刻正确，不等市场那份缓存
                         const local = installed.get(item.id);
@@ -2221,240 +2745,6 @@ export function PluginsSettings() {
           </Modal.Container>
         </Modal.Backdrop>
       </Modal>
-      {/* 插件包文件夹详情：成员逐项列出，可单个装、可安装全部；权限确认在弹窗之外最后挂载 */}
-      <Modal>
-        <Button className="hidden" aria-hidden />
-        <Modal.Backdrop
-          isOpen={bundleDetail !== null}
-          onOpenChange={(open) => {
-            if (!open) {
-              // 安装进行中不允许关闭弹窗：关掉后安装仍在后台继续，用户会以为中断了。
-              if (bundleInstallingId !== null) return;
-              setBundleDetailId(null);
-              setBundleErrors({});
-            }
-          }}
-          isDismissable={bundleInstallingId === null}
-          isKeyboardDismissDisabled={bundleInstallingId !== null}
-        >
-          <Modal.Container>
-            <Modal.Dialog className="max-w-2xl">
-              <Modal.Header>
-                <Modal.Heading>
-                  {bundleDetail?.error
-                    ? t("plugins.bundle_load_failed")
-                    : bundleDetail?.name}
-                </Modal.Heading>
-                {bundleDetail && !bundleDetail.error && (
-                  <>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      <span>
-                        {t("plugins.bundle_members_count", {
-                          count: bundleDetailMembers.length,
-                        })}
-                      </span>
-                      {bundleDetail.author && (
-                        <span>{bundleDetail.author}</span>
-                      )}
-                      <PluginTierChip tier={bundleDetail.tier} />
-                      {isSafeHref(bundleDetail.homepage) && (
-                        <a
-                          href={bundleDetail.homepage}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-primary hover:underline"
-                        >
-                          <ExternalLink className="size-3" aria-hidden />
-                          {t("plugins.detail_homepage")}
-                        </a>
-                      )}
-                    </div>
-                    {bundleDetail.description && (
-                      <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                        {bundleDetail.description}
-                      </p>
-                    )}
-                  </>
-                )}
-              </Modal.Header>
-              <Modal.Body>
-                {bundleDetail?.error ? (
-                  <div className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 px-3.5 py-3 text-sm text-destructive">
-                    <p className="break-all">{bundleDetail.error}</p>
-                    {bundleDetail.source && (
-                      <p className="break-all text-[11px] text-muted-foreground">
-                        {bundleDetail.source}
-                      </p>
-                    )}
-                  </div>
-                ) : bundleDetailMembers.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    {t("plugins.bundle_empty_members")}
-                  </p>
-                ) : (
-                  <div className="max-h-[52vh] overflow-y-auto rounded-xl border border-border/50 bg-card/40">
-                    <ul className="divide-y divide-border/40">
-                      {bundleDetailMembers.map((res) => {
-                        const Icon = pluginIcon(res.plugin?.icon);
-                        const name = res.plugin?.name || res.member.id;
-                        const installing = bundleInstallingId === res.member.id;
-                        const error = bundleErrors[res.member.id];
-                        return (
-                          <li
-                            key={res.member.id}
-                            data-testid={`bundle-member-${res.member.id}`}
-                            className={`px-3.5 py-3${res.unavailable ? " opacity-60" : ""}`}
-                          >
-                            <div className="flex flex-wrap items-start justify-between gap-3">
-                              <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                                <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                                  <Icon className="size-3.5" aria-hidden />
-                                </span>
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                                    <span className="text-sm font-medium text-foreground">
-                                      {name}
-                                    </span>
-                                    {res.plugin && (
-                                      <PluginTierChip tier={res.plugin.tier} />
-                                    )}
-                                    {res.installedVersion ? (
-                                      <span className="text-[11px] tabular-nums text-muted-foreground/70">
-                                        v{res.installedVersion}
-                                      </span>
-                                    ) : res.plugin?.version ? (
-                                      <span className="text-[11px] tabular-nums text-muted-foreground/70">
-                                        v{res.plugin.version}
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                  <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                                    {res.unavailable === "missing"
-                                      ? t("plugins.bundle_member_missing_desc")
-                                      : res.unavailable === "minVersion"
-                                        ? t("plugins.bundle_member_min_version", {
-                                            version: res.member.minVersion ?? "",
-                                          })
-                                        : res.unavailable === "notInstallable"
-                                          ? t("plugins.bundle_member_not_installable_desc")
-                                          : res.plugin?.description || res.member.id}
-                                  </p>
-                                </div>
-                              </div>
-                              <div className="flex shrink-0 items-center">
-                                {res.unavailable === "missing" ? (
-                                  <span className="text-xs text-muted-foreground">
-                                    {t("plugins.bundle_member_unavailable")}
-                                  </span>
-                                ) : res.unavailable ? (
-                                  <span className="text-xs text-muted-foreground">
-                                    {t("plugins.market_unavailable")}
-                                  </span>
-                                ) : res.installable ? (
-                                  <Button
-                                    size="sm"
-                                    variant={
-                                      res.needsUpdate ? "secondary" : "primary"
-                                    }
-                                    isDisabled={bundleInstallingId !== null}
-                                    onPress={() => requestBundleInstall([res])}
-                                  >
-                                    <Download className="size-4" />
-                                    {installing
-                                      ? t("plugins.market_updating")
-                                      : res.needsUpdate
-                                        ? t("plugins.market_update")
-                                        : t("plugins.market_install")}
-                                  </Button>
-                                ) : (
-                                  <Button size="sm" variant="ghost" isDisabled>
-                                    {t("plugins.market_installed")}
-                                  </Button>
-                                )}
-                              </div>
-                            </div>
-                            {error && (
-                              <p className="mt-1.5 break-all pl-[38px] text-xs text-destructive">
-                                {t("plugins.install_failed", { reason: error })}
-                              </p>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                )}
-              </Modal.Body>
-              <Modal.Footer className="flex-col items-stretch gap-2 sm:flex-row sm:items-center">
-                {bundleDetail && !bundleDetail.error && (
-                  <span className="text-xs tabular-nums whitespace-nowrap text-muted-foreground sm:mr-auto">
-                    {t("plugins.bundle_installed_progress", {
-                      done: bundleDetailInfo.done,
-                      total: bundleDetailInfo.total,
-                    })}
-                    {bundleDetailFailures > 0 &&
-                      ` · ${t("plugins.bundle_failed_count", {
-                        count: bundleDetailFailures,
-                      })}`}
-                  </span>
-                )}
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  {bundleDetail?.imported && bundleDetail.source && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      isDisabled={
-                        bundleInstallingId !== null ||
-                        removingBundleUrl === bundleDetail.source
-                      }
-                      onPress={() => void removeImportedBundle(bundleDetail)}
-                    >
-                      <X className="size-4" />
-                      {t("plugins.bundle_remove")}
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    isDisabled={bundleInstallingId !== null}
-                    onPress={() => {
-                      if (bundleInstallingId !== null) return;
-                      setBundleDetailId(null);
-                      setBundleErrors({});
-                    }}
-                  >
-                    {t("actions.close")}
-                  </Button>
-                  {bundleDetail && !bundleDetail.error && (
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      isDisabled={
-                        bundleInstallingId !== null ||
-                        bundleDetailInfo.pending.length === 0
-                      }
-                      onPress={() =>
-                        requestBundleInstall(bundleDetailInfo.pending)
-                      }
-                    >
-                      {bundleInstallingId !== null
-                        ? t("plugins.market_updating")
-                        : bundleDetailInfo.allInstalled
-                          ? t("plugins.bundle_all_installed")
-                          : bundleDetailInfo.pending.length > 0
-                            ? t("plugins.bundle_install_all", {
-                                count: bundleDetailInfo.pending.length,
-                              })
-                            : t("plugins.market_unavailable")}
-                    </Button>
-                  )}
-                </div>
-              </Modal.Footer>
-              <Modal.CloseTrigger isDisabled={bundleInstallingId !== null} />
-            </Modal.Dialog>
-          </Modal.Container>
-        </Modal.Backdrop>
-      </Modal>
       {/* 插件包安装确认：按插件列出将申请的权限与代抓主机；确认后才开始逐个安装（新装默认停用） */}
       <AlertDialog>
         <Button className="hidden" aria-hidden />
@@ -2477,7 +2767,9 @@ export function PluginsSettings() {
               <AlertDialog.Body>
                 <div className="space-y-3 text-sm text-muted-foreground">
                   <p className="text-xs leading-relaxed">
-                    {t("plugins.bundle_install_confirm_intro")}
+                    {pendingBundleInstall?.bundle.default
+                      ? t("plugins.bundle_install_confirm_intro_default")
+                      : t("plugins.bundle_install_confirm_intro")}
                   </p>
                   <div className="max-h-[38vh] overflow-y-auto rounded-xl border border-border/50 bg-card/40">
                     <ul className="divide-y divide-border/40">
@@ -2553,10 +2845,166 @@ export function PluginsSettings() {
                 <Button
                   size="sm"
                   variant="primary"
-                  isDisabled={bundleInstallingId !== null}
+                  isDisabled={bundleBusy !== null}
                   onPress={confirmBundleInstall}
                 >
                   {t("actions.confirm")}
+                </Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      </AlertDialog>
+      {/* 卸载插件包确认：默认仅移除包记录并保留已装插件，可改选同时卸载包内已装成员 */}
+      <AlertDialog>
+        <Button className="hidden" aria-hidden />
+        <AlertDialog.Backdrop
+          isOpen={pendingBundleUninstall !== null}
+          onOpenChange={(open) => {
+            if (!open) {
+              setPendingBundleUninstall(null);
+              setUninstallBundleMode("keep");
+            }
+          }}
+        >
+          <AlertDialog.Container>
+            <AlertDialog.Dialog className="max-w-lg">
+              <AlertDialog.Header>
+                <AlertDialog.Heading>
+                  {t("plugins.bundle_uninstall_title", {
+                    name: pendingBundleUninstall?.item.name ?? "",
+                  })}
+                </AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                <div className="space-y-3 text-sm text-muted-foreground">
+                  <p className="text-xs leading-relaxed">
+                    {t("plugins.bundle_uninstall_intro")}
+                  </p>
+                  <RadioGroup
+                    value={uninstallBundleMode}
+                    onChange={(next: string) =>
+                      setUninstallBundleMode(next as "keep" | "members")
+                    }
+                    aria-label={t("plugins.bundle_uninstall_intro")}
+                    className="flex flex-col gap-2"
+                  >
+                    <div className="rounded-lg border border-border/60 px-3 py-2.5">
+                      <Radio value="keep" className="w-full">
+                        <Radio.Content className="w-full items-start">
+                          <Radio.Control className="mt-0.5">
+                            <Radio.Indicator />
+                          </Radio.Control>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-medium text-foreground">
+                              {t("plugins.bundle_uninstall_keep")}
+                            </div>
+                            <div className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                              {t("plugins.bundle_uninstall_keep_desc")}
+                            </div>
+                          </div>
+                        </Radio.Content>
+                      </Radio>
+                    </div>
+                    {(pendingBundleUninstall?.installedMembers.length ?? 0) >
+                      0 && (
+                      <div className="rounded-lg border border-border/60 px-3 py-2.5">
+                        <Radio value="members" className="w-full">
+                          <Radio.Content className="w-full items-start">
+                            <Radio.Control className="mt-0.5">
+                              <Radio.Indicator />
+                            </Radio.Control>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-sm font-medium text-foreground">
+                                {t("plugins.bundle_uninstall_members", {
+                                  count:
+                                    pendingBundleUninstall?.installedMembers
+                                      .length ?? 0,
+                                })}
+                              </div>
+                              <div className="mt-0.5 break-words text-xs leading-relaxed text-muted-foreground">
+                                {t("plugins.bundle_uninstall_members_desc", {
+                                  names: (
+                                    pendingBundleUninstall?.installedMembers ?? []
+                                  )
+                                    .map((m) => m.name)
+                                    .join(
+                                      i18n.language?.startsWith("zh")
+                                        ? "、"
+                                        : ", ",
+                                    ),
+                                })}
+                              </div>
+                            </div>
+                          </Radio.Content>
+                        </Radio>
+                      </div>
+                    )}
+                  </RadioGroup>
+                </div>
+              </AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => {
+                    setPendingBundleUninstall(null);
+                    setUninstallBundleMode("keep");
+                  }}
+                >
+                  {t("actions.cancel")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onPress={() => void confirmUninstallBundle()}
+                >
+                  {uninstallBundleMode === "members" &&
+                  (pendingBundleUninstall?.installedMembers.length ?? 0) > 0
+                    ? t("plugins.bundle_uninstall_confirm_members")
+                    : t("plugins.bundle_uninstall_confirm_keep")}
+                </Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      </AlertDialog>
+      {/* 移除导入来源确认：只断来源链接，不删安装记录与已装插件 */}
+      <AlertDialog>
+        <Button className="hidden" aria-hidden />
+        <AlertDialog.Backdrop
+          isOpen={pendingRemoveSource !== null}
+          onOpenChange={(open) => {
+            if (!open) setPendingRemoveSource(null);
+          }}
+        >
+          <AlertDialog.Container>
+            <AlertDialog.Dialog className="max-w-lg">
+              <AlertDialog.Header>
+                <AlertDialog.Heading>
+                  {t("plugins.bundle_remove_source_title")}
+                </AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  {t("plugins.bundle_remove_source_desc")}
+                </p>
+              </AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => setPendingRemoveSource(null)}
+                >
+                  {t("actions.cancel")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  isDisabled={removingBundleUrl !== null}
+                  onPress={() => void submitRemoveSource()}
+                >
+                  {t("plugins.bundle_remove_source_confirm")}
                 </Button>
               </AlertDialog.Footer>
             </AlertDialog.Dialog>

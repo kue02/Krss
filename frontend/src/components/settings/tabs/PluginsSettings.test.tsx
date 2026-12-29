@@ -23,6 +23,9 @@ const mocks = vi.hoisted(() => ({
   installFromMarket: vi.fn(),
   importPluginBundle: vi.fn(),
   removeImportedPluginBundle: vi.fn(),
+  addInstalledPluginBundle: vi.fn(),
+  removeInstalledPluginBundle: vi.fn(),
+  installDefaultBundleMember: vi.fn(),
   fetchPluginGrants: vi.fn(),
   savePluginGrants: vi.fn(),
   fetchPluginSettings: vi.fn(),
@@ -71,6 +74,9 @@ vi.mock("@/plugins/api", () => ({
   installFromMarket: mocks.installFromMarket,
   importPluginBundle: mocks.importPluginBundle,
   removeImportedPluginBundle: mocks.removeImportedPluginBundle,
+  addInstalledPluginBundle: mocks.addInstalledPluginBundle,
+  removeInstalledPluginBundle: mocks.removeInstalledPluginBundle,
+  installDefaultBundleMember: mocks.installDefaultBundleMember,
   fetchPluginGrants: mocks.fetchPluginGrants,
   savePluginGrants: mocks.savePluginGrants,
   fetchPluginSettings: mocks.fetchPluginSettings,
@@ -176,6 +182,14 @@ beforeEach(() => {
   mocks.searchPluginMarket.mockResolvedValue([]);
   mocks.installFromMarket.mockResolvedValue([]);
   mocks.removeImportedPluginBundle.mockResolvedValue(undefined);
+  mocks.addInstalledPluginBundle.mockImplementation(async (id: string) =>
+    marketBundle({ id, bundleInstalled: true }),
+  );
+  mocks.removeInstalledPluginBundle.mockResolvedValue({
+    plugins: [],
+    failed: [],
+  });
+  mocks.installDefaultBundleMember.mockResolvedValue([]);
   mocks.fetchPluginSettings.mockResolvedValue({});
   mocks.savePluginSettings.mockResolvedValue({});
   mocks.fetchPluginGrants.mockResolvedValue({
@@ -1005,7 +1019,7 @@ describe("设置 → 插件（55-8）", () => {
       expect(within(row).queryByText("plugins.market_install")).toBeNull();
     });
 
-    it("安装进行中禁用关闭弹窗，避免后台继续而用户以为已中断", async () => {
+    it("安装进行中头部显示进度且动作禁用，收起后仍保留进度", async () => {
       mocks.fetchPlugins.mockResolvedValue([]);
       mocks.fetchPluginMarket.mockResolvedValue([
         marketBundle({ plugins: [{ id: "bili" }] }),
@@ -1025,13 +1039,30 @@ describe("设置 → 插件（55-8）", () => {
         expect(mocks.installFromMarket).toHaveBeenCalledTimes(1),
       );
 
-      const closeButton = screen.getByText("actions.close");
-      expect(closeButton.closest("button")?.disabled).toBe(true);
-      fireEvent.click(closeButton);
-      expect(screen.getByTestId("bundle-member-bili")).toBeTruthy();
+      const card = screen.getByTestId("plugin-bundle-item-starter");
+      await waitFor(() =>
+        expect(
+          within(card).getAllByText(
+            "plugins.bundle_installing_progress(done=0,total=1)",
+          ).length,
+        ).toBeGreaterThan(0),
+      );
+      const updating = within(card).getByText("plugins.market_updating");
+      expect(updating.closest("button")?.disabled).toBe(true);
+
+      // 没有包级弹窗可关：收起后头部仍保留安装中进度，重新展开成员行仍在。
+      fireEvent.click(card);
+      expect(screen.queryByTestId("bundle-member-bili")).toBeNull();
+      expect(
+        within(card).getByText(
+          "plugins.bundle_installing_progress(done=0,total=1)",
+        ),
+      ).toBeTruthy();
+      fireEvent.click(card);
+      expect(await screen.findByTestId("bundle-member-bili")).toBeTruthy();
     });
 
-    it("发现列表混排展示插件包，点开像文件夹列出成员与不可用原因", async () => {
+    it("发现列表混排展示插件包，点击原位展开列出成员与不可用原因", async () => {
       mocks.fetchPlugins.mockResolvedValue([
         plugin({
           id: "bili",
@@ -1222,7 +1253,7 @@ describe("设置 → 插件（55-8）", () => {
       });
     });
 
-    it("导入插件包成功后留在列表并直接打开文件夹详情", async () => {
+    it("导入插件包成功后留在列表并自动原位展开成员", async () => {
       const imported = marketBundle({
         id: "imported:starter",
         name: "导入的包",
@@ -1261,13 +1292,16 @@ describe("设置 → 插件（55-8）", () => {
       expect(
         screen.getAllByText("plugins.tier_imported").length,
       ).toBeGreaterThan(0);
-      fireEvent.click(screen.getByText("actions.close"));
 
+      // 导入成功后在原位自动展开，不弹包级详情框。
       const card = await screen.findByTestId(
         "plugin-bundle-item-imported:starter",
       );
       expect(within(card).getByText("导入的包")).toBeTruthy();
-      expect(within(card).getByLabelText("plugins.bundle_remove")).toBeTruthy();
+      expect(
+        within(card).getByText("plugins.bundle_remove_source"),
+      ).toBeTruthy();
+      expect(screen.queryByText("actions.close")).toBeNull();
     });
 
     it("导入失败保留弹窗并显示原因", async () => {
@@ -1294,7 +1328,7 @@ describe("设置 → 插件（55-8）", () => {
       expect(mocks.fetchPluginMarket).toHaveBeenCalledTimes(1);
     });
 
-    it("导入的插件包卡片可移除，且移除不打开文件夹", async () => {
+    it("导入的插件包移除来源需展开并二次确认，确认后卡片消失", async () => {
       const imported = marketBundle({
         id: "imported:starter",
         name: "导入的包",
@@ -1312,7 +1346,19 @@ describe("设置 → 插件（55-8）", () => {
       const card = await screen.findByTestId(
         "plugin-bundle-item-imported:starter",
       );
-      fireEvent.click(within(card).getByLabelText("plugins.bundle_remove"));
+      // 卡片行尾不再有 X，来源操作收进展开区。
+      expect(within(card).queryByLabelText("plugins.bundle_remove")).toBeNull();
+      fireEvent.click(card);
+      fireEvent.click(
+        await screen.findByText("plugins.bundle_remove_source"),
+      );
+      expect(
+        await screen.findByText("plugins.bundle_remove_source_title"),
+      ).toBeTruthy();
+      expect(mocks.removeImportedPluginBundle).not.toHaveBeenCalled();
+      fireEvent.click(
+        await screen.findByText("plugins.bundle_remove_source_confirm"),
+      );
 
       await waitFor(() =>
         expect(mocks.removeImportedPluginBundle).toHaveBeenCalledWith(
@@ -1324,7 +1370,6 @@ describe("设置 → 插件（55-8）", () => {
           screen.queryByTestId("plugin-bundle-item-imported:starter"),
         ).toBeNull(),
       );
-      expect(screen.queryByTestId("bundle-member-bili")).toBeNull();
     });
 
     it("导入包拉取失败卡片保留为不可用占位，详情里可移除", async () => {
@@ -1348,11 +1393,282 @@ describe("设置 → 插件（55-8）", () => {
       expect(within(card).getByText("插件包加载失败：404")).toBeTruthy();
 
       fireEvent.click(card);
-      const removeButton = await screen.findByText("plugins.bundle_remove");
-      fireEvent.click(removeButton);
+      fireEvent.click(
+        await screen.findByText("plugins.bundle_remove_source"),
+      );
+      fireEvent.click(
+        await screen.findByText("plugins.bundle_remove_source_confirm"),
+      );
       await waitFor(() =>
         expect(mocks.removeImportedPluginBundle).toHaveBeenCalledWith(
           "https://bad.example/bundle.json",
+        ),
+      );
+    });
+
+    it("默认包卡片带默认徽标；后台安装中显示进度并禁用主按钮", async () => {
+      mocks.fetchPlugins.mockResolvedValue([]);
+      mocks.fetchPluginMarket.mockResolvedValue([
+        marketBundle({
+          id: "builtin:starter",
+          name: "开箱即用",
+          default: true,
+          bundleInstalled: true,
+          installing: true,
+          plugins: [{ id: "bili" }],
+        }),
+        marketItem({ id: "bili", name: "B站评论" }),
+      ]);
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      const card = await screen.findByTestId(
+        "plugin-bundle-item-builtin:starter",
+      );
+      expect(within(card).getByText("plugins.bundle_default_badge")).toBeTruthy();
+      expect(
+        within(card).getByText(
+          "plugins.bundle_installing_progress(done=0,total=1)",
+        ),
+      ).toBeTruthy();
+      fireEvent.click(card);
+      const main = within(card)
+        .getAllByRole("button")
+        .find(
+          (button): button is HTMLButtonElement =>
+            button instanceof HTMLButtonElement &&
+            Boolean(
+              button.textContent?.includes(
+                "plugins.bundle_installing_progress(done=0,total=1)",
+              ),
+            ),
+        );
+      expect(main?.disabled).toBe(true);
+    });
+
+    it("点击插件包成员行打开现有插件详情弹窗，不弹包级弹框", async () => {
+      mocks.fetchPlugins.mockResolvedValue([]);
+      mocks.fetchPluginMarket.mockResolvedValue([
+        marketBundle({ plugins: [{ id: "bark" }] }),
+        marketItem({ id: "bark", name: "Bark 推送" }),
+      ]);
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      fireEvent.click(await screen.findByTestId("plugin-bundle-item-starter"));
+      const row = await screen.findByTestId("bundle-member-bark");
+      fireEvent.click(row);
+      expect(await screen.findByText("plugins.detail_empty")).toBeTruthy();
+    });
+
+    it("默认包成员安装走自动启用接口，确认文案说明会自动启用", async () => {
+      mocks.fetchPlugins.mockResolvedValue([]);
+      const market = [
+        marketBundle({
+          id: "builtin:starter",
+          name: "开箱即用",
+          default: true,
+          bundleInstalled: true,
+          plugins: [{ id: "bili" }],
+        }),
+        marketItem({ id: "bili", name: "B站评论", version: "0.0.1" }),
+      ];
+      mocks.fetchPluginMarket.mockResolvedValue(market);
+      mocks.installDefaultBundleMember.mockResolvedValue([
+        plugin({
+          id: "bili",
+          name: "B站评论",
+          version: "0.0.1",
+          builtin: false,
+          transport: "http",
+          enabled: true,
+        }),
+      ]);
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      fireEvent.click(
+        await screen.findByTestId("plugin-bundle-item-builtin:starter"),
+      );
+      const row = await screen.findByTestId("bundle-member-bili");
+      fireEvent.click(within(row).getByText("plugins.market_install"));
+      expect(
+        await screen.findByText("plugins.bundle_install_confirm_intro_default"),
+      ).toBeTruthy();
+      fireEvent.click(screen.getByText("actions.confirm"));
+      await waitFor(() =>
+        expect(mocks.installDefaultBundleMember).toHaveBeenCalledWith(
+          "builtin:starter",
+          "bili",
+          "0.0.1",
+        ),
+      );
+      expect(mocks.installFromMarket).not.toHaveBeenCalled();
+    });
+
+    it("全部已装但无安装记录时主按钮为添加到已安装，点击后写入记录", async () => {
+      const installedPlugin = plugin({
+        id: "bili",
+        name: "B站评论",
+        version: "0.0.1",
+        builtin: false,
+        transport: "http",
+        enabled: true,
+      });
+      mocks.fetchPlugins.mockResolvedValue([installedPlugin]);
+      const bundle = marketBundle({
+        id: "builtin:starter",
+        default: true,
+        bundleInstalled: false,
+        plugins: [{ id: "bili" }],
+      });
+      mocks.fetchPluginMarket
+        .mockResolvedValueOnce([
+          bundle,
+          marketItem({
+            id: "bili",
+            name: "B站评论",
+            installed: true,
+            installedVersion: "0.0.1",
+          }),
+        ])
+        .mockResolvedValue([
+          { ...bundle, bundleInstalled: true },
+          marketItem({
+            id: "bili",
+            name: "B站评论",
+            installed: true,
+            installedVersion: "0.0.1",
+          }),
+        ]);
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      fireEvent.click(
+        await screen.findByTestId("plugin-bundle-item-builtin:starter"),
+      );
+      fireEvent.click(
+        await screen.findByText("plugins.bundle_add_installed"),
+      );
+      await waitFor(() =>
+        expect(mocks.addInstalledPluginBundle).toHaveBeenCalledWith(
+          "builtin:starter",
+        ),
+      );
+      await waitFor(() =>
+        expect(
+          within(
+            screen.getByTestId("plugin-bundle-item-builtin:starter"),
+          ).getAllByText("plugins.bundle_all_installed").length,
+        ).toBeGreaterThan(0),
+      );
+    });
+
+    it("已安装页展示插件包区与下方插件区，展开后可选择仅移除插件包或连同成员卸载", async () => {
+      mocks.fetchPlugins.mockResolvedValue([
+        plugin({
+          id: "bili",
+          name: "B站评论",
+          version: "0.0.1",
+          builtin: false,
+          transport: "http",
+          enabled: true,
+        }),
+      ]);
+      mocks.fetchPluginMarket.mockResolvedValue([
+        marketBundle({
+          id: "builtin:starter",
+          name: "开箱即用",
+          default: true,
+          bundleInstalled: true,
+          plugins: [{ id: "bili" }],
+        }),
+        marketItem({
+          id: "bili",
+          name: "B站评论",
+          installed: true,
+          installedVersion: "0.0.1",
+        }),
+      ]);
+      mocks.removeInstalledPluginBundle.mockResolvedValue({
+        plugins: [],
+        failed: [],
+      });
+
+      render(<PluginsSettings />);
+      expect(
+        await screen.findByText("plugins.bundle_installed_section"),
+      ).toBeTruthy();
+      expect(screen.getByText("plugins.bundle_plugins_section")).toBeTruthy();
+      const card = await screen.findByTestId(
+        "plugin-bundle-item-builtin:starter",
+      );
+      fireEvent.click(card);
+      fireEvent.click(
+        await screen.findByText("plugins.bundle_uninstall"),
+      );
+      expect(
+        await screen.findByText("plugins.bundle_uninstall_title(name=开箱即用)"),
+      ).toBeTruthy();
+      expect(screen.getByText("plugins.bundle_uninstall_keep")).toBeTruthy();
+      expect(
+        screen.getByText("plugins.bundle_uninstall_members(count=1)"),
+      ).toBeTruthy();
+      // 默认保留已装插件。
+      fireEvent.click(screen.getByText("plugins.bundle_uninstall_confirm_keep"));
+      await waitFor(() =>
+        expect(mocks.removeInstalledPluginBundle).toHaveBeenCalledWith(
+          "builtin:starter",
+          false,
+        ),
+      );
+    });
+
+    it("卸载插件包选择同时卸载成员时传 uninstallMembers=true", async () => {
+      mocks.fetchPlugins.mockResolvedValue([
+        plugin({
+          id: "bili",
+          name: "B站评论",
+          version: "0.0.1",
+          builtin: false,
+          transport: "http",
+          enabled: true,
+        }),
+      ]);
+      mocks.fetchPluginMarket.mockResolvedValue([
+        marketBundle({
+          id: "builtin:starter",
+          name: "开箱即用",
+          default: true,
+          bundleInstalled: true,
+          plugins: [{ id: "bili" }],
+        }),
+        marketItem({
+          id: "bili",
+          name: "B站评论",
+          installed: true,
+          installedVersion: "0.0.1",
+        }),
+      ]);
+
+      render(<PluginsSettings />);
+      const card = await screen.findByTestId(
+        "plugin-bundle-item-builtin:starter",
+      );
+      fireEvent.click(card);
+      fireEvent.click(
+        await screen.findByText("plugins.bundle_uninstall"),
+      );
+      fireEvent.click(
+        await screen.findByText("plugins.bundle_uninstall_members(count=1)"),
+      );
+      fireEvent.click(
+        screen.getByText("plugins.bundle_uninstall_confirm_members"),
+      );
+      await waitFor(() =>
+        expect(mocks.removeInstalledPluginBundle).toHaveBeenCalledWith(
+          "builtin:starter",
+          true,
         ),
       );
     });

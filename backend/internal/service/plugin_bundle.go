@@ -154,14 +154,15 @@ func normalizeBundleImportURL(raw string) (string, error) {
 func importedBundlePlaceholder(normalizedURL string, err error) MarketItem {
 	sum := sha1.Sum([]byte(normalizedURL))
 	return MarketItem{
-		ID:        "imported:failed:" + hex.EncodeToString(sum[:6]),
-		Kind:      "bundle",
-		Name:      normalizedURL,
-		Tier:      "imported",
-		Source:    normalizedURL,
-		Imported:  true,
-		Error:     err.Error(),
-		Platforms: map[string]MarketPlatform{},
+		ID:              "imported:failed:" + hex.EncodeToString(sum[:6]),
+		Kind:            "bundle",
+		Name:            normalizedURL,
+		Tier:            "imported",
+		Source:          normalizedURL,
+		Imported:        true,
+		SourceRemovable: true,
+		Error:           err.Error(),
+		Platforms:       map[string]MarketPlatform{},
 	}
 }
 
@@ -207,6 +208,7 @@ func (s *pluginService) fetchExternalBundle(ctx context.Context, normalizedURL s
 	item.ID = "imported:" + manifest.ID
 	item.Imported = true
 	item.Source = normalizedURL
+	item.SourceRemovable = true
 	return item, nil
 }
 
@@ -375,6 +377,17 @@ func (s *pluginService) RemoveImportedBundle(ctx context.Context, rawURL string)
 	}
 	if err := s.saveImportedBundleURLs(ctx, kept); err != nil {
 		return err
+	}
+	// 来源移除后清掉记录里的导入链接：已安装记录仍保留为本地快照，但不再显示「移除来源」。
+	if err := s.updateInstalledBundleRecords(ctx, func(records *[]installedBundleRecord) error {
+		for i := range *records {
+			if (*records)[i].Tier == "imported" && (*records)[i].Source == normalized {
+				(*records)[i].Source = ""
+			}
+		}
+		return nil
+	}); err != nil {
+		slog.Warn("plugin bundle: 清理已安装记录的导入来源失败", "err", err)
 	}
 	s.importedMu.Lock()
 	delete(s.importedCache, normalized)

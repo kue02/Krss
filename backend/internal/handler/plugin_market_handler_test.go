@@ -150,9 +150,10 @@ func TestPluginMarketHandler_List(t *testing.T) {
 		Plugins []service.MarketItem `json:"plugins"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	require.Len(t, body.Plugins, 2)
-	require.Equal(t, "bark", body.Plugins[0].ID)
-	require.False(t, body.Plugins[0].Installed)
+	require.Len(t, body.Plugins, 3, "内置默认包 + 两个市场插件")
+	require.Equal(t, service.BuiltinDefaultBundleID, body.Plugins[0].ID)
+	require.Equal(t, "bark", body.Plugins[1].ID)
+	require.False(t, body.Plugins[1].Installed)
 }
 
 func TestPluginMarketHandler_Search(t *testing.T) {
