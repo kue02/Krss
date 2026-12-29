@@ -604,6 +604,27 @@ export type QrStatusValue =
  */
 export type QrStatusMap = Record<string, QrStatusValue>;
 
+/** 插件 QR 风控时声明的内嵌安全验证描述（宿主只当通用代理壳，不认识具体站点）。 */
+export interface QrVerifyDescriptor {
+  /** 插件负责代理一次验证请求的动作 id */
+  actionId: string;
+  /** 验证完成后用同一登录会话重新拉起二维码的动作 id */
+  resumeActionId?: string;
+  /** 传给动作的业务参数（如二维码会话 key） */
+  params?: Record<string, unknown>;
+  /** 验证页同源站点（如 https://www.zhihu.com） */
+  origin: string;
+  /** 除 origin 外允许验证页调用的同站子域（如 https://captcha.zhihu.com） */
+  allowedOrigins?: string[];
+  /** 初始验证页路径（含查询串） */
+  entryPath?: string;
+  /** 允许代理的路径前缀 */
+  allowedPathPrefixes?: string[];
+  /** 页面出现这些文案时视为验证完成 */
+  successTexts?: string[];
+  lang?: string;
+}
+
 /**
  * 二维码轮询结果（插件 `login.poll` 动作返回，契约 v2 §4.4）。
  * `status` 是宿主可识别的状态枚举；成功时带 `credentials` 供宿主落库到站点凭证库。
@@ -611,8 +632,10 @@ export type QrStatusMap = Record<string, QrStatusValue>;
 export interface QrPollResult {
   status: QrStatusValue;
   message?: string;
-  /** 风控等状态下插件给出的安全验证跳转地址（宿主渲染成「打开安全验证」链接）。 */
+  /** 风控等状态下插件给出的安全验证跳转地址（旧字段；新宿主用 verify 内嵌代理）。 */
   redirect?: string;
+  /** 风控时的内嵌安全验证描述：宿主用代理 iframe 完成验证后自动续扫。 */
+  verify?: QrVerifyDescriptor;
   credentials?: { site: string; values: Record<string, string> };
 }
 
@@ -666,6 +689,8 @@ export type ActionResponse =
       message?: string;
       /** 首屏动作也可直接带安全验证跳转地址。 */
       redirect?: string;
+      /** 首屏动作也可直接带内嵌安全验证描述。 */
+      verify?: QrVerifyDescriptor;
     }
   | { kind: "preview"; title?: string; rows: PreviewRow[]; diff?: DiffBlock[] }
   | { kind: "review"; title?: string; rows: ReviewRow[]; submitAction?: string | SettingsAction }
