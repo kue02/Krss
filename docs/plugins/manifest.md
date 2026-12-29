@@ -60,6 +60,11 @@
 | `sync.source` | 充当同步源（如自托管 Miniflux）：注册并处理 `sync.source` 能力，供宿主拉取（`op=pull`）与回写（`op=push`）订阅和条目状态；用户需在授权面板显式授权后宿主才会调用，详见 [sync-source.md](sync-source.md)。 |
 | `public:http` | 提供匿名公开只读路由：允许宿主把 `publicRoutes` 匹配的匿名请求（仅 GET/HEAD）转给插件 `PublicHTTPProvider`（协议 `POST /public`）。宿主统一做限流、安全头、超时与响应体上限；未授权 / 停用插件时公开路由返回 403 / 404，不落进 SPA。 |
 | `theme.write` | 写入主题（应用 VS Code 配色，按能力 key 派发）。 |
+| `summary.generate` | 充当摘要生成通道：宿主把标题 / 正文交给插件取回一段摘要（`summary` Provider 类别）。 |
+| `quality.judge` | 充当质量打分通道：宿主把标题 / 正文交给插件取回分值判定（`quality` Provider 类别）。 |
+| `classify.tag` | 充当条目分类通道：宿主把条目交给插件取回标签 / 分类（`classify` Provider 类别）。 |
+| `asr.transcribe` | 充当音频转写通道：宿主把音频地址交给插件取回转写文本（`asr` Provider 类别）。 |
+| `notify.send` | 充当通知推送通道：宿主把通知内容交给插件发出（`notify` Provider 类别）。 |
 | `ui:custom` | 自绘界面面板：允许注册 `kind: "custom"` 视图、声明 `feed.edit` 等 `page` 富面板并访问 `/api/plugins/<id>/ui/*` 沙箱资源（`host:init` 会携带当前 `entry` / `feed` 上下文）。 |
 | `settings` | **宿主内部词**，不是可向用户授予的能力：不出现在授权面板 / 安装确认清单里。它是 bridge `settings.get/set` 的读写门（凭证读写改由 `credentials` 门禁）；写进 manifest 时上传校验与契约自检都放行。 |
 
@@ -69,6 +74,18 @@
 - **动作级 `permissions`**：`settings.schema.groups[].actions[].permissions`（归一为贡献的 `requirePermissions`）。它声明「这个动作执行需要哪些插件级权限」，必须逐条是上表内的合法词，且 ⊆ 插件级 `permissions`；未满足的贡献不渲染，Invoke 时也被动作级门拒绝。动作级门只在直调该动作时施加，不放大插件整体能力。
 
 `permissions` 不是沙箱：外部插件终究是本机进程。它只决定宿主在直调、bridge 和视图资源上**给不给数据/入口**。
+
+## events
+
+`events` 声明插件订阅的宿主事件名（缺省 = 不订阅，向后兼容）。宿主只向已启用且在本清单声明了对应事件的插件异步投递；事件名非法时忽略。
+
+| 值 | 触发点 |
+| --- | --- |
+| `entry.created` | 新条目入库后（RSS 刷新与新建订阅两条路径）。 |
+| `refresh.done` | 一轮刷新结束（携带新 / 更新 / 失败摘要）。 |
+| `filter.matched` | 过滤规则命中一条条目并记账后。 |
+
+事件载荷结构与 `EventHandler` 接口见 [go-api.md](go-api.md) 的「宿主事件订阅」。
 
 ## replaces
 

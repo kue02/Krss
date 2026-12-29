@@ -214,6 +214,17 @@
 
 `net.get` 只在宿主侧做形状校验（http/https 绝对地址、GET/POST）；白名单 / SSRF / 超时 / 大小上限都在后端代抓端点。当前条目所属订阅会随请求带给宿主，按订阅解析代抓代理（含智能档）。
 
+### 后台任务（`tasks`）
+
+| 调用 | 参数 | 返回 | 所需权限 |
+| --- | --- | --- | --- |
+| `krss.tasks.submit(handler, input?)` | `handler` 非空；`input` 可选（缺省 `null`） | `Promise<Task>`（初始 `queued`） | 无独立权限词；后端按插件归属校验，只操作本插件任务 |
+| `krss.tasks.get(taskId)` | `taskId` 非空 | `Promise<Task>` | 同上 |
+| `krss.tasks.cancel(taskId)` | `taskId` 非空 | `Promise<Task>`（状态 `cancelled`） | 同上 |
+| `krss.tasks.list()` | — | `Promise<Task[]>` | 同上 |
+
+任务处理器由插件在代码 / manifest 声明；bridge 只把沙箱侧调用转成一次带插件令牌的请求，状态轮询与错误透传在后端。`Task` 形状见 `frontend/src/plugins/types.ts`（`id` / `handler` / `status` / `progress` / `output` / `error`）。
+
 ### 界面与导航（`ui` / `navigate`）
 
 | 调用 | 参数 | 返回 | 所需权限 |
@@ -244,6 +255,7 @@ bridge 每条消息对应的权限门（宿主 `frontend/src/plugins/bridge.ts`�
 | `feeds.list` | `plugin:feeds.list` | `feeds:read` 或 `feeds:write` | `permission denied` |
 | `net.get` | `plugin:net.get` | `network` | `permission denied: network` |
 | `actions.invoke` | `plugin:actions.invoke` | 无（限本插件声明动作） | 非本插件动作回 `unknown action` |
+| `tasks.submit/get/cancel/list` | `plugin:tasks.*` | 无（后端按插件归属校验） | 缺 `handler` / `taskId` 本地回错误 |
 | `ui.toast` / `ui.confirm` / `ui.close` / `navigate` | `plugin:ui.toast` / `plugin:ui.confirm` / `plugin:ui.close` / `plugin:navigate` | 无 | — |
 
 `ui:custom` 不对应某条 bridge 消息：它是「能不能访问 `/api/plugins/<id>/ui/*` 沙箱资源、能不能注册 custom 视图」的入口门。
@@ -266,6 +278,10 @@ plugin:entries.query                 {id, filter?, limit?, offset?}
 plugin:feeds.list                    {id}
 plugin:panels.list                   {id, entryId}
 plugin:actions.invoke                {id, actionId, params?}
+plugin:tasks.submit                  {id, handler, input?}
+plugin:tasks.get                     {id, taskId}
+plugin:tasks.cancel                  {id, taskId}
+plugin:tasks.list                    {id}
 plugin:net.get                       {id, url, method?, headers?, body?}
 plugin:ui.toast                      {message}
 plugin:ui.confirm                    {id, title, body}
@@ -288,6 +304,7 @@ host:entries.query.result            {id, entries?, error?}
 host:feeds.result                    {id, feeds?, error?}
 host:panels.result                   {id, panels?, error?}
 host:actions.result                  {id, kind?, message?, payload?, error?}
+host:tasks.result                    {id, task? | tasks?, error?}
 host:confirm.result                  {id, confirmed, error?}
 host:settings.result                 {id, values?, error?}
 host:net.result                      {id, status?, headers?, body?, error?}
