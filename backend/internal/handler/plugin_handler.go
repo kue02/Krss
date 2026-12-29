@@ -28,6 +28,9 @@ type PluginHandler struct {
 	// publicLimiter 匿名公开路由限流器（所有声明 publicRoutes 的插件共用一套通用限流）。
 	publicLimiter     *pluginPublicRateLimiter
 	publicLimiterOnce sync.Once
+	// apiLimiter 需鉴权 API 路由限流器（所有声明 apiRoutes 的插件共用一套通用限流）。
+	apiLimiter     *pluginPublicRateLimiter
+	apiLimiterOnce sync.Once
 }
 
 func NewPluginHandler(svc service.PluginService) *PluginHandler {
@@ -41,6 +44,15 @@ func (h *PluginHandler) publicRateLimiter() *pluginPublicRateLimiter {
 		}
 	})
 	return h.publicLimiter
+}
+
+func (h *PluginHandler) apiRateLimiter() *pluginPublicRateLimiter {
+	h.apiLimiterOnce.Do(func() {
+		if h.apiLimiter == nil {
+			h.apiLimiter = newPluginAPIRateLimiter()
+		}
+	})
+	return h.apiLimiter
 }
 
 // DataTokenResolver 把「插件进程 token → 插件 id」的解析能力交给认证中间件（56-32 单库数据通道）。
@@ -114,10 +126,14 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/:id/host/folders", h.PluginHostFolders)
 	g.GET("/plugins/:id/host/filters", h.PluginHostFilters)
 	g.GET("/plugins/:id/host/entries", h.PluginHostEntries)
+	g.GET("/plugins/:id/host/stats", h.PluginHostStats)
+	g.GET("/plugins/:id/host/entry-ids", h.PluginHostEntryIDs)
 	// 站点凭证（插件 token 域，复用站点共享凭证层）：GET 读声明站点字段，PUT 写字段。
 	g.GET("/plugins/:id/host/credentials", h.PluginHostCredentials)
 	g.PUT("/plugins/:id/host/credentials", h.PluginHostSaveCredentials)
 	// 通用宿主写 API（插件 token 域）：条目状态 / 订阅 / 文件夹 / 规则，按权限门执行。
+	g.POST("/plugins/:id/host/entries/state", h.PluginHostEntryBulkState)
+	g.POST("/plugins/:id/host/entries/mark-all-read", h.PluginHostEntryMarkAllRead)
 	g.POST("/plugins/:id/host/entries/:entryId/read", h.PluginHostEntryMarkRead)
 	g.POST("/plugins/:id/host/entries/:entryId/starred", h.PluginHostEntryMarkStarred)
 	g.POST("/plugins/:id/host/feeds", h.PluginHostCreateFeed)

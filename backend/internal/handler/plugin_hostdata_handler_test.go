@@ -19,14 +19,18 @@ import (
 // fakeHostDataAPI 嵌入 PluginService 接口（仅类型满足，未实现的方法不会被调用），只覆盖 host 数据四端点。
 type fakeHostDataAPI struct {
 	service.PluginService
-	feedsErr, foldersErr, filtersErr, entriesErr error
-	feeds                                        []plugin.HostFeed
-	folders                                      []plugin.HostFolder
-	filters                                      []plugin.HostFilter
-	entries                                      []plugin.HostEntry
-	gotPluginID                                  string
-	gotQuery                                     plugin.HostEntriesQuery
-	entriesCalled                                bool
+	feedsErr, foldersErr, filtersErr, entriesErr, statsErr, idsErr error
+	feeds                                                          []plugin.HostFeed
+	folders                                                        []plugin.HostFolder
+	filters                                                        []plugin.HostFilter
+	entries                                                        []plugin.HostEntry
+	total                                                          int
+	stats                                                          plugin.HostStats
+	ids                                                            []string
+	gotPluginID                                                    string
+	gotQuery                                                       plugin.HostEntriesQuery
+	gotIDsQuery                                                    plugin.HostEntryIDsQuery
+	entriesCalled                                                  bool
 }
 
 func (f *fakeHostDataAPI) PluginHostFeeds(_ context.Context, pluginID string) ([]plugin.HostFeed, error) {
@@ -41,11 +45,20 @@ func (f *fakeHostDataAPI) PluginHostFilters(_ context.Context, pluginID string) 
 	f.gotPluginID = pluginID
 	return f.filters, f.filtersErr
 }
-func (f *fakeHostDataAPI) PluginHostEntries(_ context.Context, pluginID string, q plugin.HostEntriesQuery) ([]plugin.HostEntry, error) {
+func (f *fakeHostDataAPI) PluginHostEntries(_ context.Context, pluginID string, q plugin.HostEntriesQuery) (plugin.HostEntriesResponse, error) {
 	f.gotPluginID = pluginID
 	f.gotQuery = q
 	f.entriesCalled = true
-	return f.entries, f.entriesErr
+	return plugin.HostEntriesResponse{Entries: f.entries, Total: f.total}, f.entriesErr
+}
+func (f *fakeHostDataAPI) PluginHostStats(_ context.Context, pluginID string) (plugin.HostStats, error) {
+	f.gotPluginID = pluginID
+	return f.stats, f.statsErr
+}
+func (f *fakeHostDataAPI) PluginHostEntryIDs(_ context.Context, pluginID string, q plugin.HostEntryIDsQuery) ([]string, error) {
+	f.gotPluginID = pluginID
+	f.gotIDsQuery = q
+	return f.ids, f.idsErr
 }
 
 func newHostDataHTTP(fake *fakeHostDataAPI) *echo.Echo {
@@ -102,7 +115,7 @@ func TestPluginHostDataHandler_EntriesQueryParsing(t *testing.T) {
 	require.Equal(t, []string{"1", "2", "3"}, fake.gotQuery.FeedIDs)
 	require.Equal(t, 25, fake.gotQuery.Limit)
 	require.Equal(t, "", fake.gotQuery.View)
-	require.JSONEq(t, `{"entries":[{"id":"9","feedId":"1","title":"E"}]}`, rec.Body.String())
+	require.JSONEq(t, `{"entries":[{"id":"9","feedId":"1","title":"E","read":false,"starred":false}],"total":0}`, rec.Body.String())
 
 	fake.gotQuery = plugin.HostEntriesQuery{}
 	rec = httptest.NewRecorder()
@@ -113,6 +126,18 @@ func TestPluginHostDataHandler_EntriesQueryParsing(t *testing.T) {
 	require.Equal(t, "5", fake.gotQuery.FilterID)
 	require.Empty(t, fake.gotQuery.FeedIDs)
 	require.Equal(t, 0, fake.gotQuery.Limit, "未传 limit 由 service 取默认值")
+
+	// 新增维度：all / entryIds / beforeId / afterId / sort / fullContent 必须传进 HostEntriesQuery。
+	fake.gotQuery = plugin.HostEntriesQuery{}
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/plugins/p/host/entries?all=true&entryIds=3,1&entryIds=2&beforeId=9&afterId=2&sort=id_asc&fullContent=true", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.True(t, fake.gotQuery.All)
+	require.Equal(t, []string{"3", "1", "2"}, fake.gotQuery.EntryIDs)
+	require.Equal(t, "9", fake.gotQuery.BeforeID)
+	require.Equal(t, "2", fake.gotQuery.AfterID)
+	require.Equal(t, "id_asc", fake.gotQuery.Sort)
+	require.True(t, fake.gotQuery.FullContent)
 
 	// 追加查询维度（未读状态三态 / 星标 / 关键词 / 时间区间 / 分页偏移）必须传进 HostEntriesQuery。
 	fake.gotQuery = plugin.HostEntriesQuery{}
@@ -137,7 +162,7 @@ func TestPluginHostDataHandler_EntriesQueryParsing(t *testing.T) {
 	require.False(t, *fake.gotQuery.UnreadOnly)
 
 	// 非法追加维度：400 且不调 service。
-	for _, bad := range []string{"unread=maybe", "starred=yes", "offset=-1", "offset=abc"} {
+	for _, bad := range []string{"unread=maybe", "starred=yes", "offset=-1", "offset=abc", "all=maybe", "fullContent=nope"} {
 		fake.entriesCalled = false
 		rec = httptest.NewRecorder()
 		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/plugins/share-links/host/entries?view=article&"+bad, nil))
@@ -153,6 +178,46 @@ func TestPluginHostDataHandler_EntriesQueryParsing(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, rec.Code, q)
 		require.False(t, fake.entriesCalled, q)
 	}
+}
+
+func TestPluginHostDataHandler_StatsAndEntryIDs(t *testing.T) {
+	fake := &fakeHostDataAPI{
+		stats: plugin.HostStats{TotalUnread: 5, FeedUnread: map[string]int{"1": 5}, FolderUnread: map[string]int{"2": 5}, Starred: 3},
+		ids:   []string{"1", "2", "3"},
+	}
+	e := newHostDataHTTP(fake)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/plugins/p/host/stats", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.JSONEq(t, `{"totalUnread":5,"feedUnread":{"1":5},"folderUnread":{"2":5},"starred":3}`, rec.Body.String())
+
+	// 空 map 输出 {} 不是 null。
+	empty := newHostDataHTTP(&fakeHostDataAPI{})
+	rec = httptest.NewRecorder()
+	empty.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/plugins/p/host/stats", nil))
+	require.JSONEq(t, `{"totalUnread":0,"feedUnread":{},"folderUnread":{},"starred":0}`, rec.Body.String())
+
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/plugins/p/host/entry-ids?unread=true&starred=true", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, fake.gotIDsQuery.UnreadOnly)
+	require.True(t, *fake.gotIDsQuery.UnreadOnly)
+	require.True(t, fake.gotIDsQuery.StarredOnly)
+	require.JSONEq(t, `{"ids":["1","2","3"]}`, rec.Body.String())
+
+	fake.gotIDsQuery = plugin.HostEntryIDsQuery{}
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/plugins/p/host/entry-ids?unread=false", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NotNil(t, fake.gotIDsQuery.UnreadOnly)
+	require.False(t, *fake.gotIDsQuery.UnreadOnly)
+
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/plugins/p/host/entry-ids?unread=maybe", nil))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/plugins/p/host/entry-ids?starred=yes", nil))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
 func TestPluginHostDataHandler_ErrorMapping(t *testing.T) {
@@ -174,6 +239,7 @@ func TestPluginHostDataHandler_ErrorMapping(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeHostDataAPI{
 				feedsErr: tc.err, foldersErr: tc.err, filtersErr: tc.err, entriesErr: tc.err,
+				statsErr: tc.err, idsErr: tc.err,
 			}
 			e := newHostDataHTTP(fake)
 			for _, target := range []string{
@@ -181,6 +247,8 @@ func TestPluginHostDataHandler_ErrorMapping(t *testing.T) {
 				"/api/plugins/p/host/folders",
 				"/api/plugins/p/host/filters",
 				"/api/plugins/p/host/entries?view=article",
+				"/api/plugins/p/host/stats",
+				"/api/plugins/p/host/entry-ids",
 			} {
 				rec := httptest.NewRecorder()
 				e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))

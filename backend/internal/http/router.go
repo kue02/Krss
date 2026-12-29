@@ -116,9 +116,11 @@ func NewRouter(
 	// 自托管字体：公开只读静态资源（@font-face 不带 Authorization），须在 registerStatic 兜底之前注册
 	fontHandler.RegisterRoutes(e)
 
-	// 匿名公开只读路由（插件 public:http 通用能力）：匹配 manifest.publicRoutes 的请求在静态兜底之前
-	// 动态转发给启用的授权插件；未命中则继续走静态资源 / SPA。限流与安全头由 PluginHandler 统一处理。
-	registerStaticWithPublic(e, staticDir, pluginHandler.ServePublicHTTP)
+	// 插件对外路由（静态兜底之前动态匹配，未命中继续走静态资源 / SPA 或 404）：
+	//   - public:http：manifest.publicRoutes 的匿名只读请求（GET/HEAD）；
+	//   - api:http：manifest.apiRoutes 的需鉴权读写请求（GET/HEAD 在公开路由之后，其余方法只走它）。
+	// 限流、安全头、体积上限与错误映射由 PluginHandler 统一处理。
+	registerStaticWithHooks(e, staticDir, pluginHandler.ServePublicHTTP, pluginHandler.ServeAPIHTTP)
 
 	return e
 }

@@ -16,10 +16,14 @@ import (
 type RegisterStaticHook func(c echo.Context) (handled bool, err error)
 
 func registerStatic(e *echo.Echo, dir string) {
-	registerStaticWithPublic(e, dir, nil)
+	registerStaticWithHooks(e, dir, nil, nil)
 }
 
-func registerStaticWithPublic(e *echo.Echo, dir string, publicHook RegisterStaticHook) {
+// registerStaticWithHooks 注册兜底路由：
+//   - GET/HEAD：公开只读路由 hook → 需鉴权 API 路由 hook → 静态资源 / SPA；
+//   - 其余方法（POST/PUT/PATCH/DELETE/OPTIONS）：只走需鉴权 API 路由 hook，未命中直接 404，
+//     不再回落到 SPA 200（也不允许插件用非 GET 方法处理匿名公开面）。
+func registerStaticWithHooks(e *echo.Echo, dir string, publicHook, apiHook RegisterStaticHook) {
 	var static echo.HandlerFunc
 	if dir != "" {
 		indexPath := filepath.Join(dir, "index.html")
@@ -31,12 +35,17 @@ func registerStaticWithPublic(e *echo.Echo, dir string, publicHook RegisterStati
 			static = makeStaticHandler(dir, indexPath)
 		}
 	}
-	if static == nil && publicHook == nil {
+	if static == nil && publicHook == nil && apiHook == nil {
 		return
 	}
 	fallback := func(c echo.Context) error {
 		if publicHook != nil {
 			if handled, err := publicHook(c); handled {
+				return err
+			}
+		}
+		if apiHook != nil {
+			if handled, err := apiHook(c); handled {
 				return err
 			}
 		}
@@ -47,6 +56,17 @@ func registerStaticWithPublic(e *echo.Echo, dir string, publicHook RegisterStati
 	}
 	e.GET("/*", fallback)
 	e.HEAD("/*", fallback)
+	if apiHook != nil {
+		apiOnly := func(c echo.Context) error {
+			if handled, err := apiHook(c); handled {
+				return err
+			}
+			return echo.ErrNotFound
+		}
+		for _, method := range []string{nethttp.MethodPost, nethttp.MethodPut, nethttp.MethodPatch, nethttp.MethodDelete, nethttp.MethodOptions} {
+			e.Add(method, "/*", apiOnly)
+		}
+	}
 }
 
 func makeStaticHandler(dir, indexPath string) echo.HandlerFunc {

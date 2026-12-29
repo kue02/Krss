@@ -15,6 +15,8 @@ import (
 //
 //	POST   /api/plugins/:id/host/entries/:entryId/read
 //	POST   /api/plugins/:id/host/entries/:entryId/starred
+//	POST   /api/plugins/:id/host/entries/state
+//	POST   /api/plugins/:id/host/entries/mark-all-read
 //	POST   /api/plugins/:id/host/feeds
 //	PUT    /api/plugins/:id/host/feeds/:feedId
 //	POST   /api/plugins/:id/host/feeds/:feedId/move
@@ -35,6 +37,8 @@ import (
 type pluginHostWriteService interface {
 	PluginHostEntrySetRead(ctx context.Context, pluginID, entryID string, read bool) error
 	PluginHostEntrySetStarred(ctx context.Context, pluginID, entryID string, starred bool) error
+	PluginHostUpdateEntriesState(ctx context.Context, pluginID string, in plugin.HostEntryStateUpdate) (plugin.HostEntryStateResult, error)
+	PluginHostMarkAllRead(ctx context.Context, pluginID string, in plugin.HostMarkAllReadRequest) error
 
 	PluginHostCreateFeed(ctx context.Context, pluginID string, in plugin.HostFeedInput) (plugin.HostFeed, error)
 	PluginHostUpdateFeed(ctx context.Context, pluginID, id string, in plugin.HostFeedUpdate) error
@@ -137,6 +141,39 @@ func (h *PluginHandler) PluginHostEntryMarkStarred(c echo.Context) error {
 	err := svc.PluginHostEntrySetStarred(c.Request().Context(), strings.TrimSpace(c.Param("id")),
 		strings.TrimSpace(c.Param("entryId")), *req.Starred)
 	if err != nil {
+		return h.writeHostWriteError(c, err)
+	}
+	return c.JSON(http.StatusOK, map[string]any{"status": http.StatusOK})
+}
+
+// PluginHostEntryBulkState 批量修改条目已读 / 星标状态。
+func (h *PluginHandler) PluginHostEntryBulkState(c echo.Context) error {
+	svc, ok := h.hostWriteService(c)
+	if !ok {
+		return nil
+	}
+	var req plugin.HostEntryStateUpdate
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "参数非法"})
+	}
+	res, err := svc.PluginHostUpdateEntriesState(c.Request().Context(), strings.TrimSpace(c.Param("id")), req)
+	if err != nil {
+		return h.writeHostWriteError(c, err)
+	}
+	return c.JSON(http.StatusOK, res)
+}
+
+// PluginHostEntryMarkAllRead 按范围把未读标为已读。
+func (h *PluginHandler) PluginHostEntryMarkAllRead(c echo.Context) error {
+	svc, ok := h.hostWriteService(c)
+	if !ok {
+		return nil
+	}
+	var req plugin.HostMarkAllReadRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "参数非法"})
+	}
+	if err := svc.PluginHostMarkAllRead(c.Request().Context(), strings.TrimSpace(c.Param("id")), req); err != nil {
 		return h.writeHostWriteError(c, err)
 	}
 	return c.JSON(http.StatusOK, map[string]any{"status": http.StatusOK})

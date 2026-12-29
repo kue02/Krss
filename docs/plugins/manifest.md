@@ -17,6 +17,7 @@
   "replaces": ["core.readability"],
   "network": { "proxy": "inherit" },
   "publicRoutes": [{ "prefix": "/share" }],
+  "apiRoutes": [{ "prefix": "/reader" }],
   "contributions": [],
   "views": []
 }
@@ -38,6 +39,7 @@
 | `replaces` | 否 | 声明本插件要接管（替换）的宿主核心设施，见下文 [replaces](#replaces)。 |
 | `network` | 否 | 出网策略，见下文 [network](#network)。缺省等价于 `{"proxy":"inherit"}`。 |
 | `publicRoutes` | 否 | 匿名公开只读路由前缀列表 `[{"prefix":"/share"}]`，见下文 [publicRoutes](#publicroutes)。声明后仍需用户授予 `public:http` 才对外生效；宿主在 JWT 与静态兜底之前按最长前缀转发 GET/HEAD。 |
+| `apiRoutes` | 否 | 需鉴权的对外 API 路由前缀列表 `[{"prefix":"/reader"}]`，见下文 [apiRoutes](#apiroutes)。声明后仍需用户授予 `api:http` 才对外生效；宿主转发读写请求，鉴权与业务限流由插件自行处理。 |
 | `credentialSites` | 否 | 本插件使用的站点共享凭证站点 key 列表（如 `["bilibili"]`，站点可任意自取）；凭证按站点存于统一凭证层（规范键 `site.<site>.credentials`，JSON 字段表 `{field: value}`，字段名不限 `cookie`），同站点跨插件共享；插件凭据接口只能读写这里声明过的站点，详见下文 [credentialSites](#credentials)。 |
 | `contributions` | 否 | 界面贡献声明，见 [ui.md](ui.md)。其中 `feed.edit` 仅接受富面板（`page`，需要 `ui:custom`），宿主在 `host:init` 里附带当前订阅身份 `feed: {id, title?, url?, type?}`；非 `page` 的 `feed.edit` 贡献会被丢弃并留 warn。 |
 | `views` | 否 | 视图声明，见 [ui.md](ui.md)。 |
@@ -72,6 +74,7 @@
 | `network` | 访问网络（由宿主代抓，只限 `network.hosts` 声明的域名）；bridge `net.get` 与后端 `/api/plugins/:id/net` 都以此为门。 |
 | `sync.source` | 充当同步源（如自托管 Miniflux）：注册并处理 `sync.source` 能力，供宿主拉取（`op=pull`）与回写（`op=push`）订阅和条目状态；用户需在授权面板显式授权后宿主才会调用，详见 [sync-source.md](sync-source.md)。 |
 | `public:http` | 提供匿名公开只读路由：允许宿主把 `publicRoutes` 匹配的匿名请求（仅 GET/HEAD）转给插件 `PublicHTTPProvider`（协议 `POST /public`）。宿主统一做限流、安全头、超时与响应体上限；未授权 / 停用插件时公开路由返回 403 / 404，不落进 SPA。 |
+| `api:http` | 提供需鉴权的对外 API 路由：允许宿主把 `apiRoutes` 匹配的读写请求转给插件 `APIHTTPProvider`（协议 `POST /api`）。鉴权（Basic / Bearer / Cookie / 登录接口等）与业务限流由插件负责；宿主统一做来源限流、安全头、超时、请求/响应体上限与响应头白名单；未授权 403、停用 404。 |
 | `translate.text` | 充当翻译通道：接收待翻译文本并返回译文（`translate` Provider 类别，按能力 key 派发）。 |
 | `remote.access` | 提供远程访问（把 Krss 通过隧道 / 组网开放到外网或 Tailnet；按能力 key 派发 `/remote-access`，见 [protocol.md](protocol.md)）。 |
 | `theme.write` | 写入主题（应用 VS Code 配色，按能力 key 派发）；删除主题库条目也以此为门。 |
@@ -139,6 +142,24 @@
 - 前缀按**路径段边界**匹配：`/share` 匹配 `/share`、`/share/` 与 `/share/t/abc`，不匹配 `/shares`。多个插件前缀相等或互为嵌套时直接拒绝（安装校验 + 注册表校验），错误信息带冲突插件 id。
 - 声明 `publicRoutes` 必须同时声明 `public:http` 权限；是否真的对外开放还要看插件**已启用**且用户在授权面板**已授予** `public:http`。插件停用 / 崩溃时宿主仍保留一个壳 manifest 参与前缀匹配，公开路径会返回 404 而不是回落到 SPA 200。
 - 插件需实现 SDK 可选接口 `plugin.PublicHTTPProvider`（`ServePublic(ctx, PublicHTTPRequest) (PublicHTTPResponse, error)`），`/meta.capabilities` 会自报 `"public-http"`；宿主先看自报能力再调用。协议细节与宿主限额见 [protocol.md](protocol.md) 的「公开只读路由」与 [security.md](security.md)。
+
+## apiRoutes
+
+`apiRoutes` 声明插件希望宿主转发的需鉴权对外 API 路由前缀（例如 Google Reader API / Fever API 服务端）。宿主**只信磁盘 manifest**（不信 `/meta`），并在安装、扫描与注册时校验：
+
+```json
+"permissions": ["entries:read", "api:http"],
+"apiRoutes": [
+  { "prefix": "/api/greader.php" },
+  { "prefix": "/reader" }
+]
+```
+
+- 每个 `prefix` 必须以 `/` 开头、不能是根 `/`、不能带尾斜杠、不能含 `//`、`.` / `..`、空白或 `?#` 等非法字符。
+- 保留顶层段禁止用作 API 前缀：`api`、`swagger`、`mcp`、`health`、`ws`、`pprof`、`icons`、`fonts`、`static`、`assets`；但放行形如 `/api/<单段>` 的两段路径（如 `/api/greader.php`、`/api/fever.php`），其中 `<单段>` 不得命中宿主已有 `/api` 一级命名空间（`ai` / `auth` / `backup` / `entries` / `feeds` / `filters` / `folders` / `plugins` / `settings` / `update` 等）。
+- 前缀按**路径段边界**匹配，多个插件 API 前缀之间、API 前缀与公开路由前缀之间相等或互为嵌套时直接拒绝（安装校验 + 注册表校验），错误信息带冲突插件 id。
+- 声明 `apiRoutes` 必须同时声明 `api:http` 权限；是否真的对外开放还要看插件**已启用**且用户已授予 `api:http`。停用 / 崩溃时保留壳 manifest 参与前缀匹配，请求返回 404 / 403，不会回落到 SPA 的 200。
+- 插件需实现 SDK 可选接口 `plugin.APIHTTPProvider`（`ServeAPI(ctx, APIHTTPRequest) (APIHTTPResponse, error)`），`/meta.capabilities` 会自报 `"api-http"`；宿主先看自报能力再调用。请求 `Path` 已去掉命中的声明前缀（恒以 `/` 开头）。协议细节、限额与错误映射见 [protocol.md](protocol.md) 的「需鉴权的 API 路由」。
 
 ## network
 

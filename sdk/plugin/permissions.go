@@ -65,6 +65,7 @@ var permissionTable = []permissionEntry{
 	{PermissionFoldersWrite, PermissionText{Zh: "写入文件夹（新建 / 重命名 / 移动 / 删除）", En: "Write folders (create / rename / move / delete)"}},
 	{PermissionNetwork, PermissionText{Zh: "访问网络（由宿主代抓，只限声明的域名）", En: "Network access (fetched by the host, declared hosts only)"}},
 	{PermissionPublicHTTP, PermissionText{Zh: "提供匿名公开只读路由（由宿主限流并转发）", En: "Serve public read-only routes (rate-limited and proxied by host)"}},
+	{PermissionAPIHTTP, PermissionText{Zh: "提供需鉴权的对外 API 路由（插件自行鉴权，允许读写请求）", En: "Serve authenticated external API routes (plugin-authenticated read/write)"}},
 	{PermissionRemoteAccess, PermissionText{Zh: "提供远程访问（把 Krss 通过隧道开放到外网 / Tailnet）", En: "Provide remote access (expose Krss through a tunnel)"}},
 	{PermissionThemeWrite, PermissionText{Zh: "写入主题（应用 VS Code 配色）", En: "Write themes (apply VS Code color themes)"}},
 	{PermissionThemeRead, PermissionText{Zh: "读取主题库（列出 / 读取导入主题）", En: "Read theme library (list / read imported themes)"}},
