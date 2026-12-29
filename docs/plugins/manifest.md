@@ -62,12 +62,17 @@
 | `network` | 访问网络（由宿主代抓，只限 `network.hosts` 声明的域名）；bridge `net.get` 与后端 `/api/plugins/:id/net` 都以此为门。 |
 | `sync.source` | 充当同步源（如自托管 Miniflux）：注册并处理 `sync.source` 能力，供宿主拉取（`op=pull`）与回写（`op=push`）订阅和条目状态；用户需在授权面板显式授权后宿主才会调用，详见 [sync-source.md](sync-source.md)。 |
 | `public:http` | 提供匿名公开只读路由：允许宿主把 `publicRoutes` 匹配的匿名请求（仅 GET/HEAD）转给插件 `PublicHTTPProvider`（协议 `POST /public`）。宿主统一做限流、安全头、超时与响应体上限；未授权 / 停用插件时公开路由返回 403 / 404，不落进 SPA。 |
-| `theme.write` | 写入主题（应用 VS Code 配色，按能力 key 派发）。 |
+| `theme.write` | 写入主题（应用 VS Code 配色，按能力 key 派发）；删除主题库条目也以此为门。 |
 | `summary.generate` | 充当摘要生成通道：宿主把标题 / 正文交给插件取回一段摘要（`summary` Provider 类别）。 |
 | `quality.judge` | 充当质量打分通道：宿主把标题 / 正文交给插件取回分值判定（`quality` Provider 类别）。 |
 | `classify.tag` | 充当条目分类通道：宿主把条目交给插件取回标签 / 分类（`classify` Provider 类别）。 |
 | `asr.transcribe` | 充当音频转写通道：宿主把音频地址交给插件取回转写文本（`asr` Provider 类别）。 |
 | `notify.send` | 充当通知推送通道：宿主把通知内容交给插件发出（`notify` Provider 类别）。 |
+| `theme:read` | 读取宿主主题库（列出 / 读取导入主题）。 |
+| `favorites.sync` | 提供收藏来源并分页拉取收藏（只读）；按 `favorites.sync` 能力派发。 |
+| `favorites.write` | 取消其收藏来源下的收藏；按 `favorites.write` 能力派发。 |
+| `mcp.tool` | 提供 MCP 出站工具：声明工具并响应 `call`；按 `mcp.tool` 能力派发。 |
+| `search.provider` | 提供条目搜索之外的补充结果 / 建议；按 `search.provider` 能力派发。 |
 | `ui:custom` | 自绘界面面板：允许注册 `kind: "custom"` 视图、声明 `feed.edit` 等 `page` 富面板并访问 `/api/plugins/<id>/ui/*` 沙箱资源（`host:init` 会携带当前 `entry` / `feed` 上下文）。 |
 | `settings` | **宿主内部词**，不是可向用户授予的能力：不出现在授权面板 / 安装确认清单里。它是 bridge `settings.get/set` 的读写门（凭证读写改由 `credentials` 门禁）；写进 manifest 时上传校验与契约自检都放行。 |
 

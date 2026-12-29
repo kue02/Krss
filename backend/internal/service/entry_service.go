@@ -62,6 +62,8 @@ type EntrySearchHit struct {
 type EntrySearchResult struct {
 	Hits  []EntrySearchHit
 	Total int
+	// ProviderHits 插件扩展来源补充命中（search.provider）；本地搜索失败不影响这里。
+	ProviderHits []plugin.SearchHit
 }
 
 // ViewMatchedFeed 「保存筛选视图」当前命中的订阅聚合：某订阅在这个视图下当前有多少条内容。
@@ -294,6 +296,12 @@ func (s *entryService) SearchEntries(ctx context.Context, params EntrySearchPara
 	}
 	for i, hit := range repoResult.Hits {
 		result.Hits[i] = EntrySearchHit{Entry: hit.Entry, Snippet: hit.Snippet}
+	}
+	// 插件搜索扩展来源（search.provider）：失败 / 超时的插件已在桥接内跳过，这里不阻断本地结果。
+	if bridge := pluginExtBridge(); bridge != nil {
+		if hits, err := bridge.SearchQuery(ctx, params.Keyword); err == nil {
+			result.ProviderHits = hits
+		}
 	}
 	return result, nil
 }

@@ -39,17 +39,17 @@ type HostFolderUpdate struct {
 // HostFilterInput 新建 / 修改过滤规则入参（filters:write）。
 // 规则范围与条件/动作口径与宿主既有规则编辑一致；Kind 为 rule（默认）或 view（保存筛选视图）。
 type HostFilterInput struct {
-	Name       string                  `json:"name"`
-	Enabled    *bool                   `json:"enabled,omitempty"`
-	Kind       string                  `json:"kind,omitempty"`
-	ScopeType  string                  `json:"scopeType,omitempty"`
-	ScopeID    string                  `json:"scopeId,omitempty"`
-	ScopeIDs   []string                `json:"scopeIds,omitempty"`
-	ScopeView  string                  `json:"scopeView,omitempty"`
-	ContentTypes []string               `json:"contentTypes,omitempty"`
-	Icon       string                  `json:"icon,omitempty"`
-	Conditions []model.FilterCondition `json:"conditions,omitempty"`
-	Actions    model.FilterActions      `json:"actions,omitempty"`
+	Name         string                  `json:"name"`
+	Enabled      *bool                   `json:"enabled,omitempty"`
+	Kind         string                  `json:"kind,omitempty"`
+	ScopeType    string                  `json:"scopeType,omitempty"`
+	ScopeID      string                  `json:"scopeId,omitempty"`
+	ScopeIDs     []string                `json:"scopeIds,omitempty"`
+	ScopeView    string                  `json:"scopeView,omitempty"`
+	ContentTypes []string                `json:"contentTypes,omitempty"`
+	Icon         string                  `json:"icon,omitempty"`
+	Conditions   []model.FilterCondition `json:"conditions,omitempty"`
+	Actions      model.FilterActions     `json:"actions,omitempty"`
 }
 
 // HostWriteReceipt 一条写操作完成后的回包：返回被改动实体的 id（字符串化）。

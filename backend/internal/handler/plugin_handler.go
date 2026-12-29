@@ -124,6 +124,10 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.PUT("/plugins/:id/host/filters/:filterId", h.PluginHostUpdateFilter)
 	g.POST("/plugins/:id/host/filters/:filterId/toggle", h.PluginHostToggleFilter)
 	g.DELETE("/plugins/:id/host/filters/:filterId", h.PluginHostDeleteFilter)
+	// 主题库（token 域）：列出 / 读取 / 删除导入主题（theme:read；删除需 theme.write）。
+	g.GET("/plugins/:id/host/themes", h.PluginHostThemes)
+	g.GET("/plugins/:id/host/themes/:themeId", h.PluginHostTheme)
+	g.DELETE("/plugins/:id/host/themes/:themeId", h.PluginHostDeleteTheme)
 	// 网络代抓（视频评论插件的地基，规格 §3）：同 /plugins/:id/data/* 一样走登录态 JWT。
 	// 插件在沙箱里不能联网，由宿主按白名单 + SSRF 拦截代抓第三方 API。
 	g.POST("/plugins/:id/net", h.PluginNet)

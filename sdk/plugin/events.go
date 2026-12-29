@@ -73,9 +73,9 @@ type EventRefreshDonePayload struct {
 
 // EventFilterMatchedPayload filter.matched 载荷。
 type EventFilterMatchedPayload struct {
-	Feed     model.Feed      `json:"feed"`
-	Entry    model.Entry     `json:"entry"`
-	FilterID int64           `json:"filterId"`
+	Feed     model.Feed          `json:"feed"`
+	Entry    model.Entry         `json:"entry"`
+	FilterID int64               `json:"filterId"`
 	Actions  model.FilterActions `json:"actions,omitempty"`
 }
 

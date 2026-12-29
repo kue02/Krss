@@ -546,11 +546,17 @@ func (s *favoriteService) Status(ctx context.Context) ([]FavoriteSourceStatus, e
 			Accounts:       accounts,
 		})
 	}
+	// 插件来源（favorites.sync / favorites.write）：与内置来源并列追加，未装配 / 无授权时为空。
+	result = append(result, s.pluginExtStatus(ctx, counts)...)
 	return result, nil
 }
 
 func (s *favoriteService) Sync(ctx context.Context, source string) ([]FavoriteSyncResult, error) {
 	source = strings.TrimSpace(source)
+	// 插件来源（`<pluginId>.<sourceId>`）走桥接，不进 cookie 账号引擎。
+	if isPluginFavoriteSource(source) {
+		return []FavoriteSyncResult{s.syncPluginSource(ctx, source)}, nil
+	}
 	if source != "" {
 		if _, ok := s.adapters[source]; !ok {
 			return nil, ErrFavoriteSourceUnknown
@@ -577,6 +583,10 @@ func (s *favoriteService) Sync(ctx context.Context, source string) ([]FavoriteSy
 	results := make([]FavoriteSyncResult, 0, len(sources))
 	for _, src := range sources {
 		results = append(results, s.syncOne(ctx, src))
+	}
+	// 全部同步：一并跑已授权的插件来源。
+	for _, entry := range s.pluginExtFavoriteSources(ctx) {
+		results = append(results, s.syncPluginSource(ctx, pluginFavoriteSourceKey(entry.PluginID, entry.Desc.ID)))
 	}
 	return results, nil
 }
@@ -1022,6 +1032,10 @@ func (s *favoriteService) Remove(ctx context.Context, favoriteID int64) error {
 			return ErrFavoriteNotFound
 		}
 		return err
+	}
+	// 插件来源收藏：经桥接取消，成功后删本地；不进 cookie 账号引擎。
+	if isPluginFavoriteSource(fav.Source) {
+		return s.removePluginFavorite(ctx, fav)
 	}
 	adapter, ok := s.adapters[fav.Source]
 	if !ok {

@@ -71,8 +71,8 @@ type FetchResponseDecision struct {
 // PipelineContext 一次流水线执行的上下文，在阶段间就地传递。
 type PipelineContext struct {
 	// Stage 当前阶段（宿主注入；处理器不必填）。
-	Stage string `json:"stage"`
-	Feed  model.Feed `json:"feed"`
+	Stage string      `json:"stage"`
+	Feed  model.Feed  `json:"feed"`
 	Entry model.Entry `json:"entry"`
 	// Payload 阶段间透传的不透明载荷（key → JSON）；宿主不解释。
 	Payload map[string]json.RawMessage `json:"payload,omitempty"`

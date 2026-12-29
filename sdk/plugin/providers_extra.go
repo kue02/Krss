@@ -112,8 +112,8 @@ type QualityResponse struct {
 
 // ClassifyRequest 一次条目分类请求。
 type ClassifyRequest struct {
-	ProviderID string     `json:"providerId,omitempty"`
-	Feed       model.Feed `json:"feed"`
+	ProviderID string      `json:"providerId,omitempty"`
+	Feed       model.Feed  `json:"feed"`
 	Entry      model.Entry `json:"entry"`
 }
 
@@ -184,6 +184,6 @@ type ThemeResponse struct {
 	// Applied 是否成功供给 / 应用。
 	Applied bool `json:"applied"`
 	// Error 可选结构化失败说明（正常通过 error 返回）。
-	Error   string `json:"error,omitempty"`
-	Theme   json.RawMessage `json:"theme,omitempty"`
+	Error string          `json:"error,omitempty"`
+	Theme json.RawMessage `json:"theme,omitempty"`
 }

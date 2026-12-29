@@ -21,7 +21,7 @@ func (f *eventFixture) Meta() plugin.Meta {
 }
 func (f *eventFixture) Actions() []plugin.Action                   { return nil }
 func (f *eventFixture) SettingsSections() []plugin.SettingsSection { return nil }
-func (f *eventFixture) EntryProcessors() []plugin.EntryProcessor  { return nil }
+func (f *eventFixture) EntryProcessors() []plugin.EntryProcessor   { return nil }
 func (f *eventFixture) FetchClassifiers() []plugin.FetchClassifier { return nil }
 
 func (f *eventFixture) SubscribedEvents() []string { return f.events }

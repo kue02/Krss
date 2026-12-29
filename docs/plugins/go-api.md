@@ -377,6 +377,68 @@ type Invoker      interface { Invoke(ctx context.Context, req InvokeRequest) (In
 
 `Event` 结构：`Name`、`PluginID`、`Payload`（JSON）、`OccurredAt`。处理出错由宿主记 warning 跳过，不影响其他插件。
 
+## 收藏来源 FavoriteSourceProvider
+
+插件实现可选接口 `plugin.FavoriteSourceProvider`，把自己的收藏夹 / 书签源接入宿主收藏页，与内置来源（bilibili / zhihu / x）并列。
+
+```go
+type FavoriteSourceProvider interface {
+    FavoriteSources() []FavoriteSourceDescriptor
+    PullFavorites(ctx context.Context, sourceID, cursor string) (FavoriteList, error)
+    RemoveFavorite(ctx context.Context, sourceID string, ref FavoriteRef) error
+}
+```
+
+- `FavoriteSources()` 声明来源（`ID` / `Label` / `Description` / `IconURL` / `Order`）；宿主用 `<pluginId>.<sourceId>` 作为仓储 `source` 值，内置 id 不被覆盖。
+- `PullFavorites` 分页拉取：`cursor` 为空 = 第一页；返回 `FavoriteList{Items, NextCursor, Done}`。宿主只在本轮成功拉完后清理上次未返回的条目。
+- `RemoveFavorite` 取消收藏：`ref` 带 `SourceID` / `ItemID` / `URL`；成功后宿主删除本地记录。
+- 权限：拉取 / 列出需 `favorites.sync`；取消收藏需 `favorites.write`（两道独立授权）。停用 / 卸载插件后其来源与条目从收藏页消失。
+- 类型见 SDK `sdk/plugin/favorite_source.go`。
+
+## MCP 工具 MCPToolProvider
+
+插件实现可选接口 `plugin.MCPToolProvider`，往宿主 MCP 出站工具清单里追加自己的工具。
+
+```go
+type MCPToolProvider interface {
+    MCPTools() []MCPToolDescriptor
+    CallMCPTool(ctx context.Context, toolID string, args map[string]any) (MCPToolResult, error)
+}
+```
+
+- `MCPTools()` 声明工具（`ID` / `Label` / `Description` / `InputSchema`）；宿主侧工具名统一加前缀 `<pluginId>.<toolId>` 防冲突，插件不要自己拼前缀。
+- `CallMCPTool` 执行工具；返回 `MCPToolResult{Content, Error}`。单个工具异常 / 超时被隔离，不影响其它工具与内置工具。
+- 权限：`mcp.tool`。停用 / 卸载插件后其工具从 `tools/list` 消失。
+- 类型见 SDK `sdk/plugin/mcp_tool.go`。
+
+## 搜索扩展 SearchProvider
+
+插件实现可选接口 `plugin.SearchProvider`，在宿主本地条目搜索之外补充结果 / 建议。
+
+```go
+type SearchProvider interface {
+    SearchProviders() []SearchProviderInfo
+    Search(ctx context.Context, query string) ([]SearchHit, error)
+}
+```
+
+- `SearchProviders()` 声明来源（`ID` / `Label`）；`Search` 按关键词返回命中，`SearchHit` 带 `ID` / `Title` / `URL` / `Summary` / `Author` / `SourceLabel`。
+- 单个插件失败 / 超时只跳过并记日志，不影响本地搜索；命中在搜索响应 `providerHits` 字段返回。
+- 权限：`search.provider`。类型见 SDK `sdk/plugin/search.go`。
+
+## 宿主主题库 Host 方法
+
+插件凭自身 token 经 SDK `Host` 访问宿主导入主题库（复用既有 `ui.theme_library` 设置，不另起存储）：
+
+```go
+func (h *Host) HostThemes(ctx) ([]plugin.HostTheme, error)              // 列出条目（theme:read）
+func (h *Host) HostTheme(ctx, themeID string) (plugin.HostThemeDetail, error) // 读取详情（theme:read）
+func (h *Host) HostDeleteTheme(ctx, themeID string) error              // 删除导入主题（theme.write）
+```
+
+- 只读（列 / 读）需 `theme:read`；删除需 `theme.write`。内置主题（light / stone / leaf / dark / nord-dark）不可删；删除不存在的条目返回 404。
+- 类型见 SDK `sdk/plugin/theme_host.go`。
+
 ## 错误约定
 
 - 联系不上插件（进程没起 / socket 连不上 / 超时 / 报文坏）→ 宿主回 502。

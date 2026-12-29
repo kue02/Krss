@@ -58,11 +58,27 @@ SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实�
   ],
   "entryProcessors": [{"id": "marker"}],
   "fetchClassifiers": [{"id": "rsshub"}],
+  "favoriteSources": [{"id": "self", "label": "书签"}],
+  "mcpTools": [{"id": "search", "label": "站内检索"}],
+  "searchProviders": [{"id": "web", "label": "网页"}],
   "capabilities": ["decorator", "feed-icon", "readability", "original-site", "ui"]
 }
 ```
 
 `capabilities` 由 SDK 按插件实际实现的接口自动推导，取值有 `ui`（`UIAssets`）、`decorator`（`RenderDecorator`）、`feed-icon`（`FeedIconProvider`）、`readability`（`ReadabilityExtractor`）、`original-site`（`OriginalSiteRenderer`）、`remote-access`（`RemoteAccessProvider`）、`public-http`（`PublicHTTPProvider`）等，插件不用手写。
+
+### 收藏来源 / MCP 工具 / 搜索扩展（能力派发）
+
+这三类扩展点走**既有通用能力派发**（`/capabilities/<权限词>`），不另起进程间 RPC；清单来自 `/meta` 对应数组，调用体按载荷里的 `op` 区分动作。能力 key 与权限词同名：
+
+| 能力 key | 权限 | `op` | 载荷 | 响应 |
+| --- | --- | --- | --- | --- |
+| `favorites.sync` | `favorites.sync` | `pull` | `{op:"pull", sourceId, cursor}` | `{items:[{id,title,url,author,feedTitle,publishedAt,summary,imageUrl}], nextCursor, done}` |
+| `favorites.write` | `favorites.write` | `remove` | `{op:"remove", sourceId, ref:{itemId,url}}` | `{error}`（空 = 成功） |
+| `mcp.tool` | `mcp.tool` | `call` | `{op:"call", toolId, args}` | `{content:[...], error}` |
+| `search.provider` | `search.provider` | `search` | `{op:"search", query}` | `{hits:[{id,title,url,summary,author,sourceLabel}]}` |
+
+宿主在调用前先校验插件已启用且已授权对应权限；停用 / 卸载插件后其清单条目不再下发。MCP 工具名在宿主侧加 `<pluginId>.<toolId>` 前缀；搜索命中在条目搜索响应 `providerHits` 字段返回，单个插件失败 / 超时只跳过。
 
 宿主校验 `apiVersion`；不匹配时拒绝启动该插件（不进入崩溃重启循环）。
 
@@ -156,6 +172,9 @@ SDK 的 `sdk.Host` 提供只读数据 helper（见下），外部插件用 `sdk.
 | GET | `/api/plugins/:id/host/folders` | `feeds:read` | `{"folders":[{"id","name","parentId"}]}` |
 | GET | `/api/plugins/:id/host/filters` | `filters:read` | `{"filters":[{"id","name","kind","enabled"}]}`（`kind`: `view` 智能文件夹 / `rule` 规则） |
 | GET | `/api/plugins/:id/host/entries` | `entries:read`（`content` 需 `entries:full`） | `{"entries":[{"id","feedId","feedTitle","title","url","author","publishedAt","summary","content?"}]}` |
+| GET | `/api/plugins/:id/host/themes` | `theme:read` | `{"themes":[{"id","name","mode","builtin"}]}` |
+| GET | `/api/plugins/:id/host/themes/:themeId` | `theme:read` | 主题详情 `{id,name,mode,builtin,detail}` |
+| DELETE | `/api/plugins/:id/host/themes/:themeId` | `theme.write` | 204；内置主题删除 403 |
 
 `host/entries` 的查询参数（四个目标必须且只能给一个）：
 

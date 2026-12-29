@@ -273,6 +273,12 @@ type metaResponse struct {
 	TaskHandlers []plugin.TaskHandlerMeta `json:"taskHandlers,omitempty"`
 	// PipelineStages 流水线阶段清单（P4-5）：阶段名列表。
 	PipelineStages []stageOnly `json:"pipelineStages,omitempty"`
+	// FavoriteSources 收藏来源清单（favorites.sync / favorites.write 扩展点）。
+	FavoriteSources []plugin.FavoriteSourceDescriptor `json:"favoriteSources,omitempty"`
+	// MCPTools MCP 出站工具清单（mcp.tool 扩展点）。
+	MCPTools []plugin.MCPToolDescriptor `json:"mcpTools,omitempty"`
+	// SearchProviders 搜索扩展来源清单（search.provider 扩展点）。
+	SearchProviders []plugin.SearchProviderInfo `json:"searchProviders,omitempty"`
 	// I18n 插件自带字典（K0 · F1）；manifest 里有则以 manifest 为准（宿主信任边界在磁盘）。
 	I18n map[string]map[string]string `json:"i18n,omitempty"`
 	// RemoteAccess 插件实现了 RemoteAccessProvider（远程访问状态可查）。
@@ -345,6 +351,15 @@ func (s *server) meta(w http.ResponseWriter, _ *http.Request) {
 				out.PipelineStages = append(out.PipelineStages, stageOnly{Name: st.StageName()})
 			}
 		}
+	}
+	if fs, ok := s.plugin.(plugin.FavoriteSourceProvider); ok {
+		out.FavoriteSources = fs.FavoriteSources()
+	}
+	if mt, ok := s.plugin.(plugin.MCPToolProvider); ok {
+		out.MCPTools = mt.MCPTools()
+	}
+	if sp, ok := s.plugin.(plugin.SearchProvider); ok {
+		out.SearchProviders = sp.SearchProviders()
 	}
 	writeJSON(w, out)
 }
