@@ -194,6 +194,18 @@ func (r *Registry) LookupEventHandler(pluginID string) (EventHandler, bool) {
 	return handler, ok
 }
 
+// LookupLifecycleHandler 取一个插件的生命周期钩子处理器（不管启停；宿主在生命周期节点调用）。
+func (r *Registry) LookupLifecycleHandler(pluginID string) (LifecycleHandler, bool) {
+	r.mu.RLock()
+	p, ok := r.plugins[pluginID]
+	r.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	handler, ok := p.(LifecycleHandler)
+	return handler, ok
+}
+
 // PipelineStagesByPlugin 全部**已启用**插件注册的流水线阶段（pluginID → 阶段列表）。
 // 阶段顺序由宿主流水线编排器按 PipelineStages 固定顺序调度，这里只负责收集。
 func (r *Registry) PipelineStagesByPlugin() map[string][]PipelineStage {

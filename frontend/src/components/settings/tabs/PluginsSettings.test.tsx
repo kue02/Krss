@@ -14,6 +14,7 @@ import type { PluginMeta, PluginSection } from "@/plugins/types";
 
 const mocks = vi.hoisted(() => ({
   fetchPlugins: vi.fn(),
+  fetchPluginDiagnostics: vi.fn(),
   setPluginEnabled: vi.fn(),
   rescanPlugins: vi.fn(),
   uninstallPlugin: vi.fn(),
@@ -69,6 +70,7 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("@/plugins/api", () => ({
   fetchPlugins: mocks.fetchPlugins,
+  fetchPluginDiagnostics: mocks.fetchPluginDiagnostics,
   setPluginEnabled: mocks.setPluginEnabled,
   rescanPlugins: mocks.rescanPlugins,
   uninstallPlugin: mocks.uninstallPlugin,
@@ -2369,5 +2371,184 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
         ),
       );
     });
+  });
+});
+
+describe("设置 → 插件 · 依赖与诊断（宿主能力补齐）", () => {
+  it("有依赖时展开区显示依赖区块，必选未满足在头部给警示行；无依赖整块不渲染", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({
+        id: "demo",
+        name: "Demo 插件",
+        enabled: false,
+        dependencies: [
+          {
+            id: "core",
+            name: "Core",
+            minVersion: "1.2.0",
+            installed: true,
+            enabled: true,
+            version: "1.2.0",
+            satisfied: true,
+            code: "ok",
+          },
+          {
+            id: "off",
+            name: "Off",
+            installed: true,
+            enabled: false,
+            version: "1.0.0",
+            satisfied: false,
+            code: "disabled",
+          },
+          {
+            id: "opt-missing",
+            optional: true,
+            installed: false,
+            enabled: false,
+            satisfied: true,
+            code: "missing",
+          },
+        ],
+      }),
+      plugin({ id: "plain", name: "Plain 插件", enabled: true }),
+    ]);
+
+    render(<PluginsSettings />);
+    const demoCard = await screen.findByTestId("plugin-item-demo");
+    // 折叠时正文保留在 DOM（hidden）里，但不可见
+    expect(
+      demoCard.querySelector('[data-slot="plugin-group-body"]')?.hasAttribute("hidden"),
+    ).toBe(true);
+    expect(
+      within(demoCard).getByTestId("plugin-missing-deps-demo").textContent,
+    ).toContain("plugins.dep_missing_header(names=Off)");
+    expect(screen.queryByTestId("plugin-missing-deps-plain")).toBeNull();
+    expect(screen.queryByTestId("plugin-deps-plain")).toBeNull();
+
+    fireEvent.click(within(demoCard).getByTestId("plugin-group-toggle-demo"));
+    const deps = await within(demoCard).findByTestId("plugin-deps-demo");
+    expect(within(deps).getByText("plugins.dep_title")).toBeTruthy();
+    expect(within(deps).getByTestId("plugin-dependency-core").textContent).toContain(
+      "plugins.dep_ok",
+    );
+    expect(within(deps).getByTestId("plugin-dependency-core").textContent).toContain("≥ v1.2.0");
+    const offRow = within(deps).getByTestId("plugin-dependency-off");
+    expect(offRow.getAttribute("data-dep-code")).toBe("disabled");
+    expect(offRow.textContent).toContain("plugins.dep_disabled");
+    // 行整体保持常规前景色，仅图标与状态文案用 destructive（设计文档口径）
+    expect(offRow.className).not.toContain("text-destructive");
+    expect(within(offRow).getByText("plugins.dep_disabled").className).toContain(
+      "text-destructive",
+    );
+    const optRow = within(deps).getByTestId("plugin-dependency-opt-missing");
+    expect(optRow.textContent).toContain("plugins.dep_optional");
+    expect(optRow.textContent).toContain("plugins.dep_missing");
+  });
+
+  it("诊断按钮打开弹窗并拉取诊断：显示概览/权限/依赖/日志，关闭后再次打开重新拉取", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ id: "demo", name: "Demo 插件", version: "1.0.0", enabled: true }),
+    ]);
+    mocks.fetchPluginDiagnostics.mockResolvedValue({
+      generatedAt: "2026-12-30T00:00:00Z",
+      hostVersion: "1.5.0",
+      sdkVersion: "0.1.7",
+      plugin: {
+        id: "demo",
+        name: "Demo 插件",
+        version: "1.0.0",
+        builtin: true,
+        enabled: true,
+        transport: "builtin",
+        tier: "builtin",
+        reviewed: false,
+      },
+      runtime: { running: true, restarts: 0, crashed: false },
+      compatibility: { compatible: true },
+      permissions: {
+        declared: ["data"],
+        granted: ["data"],
+        missing: [],
+        unknown: [],
+        hostsDeclared: [],
+        hostsGranted: [],
+        hostsMissing: [],
+      },
+      replaces: { declared: [], granted: [], unknown: [] },
+      dependencies: [
+        {
+          id: "core",
+          name: "Core",
+          installed: true,
+          enabled: true,
+          satisfied: true,
+          code: "ok",
+        },
+      ],
+      storage: { installSizeBytes: 0, dataDirBytes: 2048 },
+      lifecycleVersion: "1.0.0",
+      logTail: "boom log line",
+      logTruncated: true,
+    });
+
+    render(<PluginsSettings />);
+    const button = await screen.findByTestId("plugin-diagnostics-button-demo");
+    fireEvent.click(button);
+    await waitFor(() => expect(mocks.fetchPluginDiagnostics).toHaveBeenCalledWith("demo"));
+    expect(await screen.findByTestId("plugin-diagnostics-content")).toBeTruthy();
+    expect(screen.getByText("plugins.diag_title(name=Demo 插件)")).toBeTruthy();
+    expect(screen.getByText("plugins.diag_overview")).toBeTruthy();
+    expect(screen.getByText("plugins.diag_permissions")).toBeTruthy();
+    expect(screen.getByText("plugins.diag_dependencies")).toBeTruthy();
+    expect(screen.getByText("boom log line")).toBeTruthy();
+    expect(screen.getByText("plugins.diag_logs_truncated")).toBeTruthy();
+    expect(screen.getByText("plugins.dep_ok")).toBeTruthy();
+  });
+
+  it("诊断加载失败显示错误与重试按钮，重试成功后展示内容", async () => {
+    mocks.fetchPlugins.mockResolvedValue([plugin({ id: "demo", name: "Demo 插件" })]);
+    mocks.fetchPluginDiagnostics
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce({
+        generatedAt: "2026-12-30T00:00:00Z",
+        hostVersion: "1.5.0",
+        sdkVersion: "0.1.7",
+        plugin: {
+          id: "demo",
+          name: "Demo 插件",
+          version: "0.1.0",
+          builtin: true,
+          enabled: false,
+          transport: "builtin",
+          reviewed: false,
+        },
+        runtime: { running: false, restarts: 0, crashed: false },
+        compatibility: { compatible: true },
+        permissions: {
+          declared: [],
+          granted: [],
+          missing: [],
+          unknown: [],
+          hostsDeclared: [],
+          hostsGranted: [],
+          hostsMissing: [],
+        },
+        replaces: { declared: [], granted: [], unknown: [] },
+        dependencies: [],
+        storage: { installSizeBytes: 0, dataDirBytes: 0 },
+        logTail: "",
+        logTruncated: false,
+      });
+
+    render(<PluginsSettings />);
+    fireEvent.click(await screen.findByTestId("plugin-diagnostics-button-demo"));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("plugins.diag_load_failed");
+    fireEvent.click(screen.getByText("plugins.diag_retry"));
+    await waitFor(() => expect(mocks.fetchPluginDiagnostics).toHaveBeenCalledTimes(2));
+    expect(await screen.findByTestId("plugin-diagnostics-content")).toBeTruthy();
+    expect(screen.getByText("plugins.diag_logs_empty")).toBeTruthy();
+    expect(screen.getByText("plugins.diag_perm_none")).toBeTruthy();
   });
 });

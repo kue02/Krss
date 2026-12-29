@@ -420,6 +420,8 @@ func (s *refreshService) saveEntries(ctx context.Context, feedID int64, items []
 			s.publishEntryCreated(ctx, feedID, entry)
 		} else if !entryContentEqual(*old, entry) {
 			updatedCount++
+			// 内容真变化：投递 entry.updated（与 entry.created 同构载荷）。
+			s.publishEntryEvent(ctx, plugin.EventEntryUpdated, feedID, entry)
 		}
 	}
 	return
@@ -428,6 +430,11 @@ func (s *refreshService) saveEntries(ctx context.Context, feedID int64, items []
 // publishEntryCreated 投递 entry.created 事件（新条目入库后；异步、不阻塞入库）。
 // 总线未装配时不额外取订阅（零回归）。
 func (s *refreshService) publishEntryCreated(ctx context.Context, feedID int64, entry model.Entry) {
+	s.publishEntryEvent(ctx, plugin.EventEntryCreated, feedID, entry)
+}
+
+// publishEntryEvent 投递 entry.created / entry.updated 事件（载荷同构：{feed, entry}）。
+func (s *refreshService) publishEntryEvent(ctx context.Context, eventName string, feedID int64, entry model.Entry) {
 	bus := PluginEventBusFn()
 	if !bus.Active() {
 		return
@@ -435,6 +442,10 @@ func (s *refreshService) publishEntryCreated(ctx context.Context, feedID int64, 
 	var feed model.Feed
 	if f, err := s.feeds.GetByID(ctx, feedID); err == nil {
 		feed = f
+	}
+	if eventName == plugin.EventEntryUpdated {
+		bus.Publish(plugin.EventEntryUpdated, plugin.EventEntryUpdatedPayload{Feed: feed, Entry: entry})
+		return
 	}
 	bus.Publish(plugin.EventEntryCreated, plugin.EventEntryCreatedPayload{Feed: feed, Entry: entry})
 }

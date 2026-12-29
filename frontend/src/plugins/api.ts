@@ -2,6 +2,7 @@ import { ApiError, request } from "@/api";
 import type {
   PluginCompatibility,
   PluginContribution,
+  PluginDiagnostics,
   PluginDecoration,
   PluginInvokeResult,
   PluginLoginAction,
@@ -53,6 +54,14 @@ function normalizeList(data: { plugins?: PluginMeta[] | null }): PluginMeta[] {
 
 export function fetchPlugins(): Promise<PluginMeta[]> {
   return request<{ plugins: PluginMeta[] }>("/api/plugins").then(normalizeList);
+}
+
+/**
+ * 读一个插件的诊断快照（依赖 / 运行态 / 权限 / 存储 / 日志尾部）。
+ * 返回体不含设置值与凭证；内置插件也可读（无运行时与日志）。
+ */
+export function fetchPluginDiagnostics(id: string): Promise<PluginDiagnostics> {
+  return request<PluginDiagnostics>(`/api/plugins/${encodeURIComponent(id)}/diagnostics`);
 }
 
 export function setPluginEnabled(

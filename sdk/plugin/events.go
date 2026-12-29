@@ -8,7 +8,7 @@ import (
 	"github.com/kue02/krss/sdk/model"
 )
 
-// 宿主事件订阅（entry.created / refresh.done / filter.matched）。
+// 宿主事件订阅（条目 / 订阅 / 文件夹 / 规则的增改删与状态变化、刷新完成、规则命中）。
 //
 // 模型与流水线 / Provider 同一套纪律：
 //   - 插件在 manifest（Meta.Events）声明订阅哪些事件；缺省不订阅，向后兼容；
@@ -20,6 +20,26 @@ import (
 const (
 	// EventEntryCreated 新条目入库（两条入库路径都会触发）。
 	EventEntryCreated = "entry.created"
+	// EventEntryUpdated 已有条目刷新后内容发生变化（entry.created 同构载荷）。
+	EventEntryUpdated = "entry.updated"
+	// EventEntryRead / EventEntryUnread 条目被标为已读 / 未读（单条、批量或按范围全部已读）。
+	EventEntryRead   = "entry.read"
+	EventEntryUnread = "entry.unread"
+	// EventEntryStarred / EventEntryUnstarred 条目被星标 / 取消星标。
+	EventEntryStarred   = "entry.starred"
+	EventEntryUnstarred = "entry.unstarred"
+	// EventFeedCreated / EventFeedUpdated / EventFeedDeleted 订阅新增 / 修改 / 删除。
+	EventFeedCreated = "feed.created"
+	EventFeedUpdated = "feed.updated"
+	EventFeedDeleted = "feed.deleted"
+	// EventFolderCreated / EventFolderUpdated / EventFolderDeleted 文件夹新增 / 修改 / 删除。
+	EventFolderCreated = "folder.created"
+	EventFolderUpdated = "folder.updated"
+	EventFolderDeleted = "folder.deleted"
+	// EventFilterCreated / EventFilterUpdated / EventFilterDeleted 过滤规则新增 / 修改 / 删除。
+	EventFilterCreated = "filter.created"
+	EventFilterUpdated = "filter.updated"
+	EventFilterDeleted = "filter.deleted"
 	// EventRefreshDone 一轮刷新结束（带统计摘要；失败也会明确记账）。
 	EventRefreshDone = "refresh.done"
 	// EventFilterMatched 过滤规则命中一条条目。
@@ -27,7 +47,15 @@ const (
 )
 
 // AllEvents 全部已知宿主事件（注册表 / 契约测试枚举用）。
-var AllEvents = []string{EventEntryCreated, EventRefreshDone, EventFilterMatched}
+var AllEvents = []string{
+	EventEntryCreated, EventEntryUpdated,
+	EventEntryRead, EventEntryUnread,
+	EventEntryStarred, EventEntryUnstarred,
+	EventFeedCreated, EventFeedUpdated, EventFeedDeleted,
+	EventFolderCreated, EventFolderUpdated, EventFolderDeleted,
+	EventFilterCreated, EventFilterUpdated, EventFilterDeleted,
+	EventRefreshDone, EventFilterMatched,
+}
 
 // ValidEvent 判断事件名是否已知。
 func ValidEvent(name string) bool {
@@ -77,6 +105,38 @@ type EventFilterMatchedPayload struct {
 	Entry    model.Entry         `json:"entry"`
 	FilterID int64               `json:"filterId"`
 	Actions  model.FilterActions `json:"actions,omitempty"`
+}
+
+// EventEntryUpdatedPayload entry.updated 载荷（与 entry.created 同构）。
+type EventEntryUpdatedPayload struct {
+	Feed  model.Feed  `json:"feed"`
+	Entry model.Entry `json:"entry"`
+}
+
+// EventEntriesStatePayload entry.read / entry.unread / entry.starred / entry.unstarred 载荷。
+//
+//   - 单条 / 批量操作：EntryIDs 为受影响的条目 id（去重后的列表）；FeedID 已知时带上（批量可能为 0）。
+//   - 一键「全部已读」等按范围操作：All=true 且 EntryIDs 为空，范围由 FeedID / FolderID 表示（0 = 不限定）。
+type EventEntriesStatePayload struct {
+	EntryIDs []int64 `json:"entryIds,omitempty"`
+	FeedID   int64   `json:"feedId,omitempty"`
+	FolderID int64   `json:"folderId,omitempty"`
+	All      bool    `json:"all,omitempty"`
+}
+
+// EventFeedPayload feed.created / feed.updated / feed.deleted 载荷（删除时带删除前的订阅快照）。
+type EventFeedPayload struct {
+	Feed model.Feed `json:"feed"`
+}
+
+// EventFolderPayload folder.created / folder.updated / folder.deleted 载荷。
+type EventFolderPayload struct {
+	Folder model.Folder `json:"folder"`
+}
+
+// EventFilterPayload filter.created / filter.updated / filter.deleted 载荷。
+type EventFilterPayload struct {
+	Filter model.Filter `json:"filter"`
 }
 
 // EventHandler 事件处理器（内置轨实现；外部轨由 SDK 端点接 RPC）。

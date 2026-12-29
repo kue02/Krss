@@ -668,7 +668,7 @@ func (s *entryService) Unmute(ctx context.Context, id int64) error {
 
 func (s *entryService) MarkAsRead(ctx context.Context, id int64, read bool) error {
 	// Check entry exists
-	_, err := s.entries.GetByID(ctx, id)
+	entry, err := s.entries.GetByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
@@ -683,6 +683,7 @@ func (s *entryService) MarkAsRead(ctx context.Context, id int64, read bool) erro
 	if s.syncOutbox != nil {
 		s.syncOutbox.EnqueueEntryAction(ctx, id, syncReadAction(read))
 	}
+	publishEntryStateEvent(read, plugin.EventEntryRead, plugin.EventEntryUnread, []int64{id}, entry.FeedID, 0, false)
 	logger.Info("entry read updated", "module", "service", "action", "update", "resource", "entry", "result", "ok", "entry_id", id, "read", read)
 	return nil
 }
@@ -699,6 +700,7 @@ func (s *entryService) MarkManyAsRead(ctx context.Context, ids []int64, read boo
 	if s.syncOutbox != nil {
 		s.syncOutbox.EnqueueEntriesAction(ctx, ids, syncReadAction(read))
 	}
+	publishEntryStateEvent(read, plugin.EventEntryRead, plugin.EventEntryUnread, ids, 0, 0, false)
 	logger.Info("entries read updated", "module", "service", "action", "update", "resource", "entry", "result", "ok", "count", len(ids), "read", read)
 	return nil
 }
@@ -769,6 +771,7 @@ func (s *entryService) MarkAllAsReadScoped(ctx context.Context, params EntryList
 		logger.Error("entries mark all read scoped failed", "module", "service", "action", "update", "resource", "entry", "result", "failed", "starred_only", params.StarredOnly, "muted_only", params.MutedOnly, "error", err)
 		return err
 	}
+	publishEntryStateEvent(true, plugin.EventEntryRead, plugin.EventEntryUnread, nil, int64PtrValue(params.FeedID), int64PtrValue(params.FolderID), true)
 	logger.Info("entries marked read scoped", "module", "service", "action", "update", "resource", "entry", "result", "ok", "starred_only", params.StarredOnly, "muted_only", params.MutedOnly)
 	return nil
 }
@@ -834,6 +837,7 @@ func (s *entryService) MarkAllAsRead(ctx context.Context, feedID *int64, folderI
 		logger.Error("entries mark all read failed", "module", "service", "action", "update", "resource", "entry", "result", "failed", "feed_id", feedIDValue, "folder_id", folderIDValue, "content_type", contentTypeValue, "error", err)
 		return err
 	}
+	publishEntryStateEvent(true, plugin.EventEntryRead, plugin.EventEntryUnread, nil, int64PtrValue(feedID), int64PtrValue(folderID), true)
 	logger.Info("entries marked read", "module", "service", "action", "update", "resource", "entry", "result", "ok", "feed_id", feedIDValue, "folder_id", folderIDValue, "content_type", contentTypeValue)
 	return nil
 }
@@ -870,6 +874,7 @@ func (s *entryService) MarkAsStarred(ctx context.Context, id int64, starred bool
 	if s.syncOutbox != nil {
 		s.syncOutbox.EnqueueEntryAction(ctx, id, syncStarAction(starred))
 	}
+	publishEntryStateEvent(starred, plugin.EventEntryStarred, plugin.EventEntryUnstarred, []int64{id}, 0, 0, false)
 	logger.Info("entry starred updated", "module", "service", "action", "update", "resource", "entry", "result", "ok", "entry_id", id, "starred", starred)
 	return nil
 }

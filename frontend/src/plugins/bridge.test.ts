@@ -925,3 +925,111 @@ describe("createPluginBridge · bridge v2 新方法", () => {
     expect(mocks.fetchPluginTask).not.toHaveBeenCalled();
   });
 });
+
+describe("createPluginBridge · 沙箱桥原语（clipboard / external / file）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("plugin:clipboard.write 走 execCommand 回退并回 value=true；超 1MiB 拒绝", async () => {
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, "execCommand", {
+      value: execCommand,
+      configurable: true,
+    });
+    const { bridge, frame } = setup();
+    bridge.handleMessage(
+      pluginMessage("plugin:clipboard.write", { id: "c1", text: "复制我" }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:data.result", payload: { id: "c1", value: true } },
+        "*",
+      ),
+    );
+    expect(execCommand).toHaveBeenCalledWith("copy");
+
+    const big = "x".repeat(1024 * 1024 + 1);
+    bridge.handleMessage(
+      pluginMessage("plugin:clipboard.write", { id: "c2", text: big }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        {
+          type: "host:data.result",
+          payload: { id: "c2", error: "text too large (max 1 MiB)" },
+        },
+        "*",
+      ),
+    );
+  });
+
+  it("plugin:external.open 只放行 http/https 并以 noopener,noreferrer 打开", async () => {
+    const open = vi.fn(() => ({}) as Window);
+    Object.defineProperty(window, "open", { value: open, configurable: true });
+    const { bridge, frame } = setup();
+    bridge.handleMessage(
+      pluginMessage("plugin:external.open", { id: "o1", url: "https://example.com/a" }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:data.result", payload: { id: "o1", value: true } },
+        "*",
+      ),
+    );
+    expect(open).toHaveBeenCalledWith("https://example.com/a", "_blank", "noopener,noreferrer");
+
+    bridge.handleMessage(
+      pluginMessage("plugin:external.open", { id: "o2", url: "javascript:alert(1)" }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        {
+          type: "host:data.result",
+          payload: { id: "o2", error: "invalid url: only absolute http/https url is allowed" },
+        },
+        "*",
+      ),
+    );
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("plugin:file.save 触发 Blob 下载并清洗文件名；超 10MiB 拒绝", async () => {
+    const createObjectURL = vi.fn(() => "blob:mock");
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", { value: createObjectURL, configurable: true });
+    Object.defineProperty(URL, "revokeObjectURL", { value: revokeObjectURL, configurable: true });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const { bridge, frame } = setup();
+    bridge.handleMessage(
+      pluginMessage(
+        "plugin:file.save",
+        { id: "f1", filename: "../../notes/a:b?.md", content: "# hi", mime: "text/markdown" },
+        frame.win,
+      ),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:data.result", payload: { id: "f1", value: true } },
+        "*",
+      ),
+    );
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(click).toHaveBeenCalledTimes(1);
+
+    const big = "x".repeat(10 * 1024 * 1024 + 1);
+    bridge.handleMessage(
+      pluginMessage("plugin:file.save", { id: "f2", filename: "big.txt", content: big }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        {
+          type: "host:data.result",
+          payload: { id: "f2", error: "file too large (max 10 MiB)" },
+        },
+        "*",
+      ),
+    );
+    click.mockRestore();
+  });
+});

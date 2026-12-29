@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -763,7 +764,18 @@ func (s *pluginService) SetEnabled(ctx context.Context, id string, enabled bool)
 	}
 	s.ensureExternal(ctx)
 	external := s.isExternal(id)
+	items := s.registry.Catalog()
+	item, found := findCatalogItem(items, id)
+	if !found {
+		return nil, ErrPluginNotFound
+	}
+	wasEnabled := item.Enabled
 	if enabled {
+		// 依赖门禁：必选依赖必须已安装、已启用、版本满足，且依赖图无环
+		//（ErrPluginDependencyCycle / ErrPluginDependencyUnsatisfied 均映射 409）。
+		if err := CheckPluginEnableDependencies(item, items); err != nil {
+			return nil, err
+		}
 		// 启用门禁（迁移 52）：外部插件还有未确认过的声明权限时不许直接启用 ——
 		// 返回 ErrPluginConsentRequired（409），前端先弹权限确认，全量授权后再回来启用。
 		// 没接授权仓储的旧路径不做门禁。
@@ -788,7 +800,23 @@ func (s *pluginService) SetEnabled(ctx context.Context, id string, enabled bool)
 		if err := s.plugins.Upsert(ctx, id, true); err != nil {
 			return nil, err
 		}
+		// 生命周期钩子（install / upgrade / enable）：进程已就绪、启停位已落库后派发；
+		// 钩子失败只记 warning，不影响启用结果；重复启用同一版本不再重复派发。
+		if !wasEnabled {
+			s.dispatchLifecycleOnEnable(ctx, id)
+		}
 		return s.Catalog(ctx)
+	}
+	// 停用门禁：仍被其它已启用插件必选依赖时不许停用（409 ErrPluginRequiredByDependents）。
+	if wasEnabled {
+		if err := CheckPluginDependents(id, items); err != nil {
+			return nil, err
+		}
+		// disable 钩子要在进程收走、注册表摘除之前派发（此时插件还能处理清理）。
+		s.dispatchLifecycle(ctx, id, plugin.LifecycleEvent{
+			Event:     plugin.LifecycleEventDisable,
+			ToVersion: s.lifecyclePluginVersion(ctx, id),
+		}, lifecycleStopTimeout)
 	}
 	if !s.registry.SetEnabled(id, false) {
 		return nil, ErrPluginNotFound
@@ -840,6 +868,22 @@ func (s *pluginService) Uninstall(ctx context.Context, id string) ([]plugin.Cata
 			return nil, ErrPluginNotFound
 		}
 	}
+	// 卸载门禁：仍被其它已启用插件必选依赖时不许卸载（409 ErrPluginRequiredByDependents）。
+	// uninstall 钩子只在插件进程仍在跑（已启用）时派发 —— 停用态卸载不把进程拉起来跑钩子。
+	if inRegistry {
+		items := s.registry.Catalog()
+		if item, ok := findCatalogItem(items, id); ok {
+			if err := CheckPluginDependents(id, items); err != nil {
+				return nil, err
+			}
+			if item.Enabled && external {
+				s.dispatchLifecycle(ctx, id, plugin.LifecycleEvent{
+					Event:     plugin.LifecycleEventUninstall,
+					ToVersion: s.lifecyclePluginVersion(ctx, id),
+				}, lifecycleStopTimeout)
+			}
+		}
+	}
 	// ① 彻底删除插件目录（停进程 + os.RemoveAll）：卸载不保留任何归档，插件文件一并消失。
 	// 与「市场更新」不同，卸载是用户明确要清干净，留 .removed-* 只会永久占盘。
 	if s.host != nil {
@@ -851,6 +895,13 @@ func (s *pluginService) Uninstall(ctx context.Context, id string) ([]plugin.Cata
 		// keep=0 表示全部清除。清理失败不阻断卸载（插件本体已删、DB 清理由下面几步完成），只记日志。
 		if err := s.host.CleanupArchives(id, 0); err != nil {
 			slog.Warn("plugin uninstall: 清理历史归档失败", "plugin", id, "err", err)
+		}
+		// 持久数据目录（<dataDir>/plugin-data/<id>/）：卸载即清，重装是全新插件。
+		// 失败不阻断卸载（目录清理是 best-effort），只记 warning。
+		if dataDir := s.host.DataDir(id); dataDir != "" {
+			if err := os.RemoveAll(dataDir); err != nil {
+				slog.Warn("plugin uninstall: 清理插件数据目录失败", "plugin", id, "dir", dataDir, "err", err)
+			}
 		}
 	}
 	// ② 清该插件的全部 plugin_data。
@@ -884,6 +935,9 @@ func (s *pluginService) Uninstall(ctx context.Context, id string) ([]plugin.Cata
 	// 清旧内置插件迁移的待续做标记（审查 C P2：卸载清干净）。
 	if s.settings != nil {
 		s.clearLegacyPluginMigrationPending(ctx, id)
+		// 卸载后重装 = 全新插件：清生命周期版本记录（下次启用重新走 install 钩子）。
+		// 该键不在 settingsPrefix(id) 命名空间里，必须单独删。
+		s.clearLifecycleVersion(ctx, id)
 		// 卸载后重装 = 全新插件，手工撤销标记不应跟随（审查 F2 P2-2 收口）。
 		if err := s.settings.Delete(ctx, grantRevocationKeyPrefix+id); err != nil {
 			slog.Warn("plugin uninstall: 清理授权撤销标记失败", "plugin", id, "err", err)

@@ -238,6 +238,9 @@
 | `krss.toast(message)` | `message` 任意值，转字符串 | — | 无 |
 | `krss.confirm(title, body?)` | `title`, `body` 转字符串 | `Promise<boolean>`（宿主没接确认能力时一律回 `false`） | 无 |
 | `krss.navigate({viewId?, entryId?})` | 二选一，均转字符串 | — | 无；只允许「切视图 / 打开条目」，其余键丢掉（沙箱不能揣任意 URL 进宿主路由） |
+| `krss.copyText(text)` | `text` 转字符串，上限 1 MiB | `Promise<true>` | 无；宿主优先 `navigator.clipboard.writeText`，被拒时用 `execCommand("copy")` 回退，失败 reject |
+| `krss.openExternal(url)` | 仅绝对 `http://` / `https://` | `Promise<true>` | 无；宿主以 `window.open(url, "_blank", "noopener,noreferrer")` 打开，非法 scheme 或被拦截 reject |
+| `krss.saveFile(filename, content, mime?)` | 文件名宿主清洗（去路径/控制字符、限长 200），内容上限 10 MiB，mime 缺省 `text/plain;charset=utf-8` | `Promise<true>` | 无；宿主用 Blob 触发下载，超限 reject |
 
 ### 超时与错误
 
@@ -263,6 +266,7 @@ bridge 每条消息对应的权限门（宿主 `frontend/src/plugins/bridge.ts`�
 | `actions.invoke` | `plugin:actions.invoke` | 无（限本插件声明动作） | 非本插件动作回 `unknown action` |
 | `tasks.submit/get/cancel/list` | `plugin:tasks.*` | 无（后端按插件归属校验） | 缺 `handler` / `taskId` 本地回错误 |
 | `ui.toast` / `ui.confirm` / `ui.close` / `navigate` | `plugin:ui.toast` / `plugin:ui.confirm` / `plugin:ui.close` / `plugin:navigate` | 无 | — |
+| `copyText` / `openExternal` / `saveFile` | `plugin:clipboard.write` / `plugin:external.open` / `plugin:file.save` | 无 | 非法参数 / 超限 / 宿主拒绝时回 `error` |
 
 `ui:custom` 不对应某条 bridge 消息：它是「能不能访问 `/api/plugins/<id>/ui/*` 沙箱资源、能不能注册 custom 视图」的入口门。
 
@@ -293,6 +297,9 @@ plugin:ui.toast                      {message}
 plugin:ui.confirm                    {id, title, body}
 plugin:ui.close                      {}（请求宿主关闭承载页面模态框）
 plugin:navigate                      {viewId? | entryId?}
+plugin:clipboard.write               {id, text}
+plugin:external.open                 {id, url}
+plugin:file.save                     {id, filename, content, mime?}
 plugin:export                        {id}（保留桩：当前一律回 error，导出仍由宿主接管）
 ```
 

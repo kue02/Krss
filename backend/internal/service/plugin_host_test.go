@@ -532,7 +532,7 @@ func TestPluginChildEnv_OnlyWhitelistedAndInjected(t *testing.T) {
 	t.Setenv("HOME", "/Users/real-user")
 	t.Setenv("TMPDIR", "/tmp/real-tmp-placeholder")
 
-	env := service.PluginChildEnv(pluginDir, "/tmp/plugin.sock", "tok-123", "demo-ext", "http://127.0.0.1:8082", false)
+	env := service.PluginChildEnv(pluginDir, "/tmp/plugin.sock", "tok-123", "demo-ext", "http://127.0.0.1:8082", false, "")
 	joined := strings.Join(env, "\n")
 
 	require.NotContains(t, joined, "KRSS_TEST_SECRET", "宿主敏感变量不许继承给插件")
@@ -565,7 +565,7 @@ func TestPluginChildEnv_OnlyWhitelistedAndInjected(t *testing.T) {
 // 远程访问插件（已授权）：包装进程据此跳过 CPU / 地址空间 rlimit，环境标记必须注入。
 func TestPluginChildEnv_RemoteAccessInjectsFlag(t *testing.T) {
 	pluginDir := filepath.Join(t.TempDir(), "remote-ext")
-	env := service.PluginChildEnv(pluginDir, "/tmp/plugin.sock", "tok-123", "remote-ext", "http://127.0.0.1:8082", true)
+	env := service.PluginChildEnv(pluginDir, "/tmp/plugin.sock", "tok-123", "remote-ext", "http://127.0.0.1:8082", true, "")
 	joined := strings.Join(env, "\n")
 	require.Contains(t, joined, "KRSS_PLUGIN_REMOTE_ACCESS=1")
 }

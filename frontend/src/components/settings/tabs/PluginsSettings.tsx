@@ -31,6 +31,7 @@ import {
   Package,
   Search,
   ShieldAlert,
+  Stethoscope,
   ShieldCheck,
   Trash2,
   Unlink,
@@ -84,6 +85,12 @@ import {
 } from "@/plugins/SyncSourcePluginSection";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { PluginGrantsPanel } from "@/plugins/PluginGrantsPanel";
+import { PluginDiagnosticsDialog } from "@/plugins/PluginDiagnosticsDialog";
+import {
+  PluginDependenciesList,
+  missingDependenciesSummary,
+  unresolvedRequiredDependencies,
+} from "@/plugins/PluginDependencies";
 import {
   PluginRemoteAccessSection,
   REMOTE_ACCESS_PERMISSION,
@@ -1136,6 +1143,10 @@ export function PluginsSettings() {
   const [pendingUpload, setPendingUpload] = useState<File | null>(null);
   // 卸载二次确认：点「卸载」先落到这里，确认后才真调 DELETE
   const [pendingUninstall, setPendingUninstall] = useState<PluginMeta | null>(
+    null,
+  );
+  // 诊断弹窗：打开时实时拉 GET /api/plugins/:id/diagnostics（不含设置值与凭证）
+  const [diagnosticsPlugin, setDiagnosticsPlugin] = useState<PluginMeta | null>(
     null,
   );
   // 发现页：当前展示的市场清单（搜索时是过滤结果）、完整市场索引（插件包成员解析始终用完整索引）、搜索词、正在安装的插件 id
@@ -2570,6 +2581,18 @@ export function PluginsSettings() {
                                   compatibility={plugin.compatibility}
                                   className="mt-1"
                                 />
+                                {(() => {
+                                  const missing = unresolvedRequiredDependencies(plugin.dependencies);
+                                  if (missing.length === 0) return null;
+                                  return (
+                                    <span
+                                      data-testid={`plugin-missing-deps-${plugin.id}`}
+                                      className="mt-0.5 block text-[11px] leading-4 text-destructive"
+                                    >
+                                      {missingDependenciesSummary(missing, t)}
+                                    </span>
+                                  );
+                                })()}
                               </span>
                             </span>
                           </button>
@@ -2577,6 +2600,21 @@ export function PluginsSettings() {
                           {/* 开关常驻；卸载是破坏性操作，收进行尾「⋯」菜单。
                               窄屏时操作区另起一行右对齐，避免把标题和规格挤成竖排 */}
                           <div className="flex shrink-0 items-center justify-end gap-1 px-3.5 pb-2.5 md:px-0 md:pb-0">
+                            <Tooltip>
+                              <TooltipTrigger>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  isIconOnly
+                                  aria-label={t("plugins.diag_open")}
+                                  data-testid={`plugin-diagnostics-button-${plugin.id}`}
+                                  onPress={() => setDiagnosticsPlugin(plugin)}
+                                >
+                                  <Stethoscope className="size-4" aria-hidden />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>{t("plugins.diag_open")}</TooltipContent>
+                            </Tooltip>
                             <HeroSwitch
                               aria-label={plugin.name}
                               isSelected={plugin.enabled}
@@ -2618,6 +2656,22 @@ export function PluginsSettings() {
                                     {plugin.lastError}
                                   </p>
                                 )}
+                              </div>
+                            )}
+
+{/* 依赖区块：无依赖声明整块不出现（零占位）；有则列出每个依赖的解析状态 */}
+                            {plugin.dependencies && plugin.dependencies.length > 0 && (
+                              <div
+                                data-testid={`plugin-deps-${plugin.id}`}
+                                className="space-y-1.5 border-t border-border/50 px-3.5 py-3 md:px-4"
+                              >
+                                <h4 className="flex items-center gap-1.5 px-1.5 text-xs font-medium text-muted-foreground">
+                                  {t("plugins.dep_title")}
+                                  <span className="rounded-full bg-default/50 px-1.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+                                    {plugin.dependencies.length}
+                                  </span>
+                                </h4>
+                                <PluginDependenciesList dependencies={plugin.dependencies} />
                               </div>
                             )}
 
@@ -3023,6 +3077,10 @@ export function PluginsSettings() {
         busy={busyId !== null}
         onConfirm={() => void confirmConsent()}
         onClose={() => setPendingConsent(null)}
+      />
+      <PluginDiagnosticsDialog
+        plugin={diagnosticsPlugin}
+        onClose={() => setDiagnosticsPlugin(null)}
       />
       {/* 插件详情：装之前先看 README。清单只给 readmeUrl，点开时按需拉取 */}
       <Modal>

@@ -213,6 +213,26 @@ func (p *remotePlugin) HandleEvent(ctx context.Context, ev Event) error {
 	return p.client.deliverEvent(ctx, ev)
 }
 
+// HandleLifecycle 实现 LifecycleHandler：把生命周期钩子经 RPC 推给插件进程的 /lifecycle。
+// 插件未实现 LifecycleHandler 时 SDK 端点回空对象（no-op），这里等同成功。
+func (p *remotePlugin) HandleLifecycle(ctx context.Context, ev LifecycleEvent) error {
+	return p.client.deliverLifecycle(ctx, ev)
+}
+
+// deliverLifecycle 把一次生命周期事件 POST 给插件进程的 /lifecycle。
+func (c *RemoteClient) deliverLifecycle(ctx context.Context, ev LifecycleEvent) error {
+	var out struct {
+		Error string `json:"error"`
+	}
+	if err := c.do(ctx, http.MethodPost, RouteLifecycle, ev, &out); err != nil {
+		return err
+	}
+	if out.Error != "" {
+		return errors.New(out.Error)
+	}
+	return nil
+}
+
 // deliverEvent 把一次宿主事件 POST 给插件进程的 /events。
 func (c *RemoteClient) deliverEvent(ctx context.Context, ev Event) error {
 	var out struct {

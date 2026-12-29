@@ -139,6 +139,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc(plugin.RouteRemoteAccess, s.remoteAccess)
 	mux.HandleFunc(plugin.RoutePublic, s.publicHTTP)
 	mux.HandleFunc(plugin.RouteEvents, s.event)
+	mux.HandleFunc(plugin.RouteLifecycle, s.lifecycle)
 	return mux
 }
 
@@ -247,6 +248,34 @@ func (s *server) event(w http.ResponseWriter, r *http.Request) {
 		ev.PluginID = s.pluginID()
 	}
 	if err := handler.HandleEvent(r.Context(), ev); err != nil {
+		writeJSON(w, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]string{})
+}
+
+// lifecycle 生命周期钩子入口：POST /lifecycle。插件没实现 LifecycleHandler 直接回空对象（宿主视为 no-op）。
+func (s *server) lifecycle(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	handler, ok := s.plugin.(plugin.LifecycleHandler)
+	if !ok {
+		writeJSON(w, map[string]string{})
+		return
+	}
+	var ev plugin.LifecycleEvent
+	if r.ContentLength > 0 {
+		if err := json.NewDecoder(r.Body).Decode(&ev); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if ev.PluginID == "" {
+		ev.PluginID = s.pluginID()
+	}
+	if err := handler.HandleLifecycle(r.Context(), ev); err != nil {
 		writeJSON(w, map[string]string{"error": err.Error()})
 		return
 	}

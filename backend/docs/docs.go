@@ -2842,6 +2842,41 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/plugins/{id}/diagnostics": {
+            "get": {
+                "description": "汇总依赖状态 / 运行时 / 兼容性 / 权限声明与授权 / 存储占用 / 日志尾部（最多 32 KiB）。\n绝不包含插件设置值与凭证。内置插件也可读（无运行时与日志）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "读取一个插件的诊断快照",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件 id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.PluginDiagnostics"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/{id}/grants": {
             "get": {
                 "produces": [
@@ -10769,6 +10804,13 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "dependencies": {
+                    "description": "Dependencies 插件依赖解析结果（每个声明的依赖当前是 ok / missing / disabled / version）。",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.PluginDependencyStatus"
+                    }
+                },
                 "description": {
                     "type": "string"
                 },
@@ -13150,6 +13192,225 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/krss_backend_internal_service.PluginCompatIssue"
                     }
+                }
+            }
+        },
+        "krss_backend_internal_service.PluginDependencyStatus": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "installed": {
+                    "type": "boolean"
+                },
+                "minVersion": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "optional": {
+                    "type": "boolean"
+                },
+                "satisfied": {
+                    "description": "Satisfied 依赖是否满足（可选依赖缺失/未启用/版本不足也视为满足，不阻塞启用）。",
+                    "type": "boolean"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.PluginDiagnostics": {
+            "type": "object",
+            "properties": {
+                "compatibility": {
+                    "$ref": "#/definitions/krss_backend_internal_service.PluginCompatibility"
+                },
+                "dependencies": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.PluginDependencyStatus"
+                    }
+                },
+                "generatedAt": {
+                    "type": "string"
+                },
+                "hostVersion": {
+                    "type": "string"
+                },
+                "lifecycleVersion": {
+                    "type": "string"
+                },
+                "logTail": {
+                    "type": "string"
+                },
+                "logTruncated": {
+                    "type": "boolean"
+                },
+                "permissions": {
+                    "$ref": "#/definitions/krss_backend_internal_service.PluginDiagnosticsPermission"
+                },
+                "plugin": {
+                    "$ref": "#/definitions/krss_backend_internal_service.PluginDiagnosticsPlugin"
+                },
+                "replaces": {
+                    "$ref": "#/definitions/krss_backend_internal_service.PluginDiagnosticsReplaces"
+                },
+                "runtime": {
+                    "$ref": "#/definitions/krss_backend_internal_service.PluginDiagnosticsRuntime"
+                },
+                "sdkVersion": {
+                    "type": "string"
+                },
+                "storage": {
+                    "$ref": "#/definitions/krss_backend_internal_service.PluginDiagnosticsStorage"
+                }
+            }
+        },
+        "krss_backend_internal_service.PluginDiagnosticsPermission": {
+            "type": "object",
+            "properties": {
+                "declared": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "granted": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "hostsDeclared": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "hostsGranted": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "hostsMissing": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "missing": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "unknown": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "krss_backend_internal_service.PluginDiagnosticsPlugin": {
+            "type": "object",
+            "properties": {
+                "builtin": {
+                    "type": "boolean"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "repo": {
+                    "type": "string"
+                },
+                "reviewed": {
+                    "type": "boolean"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "tier": {
+                    "type": "string"
+                },
+                "transport": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.PluginDiagnosticsReplaces": {
+            "type": "object",
+            "properties": {
+                "declared": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "granted": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "unknown": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "krss_backend_internal_service.PluginDiagnosticsRuntime": {
+            "type": "object",
+            "properties": {
+                "crashed": {
+                    "type": "boolean"
+                },
+                "lastError": {
+                    "type": "string"
+                },
+                "pid": {
+                    "type": "integer"
+                },
+                "restarts": {
+                    "type": "integer"
+                },
+                "running": {
+                    "type": "boolean"
+                },
+                "startedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.PluginDiagnosticsStorage": {
+            "type": "object",
+            "properties": {
+                "dataDirBytes": {
+                    "type": "integer"
+                },
+                "installSizeBytes": {
+                    "type": "integer"
                 }
             }
         },

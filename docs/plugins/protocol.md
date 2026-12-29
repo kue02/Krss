@@ -31,6 +31,7 @@
 | POST | `/original-site/render` | 原文整页转可内嵌文档（`{url, body(base64)}` → `{html}` / `{error}`） |
 | POST | `/public` | 匿名公开只读路由转发（`PublicHTTPProvider`；宿主只在插件已启用、已授权 `public:http` 且 `/meta.capabilities` 自报 `public-http` 时调用） |
 | POST | `/events` | 宿主事件投递（`EventHandler`；插件在 manifest `events` 订阅后才收到）。请求体 `Event{name, pluginId, payload, occurredAt}`；回 `{}` 或 `{"error": ...}` |
+| POST | `/lifecycle` | 生命周期钩子（`LifecycleHandler`；install / upgrade / enable / disable / uninstall）。请求体 `LifecycleEvent{event, pluginId, fromVersion?, toVersion?}`；未实现接口时 SDK 回 `200 {}` no-op，实现后回 `{}` 或 `{"error": ...}` |
 | GET | `/ui/<path>` | 插件自带界面资源 |
 | GET | `/remote-access` | 远程访问状态快照（`RemoteAccessProvider`；宿主只在插件声明并获授权 `remote.access` 时问） |
 
