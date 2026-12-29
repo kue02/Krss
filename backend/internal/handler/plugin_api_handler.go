@@ -59,6 +59,17 @@ var pluginAPIResponseHeaderWhitelist = []string{
 	"Retry-After",
 }
 
+// MatchesAPIRoute 报告路径是否命中任一插件声明的 API 前缀。
+// 供认证中间件在全局 /api 组之前放行插件 API 请求（真正的启用 / 授权校验在 ServeAPIHTTP 内完成）。
+func (h *PluginHandler) MatchesAPIRoute(path string) bool {
+	svc, ok := h.service.(pluginAPIHTTPService)
+	if !ok {
+		return false
+	}
+	_, found := svc.MatchAPIRoute(path)
+	return found
+}
+
 // ServeAPIHTTP 尝试处理一个需鉴权 API 请求。handled=false 表示没有命中任何插件 API 前缀。
 func (h *PluginHandler) ServeAPIHTTP(c echo.Context) (bool, error) {
 	svc, ok := h.service.(pluginAPIHTTPService)

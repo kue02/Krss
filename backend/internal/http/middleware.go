@@ -100,7 +100,9 @@ func RequestLoggerMiddleware() echo.MiddlewareFunc {
 // JWTAuthMiddleware creates a middleware that validates JWT tokens.
 // It checks both Authorization header (for API calls) and Cookie (for browser resource requests like images).
 type authOptions struct {
-	plugintTokens func(token string) (pluginID string, ok bool)
+	plugintTokens    func(token string) (pluginID string, ok bool)
+	pluginAPIMatch   func(path string) bool
+	pluginAPIHandler func(c echo.Context) (handled bool, err error)
 }
 
 // AuthOption 认证中间件的可选能力（变参，既有调用方不用改）。
@@ -110,6 +112,16 @@ type AuthOption func(*authOptions)
 // 只在 /api/plugins/<id>/data/... 上生效，且 token 换回的 id 必须等于路径里的 id。
 func WithPluginDataTokens(resolve func(token string) (pluginID string, ok bool)) AuthOption {
 	return func(o *authOptions) { o.plugintTokens = resolve }
+}
+
+// WithPluginAPIHTTP 让命中 manifest.apiRoutes 的对外 API 请求绕过宿主 JWT 登录态，
+// 直接交给插件的 API HTTP handler（插件自行鉴权；启用 / 授权 / 限流 / 安全头由 handler 统一校验）。
+// 不经过此分支时 /api/* 会被受保护 API 组的 RouteNotFound 吞掉而不是落到静态兜底的 API hook。
+func WithPluginAPIHTTP(match func(path string) bool, serve func(c echo.Context) (bool, error)) AuthOption {
+	return func(o *authOptions) {
+		o.pluginAPIMatch = match
+		o.pluginAPIHandler = serve
+	}
 }
 
 func JWTAuthMiddleware(authService service.AuthService, opts ...AuthOption) echo.MiddlewareFunc {
@@ -128,6 +140,14 @@ func JWTAuthMiddleware(authService service.AuthService, opts ...AuthOption) echo
 			}
 
 			path := c.Request().URL.Path
+
+			// 插件需鉴权对外 API 路由（api:http）：/api/<单段> 等路径优先于受保护 /api 组的登录态校验，
+			// 由插件自行鉴权（Basic / Authorization / Cookie / 登录换取 token 等）。
+			if options.pluginAPIMatch != nil && options.pluginAPIHandler != nil && options.pluginAPIMatch(path) {
+				if handled, err := options.pluginAPIHandler(c); handled {
+					return err
+				}
+			}
 
 			// Authorization: Bearer 头里的 token（有则优先作为第一候选）。
 			var headerToken string
@@ -258,7 +278,7 @@ func IsPluginUIAssetPath(path string) bool {
 // pluginTokenPathID 从插件进程凭自身 token 可访问的路径里取出插件 id：
 //   - /api/plugins/<id>/data[/...]（插件专属数据）
 //   - /api/plugins/<id>/net（宿主代抓）
-//   - /api/plugins/<id>/host/<feeds|folders|filters|entries|credentials|themes>[/...]（宿主数据 / 凭证 / 写 API / 主题库）
+//   - /api/plugins/<id>/host/<feeds|folders|filters|entries|stats|entry-ids|credentials|themes>[/...]（宿主数据 / 统计 / 凭证 / 写 API / 主题库）
 //
 // 其它插件接口照旧必须登录态 JWT；这里只白名单上述路径，具体权限门由 handler/service 校验。
 func pluginTokenPathID(path string) (string, bool) {
@@ -273,7 +293,7 @@ func pluginTokenPathID(path string) (string, bool) {
 	if id, tail, ok := strings.Cut(rest, "/host/"); ok && id != "" && !strings.Contains(id, "/") {
 		seg := strings.SplitN(tail, "/", 2)
 		switch seg[0] {
-		case "feeds", "folders", "filters", "entries", "credentials", "themes":
+		case "feeds", "folders", "filters", "entries", "stats", "entry-ids", "credentials", "themes":
 			return id, true
 		}
 		return "", false

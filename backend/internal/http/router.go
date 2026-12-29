@@ -62,7 +62,9 @@ func NewRouter(
 
 	// Protected API routes (auth required)
 	api := e.Group("/api")
-	api.Use(JWTAuthMiddleware(authService, WithPluginDataTokens(pluginHandler.DataTokenResolver())))
+	api.Use(JWTAuthMiddleware(authService,
+		WithPluginDataTokens(pluginHandler.DataTokenResolver()),
+		WithPluginAPIHTTP(pluginHandler.MatchesAPIRoute, pluginHandler.ServeAPIHTTP)))
 
 	folderHandler.RegisterRoutes(api)
 	feedHandler.RegisterRoutes(api)

@@ -317,7 +317,7 @@ func TestJWTAuthMiddleware_PluginDataToken(t *testing.T) {
 
 	// 通用宿主数据 / 凭证 / 写 API / 主题库：放行自己的 /host/{feeds,folders,filters,entries,credentials,themes}
 	// 及其子路径（写操作走子路径）；未知首段仍要登录或 401。
-	for _, ep := range []string{"feeds", "folders", "filters", "entries", "credentials", "themes"} {
+	for _, ep := range []string{"feeds", "folders", "filters", "entries", "stats", "entry-ids", "credentials", "themes"} {
 		path := "/api/plugins/annotate/host/" + ep
 		require.Equal(t, http.StatusOK, call(path, "good-token-123456"), "自己的 host/%s 放行", ep)
 		require.Equal(t, http.StatusUnauthorized, call("/api/plugins/bark/host/"+ep, "good-token-123456"), "别人的 host/%s 不许碰", ep)
@@ -340,4 +340,35 @@ func TestRedactLogPath(t *testing.T) {
 			t.Fatalf("redactLogPath(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+func TestJWTAuthMiddleware_PluginAPIPassThrough(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockAuth := mock.NewMockAuthService(ctrl)
+
+	called := 0
+	mw := gh.JWTAuthMiddleware(mockAuth, gh.WithPluginAPIHTTP(
+		func(path string) bool { return path == "/api/greader.php/accounts/ClientLogin" },
+		func(c echo.Context) (bool, error) {
+			called++
+			return true, c.String(http.StatusOK, "plugin-api")
+		},
+	))
+	e := echo.New()
+	rec := httptest.NewRecorder()
+	c := e.NewContext(httptest.NewRequest(http.MethodPost, "/api/greader.php/accounts/ClientLogin", nil), rec)
+	err := mw(func(c echo.Context) error { return c.String(http.StatusTeapot, "next") })(c)
+	require.NoError(t, err)
+	require.Equal(t, 1, called)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "plugin-api", rec.Body.String())
+
+	// 未匹配的 /api 路径仍要求登录态（mockAuth 无 EXPECT，未被调用即 401）
+	rec = httptest.NewRecorder()
+	c = e.NewContext(httptest.NewRequest(http.MethodGet, "/api/feeds", nil), rec)
+	err = mw(func(c echo.Context) error { return c.String(http.StatusOK, "next") })(c)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+	require.Equal(t, 1, called)
 }
