@@ -36,12 +36,63 @@ const marketPlatformMaxBytes = 64 << 20
 // marketCacheTTL registry.json 的内存缓存时长，避免每次打开插件页都打 GitHub。
 const marketCacheTTL = 5 * time.Minute
 
-// DefaultPluginTopicAPI 用 GitHub topic 发现第三方插件仓。命中仓库后读取其默认分支根目录的
-// registry.json（格式同官方仓），合并进市场清单，来源标 tier=thirdparty，可像官方插件一样安装/更新。
+// DefaultPluginTopicAPI 用 GitHub topic 发现社区插件仓。命中仓库后读取其默认分支根目录的
+// registry.json（格式同官方仓），合并进市场清单，来源标 tier=community，可像官方插件一样安装/更新。
 const DefaultPluginTopicAPI = "https://api.github.com/search/repositories?q=topic:krss-plugin&per_page=50"
 
-// defaultGitHubRawBase 第三方 topic 仓原始文件的根地址（registry.json / README）。
+// defaultGitHubRawBase 社区 topic 仓原始文件的根地址（registry.json / README）。
 const defaultGitHubRawBase = "https://raw.githubusercontent.com"
+
+// 来源 tier 取值（由宿主按来源赋值，插件自报无效）：
+//   - official：第一个 registry 源（官方仓）；
+//   - community：其余配置的额外 registry 源、GitHub topic 发现的社区仓；
+//   - local：本机上传 / 手工安装；
+//   - builtin：编译进二进制的内置插件。
+const (
+	tierOfficial = "official"
+	tierCommunity = "community"
+	tierLocal    = "local"
+	tierBuiltin  = "builtin"
+)
+
+// normalizeTier 归一化来源 tier：旧版本持久化 / 旧数据里的 thirdparty 统一映射为 community。
+func normalizeTier(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", tierLocal:
+		return tierLocal
+	case tierOfficial:
+		return tierOfficial
+	case tierCommunity, "thirdparty": // thirdparty 为旧口径，升级后归一为 community
+		return tierCommunity
+	case tierBuiltin:
+		return tierBuiltin
+	}
+	return strings.TrimSpace(v)
+}
+
+// isOfficialTier 判定是否走官方严格路径（校验 / 签名门禁按官方口径）：显式 official，
+// 或空 / 未标注 tier（按基线保守语义归官方严格，不当非官方豁免）。
+func isOfficialTier(tier string) bool {
+	tier = strings.TrimSpace(tier)
+	if tier == "" {
+		return true
+	}
+	return normalizeTier(tier) == tierOfficial
+}
+
+// isSignatureExemptTier 判定是否豁免宿主内置官方公钥签名：仅 community / local / builtin；
+// 空 tier 与官方源不豁免（走官方严格路径）。
+func isSignatureExemptTier(tier string) bool {
+	tier = strings.TrimSpace(tier)
+	if tier == "" {
+		return false
+	}
+	switch normalizeTier(tier) {
+	case tierCommunity, tierLocal, tierBuiltin:
+		return true
+	}
+	return false
+}
 
 // 市场相关错误。
 var (
@@ -73,6 +124,12 @@ type MarketItem struct {
 	ReadmeHTML  string `json:"readmeHtml,omitempty"` // README 渲染后的 HTML（旧字段，兼容内联清单）
 	Tier        string `json:"tier"`
 	Source      string `json:"source,omitempty"` // 来自哪个源（registry 地址）；只由宿主按来源填
+	// Repo 来源仓库 owner/repo（GitHub raw / github.com / html_url / 额外源路径推导）；
+	// 审核匹配与已安装清单回退解析都用它，宿主按来源填，不读 registry 自报。
+	Repo string `json:"repo,omitempty"`
+	// Reviewed 是否命中官方审核清单（reviewed.json）：repo + id + 版本三者同时命中。
+	// 仅展示用，不构成信任保证；宿主按清单实时比对。
+	Reviewed bool `json:"reviewed"`
 	// Permissions / Hosts 只用于「安装确认」弹窗展示插件会申请什么能力、访问哪些主机；最终以插件包内 manifest 为准。
 	Permissions      []string                  `json:"permissions,omitempty"`
 	Hosts            []string                  `json:"hosts,omitempty"`
@@ -212,21 +269,30 @@ func marketHosts(it marketItem) []string {
 }
 
 // tierForSource 由安装来源反推档次（source 存 registry 地址或 builtin/official 标记）。
+// 旧数据里的 thirdparty 口径归一为 community；统一走 normalizeTier 归一化，避免两套口径漂移。
 func (s *pluginService) tierForSource(source string) string {
+	var raw string
 	switch source {
 	case "":
-		return "local"
-	case "builtin", "official":
-		return source
+		raw = tierLocal
+	case tierBuiltin:
+		raw = tierBuiltin
+	case tierOfficial:
+		raw = tierOfficial
+	case tierCommunity, "thirdparty": // 旧口径 thirdparty 归一为 community
+		raw = tierCommunity
+	default:
+		if urls := s.marketRegistryURLs(); len(urls) > 0 && source == urls[0] {
+			raw = tierOfficial
+		} else {
+			raw = tierCommunity
+		}
 	}
-	if urls := s.marketRegistryURLs(); len(urls) > 0 && source == urls[0] {
-		return "official"
-	}
-	return "thirdparty"
+	return normalizeTier(raw)
 }
 
 // FetchPluginMarkets 按顺序拉多个源并合并：同 id 以先出现者为准（顺序即优先级），
-// tier 只由来源决定 —— 第一个源 = official，其余 = thirdparty（topic 第三方仓同属 thirdparty）。
+// tier 只由来源决定 —— 第一个源 = official，其余 = community（topic 社区仓同属 community）。
 // 单个源失败只记日志；全部失败才返回 ErrPluginMarketUnavailable。
 func FetchPluginMarkets(ctx context.Context, client *http.Client, urls []string) ([]MarketItem, error) {
 	if len(urls) == 0 {
@@ -252,9 +318,9 @@ func FetchPluginMarkets(ctx context.Context, client *http.Client, urls []string)
 			continue
 		}
 		ok++
-		tier := "thirdparty"
+		tier := tierCommunity
 		if idx == 0 {
-			tier = "official"
+			tier = tierOfficial
 		}
 		for _, it := range items {
 			if seen[it.ID] {
@@ -263,6 +329,7 @@ func FetchPluginMarkets(ctx context.Context, client *http.Client, urls []string)
 			seen[it.ID] = true
 			it.Tier = tier
 			it.Source = url
+			it.Repo = repoFromSource(url)
 			out = append(out, it)
 		}
 	}
@@ -556,15 +623,15 @@ type topicRepo struct {
 	StargazersCount int    `json:"stargazers_count"`
 }
 
-// FetchThirdPartyPlugins 从 GitHub topic 发现第三方插件（纯函数式，便于单测）。
-// 每个仓库读取默认分支根目录的 registry.json（与官方仓同格式），条目标 tier=thirdparty、
-// Source=该 registry 地址；仓库没有 registry.json 时退化为仓库级条目（无平台包，仅展示）。
-func FetchThirdPartyPlugins(ctx context.Context, client *http.Client, url, rawBase string) ([]MarketItem, error) {
-	return fetchThirdPartyPlugins(ctx, client, url, "", rawBase)
+// FetchCommunityPlugins 从 GitHub topic 发现社区插件（纯函数式，便于单测）。
+// 每个仓库读取默认分支根目录的 registry.json（与官方仓同格式），条目标 tier=community、
+// Source=该 registry 地址、Repo=仓 full_name；仓库没有 registry.json 时退化为仓库级条目（无平台包，仅展示）。
+func FetchCommunityPlugins(ctx context.Context, client *http.Client, url, rawBase string) ([]MarketItem, error) {
+	return fetchCommunityPlugins(ctx, client, url, "", rawBase)
 }
 
-// fetchThirdPartyPlugins 同 FetchThirdPartyPlugins，可带 GitHub token（提高速率上限 / 私有 topic）。
-func fetchThirdPartyPlugins(ctx context.Context, client *http.Client, url, token, rawBase string) ([]MarketItem, error) {
+// fetchCommunityPlugins 同 FetchCommunityPlugins，可带 GitHub token（提高速率上限 / 私有 topic）。
+func fetchCommunityPlugins(ctx context.Context, client *http.Client, url, token, rawBase string) ([]MarketItem, error) {
 	repos, err := fetchTopicRepos(ctx, client, url, token)
 	if err != nil {
 		return nil, err
@@ -608,15 +675,15 @@ func fetchTopicRepos(ctx context.Context, client *http.Client, url, token string
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: 第三方发现失败: %v", ErrPluginMarketUnavailable, err)
+		return nil, fmt.Errorf("%w: 社区仓发现失败: %v", ErrPluginMarketUnavailable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: 第三方发现返回 %d", ErrPluginMarketUnavailable, resp.StatusCode)
+		return nil, fmt.Errorf("%w: 社区仓发现返回 %d", ErrPluginMarketUnavailable, resp.StatusCode)
 	}
 	var parsed topicSearchResult
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&parsed); err != nil {
-		return nil, fmt.Errorf("%w: 解析第三方结果失败: %v", ErrPluginMarketUnavailable, err)
+		return nil, fmt.Errorf("%w: 解析社区仓结果失败: %v", ErrPluginMarketUnavailable, err)
 	}
 	out := make([]topicRepo, 0, len(parsed.Items))
 	seen := make(map[string]bool, len(parsed.Items))
@@ -643,8 +710,9 @@ func fetchTopicRepoItems(ctx context.Context, client *http.Client, repo topicRep
 			}
 			readmeURL := rawRepoFileURL(rawBase, repo.FullName, repo.DefaultBranch, "README.md")
 			for i := range items {
-				items[i].Tier = "thirdparty"
+				items[i].Tier = tierCommunity
 				items[i].Source = regURL
+				items[i].Repo = repo.FullName
 				if items[i].Homepage == "" && repo.HTMLURL != "" {
 					items[i].Homepage = repo.HTMLURL
 				}
@@ -657,7 +725,7 @@ func fetchTopicRepoItems(ctx context.Context, client *http.Client, repo topicRep
 		if ctx.Err() != nil {
 			return nil
 		}
-		slog.Debug("plugin market: 第三方仓 registry.json 不可用，退化为仓库级条目", "repo", repo.FullName, "err", err)
+		slog.Debug("plugin market: 社区仓 registry.json 不可用，退化为仓库级条目", "repo", repo.FullName, "err", err)
 	}
 	name := strings.TrimSpace(repo.Name)
 	if name == "" {
@@ -667,8 +735,9 @@ func fetchTopicRepoItems(ctx context.Context, client *http.Client, repo topicRep
 		ID:          repo.FullName,
 		Name:        name,
 		Description: repo.Description,
-		Tier:        "thirdparty",
+		Tier:        tierCommunity,
 		Source:      repo.HTMLURL,
+		Repo:        repo.FullName,
 		Homepage:    repo.HTMLURL,
 		ReadmeURL:   rawRepoFileURL(rawBase, repo.FullName, repo.DefaultBranch, "README.md"),
 		Platforms:   map[string]MarketPlatform{},
@@ -739,29 +808,26 @@ func (s *pluginService) githubToken(ctx context.Context) string {
 	return ""
 }
 
-// appendTopicMarketItems 合并 GitHub topic 第三方插件仓：官方 / 配置源优先，同 id 不覆盖；
+// appendTopicMarketItems 合并 GitHub topic 社区插件仓：官方 / 配置源优先，同 id 不覆盖；
 // topic 发现是尽力而为，失败只记日志，不影响官方清单。
 func (s *pluginService) appendTopicMarketItems(ctx context.Context, client *http.Client, base []MarketItem) []MarketItem {
 	topicURL := s.topicAPIURL(ctx)
 	if topicURL == "" {
 		return base
 	}
-	rawBase := strings.TrimRight(strings.TrimSpace(s.marketRawBase), "/")
-	if rawBase == "" {
-		rawBase = defaultGitHubRawBase
-	}
-	thirdparty, err := fetchThirdPartyPlugins(ctx, client, topicURL, s.githubToken(ctx), rawBase)
+	rawBase := strings.TrimRight(strings.TrimSpace(s.resolveRawBase()), "/")
+	community, err := fetchCommunityPlugins(ctx, client, topicURL, s.githubToken(ctx), rawBase)
 	if err != nil {
-		slog.Warn("plugin market: 第三方 topic 发现失败，忽略", "err", err)
+		slog.Warn("plugin market: 社区仓 topic 发现失败，忽略", "err", err)
 		return base
 	}
-	seen := make(map[string]bool, len(base)+len(thirdparty))
+	seen := make(map[string]bool, len(base)+len(community))
 	for _, it := range base {
 		seen[it.ID] = true
 	}
 	out := base
 	added := 0
-	for _, it := range thirdparty {
+	for _, it := range community {
 		if it.ID == "" || seen[it.ID] {
 			continue
 		}
@@ -769,11 +835,11 @@ func (s *pluginService) appendTopicMarketItems(ctx context.Context, client *http
 		out = append(out, it)
 		added++
 	}
-	slog.Debug("plugin market: 第三方 topic 发现", "found", len(thirdparty), "added", added)
+	slog.Debug("plugin market: 社区仓 topic 发现", "found", len(community), "added", added)
 	return out
 }
 
-// Market 市场清单（官方 / 配置 registry 源 + GitHub topic 第三方仓，含本机安装/更新状态），带 5 分钟缓存。
+// Market 市场清单（官方 / 配置 registry 源 + GitHub topic 社区仓，含本机安装/更新状态），带 5 分钟缓存。
 func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 	s.applyMirrorSettings(ctx)
 	client := s.marketHTTPClient(ctx, 20*time.Second)
@@ -797,10 +863,12 @@ func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 	copy(out, items)
 	out = marketState(out, catalog)
 	decorateMarketItems(out)
+	// 审核清单按市场条目版本实时比对；清单拉取失败已在 loadReviewed 内降级为空。
+	annotateMarketReviewed(out, s.loadReviewed(ctx))
 	return out, nil
 }
 
-// SearchMarket 在市场清单（官方 + 配置源 + GitHub topic 第三方仓）里按关键字过滤（id/名称/描述）。
+// SearchMarket 在市场清单（官方 + 配置源 + GitHub topic 社区仓）里按关键字过滤（id/名称/描述）。
 func (s *pluginService) SearchMarket(ctx context.Context, query string) ([]MarketItem, error) {
 	s.applyMirrorSettings(ctx)
 	items, err := s.Market(ctx)
@@ -875,7 +943,8 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 		client = &guarded
 	}
 	// 官方包必须带 sha256：索引被替换就等于「远程直接执行任意二进制」，不能因为字段缺了就放行。
-	raw, err := downloadAndVerify(ctx, client, pf, target.Tier == "official" || target.Tier == "")
+	// 空 / 未标注 tier 按官方严格路径（isOfficialTier），与签名豁免口径一致。
+	raw, err := downloadAndVerify(ctx, client, pf, isOfficialTier(target.Tier))
 	if err != nil {
 		return nil, err
 	}
@@ -908,16 +977,29 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 	if archived != "" {
 		restorePluginSettings(archived, filepath.Join(s.host.Dir(), id))
 	}
-	// 记安装来源（已安装页显示「官方 / 第三方」用）；写失败不影响安装。
+	// 记安装来源（已安装页显示「官方 / 社区」用）与来源仓库 owner/repo（审核匹配用）；
+	// 写失败不影响安装。
+	persistedRepo := target.Repo
+	if persistedRepo == "" {
+		persistedRepo = repoFromSource(target.Source)
+	}
 	if target.Source != "" && s.settings != nil {
 		if serr := s.settings.Set(ctx, "plugin."+id+".source", target.Source); serr != nil {
 			slog.Warn("plugin market: 记录安装来源失败", "plugin", id, "err", serr)
 		}
-		// 返回的清单立刻带上来源档次，别等下一次刷新才从「本地」变「第三方」。
+		if persistedRepo != "" {
+			if rerr := s.settings.Set(ctx, "plugin."+id+".repo", persistedRepo); rerr != nil {
+				slog.Warn("plugin market: 记录来源仓库失败", "plugin", id, "err", rerr)
+			}
+		}
+		// 返回的清单立刻带上来源档次 / 仓库 / 审核标记，别等下一次刷新才重算。
+		reviewed := reviewedMatches(s.loadReviewed(ctx).entries, persistedRepo, id, target.Version)
 		for i := range catalog {
 			if catalog[i].ID == id {
 				catalog[i].Source = target.Source
 				catalog[i].Tier = s.tierForSource(target.Source)
+				catalog[i].Repo = persistedRepo
+				catalog[i].Reviewed = reviewed
 			}
 		}
 	}
