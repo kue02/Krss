@@ -135,6 +135,9 @@ type pluginService struct {
 	// verifySessions 内嵌登录安全验证的短期会话（token → 插件 + 验证描述）。
 	verifyMu       sync.Mutex
 	verifySessions map[string]*pluginLoginVerifySession
+	// onSettingsChanged 插件设置保存成功后回调（宿主通用钩子）：如 FeedIconProvider
+	// 的「主头像」设置变化后立即重算订阅主图标 / 小徽标。nil = 不挂钩子。
+	onSettingsChanged func(ctx context.Context, pluginID string)
 }
 
 // InvokeEntryReader / InvokeFeedReader / InvokeFilterReader 是界面直调需要的只读能力。
@@ -213,6 +216,11 @@ func (s *pluginService) siteCredentials() SiteCredentialService {
 		return s.sitesProvider()
 	}
 	return s.sites
+}
+
+// WithPluginSettingsChanged 插件设置保存成功后回调（宿主通用钩子，不针对具体插件）。
+func WithPluginSettingsChanged(fn func(ctx context.Context, pluginID string)) PluginServiceOption {
+	return func(s *pluginService) { s.onSettingsChanged = fn }
 }
 
 // WithPluginNetOutboundClient 让评论插件的代抓走统一出网客户端（复用 Feed/全局代理与智能档）。
@@ -980,6 +988,9 @@ func (s *pluginService) PutSettings(ctx context.Context, id string, values map[s
 		}
 		// 插件里扫码/保存 Cookie → 同步到系统级站点凭证（收藏视图/播放器共用）。
 		syncSiteCredentialFromPluginValues(ctx, s.settings, id, values)
+		if s.onSettingsChanged != nil {
+			s.onSettingsChanged(ctx, id)
+		}
 		return s.GetSettings(ctx, id)
 	}
 	secrets := s.secretFieldKeys(id)
@@ -997,6 +1008,9 @@ func (s *pluginService) PutSettings(ctx context.Context, id string, values map[s
 		}
 		// 内置插件的 Cookie 也同步到系统级站点凭证（空值 = 清掉）。
 		syncSiteCredentialFromPluginValues(ctx, s.settings, id, map[string]string{key: value})
+	}
+	if s.onSettingsChanged != nil {
+		s.onSettingsChanged(ctx, id)
 	}
 	return s.GetSettings(ctx, id)
 }

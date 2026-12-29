@@ -214,6 +214,8 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
       }
       // 插件设置（含开关 / 凭证）变化会影响新增订阅路由策略，保存后失效策略缓存让新增页重拉。
       void queryClient.invalidateQueries({ queryKey: SYNC_ADD_POLICY_QUERY_KEY });
+      // 提供订阅图标的插件保存设置后头像可能已经换新（如主头像/徽标切换），让订阅列表立即重取。
+      void queryClient.invalidateQueries({ queryKey: ["feeds"] });
       showToast(t("plugins.settings_saved"));
       onSaved?.();
       return true;

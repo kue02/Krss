@@ -14,6 +14,14 @@ func TestIconName_Miniflux(t *testing.T) {
 	require.False(t, plugin.IsIconName("not-a-brand-icon"))
 }
 
+// TestIconName_LegacyAliases 历史 manifest 里的图标别名（前端 plugin-icon.tsx 早已兼容）宿主校验也必须放行，
+// 否则像 youtubecomments 0.0.1 这类 icon="youtube" 的已发布插件会在安装时被宿主以「未知图标名」拒收。
+func TestIconName_LegacyAliases(t *testing.T) {
+	for _, name := range []string{"youtube", "rss-icon", "article", "external"} {
+		require.True(t, plugin.IsIconName(name), "历史图标别名 %q 应被宿主白名单接受", name)
+	}
+}
+
 func TestSyncIconContract_JSONRoundTrip(t *testing.T) {
 	req := plugin.SyncRequest{
 		Op:         plugin.SyncOpPull,

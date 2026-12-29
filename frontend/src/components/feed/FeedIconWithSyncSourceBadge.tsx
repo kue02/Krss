@@ -12,6 +12,8 @@ interface FeedIconWithSyncSourceBadgeProps {
   iconPath?: string;
   /** 同步源标记；存在时在图标右下角叠小图标角标 */
   syncSource?: FeedSyncSource;
+  /** 订阅图标右下角小徽标图片路径（FeedIconWithBadgeProvider 插件提供，如 GitHub 头像的次头像） */
+  badgeIconPath?: string;
   /** 外层图标容器类名（尺寸 / 对齐由调用方给） */
   className?: string;
   /** favicon 图片类名 */
@@ -30,13 +32,16 @@ interface FeedIconWithSyncSourceBadgeProps {
 export function FeedIconWithSyncSourceBadge({
   iconPath,
   syncSource,
+  badgeIconPath,
   className,
   imageClassName,
   placeholderClassName,
 }: FeedIconWithSyncSourceBadgeProps) {
   const { t } = useTranslation();
   const [iconError, setIconError] = useState(false);
+  const [badgeError, setBadgeError] = useState(false);
   const showImage = Boolean(iconPath) && !iconError;
+  const showAvatarBadge = Boolean(badgeIconPath) && !badgeError && !syncSource;
 
   const badgeName =
     syncSource?.label || syncSource?.pluginId || t("feeds.sync_source_badge");
@@ -59,7 +64,7 @@ export function FeedIconWithSyncSourceBadge({
       ) : (
         <RssIcon className={placeholderClassName} />
       )}
-      {syncSource && (
+      {syncSource ? (
         <span
           data-slot="sync-source-badge"
           title={tooltip}
@@ -68,7 +73,20 @@ export function FeedIconWithSyncSourceBadge({
         >
           <BadgeIcon className="size-2" aria-hidden="true" />
         </span>
-      )}
+      ) : showAvatarBadge ? (
+        <span
+          data-slot="feed-icon-badge"
+          aria-hidden="true"
+          className="absolute -bottom-0.5 -right-0.5 flex size-2.5 items-center justify-center overflow-hidden rounded-[2px] border border-background bg-background"
+        >
+          <img
+            src={apiUrl(`/icons/${badgeIconPath}`)}
+            alt=""
+            className="size-full object-cover"
+            onError={() => setBadgeError(true)}
+          />
+        </span>
+      ) : null}
     </span>
   );
 }

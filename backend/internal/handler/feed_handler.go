@@ -187,6 +187,7 @@ type feedResponse struct {
 	Description           *string `json:"description,omitempty"`
 	SummaryPromptReminder *string `json:"summaryPromptReminder,omitempty"`
 	IconPath              *string `json:"iconPath,omitempty"`
+	IconBadgePath         *string `json:"iconBadgePath,omitempty"`
 	Type                  string  `json:"type"`
 	ETag                  *string `json:"etag,omitempty"`
 	LastModified          *string `json:"lastModified,omitempty"`
@@ -1075,6 +1076,7 @@ func toFeedResponse(feed model.Feed) feedResponse {
 		Description:           feed.Description,
 		SummaryPromptReminder: feed.SummaryPromptReminder,
 		IconPath:              feed.IconPath,
+		IconBadgePath:         feed.IconBadgePath,
 		Type:                  feed.Type,
 		ETag:                  feed.ETag,
 		LastModified:          feed.LastModified,

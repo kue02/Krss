@@ -420,6 +420,7 @@ export function FeedsSettings() {
                           <FeedIconWithSyncSourceBadge
                             iconPath={feed.iconPath}
                             syncSource={feed.syncSource}
+                            badgeIconPath={feed.iconBadgePath}
                             className="size-4 shrink-0 items-center justify-center rounded bg-secondary"
                             imageClassName="size-4 rounded-[var(--ui-icon-radius,4px)] object-contain"
                             placeholderClassName="size-3 text-muted-foreground"

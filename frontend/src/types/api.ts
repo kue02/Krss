@@ -93,6 +93,8 @@ export interface Feed {
   /** 订阅单独指定的一套代理（密码是掩码）；缺省 = 用全局那套 */
   proxyConfig?: ProxyOverrideConfig | null;
   iconPath?: string;
+  /** 订阅图标右下角小徽标（FeedIconWithBadgeProvider 插件提供，如 GitHub 头像的作者/项目头像徽标） */
+  iconBadgePath?: string;
   type: ContentType;
   etag?: string;
   lastModified?: string;

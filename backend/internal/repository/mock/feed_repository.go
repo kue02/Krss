@@ -278,6 +278,20 @@ func (mr *MockFeedRepositoryMockRecorder) UpdateErrorMessage(ctx, id, errorMessa
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateErrorMessage", reflect.TypeOf((*MockFeedRepository)(nil).UpdateErrorMessage), ctx, id, errorMessage)
 }
 
+// UpdateIconBadgePath mocks base method.
+func (m *MockFeedRepository) UpdateIconBadgePath(ctx context.Context, id int64, badgePath string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateIconBadgePath", ctx, id, badgePath)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpdateIconBadgePath indicates an expected call of UpdateIconBadgePath.
+func (mr *MockFeedRepositoryMockRecorder) UpdateIconBadgePath(ctx, id, badgePath any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateIconBadgePath", reflect.TypeOf((*MockFeedRepository)(nil).UpdateIconBadgePath), ctx, id, badgePath)
+}
+
 // UpdateIconPath mocks base method.
 func (m *MockFeedRepository) UpdateIconPath(ctx context.Context, id int64, iconPath string) error {
 	m.ctrl.T.Helper()

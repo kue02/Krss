@@ -39,6 +39,7 @@ type feedRepoStub struct {
 	listWithoutIconFn   func(context.Context) ([]model.Feed, error)
 	listFn              func(context.Context, *int64) ([]model.Feed, error)
 	updateIconPathFn    func(context.Context, int64, string) error
+	updateBadgePathFn   func(context.Context, int64, string) error
 	getByIDFn           func(context.Context, int64) (model.Feed, error)
 	clearAllIconPathsFn func(context.Context) (int64, error)
 	clearAllCondGetFn   func(context.Context) (int64, error)
@@ -86,6 +87,13 @@ func (f *feedRepoStub) UpdateIconPath(ctx context.Context, id int64, iconPath st
 		panic("not implemented")
 	}
 	return f.updateIconPathFn(ctx, id, iconPath)
+}
+
+func (f *feedRepoStub) UpdateIconBadgePath(ctx context.Context, id int64, badgePath string) error {
+	if f.updateBadgePathFn == nil {
+		return nil
+	}
+	return f.updateBadgePathFn(ctx, id, badgePath)
 }
 
 func (f *feedRepoStub) UpdateErrorMessage(context.Context, int64, *string) error {
@@ -740,7 +748,7 @@ func TestIconService_RSSHubFeed_DoesNotUseAggregatorFavicon(t *testing.T) {
 	svc := service.NewIconService(dataDir, repo, network.NewClientFactoryForTest(&http.Client{Transport: transport}), nil)
 
 	// site_url 是 RSSHub 实例地址（老代码路径），真实站点要靠路由反解出来
-	got, err := svc.FetchAndSaveIconForFeed(context.Background(), 42, "", feedURL)
+	got, _, err := svc.FetchAndSaveIconForFeed(context.Background(), 42, "", feedURL)
 	require.NoError(t, err)
 
 	require.NotEqual(t, instanceHost.Hostname()+".png", got,
@@ -807,7 +815,7 @@ func TestIconService_RSSImagePreferredOverAggregatorFavicon(t *testing.T) {
 	}
 	svc := service.NewIconService(dataDir, repo, network.NewClientFactoryForTest(&http.Client{Transport: http.DefaultTransport}), nil)
 
-	got, err := svc.FetchAndSaveIconForFeed(context.Background(), 7, avatarURL, "")
+	got, _, err := svc.FetchAndSaveIconForFeed(context.Background(), 7, avatarURL, "")
 	require.NoError(t, err)
 	require.Equal(t, expected, got, "RSS <image> 是频道真头像，应存成按 URL 哈希命名的文件")
 	require.Zero(t, atomic.LoadInt32(&instanceHits), "拿到 RSS 头像后就不该再去打实例 favicon")
@@ -851,7 +859,7 @@ func TestIconService_RSSHubUnknownRoute_NoAggregatorIcon(t *testing.T) {
 	}
 	svc := service.NewIconService(dataDir, repo, network.NewClientFactoryForTest(&http.Client{Transport: transport}), nil)
 
-	got, err := svc.FetchAndSaveIconForFeed(context.Background(), 9, "", unknownRoute)
+	got, _, err := svc.FetchAndSaveIconForFeed(context.Background(), 9, "", unknownRoute)
 	require.NoError(t, err)
 	require.Empty(t, got, "认不出上游站点时应留空，由前端退回通用 RSS 图标，而不是显示实例 logo")
 	require.Zero(t, atomic.LoadInt32(&instanceHits), "根本不该去请求 RSSHub 实例")
