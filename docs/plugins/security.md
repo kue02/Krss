@@ -107,7 +107,8 @@
 - 中间件只在以下三条路径放行插件 token，且 token 换回的插件 id **必须等于路径里的 id**（一枚 token 只能碰自己）：
   - `GET/PUT/DELETE /api/plugins/<自己>/data/...`（插件专属 KV）
   - `POST /api/plugins/<自己>/net`（宿主代抓出网）
-  - `GET /api/plugins/<自己>/host/{feeds,folders,filters,entries}`（宿主通用只读数据 API；只放行这四个固定端点、不开放子路径，且按插件启用状态 + 用户已授予的 `feeds:read` / `filters:read` / `entries:read` / `entries:full` 逐项门禁，不返回凭证 / 代理配置）
+  - `GET /api/plugins/<自己>/host/{feeds,folders,filters,entries}`（宿主通用只读数据 API；只放行这些固定端点、不开放子路径，且按插件启用状态 + 用户已授予的 `feeds:read` / `filters:read` / `entries:read` / `entries:full` 逐项门禁，不返回凭证 / 代理配置）
+  - `GET /api/plugins/<自己>/host/themes`、`GET /api/plugins/<自己>/host/themes/:id`（`theme:read`）、`DELETE .../themes/:id`（`theme.write`；内置主题不可删）
 - 其余路由（`/settings`、`/net/audit`、`/net/hosts`、`/entries`、市场 / 授权 / 凭证接口等）一律要登录态 JWT，插件 token 不认。
 - 用户显式放行主机的读写接口 `GET/POST/DELETE /api/plugins/:id/net/hosts` 挂在 JWT 登录态组里，只能由本机用户在插件页操作；插件进程自己不能调。
 - socket 上每个请求都校验 `X-Krss-Plugin-Token`；token 每次 spawn 重新生成，停用 / 崩溃后旧 token 失效。
@@ -121,6 +122,13 @@
 - **公开链接基地址**：`baseUrl` 由宿主按 `X-Forwarded-Proto` / `X-Forwarded-Host`（仅语法校验）回退 `Host` 拼出，用于 Atom 自链接等；直连部署不要信任客户端传入的转发头，反向代理必须回写并剥离客户端伪造值。单个尾斜杠（`<prefix>/<path>/`）允许透传，双斜杠仍拒绝。
 - **前缀冲突**：保留顶层段（`api` / `swagger` / `mcp` / `health` / `ws` / `pprof` / `icons` / `fonts` / `static` / `assets`）禁止声明；多插件前缀相等或互为嵌套时在安装校验与注册表注册两处直接拒绝，避免路由劫持 / 归属歧义。
 - **插件侧责任**：公开 HTML 必须自行转义所有用户/订阅数据、不把 token 或设置写进页面；建议按 `Cache-Control: no-store` 语义处理撤销 / 过期（过期 410、撤销 / 目标缺失 404）。
+
+### 2.5.2 收藏来源 / MCP 工具 / 搜索扩展的授权与隔离
+
+- **授权门在调用处生效**：宿主枚举与调用前都校验插件已启用且已授予对应权限词——收藏拉取 `favorites.sync`、取消收藏 `favorites.write`、MCP 工具 `mcp.tool`、搜索补充 `search.provider`；主题库只读 `theme:read`、删除 `theme.write`。未授权不出现在清单里，直调对应能力 403。
+- **停用即消失**：插件停用 / 卸载后，其收藏来源、MCP 工具、搜索来源从宿主枚举移除；本地已落库的收藏条目不再由该来源刷新。
+- **故障隔离**：MCP 工具按工具名路由；搜索 / 收藏拉取中单插件失败或超时只跳过该插件并记日志，不拖垮本地搜索与其它来源。搜索命中单独放在 `providerHits` 字段，不混入本地条目结果。
+- **数据边界**：收藏条目投影只取标题 / 链接 / 作者 / 摘要 / 配图等展示字段；插件拿不到站点凭证、Cookie 或其它订阅私有字段。主题库只能读 / 删导入条目，内置主题受保护不可删。
 
 ### 2.6 包签名与本地上传确认
 
