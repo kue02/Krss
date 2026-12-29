@@ -90,20 +90,7 @@ func (s *pluginService) PluginHostFeeds(ctx context.Context, pluginID string) ([
 	}
 	out := make([]plugin.HostFeed, 0, len(feeds))
 	for _, feed := range feeds {
-		item := plugin.HostFeed{
-			ID:         strconv.FormatInt(feed.ID, 10),
-			Title:      feed.Title,
-			URL:        feed.URL,
-			Type:       feed.Type,
-			SourceType: feed.SourceType,
-		}
-		if feed.SiteURL != nil {
-			item.SiteURL = *feed.SiteURL
-		}
-		if feed.FolderID != nil {
-			item.FolderID = strconv.FormatInt(*feed.FolderID, 10)
-		}
-		out = append(out, item)
+		out = append(out, hostFeedOut(feed))
 	}
 	return out, nil
 }
@@ -157,18 +144,30 @@ func (s *pluginService) PluginHostFilters(ctx context.Context, pluginID string) 
 	return out, nil
 }
 
-// PluginHostEntries 按目标查询条目（entries:read，Content 需 entries:full）。
-func (s *pluginService) PluginHostEntries(ctx context.Context, pluginID string, q plugin.HostEntriesQuery) ([]plugin.HostEntry, error) {
+// PluginHostEntries 按目标查询条目并返回命中总数（entries:read，Content 需 entries:full）。
+func (s *pluginService) PluginHostEntries(ctx context.Context, pluginID string, q plugin.HostEntriesQuery) (plugin.HostEntriesResponse, error) {
 	_, effective, err := s.hostPermission(ctx, pluginID, permEntriesRead)
 	if err != nil {
-		return nil, err
+		return plugin.HostEntriesResponse{}, err
 	}
 	hasFull := permissionAllowed(effective, permEntriesFull)
 	deps, err := s.hostDataDeps()
 	if err != nil {
-		return nil, err
+		return plugin.HostEntriesResponse{}, err
 	}
+	entries, total, err := s.loadHostEntries(ctx, deps, q, hasFull)
+	if err != nil {
+		return plugin.HostEntriesResponse{}, err
+	}
+	out, err := s.hostEntriesOut(ctx, deps, entries, hasFull)
+	if err != nil {
+		return plugin.HostEntriesResponse{}, err
+	}
+	return plugin.HostEntriesResponse{Entries: out, Total: total}, nil
+}
 
+// loadHostEntries 解析目标与筛选维度，调用 EntryService 取条目并计算与列表同口径的 Total。
+func (s *pluginService) loadHostEntries(ctx context.Context, deps *PluginHostDataDeps, q plugin.HostEntriesQuery, hasFull bool) ([]model.Entry, int, error) {
 	limit := q.Limit
 	if limit <= 0 {
 		limit = pluginHostEntriesDefaultLimit
@@ -178,9 +177,10 @@ func (s *pluginService) PluginHostEntries(ctx context.Context, pluginID string, 
 	}
 	base, err := hostEntryQueryParams(q)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	base.Limit = limit
+	base.FullContent = hasFull && q.FullContent
 
 	view := strings.TrimSpace(q.View)
 	folderRaw := strings.TrimSpace(q.FolderID)
@@ -189,6 +189,12 @@ func (s *pluginService) PluginHostEntries(ctx context.Context, pluginID string, 
 	for _, id := range q.FeedIDs {
 		if id = strings.TrimSpace(id); id != "" {
 			feedIDsRaw = append(feedIDsRaw, id)
+		}
+	}
+	entryIDsRaw := make([]string, 0, len(q.EntryIDs))
+	for _, id := range q.EntryIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			entryIDsRaw = append(entryIDsRaw, id)
 		}
 	}
 	targetCount := 0
@@ -204,17 +210,73 @@ func (s *pluginService) PluginHostEntries(ctx context.Context, pluginID string, 
 	if len(feedIDsRaw) > 0 {
 		targetCount++
 	}
+	if q.All {
+		targetCount++
+	}
+	if len(entryIDsRaw) > 0 {
+		targetCount++
+	}
 	if targetCount != 1 {
-		return nil, fmt.Errorf("%w: view / folderId / filterId / feedIds 必须且只能指定一个", ErrInvalid)
+		return nil, 0, fmt.Errorf("%w: view / folderId / filterId / feedIds / all / entryIds 必须且只能指定一个", ErrInvalid)
 	}
 
 	keyword := strings.TrimSpace(q.Keyword)
-	var entries []model.Entry
+	sortVal := strings.TrimSpace(q.Sort)
+	switch sortVal {
+	case "", repository.EntryOrderIDAsc, repository.EntryOrderIDDesc:
+	default:
+		return nil, 0, fmt.Errorf("%w: sort 仅支持 id_asc / id_desc", ErrInvalid)
+	}
+	beforeIDRaw := strings.TrimSpace(q.BeforeID)
+	afterIDRaw := strings.TrimSpace(q.AfterID)
+
+	// 条目 ID 精确取：互斥所有筛选/排序维度，保持请求顺序；缺失 ID 忽略。
+	if len(entryIDsRaw) > 0 {
+		if keyword != "" || q.UnreadOnly != nil || q.StarredOnly ||
+			strings.TrimSpace(q.Before) != "" || strings.TrimSpace(q.After) != "" ||
+			beforeIDRaw != "" || afterIDRaw != "" || sortVal != "" {
+			return nil, 0, fmt.Errorf("%w: entryIds 不能与 keyword / unread / starred / before / after / beforeId / afterId / sort 组合", ErrInvalid)
+		}
+		if len(entryIDsRaw) > pluginHostEntriesMaxLimit {
+			return nil, 0, fmt.Errorf("%w: entryIds 最多 %d 个", ErrInvalid, pluginHostEntriesMaxLimit)
+		}
+		ids := make([]int64, 0, len(entryIDsRaw))
+		for _, raw := range entryIDsRaw {
+			id, err := parseHostPositiveID(raw, "entryIds")
+			if err != nil {
+				return nil, 0, err
+			}
+			ids = append(ids, id)
+		}
+		entries, err := deps.Entries.GetByIDs(ctx, ids)
+		if err != nil {
+			return nil, 0, err
+		}
+		return entries, len(entries), nil
+	}
+
+	// beforeId / afterId 按条目 ID 范围过滤。
+	if beforeIDRaw != "" {
+		id, err := parseHostPositiveID(beforeIDRaw, "beforeId")
+		if err != nil {
+			return nil, 0, err
+		}
+		base.BeforeID = &id
+	}
+	if afterIDRaw != "" {
+		id, err := parseHostPositiveID(afterIDRaw, "afterId")
+		if err != nil {
+			return nil, 0, err
+		}
+		base.AfterID = &id
+	}
+	base.Order = sortVal
+
 	switch {
 	case keyword != "":
-		// 关键词检索走 SearchEntries；folder / filter / 多订阅 / recommended 范围暂不支持。
-		if folderRaw != "" || filterRaw != "" || len(feedIDsRaw) > 1 || view == "recommended" {
-			return nil, fmt.Errorf("%w: 关键词检索暂不支持该范围", ErrInvalid)
+		// 关键词检索走 SearchEntries；folder / filter / 多订阅 / recommended / 条目 ID 范围 / 排序暂不支持。
+		if folderRaw != "" || filterRaw != "" || len(feedIDsRaw) > 1 || view == "recommended" || sortVal != "" || beforeIDRaw != "" || afterIDRaw != "" {
+			return nil, 0, fmt.Errorf("%w: 关键词检索暂不支持该范围或组合", ErrInvalid)
 		}
 		search := EntrySearchParams{
 			Keyword:     keyword,
@@ -226,86 +288,238 @@ func (s *pluginService) PluginHostEntries(ctx context.Context, pluginID string, 
 		if len(feedIDsRaw) == 1 {
 			fid, err := parseHostPositiveID(feedIDsRaw[0], "feedIds")
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			search.FeedID = &fid
 		}
 		res, err := deps.Entries.SearchEntries(ctx, search)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
+		entries := make([]model.Entry, 0, len(res.Hits))
 		for _, hit := range res.Hits {
 			entries = append(entries, hit.Entry)
 		}
+		// FullContent 需要 entries:full：搜索返回的 content 会截断，且不含 readable_content，
+		// 需要全文时按命中 ID 精确回查一次（保持顺序，忽略并发删除的条目）。
+		if hasFull && q.FullContent && len(entries) > 0 {
+			ids := make([]int64, 0, len(entries))
+			for _, entry := range entries {
+				ids = append(ids, entry.ID)
+			}
+			if fullEntries, err := deps.Entries.GetByIDs(ctx, ids); err == nil {
+				entries = fullEntries
+			}
+		}
+		return entries, res.Total, nil
 	case view != "":
 		if !plugin.IsHostViewKey(view) {
-			return nil, fmt.Errorf("%w: 未知内容视图 %q", ErrInvalid, view)
+			return nil, 0, fmt.Errorf("%w: 未知内容视图 %q", ErrInvalid, view)
 		}
 		if view == "recommended" {
 			if deps.Recommend == nil {
-				return nil, ErrPluginHostDataRecommendUnavailable
+				return nil, 0, ErrPluginHostDataRecommendUnavailable
 			}
 			result, err := deps.Recommend.ListRecommended(ctx, limit, base.Offset, RecommendQuery{})
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
+			var entries []model.Entry
 			if result != nil {
 				entries = result.Entries
 			}
-		} else {
-			contentType := view
-			params := base
-			params.ContentType = &contentType
-			entries, err = deps.Entries.List(ctx, params)
-			if err != nil {
-				return nil, err
-			}
+			return entries, 0, nil
 		}
+		contentType := view
+		params := base
+		params.ContentType = &contentType
+		entries, err := deps.Entries.List(ctx, params)
+		if err != nil {
+			return nil, 0, err
+		}
+		total, err := deps.Entries.Count(ctx, params)
+		if err != nil {
+			return nil, 0, err
+		}
+		return entries, total, nil
 	case folderRaw != "":
 		folderID, err := parseHostPositiveID(folderRaw, "folderId")
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if _, err := deps.Folders.GetByID(ctx, folderID); err != nil {
-			return nil, mapHostLookupError(err)
+			return nil, 0, mapHostLookupError(err)
 		}
 		params := base
 		params.FolderID = &folderID
-		entries, err = deps.Entries.List(ctx, params)
+		entries, err := deps.Entries.List(ctx, params)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
+		total, err := deps.Entries.Count(ctx, params)
+		if err != nil {
+			return nil, 0, err
+		}
+		return entries, total, nil
 	case filterRaw != "":
 		filterID, err := parseHostPositiveID(filterRaw, "filterId")
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		filter, err := deps.Filters.GetByID(ctx, filterID)
 		if err != nil {
-			return nil, mapHostLookupError(err)
+			return nil, 0, mapHostLookupError(err)
 		}
 		if filter.Kind != model.FilterKindView {
-			return nil, ErrNotFound
+			return nil, 0, ErrNotFound
 		}
 		params := base
 		viewID := filterID
 		params.ViewID = &viewID
-		entries, err = deps.Entries.List(ctx, params)
+		entries, err := deps.Entries.List(ctx, params)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
+		total, err := deps.Entries.Count(ctx, params)
+		if err != nil {
+			return nil, 0, err
+		}
+		return entries, total, nil
+	case q.All:
+		params := base
+		entries, err := deps.Entries.List(ctx, params)
+		if err != nil {
+			return nil, 0, err
+		}
+		total, err := deps.Entries.Count(ctx, params)
+		if err != nil {
+			return nil, 0, err
+		}
+		return entries, total, nil
 	case len(feedIDsRaw) > 0:
 		feedIDs, err := normalizeHostFeedIDs(feedIDsRaw)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		entries, err = listHostFeedEntries(ctx, deps, feedIDs, base)
+		entries, err := listHostFeedEntries(ctx, deps, feedIDs, base)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
+		}
+		if len(feedIDs) == 1 {
+			params := base
+			params.FeedID = &feedIDs[0]
+			total, err := deps.Entries.Count(ctx, params)
+			if err != nil {
+				return nil, 0, err
+			}
+			return entries, total, nil
+		}
+		// 多订阅合并无法用单条 COUNT 表达，Total 保持 0（调用方按 hasMore 判断）。
+		return entries, 0, nil
+	}
+	return nil, 0, fmt.Errorf("%w: 缺少查询目标", ErrInvalid)
+}
+
+// PluginHostStats 返回未读 / 星标统计（entries:read）：
+// feedUnread 只含未读数 >0 的订阅；folderUnread 递归合计整棵子树（未出现的文件夹视为 0）；
+// Starred 为全部内容类型的星标数。
+func (s *pluginService) PluginHostStats(ctx context.Context, pluginID string) (plugin.HostStats, error) {
+	if _, _, err := s.hostPermission(ctx, pluginID, permEntriesRead); err != nil {
+		return plugin.HostStats{}, err
+	}
+	deps, err := s.hostDataDeps()
+	if err != nil {
+		return plugin.HostStats{}, err
+	}
+	counts, err := deps.Entries.GetUnreadCounts(ctx)
+	if err != nil {
+		return plugin.HostStats{}, err
+	}
+	folders, err := deps.Folders.List(ctx)
+	if err != nil {
+		return plugin.HostStats{}, err
+	}
+	feeds, err := deps.Feeds.List(ctx, nil)
+	if err != nil {
+		return plugin.HostStats{}, err
+	}
+	starred, err := deps.Entries.GetStarredCount(ctx, "")
+	if err != nil {
+		return plugin.HostStats{}, err
+	}
+
+	stats := plugin.HostStats{
+		FeedUnread:   make(map[string]int),
+		FolderUnread: make(map[string]int),
+		Starred:      starred,
+	}
+	for feedID, count := range counts {
+		if count > 0 {
+			stats.TotalUnread += count
+			stats.FeedUnread[strconv.FormatInt(feedID, 10)] = count
 		}
 	}
 
-	return s.hostEntriesOut(ctx, deps, entries, hasFull)
+	parentByID := make(map[int64]*int64, len(folders))
+	for _, folder := range folders {
+		parentByID[folder.ID] = folder.ParentID
+	}
+	direct := make(map[int64]int)
+	for _, feed := range feeds {
+		if feed.FolderID == nil {
+			continue
+		}
+		if n := counts[feed.ID]; n > 0 {
+			direct[*feed.FolderID] += n
+		}
+	}
+	for _, folder := range folders {
+		total := 0
+		cur := folder.ID
+		visited := make(map[int64]bool)
+		for !visited[cur] {
+			visited[cur] = true
+			total += direct[cur]
+			parent, ok := parentByID[cur]
+			if !ok || parent == nil {
+				break
+			}
+			cur = *parent
+		}
+		if total > 0 {
+			stats.FolderUnread[strconv.FormatInt(folder.ID, 10)] = total
+		}
+	}
+	return stats, nil
+}
+
+// PluginHostEntryIDs 按已读 / 星标状态取条目 ID 列表（entries:read），按条目 ID 升序。
+// 默认口径与列表一致：排除被规则静音 / 折叠的条目；未传 unread/starred 时返回全部（仍排除 muted/folded）。
+func (s *pluginService) PluginHostEntryIDs(ctx context.Context, pluginID string, q plugin.HostEntryIDsQuery) ([]string, error) {
+	if _, _, err := s.hostPermission(ctx, pluginID, permEntriesRead); err != nil {
+		return nil, err
+	}
+	deps, err := s.hostDataDeps()
+	if err != nil {
+		return nil, err
+	}
+	params := EntryListParams{StarredOnly: q.StarredOnly}
+	if q.UnreadOnly != nil {
+		if *q.UnreadOnly {
+			params.UnreadOnly = true
+		} else {
+			params.ReadOnly = true
+		}
+	}
+	ids, err := deps.Entries.ListIDs(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, strconv.FormatInt(id, 10))
+	}
+	return out, nil
 }
 
 // hostEntryQueryParams 把插件查询的组合筛选维度映射到 EntryListParams；时间用 RFC3339 解析。
@@ -359,16 +573,27 @@ func (s *pluginService) hostEntriesOut(ctx context.Context, deps *PluginHostData
 	out := make([]plugin.HostEntry, 0, len(entries))
 	for _, entry := range entries {
 		item := plugin.HostEntry{
-			ID:        strconv.FormatInt(entry.ID, 10),
-			FeedID:    strconv.FormatInt(entry.FeedID, 10),
-			FeedTitle: titles[entry.FeedID],
-			Title:     derefString(entry.Title),
-			URL:       derefString(entry.URL),
-			Author:    derefString(entry.Author),
-			Summary:   plainHostSummary(entry.ReadableContent, entry.Content),
+			ID:            strconv.FormatInt(entry.ID, 10),
+			FeedID:        strconv.FormatInt(entry.FeedID, 10),
+			FeedTitle:     titles[entry.FeedID],
+			Title:         derefString(entry.Title),
+			URL:           derefString(entry.URL),
+			Author:        derefString(entry.Author),
+			Summary:       plainHostSummary(entry.ReadableContent, entry.Content),
+			Read:          entry.Read,
+			Starred:       entry.Starred,
+			ThumbnailURL:  derefString(entry.ThumbnailURL),
+			EnclosureURL:  derefString(entry.EnclosureURL),
+			EnclosureType: derefString(entry.EnclosureType),
 		}
 		if entry.PublishedAt != nil {
 			item.PublishedAt = entry.PublishedAt.UTC().Format(time.RFC3339)
+		}
+		if !entry.CreatedAt.IsZero() {
+			item.CreatedAt = entry.CreatedAt.UTC().Format(time.RFC3339)
+		}
+		if !entry.UpdatedAt.IsZero() {
+			item.UpdatedAt = entry.UpdatedAt.UTC().Format(time.RFC3339)
 		}
 		if hasFull {
 			item.Content = hostEntryContent(entry.ReadableContent, entry.Content)
