@@ -3018,5 +3018,31 @@
     "qr_title": "Scan to open",
     "qr_hint": "Scan this code with a phone or another device to open the URL.",
     "load_failed": "Failed to load the remote-access list"
+  },
+  "comments": {
+    "title": "Comments",
+    "title_with_count": "Comments · {{count}}",
+    "sort_hot": "Top",
+    "sort_new": "Newest",
+    "view_original": "View on original site",
+    "view_original_aria": "View comments on the original site",
+    "view_replies": "Replies ({{count}})",
+    "view_replies_plain": "View replies",
+    "loading_replies": "Loading replies…",
+    "load_more_replies": "Load more replies",
+    "retry": "Retry",
+    "empty": "No comments yet",
+    "empty_hint": "No one has commented on this entry yet.",
+    "error_auth": "Sign in to view comments. Complete the login in Settings → Plugins.",
+    "error_risk": "Comments were blocked by the platform. Try again later.",
+    "error_network": "Couldn't load comments. Check your network and retry.",
+    "error_unknown": "Comments are unavailable right now. Please try again later.",
+    "error_unavailable": "Comments are not available for this entry.",
+    "open_settings": "Open settings",
+    "author_profile_tooltip": "Visit author's profile",
+    "back_to_comments": "Back to comments",
+    "back_to_top_page": "Back to top of page",
+    "end_of_list": "No more comments",
+    "loading_more": "Loading more…"
   }
 }

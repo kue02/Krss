@@ -11,8 +11,8 @@ import type { ReadingRole } from "@/lib/reading-style";
 import { CalendarIcon, ClockIcon } from "@/components/ui/icons";
 import { FeedIcon } from "@/components/ui/feed-icon";
 import { PluginSlot } from "@/plugins/PluginSlot";
-import { PluginPanel } from "@/plugins/PluginPanel";
 import { PluginSidebar } from "@/plugins/PluginSidebar";
+import { EntryCommentSlot } from "@/components/comments/EntryComments";
 import { AreaMount } from "@/plugins/AreaHost";
 import { useEntryDecorations } from "@/components/reader/useEntryDecorations";
 import { useReaderTextRange } from "@/components/reader/useReaderTextRange";
@@ -85,6 +85,8 @@ export function EntryContentBody({
   useListQualityLabels({ entries: [entry], enabled: true, resetKey: entry.id });
   const qualityLabel = useQualityStore((state) => state.labels[entry.id]);
   const [iconFailed, setIconFailed] = useState(false);
+  // 评论区两段式回顶按钮可见时，隐藏旧的单段式回顶按钮，避免两个悬浮圆钮叠压。
+  const [commentsButtonVisible, setCommentsButtonVisible] = useState(false);
   useEffect(() => {
     setIconFailed(false);
   }, [entry.feedId, sourceFeed?.iconPath]);
@@ -385,9 +387,8 @@ export function EntryContentBody({
         />
       </article>
       {/**
-       * 评论面板（`entry.detail.footer`）：文章/社交媒体/通知视图的正文详情也挂上，
-       * 让声明了 page 且条目 URL 命中主机后缀的评论插件（B 站 / YouTube / 知乎）在
-       * 非视频视图同样能展示。没有启用/不匹配时 PluginPanel 返回 null，不留空壳。
+       * 评论区（`entry.detail.footer`）：优先宿主内置评论区；无匹配评论 provider 时
+       * 回落旧 iframe 插件面板通道，两者都无则整块不渲染、不留空壳。
        * 宽度对齐正文栏，与阅读器排版一致。
        */}
       <div className="mx-auto w-full max-w-[clamp(45ch,60vw,65ch)] px-4 pb-8 sm:px-5">
@@ -403,8 +404,8 @@ export function EntryContentBody({
           }}
           selection={{ entryIds: [entry.id] }}
         />
-        <PluginPanel
-          surface="entry.detail.footer"
+        <EntryCommentSlot
+          key={entry.id}
           entry={{
             id: entry.id,
             title: entry.title,
@@ -412,6 +413,8 @@ export function EntryContentBody({
             feedId: entry.feedId,
             contentType: entry.contentType ?? undefined,
           }}
+          scrollNode={scrollNode ?? null}
+          onButtonVisibleChange={setCommentsButtonVisible}
         />
         {/* K0 · F1：详情页脚挂点；没有贡献时 AreaMount 返回 null */}
         <AreaMount
@@ -429,7 +432,9 @@ export function EntryContentBody({
         />
       )}
 
-      {scrollNode && showBackToTop && <BackToTopButton scrollNode={scrollNode} />}
+      {scrollNode && showBackToTop && !commentsButtonVisible && (
+        <BackToTopButton scrollNode={scrollNode} />
+      )}
     </div>
   );
 }

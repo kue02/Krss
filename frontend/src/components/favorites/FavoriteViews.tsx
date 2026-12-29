@@ -18,8 +18,8 @@ import { ArticleProse } from "@/components/entry-content/ArticleProse";
 import { PodcastPlayerPanel } from "@/components/podcast/PodcastPlayerPanel";
 import { HeadphonesIcon } from "@/components/ui/icons";
 import { WideIcon } from "@/components/ui/video-control-extras";
-import { PluginPanel } from "@/plugins/PluginPanel";
 import { PluginSidebar } from "@/plugins/PluginSidebar";
+import { EntryCommentSlot } from "@/components/comments/EntryComments";
 import type { Entry } from "@/types/api";
 import type { FavoriteItem } from "@/types/favorites";
 import { favoriteSourceMeta, formatFavoriteDate } from "./favorites-meta";
@@ -290,7 +290,7 @@ export function FavoriteVideoView({ item }: FavoriteViewProps) {
         entry={favoritePluginEntry(item)}
         selection={{ entryIds: [`favorite:${item.id}`] }}
       />
-      <PluginPanel surface="entry.detail.footer" entry={favoritePluginEntry(item)} />
+      <EntryCommentSlot key={`favorite:${item.id}`} entry={favoritePluginEntry(item)} />
     </div>
   );
 }
@@ -407,7 +407,7 @@ export function FavoritePodcastView({ item }: FavoriteViewProps) {
         entry={favoritePluginEntry(item)}
         selection={{ entryIds: [`favorite:${item.id}`] }}
       />
-      <PluginPanel surface="entry.detail.footer" entry={favoritePluginEntry(item)} />
+      <EntryCommentSlot key={`favorite:${item.id}`} entry={favoritePluginEntry(item)} />
     </div>
   );
 }
@@ -475,7 +475,7 @@ export function FavoriteArticleView({ item }: FavoriteViewProps) {
           entry={favoritePluginEntry(item)}
           selection={{ entryIds: [`favorite:${item.id}`] }}
         />
-        <PluginPanel surface="entry.detail.footer" entry={favoritePluginEntry(item)} />
+        <EntryCommentSlot key={`favorite:${item.id}`} entry={favoritePluginEntry(item)} />
       </div>
     </div>
   );
@@ -515,7 +515,7 @@ export function FavoriteOtherView({ item }: FavoriteViewProps) {
           entry={favoritePluginEntry(item)}
           selection={{ entryIds: [`favorite:${item.id}`] }}
         />
-        <PluginPanel surface="entry.detail.footer" entry={favoritePluginEntry(item)} />
+        <EntryCommentSlot key={`favorite:${item.id}`} entry={favoritePluginEntry(item)} />
       </div>
     </div>
   );
