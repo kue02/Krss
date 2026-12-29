@@ -99,6 +99,8 @@ type pluginManifest struct {
 	// Sync 同步源通用订阅能力声明（manifest "sync" 段）：订阅写操作、额外字段、文件夹约束、
 	// 新增订阅路由。宿主只按声明通用路由/渲染/校验，不解释字段语义。
 	Sync *plugin.SyncCapabilities `json:"sync,omitempty"`
+	// Events 插件订阅的宿主事件名（events.go）；缺省 = 不订阅，向后兼容。
+	Events []string `json:"events,omitempty"`
 	// I18n 插件自带字典：lang → key → 文案（K0 · F1）。宿主下发，贡献里用 {"$t":"key"} 引用。
 	I18n map[string]map[string]string `json:"i18n,omitempty"`
 	// Title 插件卡片标题的可选文本引用（审查 P2-10）：`{"$t":"key"}` 或普通字符串。
@@ -888,6 +890,7 @@ func (h *PluginHost) registerLocked(p *externalPluginProcess) error {
 	remote = plugin.AttachTitle(remote, p.manifest.Title)
 	remote = plugin.AttachIcon(remote, p.manifest.Icon)
 	remote = plugin.AttachPublicRoutes(remote, p.manifest.PublicRoutes)
+	remote = plugin.AttachEvents(remote, p.manifest.Events)
 	h.registry.Unregister(p.id) // 幂等：换一份适配器（旧 client 可能已死）
 	if err := h.registry.Register(remote); err != nil {
 		return fmt.Errorf("注册外部插件失败: %w", err)
