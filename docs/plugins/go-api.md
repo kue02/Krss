@@ -292,16 +292,16 @@ type Invoker      interface { Invoke(ctx context.Context, req InvokeRequest) (In
 
 除 `translate.text` 外，Provider 注册表（`ProviderProvider.Providers()`，`ProviderDescriptor.Kind`）支持以下类别；宿主在业务点解析「选中 Provider」，经通用能力派发入口调用，未选中 / 插件失败 / 超时回落内置逻辑，零回归。
 
-| Kind 常量 | 权限词 | 请求 / 响应类型 | 消费点 |
+| Kind 常量 | 权限词 | 请求 / 响应类型 | 宿主消费点 |
 | --- | --- | --- | --- |
-| `ProviderKindSummary` | `summary.generate` | `SummaryRequest` / `SummaryResponse` | 条目一句话摘要 |
-| `ProviderKindQuality` | `quality.judge` | `QualityRequest` / `QualityResponse` | 质量打分 judge |
-| `ProviderKindClassify` | `classify.tag` | `ClassifyRequest` / `ClassifyResponse` | 条目分类 / 打标 |
-| `ProviderKindASR` | `asr.transcribe` | `ASRRequest` / `ASRResponse` | 播客 / 音频转写 |
-| `ProviderKindTheme` | `theme.write`（既有） | 主题导入 / 应用 | 主题通道 |
-| `ProviderKindNotify` | `notify.send` | `NotifyRequest` / `NotifyResponse` | 通知 / 推送发送 |
+| `ProviderKindSummary` | `summary.generate` | `SummaryRequest` / `SummaryResponse` | 条目一句话摘要（`SummarizeLocal` 优先走选中插件，失败回落本地规则摘要） |
+| `ProviderKindQuality` | `quality.judge` | `QualityRequest` / `QualityResponse` | 质量打分 judge（`JudgeQuality` 优先走选中插件，失败回落内置模型） |
+| `ProviderKindClassify` | `classify.tag` | `ClassifyRequest` / `ClassifyResponse` | 入库前 `entry.classify` 阶段后调用；标签 / 保留建议写入流水线载荷（`plugin.classify.tags` / `plugin.classify.keep`）供下游阶段读取，不落新库字段 |
+| `ProviderKindASR` | `asr.transcribe` | `ASRRequest` / `ASRResponse` | 播客字幕生成：下载音频前先问选中插件，返回文本即落库；未选 / 失败回落既有云端 / 本机识别 |
+| `ProviderKindTheme` | `theme.write`（既有） | `ThemeRequest` / `ThemeResponse` | Provider 通道形态的主题供给；既有插件动作 `hostEffects` 主题落库路径不变 |
+| `ProviderKindNotify` | `notify.send` | `NotifyRequest` / `NotifyResponse` | 过滤规则命中条目后转发给选中通知通道；未选 / 失败只记日志，既有 webhook 与插件动作路径不变 |
 
-请求载荷经 `CapabilityRequest.Payload`（JSON）派发；响应 `Payload` 反序列化对应类型。`QualityResponse.Score` 兼容 0–1 与 0–100 口径。
+请求载荷经 `CapabilityRequest.Payload`（JSON）派发；响应 `Payload` 反序列化对应类型。`QualityResponse.Score` 兼容 0–1 与 0–100 口径。读路径单调用超时 3s，通知 10s，转写 30s；插件 panic / 超时 / 报文坏由宿主隔离记日志，不中断主流程。
 
 ## 宿主事件订阅
 
