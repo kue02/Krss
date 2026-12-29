@@ -52,9 +52,12 @@
 | `credentials` | 使用宿主站点凭证库：插件凭证接口（`credentialSites`）与 bridge `credentials.get/set`、`loginVerify.createSession/resume`（内嵌登录安全验证）的能力门；跨插件共享按站点一对多的账号。 |
 | `entries:read` | 读取条目（标题与摘要）；界面直调可拿到标题、链接、摘要，不含正文。 |
 | `entries:full` | 读取条目全文；在 `entries:read` 基础上包含正文，蕴含 `entries:read`。 |
+| `entries:write` | 写入条目状态：标记已读 / 未读 / 星标。 |
 | `feeds:read` | 读取订阅列表。 |
-| `feeds:write` | 修改订阅（合并 / 改地址）；不隐含 `feeds:read`，读也要显式声明。 |
+| `feeds:write` | 写入订阅：新建 / 修改（标题、地址、文件夹）/ 移动文件夹 / 删除；不隐含 `feeds:read`，读也要显式声明。 |
+| `folders:write` | 写入文件夹：新建 / 重命名 / 移动 / 删除。 |
 | `filters:read` | 读取过滤规则信息。 |
+| `filters:write` | 写入过滤规则：新建 / 修改 / 删除 / 启停。 |
 | `export` | 可通过 `InvokeResult.Files` 产出导出文件。 |
 | `network` | 访问网络（由宿主代抓，只限 `network.hosts` 声明的域名）；bridge `net.get` 与后端 `/api/plugins/:id/net` 都以此为门。 |
 | `sync.source` | 充当同步源（如自托管 Miniflux）：注册并处理 `sync.source` 能力，供宿主拉取（`op=pull`）与回写（`op=push`）订阅和条目状态；用户需在授权面板显式授权后宿主才会调用，详见 [sync-source.md](sync-source.md)。 |

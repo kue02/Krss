@@ -144,6 +144,68 @@ err = entryData.Delete(ctx, "kv", "hello")             // 不存在算成功
 - 约束：单值 ≤ 256KB、键 ≤ 200 字节、每插件键数有配额；覆盖写不占用新配额。
 - 零值不可用：`NewData()` 缺宿主注入的 `KRSS_PLUGIN_API/TOKEN/ID` 时，每次调用返回错误而不是 panic。
 
+## 宿主只读数据 / 凭证 / 写操作（sdk.Host）
+
+SDK 根包 `sdk.Host` 凭宿主注入的 `KRSS_PLUGIN_API/TOKEN/ID` 回调宿主；未注入时 `Usable()` 为 false，方法返回错误而不是 panic。读数据与写操作共用同一套插件令牌通道，路径落在 `/api/plugins/<自己>/host/...`，每类能力各有权限门（见 [protocol.md](protocol.md) 的宿主数据 / 凭证 / 写操作段）。
+
+只读：
+
+```go
+host := sdk.NewHost()
+unread := true
+
+feeds, _  := host.HostFeeds(ctx)                                  // feeds:read
+folders, _:= host.HostFolders(ctx)                                // feeds:read
+filters, _:= host.HostFilters(ctx)                                // filters:read
+entries, _:= host.HostEntries(ctx, plugin.HostEntriesQuery{
+    View:       "article",                                        // 目标四选一：View / FolderID / FilterID / FeedIDs
+    UnreadOnly: &unread,                                          // nil 不限 / true 未读 / false 已读
+    StarredOnly: true,                                            // 仅星标
+    Keyword:    "关键词",                                         // 仅全局视图或单订阅范围
+    Before:     "2026-12-29T00:00:00Z",
+    After:      "2026-12-01T00:00:00Z",
+    Offset:     0,
+    Limit:      50,
+})
+```
+
+站点凭证（`credentials` 权限；站点须在 manifest `credentialSites` 内）：
+
+```go
+values, _ := host.Credentials(ctx, "bilibili")                   // 未配置返回空 map
+_ = host.SaveCredentials(ctx, "bilibili", map[string]string{"cookie": "..."})
+```
+
+写操作（类型见 `sdk/plugin/hostwrite.go`，与宿主 API JSON 键一一对应）：
+
+```go
+// entries:write
+_ = host.MarkEntryRead(ctx, "7", true)
+_ = host.MarkEntryStarred(ctx, "7", true)
+
+// feeds:write
+feed, _ := host.CreateFeed(ctx, plugin.HostFeedInput{URL: "https://...", FolderID: "3"})
+title := "新标题"
+_ = host.UpdateFeed(ctx, "101", plugin.HostFeedUpdate{Title: &title})
+_ = host.MoveFeed(ctx, "101", "3")                               // 空串 = 根目录
+_ = host.DeleteFeed(ctx, "101")
+
+// folders:write
+folder, _ := host.CreateFolder(ctx, plugin.HostFolderInput{Name: "技术", ParentID: ""})
+folderName := "技术杂项"
+_ = host.UpdateFolder(ctx, "3", plugin.HostFolderUpdate{Name: &folderName})
+_ = host.MoveFolder(ctx, "3", "1")                               // 空串 = 根目录
+_ = host.DeleteFolder(ctx, "3")
+
+// filters:write
+filter, _ := host.CreateFilter(ctx, plugin.HostFilterInput{Name: "未读", Kind: "rule"})
+_ = host.UpdateFilter(ctx, "9", plugin.HostFilterInput{Name: "未读收藏"})
+_ = host.ToggleFilter(ctx, "9", true)
+_ = host.DeleteFilter(ctx, "9", false)                           // revert=true 撤销已施加动作
+```
+
+入参类型：`HostFeedInput` / `HostFeedUpdate` / `HostFolderInput` / `HostFolderUpdate` / `HostFilterInput`；`*Update` 中 nil 指针字段表示不修改。错误映射：未声明 / 未授权 403、实体不存在 404、参数非法 400，包装为 `*HostError`（带 `Status` / `Reason`）；宿主写服务暂不可用 503。
+
 ## 替换核心设施 Replaces
 
 `plugin.Meta.Replaces` 声明要接管的宿主核心设施（清单与授权口径见 [manifest.md](manifest.md) 的 [replaces](#replaces)）。SDK `plugin` 包提供词表与归一辅助：
