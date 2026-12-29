@@ -138,6 +138,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc(plugin.RouteTasks, s.task)
 	mux.HandleFunc(plugin.RouteRemoteAccess, s.remoteAccess)
 	mux.HandleFunc(plugin.RoutePublic, s.publicHTTP)
+	mux.HandleFunc(plugin.RouteEvents, s.event)
 	return mux
 }
 
@@ -221,6 +222,35 @@ func (s *server) task(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, result)
+}
+
+// event 宿主事件投递入口：POST /events。宿主只推送 manifest 里订阅的事件；
+// 插件没实现 EventHandler 回 404。事件处理出错由宿主隔离，这里只回传 error。
+func (s *server) event(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	handler, ok := s.plugin.(plugin.EventHandler)
+	if !ok {
+		writeError(w, http.StatusNotFound, errors.New("插件未实现事件处理器"))
+		return
+	}
+	var ev plugin.Event
+	if r.ContentLength > 0 {
+		if err := json.NewDecoder(r.Body).Decode(&ev); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	if ev.PluginID == "" {
+		ev.PluginID = s.pluginID()
+	}
+	if err := handler.HandleEvent(r.Context(), ev); err != nil {
+		writeJSON(w, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]string{})
 }
 
 type metaResponse struct {
