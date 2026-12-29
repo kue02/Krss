@@ -23,6 +23,7 @@ import {
 import { copyToClipboard } from "@/stores/toast-store";
 import { useUpdateFeedProxy, useProxySources } from "@/hooks/useProxySources";
 import { formatRelativeTime } from "@/lib/date-utils";
+import { InfoHint } from "@/components/settings/settings-primitives";
 import { buildFeedFolderOptions } from "@/lib/feed-folder-options";
 import { FeedFolderTreeSelect } from "./FeedFolderTreeSelect";
 import { getFeedArticleMode } from "@/lib/article-mode";
@@ -2022,17 +2023,20 @@ export function EditFeedDialog({
   const readingPane = (
     <div className="flex flex-col gap-3 md:gap-3.5">
       <section className={cn(cardClass, "divide-y divide-border/50 px-3.5 py-1 md:px-4")}>
-        {/* 正文打开方式：跟随全局 / 阅读模式（站内提取全文）/ 显示原文（RSS 原文）/ 原文网站（内嵌加载原站） */}
+        {/* 正文打开方式：显示RSS原文 / 跟随全局 / 阅读模式（站内提取全文）/ 原文网站（内嵌加载原站） */}
         <div className={rowClass}>
-          <span className={rowLabelClass}>{t("feeds.reader_mode")}</span>
+          <div className="flex items-center gap-0.5">
+            <span className={rowLabelClass}>{t("feeds.reader_mode")}</span>
+            <InfoHint text={t("feeds.reader_mode_hint")} />
+          </div>
           <PillChoiceGroup<"global" | FeedArticleMode>
             value={articleMode ?? "global"}
             onChange={(v) => changeArticleMode(v === "global" ? null : v)}
             ariaLabel={t("feeds.reader_mode")}
             options={[
+              { value: "rss", label: t("feeds.reader_mode_off") },
               { value: "global", label: t("feeds.follow_global") },
               { value: "reader", label: t("feeds.reader_mode_on") },
-              { value: "rss", label: t("feeds.reader_mode_off") },
               { value: "site", label: t("feeds.reader_mode_site") },
             ]}
           />

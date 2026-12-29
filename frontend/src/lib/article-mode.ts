@@ -23,7 +23,7 @@ export function getFeedArticleMode(
   return null;
 }
 
-/** 最终生效的正文打开方式：订阅级覆盖 > 全局 autoReadability（默认显示原文） */
+/** 最终生效的正文打开方式：订阅级覆盖 > 全局 autoReadability（默认显示RSS原文） */
 export function resolveFeedArticleMode(
   feed: FeedModeFields | null | undefined,
   globalAutoReadability: boolean | null | undefined,

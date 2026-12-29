@@ -274,7 +274,7 @@ export function EntryContent({
     entryId ? state.getStatus?.(entryId, targetLanguage)?.content : undefined,
   );
   // 正文打开方式三态：订阅级 articleMode 覆盖 > 全局 autoReadability（默认 rss）。
-  // reader=站内阅读模式；rss=显示原文（RSS 内容）；site=原文网站（内嵌原站）。
+  // reader=站内阅读模式；rss=显示RSS原文（RSS 内容）；site=原文网站（内嵌原站）。
   const activeFeed = entry
     ? feeds.find((feed) => feed.id === entry.feedId)
     : undefined;

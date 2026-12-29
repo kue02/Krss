@@ -819,6 +819,25 @@ describe("EditFeedDialog（三期：即时保存 / 层级文件夹 / 来自插�
     });
   });
 
+  it("正文打开方式：显示RSS原文排第一，标签旁带问号说明", () => {
+    renderDialog();
+    goToSection("feeds.edit_section_reading");
+
+    const label = screen.getByText("feeds.reader_mode");
+    const row = label.parentElement!.parentElement!;
+    expect(within(row).getByLabelText("common.more_info")).toBeTruthy();
+    const optionNames = within(row)
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label") || button.textContent?.trim())
+      .filter((name): name is string => Boolean(name?.startsWith("feeds.")));
+    expect(optionNames).toEqual([
+      "feeds.reader_mode_off",
+      "feeds.follow_global",
+      "feeds.reader_mode_on",
+      "feeds.reader_mode_site",
+    ]);
+  });
+
   it("AI / 阅读开关即时 PATCH 只发变更字段；失败回滚 + 错误条", async () => {
     renderDialog(
       buildFeed({

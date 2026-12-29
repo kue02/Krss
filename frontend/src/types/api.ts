@@ -82,7 +82,7 @@ export interface Feed {
   autoSummary?: boolean | null;
   /** 订阅级质量打分覆盖（issue #12）：null/undefined = 跟随全局类型范围 */
   qualityAutoScore?: boolean | null;
-  /** 正文打开方式：reader=阅读模式 rss=显示原文 site=原文网站 空=跟随全局（订阅级覆盖） */
+  /** 正文打开方式：reader=阅读模式 rss=显示RSS原文 site=原文网站 空=跟随全局（订阅级覆盖） */
   articleMode?: FeedArticleMode | null;
   /** 旧布尔字段（兼容旧备份/旧客户端）：readerMode=true 等价 articleMode=reader；读新字段优先 */
   readerMode?: boolean | null;
