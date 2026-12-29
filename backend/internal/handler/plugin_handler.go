@@ -140,7 +140,7 @@ type pluginCatalogItem struct {
 	Sections  []plugin.SettingsSection `json:"sections"`
 	// LastError 外部插件最近一次故障（非空 ⇒ UI 显示「已崩溃 / 起不来」）
 	LastError string `json:"lastError,omitempty"`
-	// Tier / Source 插件来源（builtin / official / thirdparty / community / local）
+	// Tier / Source 插件来源（builtin / official / thirdparty / local）
 	Tier   string `json:"tier,omitempty"`
 	Source string `json:"source,omitempty"`
 	// CredentialSites 插件声明要读的站点（契约 v2）；设置页据此渲染「站点凭证」输入框。
@@ -1488,9 +1488,9 @@ type pluginReadmeResponse struct {
 }
 
 // Market godoc
-// @Summary 官方插件市场清单（带本机安装 / 更新状态）
-// @Description 清单来自官方 registry（可用 KRSS_PLUGIN_MARKET_URL 换源）；installed / installedVersion / updateAvailable 按本机插件目录现算。
-// @Description 更新判定按语义版本比大小，不会把「源里更旧」也算成可更新。
+// @Summary 插件市场清单（官方 + 第三方插件仓，带本机安装 / 更新状态）
+// @Description 清单来自官方 registry（可用 KRSS_PLUGIN_MARKET_URL 换源）+ GitHub topic krss-plugin 第三方仓的 registry.json（tier=thirdparty，最佳努力合并）。
+// @Description installed / installedVersion / updateAvailable 按本机插件目录现算；更新判定按语义版本比大小，不会把「源里更旧」也算成可更新。
 // @Tags plugins
 // @Produce json
 // @Success 200 {object} pluginMarketResponse
@@ -1510,7 +1510,7 @@ func (h *PluginHandler) Market(c echo.Context) error {
 
 // SearchMarket godoc
 // @Summary 按关键字过滤插件市场（?q=）
-// @Description 官方清单按 id / 名称 / 描述过滤；同时尽力并入带 krss-plugin topic 的社区仓（失败只记日志，不影响官方结果）。
+// @Description 在市场清单（官方 / 配置源 + GitHub topic 第三方仓）里按 id / 名称 / 描述过滤。
 // @Tags plugins
 // @Produce json
 // @Param q query string false "关键字（留空 = 全部）"
@@ -1557,7 +1557,7 @@ type pluginMarketInstallRequest struct {
 
 // InstallFromMarket godoc
 // @Summary 从插件市场安装或更新一个插件
-// @Description 服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；更新时先归档旧目录、失败回滚，插件数据与设置保留。
+// @Description 服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；第三方来源不要求官方公钥签名，但仍校验 sha256。更新时先归档旧目录、失败回滚，插件数据与设置保留。
 // @Description 包内 manifest.id 必须与索引 id 一致，否则拒绝并清理。
 // @Tags plugins
 // @Accept json

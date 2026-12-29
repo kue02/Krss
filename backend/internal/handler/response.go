@@ -141,8 +141,6 @@ func writeServiceError(c echo.Context, err error) error {
 		return c.JSON(http.StatusConflict, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginMarketNotFound):
 		return c.JSON(http.StatusNotFound, errorResponse{Error: err.Error()})
-	case errors.Is(err, service.ErrPluginMarketNotInstallable):
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginMarketNoPlatform):
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginMarketChecksum):
