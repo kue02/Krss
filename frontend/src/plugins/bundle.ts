@@ -1,19 +1,34 @@
 import type { MarketBundleMember, MarketPlugin } from "@/plugins/api";
 import type { PluginMeta } from "@/plugins/types";
 
-/** 插件包成员的解析结果：市场插件条目 + 本机安装态 + 可执行动作。 */
+/** 成员不可用原因（与普通市场插件的拦截口径一致）：
+ * - sourceFailed：成员链接对应的来源拉取失败（`member.error`）；
+ * - missing：后端在该来源 registry 里没找到插件（`member.plugin` 为 null）；
+ * - incompatible：插件与当前宿主版本不兼容（`compatibility.compatible === false`）；
+ * - notInstallable：市场条目没有当前平台可安装的包；
+ * - minVersion：市场版本不满足成员 `minVersion`（或已装低于要求且无可更新版本）。 */
+export type BundleMemberUnavailable =
+  | "sourceFailed"
+  | "missing"
+  | "incompatible"
+  | "notInstallable"
+  | "minVersion";
+
+/** 插件包成员的解析结果：后端解析出的市场插件条目 + 本机安装态 + 可执行动作。 */
 export type BundleMemberResolution = {
   member: MarketBundleMember;
-  /** 按 id 在市场里解析到的插件条目；来源里没有则为 null */
+  /** 后端解析到的插件条目；来源不可用 / 未找到时为 null */
   plugin: MarketPlugin | null;
+  /** 成员 URL 片段里的插件 id（兜底 `plugin.id`）：供卡片 key / 行测试号 / 展示 */
+  id: string;
+  /** 成员链接解出的 base registry 地址；缺失时回落 `plugin.source`（安装时透传） */
+  source?: string;
   /** 是否已安装（本机清单优先，市场状态兜底） */
   installed: boolean;
   installedVersion?: string;
   /** 已装但低于插件包要求的 minVersion，且市场有更新的版本可装 */
   needsUpdate: boolean;
-  /** 不可安装的原因：missing = 来源未配置；minVersion = 没有满足最低版本的市场版本；
-   * notInstallable = 市场条目没有当前平台可安装的包（如社区仓库条目） */
-  unavailable?: "missing" | "minVersion" | "notInstallable";
+  unavailable?: BundleMemberUnavailable;
   /** 现在可以点安装 / 更新 */
   installable: boolean;
 };
@@ -96,42 +111,123 @@ export function isVersionAtLeast(version?: string, minVersion?: string): boolean
 }
 
 /**
- * 解析插件包的成员状态：成员按 id 在市场插件条目里解析，找不到 = 来源未配置。
+ * 解析成员链接：`https://.../registry.json#<plugin-id>`。
+ * 返回 base registry 地址与片段 id；链接非法 / 片段为空时返回 null。
+ */
+export function parseBundleMemberURL(
+  url: string,
+): { registry: string; id: string } | null {
+  const raw = (url ?? "").trim();
+  if (!raw) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  let fragment = parsed.hash.replace(/^#/, "");
+  if (!fragment) return null;
+  try {
+    fragment = decodeURIComponent(fragment);
+  } catch {
+    // 片段是非法百分号编码：保留原始片段，不抛错。
+  }
+  const hashIndex = raw.indexOf("#");
+  const registry = hashIndex >= 0 ? raw.slice(0, hashIndex) : raw;
+  return { registry, id: fragment };
+}
+
+/** 成员展示 / 定位用 id：URL 片段优先，兜底后端解析出的 `plugin.id`。 */
+export function bundleMemberID(member: MarketBundleMember): string {
+  return parseBundleMemberURL(member.url)?.id ?? member.plugin?.id ?? "";
+}
+
+/** 成员安装来源：URL 解出的 base registry 优先，兜底 `plugin.source`。 */
+export function bundleMemberSource(member: MarketBundleMember): string | undefined {
+  return parseBundleMemberURL(member.url)?.registry || member.plugin?.source || undefined;
+}
+
+/**
+ * 解析插件包的成员状态：直接消费后端附在成员上的 `plugin`，不再按 id 在市场清单里猜来源。
  * - 已装且满足 minVersion：已安装（不自动更新）；
- * - 已装但低于 minVersion 且市场有更高版本：needsUpdate（可点更新）；
- * - 未装且市场版本满足 minVersion：installable；
- * - 未装但找不到条目 / 市场版本不够：unavailable。
+ * - 已装但低于 minVersion 且市场有满足要求的更新版本：needsUpdate（可点更新）；
+ * - 未装且市场版本满足 minVersion、兼容、有平台包：installable；
+ * - 来源失败 / 无条目 / 不兼容 / 无平台包 / 版本不够：unavailable。
  */
 export function resolveBundleMembers(
   bundle: MarketPlugin,
-  marketPlugins: Map<string, MarketPlugin>,
   installed: Map<string, PluginMeta>,
 ): BundleMemberResolution[] {
   return (bundle.plugins ?? []).map((member) => {
-    const plugin = marketPlugins.get(member.id) ?? null;
-    const local = installed.get(member.id);
+    const parsed = parseBundleMemberURL(member.url);
+    const plugin = member.plugin ?? null;
+    const id = parsed?.id ?? plugin?.id ?? "";
+    const source = parsed?.registry || plugin?.source || undefined;
+    const local = id ? installed.get(id) : undefined;
     const installedVersion = local?.version ?? plugin?.installedVersion;
     const isInstalled = local !== undefined || Boolean(plugin?.installed);
+    const incompatible = plugin?.compatibility?.compatible === false;
+    const noPlatforms = plugin
+      ? Object.keys(plugin.platforms ?? {}).length === 0
+      : true;
+
+    const base = { member, plugin, id, source };
+
+    if (member.error) {
+      return {
+        ...base,
+        installed: false,
+        needsUpdate: false,
+        unavailable: "sourceFailed",
+        installable: false,
+      };
+    }
+    if (!plugin) {
+      return {
+        ...base,
+        installed: false,
+        needsUpdate: false,
+        unavailable: "missing",
+        installable: false,
+      };
+    }
+    if (incompatible) {
+      return {
+        ...base,
+        installed: isInstalled,
+        installedVersion,
+        needsUpdate: false,
+        unavailable: "incompatible",
+        installable: false,
+      };
+    }
+    if (noPlatforms) {
+      return {
+        ...base,
+        installed: isInstalled,
+        installedVersion,
+        needsUpdate: false,
+        unavailable: "notInstallable",
+        installable: false,
+      };
+    }
     if (isInstalled) {
       if (isVersionAtLeast(installedVersion, member.minVersion)) {
         return {
-          member,
-          plugin,
+          ...base,
           installed: true,
           installedVersion,
           needsUpdate: false,
           installable: false,
         };
       }
-      // 已装版本不满足要求：只有市场版本本身满足 minVersion 且比已装新时才给出更新动作。
+      // 已装版本不满足要求：目标版本满足 minVersion 且比已装新时才给出更新动作。
       if (
-        plugin &&
         isVersionAtLeast(plugin.version, member.minVersion) &&
         compareVersions(plugin.version, installedVersion) > 0
       ) {
         return {
-          member,
-          plugin,
+          ...base,
           installed: true,
           installedVersion,
           needsUpdate: true,
@@ -139,8 +235,7 @@ export function resolveBundleMembers(
         };
       }
       return {
-        member,
-        plugin,
+        ...base,
         installed: true,
         installedVersion,
         needsUpdate: false,
@@ -148,30 +243,9 @@ export function resolveBundleMembers(
         installable: false,
       };
     }
-    if (!plugin) {
-      return {
-        member,
-        plugin: null,
-        installed: false,
-        needsUpdate: false,
-        unavailable: "missing",
-        installable: false,
-      };
-    }
-    if (Object.keys(plugin.platforms ?? {}).length === 0) {
-      return {
-        member,
-        plugin,
-        installed: false,
-        needsUpdate: false,
-        unavailable: "notInstallable",
-        installable: false,
-      };
-    }
     if (!isVersionAtLeast(plugin.version, member.minVersion)) {
       return {
-        member,
-        plugin,
+        ...base,
         installed: false,
         needsUpdate: false,
         unavailable: "minVersion",
@@ -179,8 +253,7 @@ export function resolveBundleMembers(
       };
     }
     return {
-      member,
-      plugin,
+      ...base,
       installed: false,
       needsUpdate: false,
       installable: true,
