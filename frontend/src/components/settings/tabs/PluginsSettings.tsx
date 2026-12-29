@@ -1578,6 +1578,7 @@ export function PluginsSettings() {
         <Button
           size="sm"
           variant="primary"
+          className="h-11 sm:h-8"
           isDisabled={actionsDisabled}
           onPress={() => requestBundleInstall(item, progress.pending, true)}
         >
@@ -1596,6 +1597,7 @@ export function PluginsSettings() {
           <Button
             size="sm"
             variant="primary"
+            className="h-11 sm:h-8"
             isDisabled={actionsDisabled}
             onPress={() => void addBundleToInstalled(item)}
           >
@@ -1608,7 +1610,7 @@ export function PluginsSettings() {
       // 已装齐且有安装记录：头部已显示「全部已安装」，底部不再放一个不可点的重复按钮。
     } else {
       mainAction = (
-        <Button size="sm" variant="primary" isDisabled>
+        <Button size="sm" variant="primary" className="h-11 sm:h-8" isDisabled>
           {t("plugins.market_unavailable")}
         </Button>
       );
@@ -1849,6 +1851,7 @@ export function PluginsSettings() {
                             variant={
                               res.needsUpdate ? "secondary" : "primary"
                             }
+                            className="h-11 sm:h-8"
                             isDisabled={actionsDisabled}
                             onPress={() =>
                               requestBundleInstall(item, [res], false)
@@ -1905,7 +1908,7 @@ export function PluginsSettings() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-8 gap-1.5 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      className="h-11 gap-1.5 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive sm:h-8"
                       isDisabled={actionsDisabled || removingSource}
                       onPress={() => {
                         setUninstallBundleMode("keep");
@@ -1923,7 +1926,7 @@ export function PluginsSettings() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-8 gap-1.5 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      className="h-11 gap-1.5 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive sm:h-8"
                       isDisabled={actionsDisabled || removingSource}
                       onPress={() => setPendingRemoveSource(item)}
                     >
@@ -2912,6 +2915,7 @@ export function PluginsSettings() {
                 <Button
                   size="sm"
                   variant="outline"
+                  className="h-11 sm:h-8"
                   onPress={() => setPendingBundleInstall(null)}
                 >
                   {t("actions.cancel")}
@@ -2919,6 +2923,7 @@ export function PluginsSettings() {
                 <Button
                   size="sm"
                   variant="primary"
+                  className="h-11 sm:h-8"
                   isDisabled={
                     Object.keys(bundleBusy).length > 0 ||
                     bundleRecordBusyId !== null
@@ -3033,6 +3038,7 @@ export function PluginsSettings() {
                 <Button
                   size="sm"
                   variant="outline"
+                  className="h-11 sm:h-8"
                   onPress={() => {
                     setPendingBundleUninstall(null);
                     setUninstallBundleMode("keep");
@@ -3047,6 +3053,7 @@ export function PluginsSettings() {
                       ? "danger"
                       : "primary"
                   }
+                  className="h-11 sm:h-8"
                   onPress={() => void confirmUninstallBundle()}
                 >
                   {uninstallBundleMode === "members" && hasUninstallMembers
@@ -3083,6 +3090,7 @@ export function PluginsSettings() {
                 <Button
                   size="sm"
                   variant="outline"
+                  className="h-11 sm:h-8"
                   onPress={() => setPendingRemoveSource(null)}
                 >
                   {t("actions.cancel")}
@@ -3090,6 +3098,7 @@ export function PluginsSettings() {
                 <Button
                   size="sm"
                   variant="danger"
+                  className="h-11 sm:h-8"
                   isDisabled={removingBundleUrl !== null}
                   onPress={() => void submitRemoveSource()}
                 >

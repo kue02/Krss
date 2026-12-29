@@ -1668,7 +1668,13 @@ describe("设置 → 插件（55-8）", () => {
       const card = await screen.findByTestId(
         "plugin-bundle-item-builtin:starter",
       );
+      expect(
+        within(card).getAllByText("plugins.bundle_all_installed"),
+      ).toHaveLength(1);
       fireEvent.click(card);
+      expect(
+        within(card).getAllByText("plugins.bundle_all_installed"),
+      ).toHaveLength(1);
       fireEvent.click(
         await screen.findByText("plugins.bundle_uninstall"),
       );
@@ -1679,6 +1685,12 @@ describe("设置 → 插件（55-8）", () => {
       expect(
         screen.getByText("plugins.bundle_uninstall_members(count=1)"),
       ).toBeTruthy();
+      // 默认保留插件包记录时是普通主操作，不是破坏性操作；底部也不再重复「全部已安装」按钮。
+      const keepConfirm = screen
+        .getByText("plugins.bundle_uninstall_confirm_keep")
+        .closest("button");
+      expect(keepConfirm?.className).toContain("button--primary");
+      expect(keepConfirm?.className).not.toContain("button--danger");
       // 默认保留已装插件。
       fireEvent.click(screen.getByText("plugins.bundle_uninstall_confirm_keep"));
       await waitFor(() =>
@@ -1727,6 +1739,10 @@ describe("设置 → 插件（55-8）", () => {
       fireEvent.click(
         await screen.findByText("plugins.bundle_uninstall_members(count=1)"),
       );
+      const memberConfirm = screen
+        .getByText("plugins.bundle_uninstall_confirm_members")
+        .closest("button");
+      expect(memberConfirm?.className).toContain("button--danger");
       fireEvent.click(
         screen.getByText("plugins.bundle_uninstall_confirm_members"),
       );
