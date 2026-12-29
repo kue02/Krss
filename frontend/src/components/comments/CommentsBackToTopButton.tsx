@@ -12,6 +12,8 @@ const TOP_THRESHOLD = 48;
 interface CommentsBackToTopButtonProps {
   commentRootRef: RefObject<HTMLElement | null>;
   scrollNode?: HTMLElement | null;
+  /** 显隐状态上报：宿主据此隐藏旧的单段式回顶按钮，避免两个悬浮圆钮叠压。 */
+  onVisibleChange?: (visible: boolean) => void;
 }
 
 /**
@@ -24,6 +26,7 @@ interface CommentsBackToTopButtonProps {
 export function CommentsBackToTopButton({
   commentRootRef,
   scrollNode,
+  onVisibleChange,
 }: CommentsBackToTopButtonProps) {
   const { t } = useTranslation();
   const [stage, setStage] = useState<Stage>("stage1");
@@ -62,6 +65,10 @@ export function CommentsBackToTopButton({
   }, [scroller]);
 
   const hidden = !rootOutOfView || atTop;
+
+  useEffect(() => {
+    onVisibleChange?.(!hidden);
+  }, [hidden, onVisibleChange]);
 
   const handleClick = () => {
     const reduce =

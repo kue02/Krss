@@ -447,6 +447,7 @@ export function PodcastDetail({
                 selection={{ entryIds: [entry.id] }}
               />
               <EntryCommentSlot
+                key={entry.id}
                 entry={{
                   id: entry.id,
                   title: entry.title,

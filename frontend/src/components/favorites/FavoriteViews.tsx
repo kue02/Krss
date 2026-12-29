@@ -290,7 +290,7 @@ export function FavoriteVideoView({ item }: FavoriteViewProps) {
         entry={favoritePluginEntry(item)}
         selection={{ entryIds: [`favorite:${item.id}`] }}
       />
-      <EntryCommentSlot entry={favoritePluginEntry(item)} />
+      <EntryCommentSlot key={`favorite:${item.id}`} entry={favoritePluginEntry(item)} />
     </div>
   );
 }
@@ -407,7 +407,7 @@ export function FavoritePodcastView({ item }: FavoriteViewProps) {
         entry={favoritePluginEntry(item)}
         selection={{ entryIds: [`favorite:${item.id}`] }}
       />
-      <EntryCommentSlot entry={favoritePluginEntry(item)} />
+      <EntryCommentSlot key={`favorite:${item.id}`} entry={favoritePluginEntry(item)} />
     </div>
   );
 }
@@ -475,7 +475,7 @@ export function FavoriteArticleView({ item }: FavoriteViewProps) {
           entry={favoritePluginEntry(item)}
           selection={{ entryIds: [`favorite:${item.id}`] }}
         />
-        <EntryCommentSlot entry={favoritePluginEntry(item)} />
+        <EntryCommentSlot key={`favorite:${item.id}`} entry={favoritePluginEntry(item)} />
       </div>
     </div>
   );
@@ -515,7 +515,7 @@ export function FavoriteOtherView({ item }: FavoriteViewProps) {
           entry={favoritePluginEntry(item)}
           selection={{ entryIds: [`favorite:${item.id}`] }}
         />
-        <EntryCommentSlot entry={favoritePluginEntry(item)} />
+        <EntryCommentSlot key={`favorite:${item.id}`} entry={favoritePluginEntry(item)} />
       </div>
     </div>
   );

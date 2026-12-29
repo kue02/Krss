@@ -85,6 +85,8 @@ export function EntryContentBody({
   useListQualityLabels({ entries: [entry], enabled: true, resetKey: entry.id });
   const qualityLabel = useQualityStore((state) => state.labels[entry.id]);
   const [iconFailed, setIconFailed] = useState(false);
+  // 评论区两段式回顶按钮可见时，隐藏旧的单段式回顶按钮，避免两个悬浮圆钮叠压。
+  const [commentsButtonVisible, setCommentsButtonVisible] = useState(false);
   useEffect(() => {
     setIconFailed(false);
   }, [entry.feedId, sourceFeed?.iconPath]);
@@ -403,6 +405,7 @@ export function EntryContentBody({
           selection={{ entryIds: [entry.id] }}
         />
         <EntryCommentSlot
+          key={entry.id}
           entry={{
             id: entry.id,
             title: entry.title,
@@ -411,6 +414,7 @@ export function EntryContentBody({
             contentType: entry.contentType ?? undefined,
           }}
           scrollNode={scrollNode ?? null}
+          onButtonVisibleChange={setCommentsButtonVisible}
         />
         {/* K0 · F1：详情页脚挂点；没有贡献时 AreaMount 返回 null */}
         <AreaMount
@@ -428,7 +432,9 @@ export function EntryContentBody({
         />
       )}
 
-      {scrollNode && showBackToTop && <BackToTopButton scrollNode={scrollNode} />}
+      {scrollNode && showBackToTop && !commentsButtonVisible && (
+        <BackToTopButton scrollNode={scrollNode} />
+      )}
     </div>
   );
 }

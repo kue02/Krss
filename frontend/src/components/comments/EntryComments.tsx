@@ -28,11 +28,18 @@ export interface CommentSlotEntry {
 interface EntryCommentsProps {
   entry: CommentSlotEntry;
   scrollNode?: HTMLElement | null;
+  /** 两段式按钮显隐上报：宿主据此隐藏旧单段式回顶按钮。 */
+  onButtonVisibleChange?: (visible: boolean) => void;
   /** 宿主评论 provider 未命中 / 接口不可用时回落的旧 iframe 兼容通道 */
   legacyFallback?: ReactNode;
 }
 
-export function EntryComments({ entry, scrollNode, legacyFallback }: EntryCommentsProps) {
+export function EntryComments({
+  entry,
+  scrollNode,
+  onButtonVisibleChange,
+  legacyFallback,
+}: EntryCommentsProps) {
   const [status, setStatus] = useState<Status>("loading");
   const [provider, setProvider] = useState<CommentProviderMeta | undefined>();
   const [sorts, setSorts] = useState<string[]>([]);
@@ -184,7 +191,11 @@ export function EntryComments({ entry, scrollNode, legacyFallback }: EntryCommen
           <div className="h-3 w-2/3 rounded-md bg-secondary/60" />
         </div>
       )}
-      <CommentsBackToTopButton commentRootRef={rootRef} scrollNode={scrollNode} />
+      <CommentsBackToTopButton
+        commentRootRef={rootRef}
+        scrollNode={scrollNode}
+        onVisibleChange={onButtonVisibleChange}
+      />
     </section>
   );
 }
@@ -196,14 +207,17 @@ export function EntryComments({ entry, scrollNode, legacyFallback }: EntryCommen
 export function EntryCommentSlot({
   entry,
   scrollNode,
+  onButtonVisibleChange,
 }: {
   entry: CommentSlotEntry;
   scrollNode?: HTMLElement | null;
+  onButtonVisibleChange?: (visible: boolean) => void;
 }) {
   return (
     <EntryComments
       entry={entry}
       scrollNode={scrollNode ?? null}
+      onButtonVisibleChange={onButtonVisibleChange}
       legacyFallback={<PluginPanel surface="entry.detail.footer" entry={entry} />}
     />
   );

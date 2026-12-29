@@ -673,6 +673,7 @@ export function VideoDetail({
             />
             {/* 评论区：优先宿主内置评论区；无匹配 provider 时回落旧 iframe 插件面板通道。 */}
             <EntryCommentSlot
+              key={entry.id}
               entry={{
                 id: entry.id,
                 title: entry.title,
