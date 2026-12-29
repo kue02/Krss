@@ -107,7 +107,7 @@ function PluginTierBadges({ tier, reviewed }: { tier?: string; reviewed?: boolea
   if (!meta) return null;
   const TierIcon = meta.icon;
   return (
-    <span className="inline-flex flex-wrap items-center gap-1">
+    <span data-testid="plugin-tier-badges" className="inline-flex flex-wrap items-center gap-1">
       <Chip
         size="sm"
         variant="tertiary"

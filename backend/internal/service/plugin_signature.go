@@ -262,7 +262,8 @@ func (s *pluginService) verifyMarketPackage(ctx context.Context, platform Market
 	err := verifyPackageSignature(keys, platform.Signature, pluginID, version, platformKey(), sha256Hex, pkg)
 	// 非官方来源（community / local / builtin）：宿主内置官方公钥不适用于社区作者，
 	// 未签名 / 未信任 keyId 按未签名放行；签名命中信任公钥但验不过仍拒绝。
-	if tier != tierOfficial {
+	// 空 / 未标注 tier 不豁免（走官方严格路径），与 downloadAndVerify 的官方口径一致。
+	if isSignatureExemptTier(tier) {
 		switch {
 		case errors.Is(err, ErrPluginSignatureMissing):
 			if policy != signingPolicyOff {

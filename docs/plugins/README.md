@@ -48,7 +48,7 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 }
 ```
 
-匹配规则：`repo`（owner/repo，大小写不敏感）+ `id` + `versions` 中的版本三者同时命中才算已审核；只按 id 不命中；`repo` 为空视为未审核。`repo` 由宿主按来源推导（`raw.githubusercontent.com/<owner>/<repo>/...` 或 `KRSS_PLUGIN_RAW_BASE` 同构路径、`github.com/<owner>/<repo>`、topic 仓 `full_name`，额外源路径含 `/<owner>/<repo>/<branch>/registry.json` 语义时取前两段），不读 registry / 插件自报。已安装插件按已安装版本实时比对；市场条目按清单版本比对。清单拉取失败按空清单降级：市场照常可用，所有社区插件视为未审核，不会拖垮整个市场。清单内存缓存成功 5 分钟、失败 30 秒短 TTL，避免每次打开插件页都打网络。`reviewed` 标记仅作展示，不构成信任保证；审核状态与签名门禁是两条独立链路。
+`version` 仅接受 `1`；其它版本按空清单降级并记 warn，不接受未知版本结构。匹配规则：`repo`（owner/repo，大小写不敏感）+ `id` + `versions` 中的版本三者同时命中才算已审核；只按 id 不命中；`repo` 为空视为未审核。`repo` 由宿主按来源推导（`raw.githubusercontent.com/<owner>/<repo>/...` 或 `KRSS_PLUGIN_RAW_BASE` 同构路径、`github.com/<owner>/<repo>`、topic 仓 `full_name`，额外源路径含 `/<owner>/<repo>/<branch>/registry.json` 语义时取前两段），不读 registry / 插件自报。已安装插件按已安装版本实时比对；市场条目按清单版本比对。清单拉取失败按空清单降级：市场照常可用，所有社区插件视为未审核，不会拖垮整个市场。清单内存缓存成功 5 分钟、失败 30 秒短 TTL，避免每次打开插件页都打网络。`reviewed` 标记仅作展示，不构成信任保证；审核状态与签名门禁是两条独立链路。
 
 #### registry 平台条目与包签名
 

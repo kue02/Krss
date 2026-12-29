@@ -70,6 +70,30 @@ func normalizeTier(v string) string {
 	return strings.TrimSpace(v)
 }
 
+// isOfficialTier 判定是否走官方严格路径（校验 / 签名门禁按官方口径）：显式 official，
+// 或空 / 未标注 tier（按基线保守语义归官方严格，不当非官方豁免）。
+func isOfficialTier(tier string) bool {
+	tier = strings.TrimSpace(tier)
+	if tier == "" {
+		return true
+	}
+	return normalizeTier(tier) == tierOfficial
+}
+
+// isSignatureExemptTier 判定是否豁免宿主内置官方公钥签名：仅 community / local / builtin；
+// 空 tier 与官方源不豁免（走官方严格路径）。
+func isSignatureExemptTier(tier string) bool {
+	tier = strings.TrimSpace(tier)
+	if tier == "" {
+		return false
+	}
+	switch normalizeTier(tier) {
+	case tierCommunity, tierLocal, tierBuiltin:
+		return true
+	}
+	return false
+}
+
 // 市场相关错误。
 var (
 	ErrPluginMarketUnavailable = errors.New("插件市场不可用")
@@ -245,22 +269,26 @@ func marketHosts(it marketItem) []string {
 }
 
 // tierForSource 由安装来源反推档次（source 存 registry 地址或 builtin/official 标记）。
-// 旧数据里的 thirdparty 口径归一为 community。
+// 旧数据里的 thirdparty 口径归一为 community；统一走 normalizeTier 归一化，避免两套口径漂移。
 func (s *pluginService) tierForSource(source string) string {
+	var raw string
 	switch source {
 	case "":
-		return tierLocal
+		raw = tierLocal
 	case tierBuiltin:
-		return tierBuiltin
+		raw = tierBuiltin
 	case tierOfficial:
-		return tierOfficial
+		raw = tierOfficial
 	case tierCommunity, "thirdparty": // 旧口径 thirdparty 归一为 community
-		return tierCommunity
+		raw = tierCommunity
+	default:
+		if urls := s.marketRegistryURLs(); len(urls) > 0 && source == urls[0] {
+			raw = tierOfficial
+		} else {
+			raw = tierCommunity
+		}
 	}
-	if urls := s.marketRegistryURLs(); len(urls) > 0 && source == urls[0] {
-		return tierOfficial
-	}
-	return tierCommunity
+	return normalizeTier(raw)
 }
 
 // FetchPluginMarkets 按顺序拉多个源并合并：同 id 以先出现者为准（顺序即优先级），
@@ -595,15 +623,15 @@ type topicRepo struct {
 	StargazersCount int    `json:"stargazers_count"`
 }
 
-// FetchThirdPartyPlugins 从 GitHub topic 发现社区插件（纯函数式，便于单测）。
+// FetchCommunityPlugins 从 GitHub topic 发现社区插件（纯函数式，便于单测）。
 // 每个仓库读取默认分支根目录的 registry.json（与官方仓同格式），条目标 tier=community、
 // Source=该 registry 地址、Repo=仓 full_name；仓库没有 registry.json 时退化为仓库级条目（无平台包，仅展示）。
-func FetchThirdPartyPlugins(ctx context.Context, client *http.Client, url, rawBase string) ([]MarketItem, error) {
-	return fetchThirdPartyPlugins(ctx, client, url, "", rawBase)
+func FetchCommunityPlugins(ctx context.Context, client *http.Client, url, rawBase string) ([]MarketItem, error) {
+	return fetchCommunityPlugins(ctx, client, url, "", rawBase)
 }
 
-// fetchThirdPartyPlugins 同 FetchThirdPartyPlugins，可带 GitHub token（提高速率上限 / 私有 topic）。
-func fetchThirdPartyPlugins(ctx context.Context, client *http.Client, url, token, rawBase string) ([]MarketItem, error) {
+// fetchCommunityPlugins 同 FetchCommunityPlugins，可带 GitHub token（提高速率上限 / 私有 topic）。
+func fetchCommunityPlugins(ctx context.Context, client *http.Client, url, token, rawBase string) ([]MarketItem, error) {
 	repos, err := fetchTopicRepos(ctx, client, url, token)
 	if err != nil {
 		return nil, err
@@ -788,7 +816,7 @@ func (s *pluginService) appendTopicMarketItems(ctx context.Context, client *http
 		return base
 	}
 	rawBase := strings.TrimRight(strings.TrimSpace(s.resolveRawBase()), "/")
-	community, err := fetchThirdPartyPlugins(ctx, client, topicURL, s.githubToken(ctx), rawBase)
+	community, err := fetchCommunityPlugins(ctx, client, topicURL, s.githubToken(ctx), rawBase)
 	if err != nil {
 		slog.Warn("plugin market: 社区仓 topic 发现失败，忽略", "err", err)
 		return base
@@ -915,7 +943,8 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 		client = &guarded
 	}
 	// 官方包必须带 sha256：索引被替换就等于「远程直接执行任意二进制」，不能因为字段缺了就放行。
-	raw, err := downloadAndVerify(ctx, client, pf, target.Tier == "official" || target.Tier == "")
+	// 空 / 未标注 tier 按官方严格路径（isOfficialTier），与签名豁免口径一致。
+	raw, err := downloadAndVerify(ctx, client, pf, isOfficialTier(target.Tier))
 	if err != nil {
 		return nil, err
 	}

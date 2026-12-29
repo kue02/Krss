@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -111,6 +112,9 @@ type pluginService struct {
 	marketURL    string
 	marketClient *http.Client
 	market       marketCache
+	// reviewed 审核清单实例级缓存（按实例隔离；互斥锁保证并发安全，见 plugin_review.go）。
+	reviewedMu    sync.Mutex
+	reviewedCache *reviewedList
 	// topicURL GitHub topic 发现（社区插件仓）。空=默认接口；"off"=关闭。
 	topicURL string
 	// marketRawBase 社区 topic 仓原始文件根地址（显式配置；缺省再回退环境变量 KRSS_PLUGIN_RAW_BASE，
@@ -655,7 +659,6 @@ func (s *pluginService) Catalog(ctx context.Context) ([]plugin.CatalogItem, erro
 	}
 	// 来源（契约 v2）：已安装清单也带 tier/source/repo/reviewed，界面就能显示
 	// 「官方 / 社区 / 本地」徽章与审核标记。tier 由来源反推，插件自报无效。
-	reviewedList := s.loadReviewed(ctx)
 	for i := range items {
 		if items[i].Builtin {
 			items[i].Tier = tierBuiltin
@@ -679,7 +682,20 @@ func (s *pluginService) Catalog(ctx context.Context) ([]plugin.CatalogItem, erro
 		items[i].Source = source
 		items[i].Tier = s.tierForSource(source)
 		items[i].Repo = repo
-		items[i].Reviewed = reviewedMatches(reviewedList.entries, repo, items[i].ID, items[i].Version)
+	}
+	// reviewed 标记只对社区（community）条目展示；仅当确实存在需要判定的已安装社区插件时
+	// 才拉取审核清单。迁移 / 启停 / 卸载等通用 Catalog 路径在冷缓存、无社区插件时不出网，
+	// 避免冷启动一次网络请求；其余条目 reviewed 保持零值（未审核）。
+	if reviewedNeeded := slices.ContainsFunc(items, func(it plugin.CatalogItem) bool {
+		return it.Tier == tierCommunity
+	}); reviewedNeeded {
+		reviewedList := s.loadReviewed(ctx)
+		for i := range items {
+			if items[i].Tier != tierCommunity {
+				continue
+			}
+			items[i].Reviewed = reviewedMatches(reviewedList.entries, items[i].Repo, items[i].ID, items[i].Version)
+		}
 	}
 	return items, nil
 }

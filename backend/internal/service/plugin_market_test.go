@@ -135,11 +135,11 @@ func TestFetchPluginMarket_DefaultTierOfficial(t *testing.T) {
 	require.Equal(t, "official", items[0].Tier)
 }
 
-func TestFetchThirdPartyPlugins_ReadsRegistryAndFallsBack(t *testing.T) {
+func TestFetchCommunityPlugins_ReadsRegistryAndFallsBack(t *testing.T) {
 	topic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "application/vnd.github+json", r.Header.Get("Accept"))
 		_, _ = w.Write([]byte(`{"items":[
-			{"full_name":"alice/krss-plugin-foo","name":"krss-plugin-foo","description":"第三方插件","html_url":"https://github.com/alice/krss-plugin-foo","default_branch":"main","stargazers_count":3},
+			{"full_name":"alice/krss-plugin-foo","name":"krss-plugin-foo","description":"社区插件","html_url":"https://github.com/alice/krss-plugin-foo","default_branch":"main","stargazers_count":3},
 			{"full_name":"bob/krss-plugin-raw","name":"krss-plugin-raw","description":"没有 registry","html_url":"https://github.com/bob/krss-plugin-raw","default_branch":"master"},
 			{"full_name":"","name":"bad"}
 		]}`))
@@ -154,7 +154,7 @@ func TestFetchThirdPartyPlugins_ReadsRegistryAndFallsBack(t *testing.T) {
 	}))
 	defer raw.Close()
 
-	items, err := FetchThirdPartyPlugins(context.Background(), topic.Client(), topic.URL, raw.URL)
+	items, err := FetchCommunityPlugins(context.Background(), topic.Client(), topic.URL, raw.URL)
 	require.NoError(t, err)
 	require.Len(t, items, 2)
 
@@ -173,12 +173,12 @@ func TestFetchThirdPartyPlugins_ReadsRegistryAndFallsBack(t *testing.T) {
 	require.Equal(t, raw.URL+"/bob/krss-plugin-raw/master/README.md", items[1].ReadmeURL)
 }
 
-func TestFetchThirdPartyPlugins_Non200(t *testing.T) {
+func TestFetchCommunityPlugins_Non200(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer ts.Close()
-	_, err := FetchThirdPartyPlugins(context.Background(), ts.Client(), ts.URL, ts.URL)
+	_, err := FetchCommunityPlugins(context.Background(), ts.Client(), ts.URL, ts.URL)
 	require.ErrorIs(t, err, ErrPluginMarketUnavailable)
 }
 
@@ -222,7 +222,7 @@ func TestFetchPluginMarkets_MultiSourcePriority(t *testing.T) {
 	defer first.Close()
 	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"version":1,"plugins":[
-			{"id":"bark","name":"Bark（第三方）","version":"9.9.9","platforms":{}},
+			{"id":"bark","name":"Bark（社区）","version":"9.9.9","platforms":{}},
 			{"id":"zhihu","name":"知乎","version":"0.1.0","platforms":{}}
 		]}`))
 	}))

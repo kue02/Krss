@@ -3,14 +3,18 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/url"
 	"os"
 	"strings"
-	"sync"
 	"time"
 )
+
+// errUnsupportedReviewedVersion reviewed.json 的 version 不是当前支持的 1。
+var errUnsupportedReviewedVersion = errors.New("unsupported reviewed.json version")
 
 // 官方审核清单（reviewed.json）机制。
 //
@@ -44,12 +48,6 @@ type reviewedList struct {
 	fetched time.Time
 	failed  bool
 }
-
-// reviewedCache 进程内审核清单缓存：单例、带失败短 TTL。
-var reviewedCache = struct {
-	mu sync.Mutex
-	l  *reviewedList
-}{}
 
 // reviewedFileNames 仓库根目录里可能被当成「清单文件」的名字（repo 推导时识别路径用）。
 var reviewedRepoFileNames = map[string]bool{
@@ -91,11 +89,15 @@ func reviewedURLForRegistry(registryURL string) string {
 	return u.String()
 }
 
-// parseReviewedList 解析 reviewed.json 原始字节；坏条目跳过，空文件返回空清单。
+// parseReviewedList 解析 reviewed.json 原始字节；仅接受 version==1，其它版本按错误降级；
+// 坏条目跳过，空文件返回空清单。
 func parseReviewedList(raw []byte) ([]reviewedEntry, error) {
 	var parsed reviewedJSON
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return nil, err
+	}
+	if parsed.Version != 1 {
+		return nil, fmt.Errorf("%w: %d", errUnsupportedReviewedVersion, parsed.Version)
 	}
 	out := make([]reviewedEntry, 0, len(parsed.Plugins))
 	for _, e := range parsed.Plugins {
@@ -180,28 +182,29 @@ func normalizeRepo(owner, repo string) string {
 	return owner + "/" + repo
 }
 
-// loadReviewed 取审核清单（带缓存：成功 5 分钟、失败 30 秒短 TTL）。
-// 任何失败都返回空清单，调用方据此把社区插件标为未审核，不报错。
+// loadReviewed 取审核清单（带实例级缓存：成功 5 分钟、失败 30 秒短 TTL）。
+// 缓存按 pluginService 实例隔离，互斥锁保证并发安全。任何失败都返回空清单，
+// 调用方据此把社区插件标为未审核，不报错。
 func (s *pluginService) loadReviewed(ctx context.Context) reviewedList {
-	reviewedCache.mu.Lock()
-	if l := reviewedCache.l; l != nil {
+	s.reviewedMu.Lock()
+	if l := s.reviewedCache; l != nil {
 		ttl := reviewedCacheTTL
 		if l.failed {
 			ttl = reviewedFailCacheTTL
 		}
 		if time.Since(l.fetched) < ttl {
 			cp := *l
-			reviewedCache.mu.Unlock()
+			s.reviewedMu.Unlock()
 			return cp
 		}
 	}
-	reviewedCache.mu.Unlock()
+	s.reviewedMu.Unlock()
 
 	list := s.fetchReviewedList(ctx)
 
-	reviewedCache.mu.Lock()
-	reviewedCache.l = &list
-	reviewedCache.mu.Unlock()
+	s.reviewedMu.Lock()
+	s.reviewedCache = &list
+	s.reviewedMu.Unlock()
 	return list
 }
 
@@ -239,7 +242,11 @@ func (s *pluginService) fetchReviewedList(ctx context.Context) reviewedList {
 	}
 	entries, err := parseReviewedList(raw)
 	if err != nil {
-		slog.Warn("plugin review: 审核清单解析失败，按未审核降级", "url", reviewedURL, "err", err)
+		if errors.Is(err, errUnsupportedReviewedVersion) {
+			slog.Warn("plugin review: 审核清单版本不受支持，按未审核降级", "url", reviewedURL, "err", err)
+		} else {
+			slog.Warn("plugin review: 审核清单解析失败，按未审核降级", "url", reviewedURL, "err", err)
+		}
 		out.failed = true
 		return out
 	}

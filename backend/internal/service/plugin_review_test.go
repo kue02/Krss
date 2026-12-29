@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,12 +14,6 @@ import (
 	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/repository"
 )
-
-func resetReviewCache() {
-	reviewedCache.mu.Lock()
-	reviewedCache.l = nil
-	reviewedCache.mu.Unlock()
-}
 
 // ---- 纯函数：reviewedURLForRegistry ----
 
@@ -49,6 +44,12 @@ func TestParseReviewedList(t *testing.T) {
 
 	_, err = parseReviewedList([]byte("{not json"))
 	require.Error(t, err)
+
+	// version 非 1：按错误降级（fetch 层记 warn + 空清单），不接受未知版本。
+	_, err = parseReviewedList([]byte(`{"version":2,"plugins":[]}`))
+	require.ErrorIs(t, err, errUnsupportedReviewedVersion)
+	_, err = parseReviewedList([]byte(`{"version":0,"plugins":[]}`))
+	require.ErrorIs(t, err, errUnsupportedReviewedVersion)
 }
 
 // ---- 纯函数：匹配规则 ----
@@ -183,7 +184,6 @@ func newReviewService(reg *plugin.Registry, settings repository.SettingsReposito
 
 // 清单可拉取时：已安装插件按已安装版本 + 回退解析的 repo 命中审核。
 func TestCatalog_ReviewedMatches_InstalledFallbackRepo(t *testing.T) {
-	resetReviewCache()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/reviewed.json" {
 			w.Header().Set("Content-Type", "application/json")
@@ -212,7 +212,6 @@ func TestCatalog_ReviewedMatches_InstalledFallbackRepo(t *testing.T) {
 
 // 版本不匹配：清单里有同 repo/id，但已安装版本不在 versions 内 → 未审核。
 func TestCatalog_ReviewedFalse_VersionMismatch(t *testing.T) {
-	resetReviewCache()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/reviewed.json" {
 			_, _ = w.Write([]byte(`{"version":1,"plugins":[{"repo":"alice/foo","id":"demo","versions":["1.0.0"]}]}`))
@@ -236,7 +235,6 @@ func TestCatalog_ReviewedFalse_VersionMismatch(t *testing.T) {
 
 // 清单拉取失败：按空清单降级，市场 / 已安装列表照常可用，全部视为未审核。
 func TestLoadReviewed_DegradesOnFailure(t *testing.T) {
-	resetReviewCache()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
@@ -272,4 +270,45 @@ func TestAnnotateMarketReviewed(t *testing.T) {
 	require.True(t, items[0].Reviewed)
 	require.False(t, items[1].Reviewed)
 	require.False(t, items[2].Reviewed)
+}
+
+// ---- 纯函数：tier 判定口径（P2-4 空 tier 统一）----
+
+func TestTierPredicates(t *testing.T) {
+	// 官方严格路径：official 与空 / 未标注 tier。
+	require.True(t, isOfficialTier("official"))
+	require.True(t, isOfficialTier(""))
+	require.True(t, isOfficialTier(" Official "))
+	require.False(t, isOfficialTier("community"))
+	require.False(t, isOfficialTier("thirdparty"))
+
+	// 签名豁免：仅 community / local / builtin；空 tier 与官方源不豁免。
+	require.True(t, isSignatureExemptTier("community"))
+	require.True(t, isSignatureExemptTier("local"))
+	require.True(t, isSignatureExemptTier("builtin"))
+	require.True(t, isSignatureExemptTier("thirdparty")) // 旧口径归一为 community
+	require.False(t, isSignatureExemptTier("official"))
+	require.False(t, isSignatureExemptTier(""))
+}
+
+// 无已安装社区插件时，Catalog 通用链路冷缓存不出网（不拉 reviewed.json）。
+func TestCatalog_NoCommunityPlugin_DoesNotFetchReviewed(t *testing.T) {
+	var hits int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer ts.Close()
+
+	reg := plugin.NewRegistry()
+	// 未持久化 source ⇒ tier 按本地（local），不属于需要审核判定的社区条目。
+	require.NoError(t, reg.Register(reviewFakePlugin{meta: plugin.Meta{ID: "local-demo", Name: "Local", Version: "1.0.0"}}))
+	svc := newReviewService(reg, newReviewSettingsStub(), newReviewPluginRepo(), ts.URL+"/registry.json")
+
+	items, err := svc.Catalog(context.Background())
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.Equal(t, tierLocal, items[0].Tier)
+	require.False(t, items[0].Reviewed)
+	require.Zero(t, atomic.LoadInt32(&hits), "无社区插件时不应拉取审核清单")
 }

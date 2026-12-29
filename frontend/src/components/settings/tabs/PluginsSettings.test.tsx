@@ -565,8 +565,14 @@ describe("设置 → 插件（55-8）", () => {
     expect(within(card).queryByText("plugins.tier_reviewed")).toBeNull();
     expect(within(card).queryByText("plugins.external")).toBeNull();
     expect(within(card).queryByText("plugins.builtin")).toBeNull();
-    // 徽章图标 aria-hidden
-    expect(card.querySelector("[aria-hidden='true']")).toBeTruthy();
+    // 社区徽章 = Users 图标；未审核徽章 = ShieldAlert 图标；均 aria-hidden。
+    const badges = within(card).getByTestId("plugin-tier-badges");
+    expect(badges.querySelector("svg.lucide-users")).toBeTruthy();
+    const alertIcon = badges.querySelector("svg.lucide-shield-alert");
+    expect(alertIcon).toBeTruthy();
+    expect(alertIcon?.getAttribute("aria-hidden")).toBe("true");
+    expect(badges.querySelector("svg.lucide-badge-check")).toBeNull();
+    expect(badges.querySelector("svg.lucide-shield-check")).toBeNull();
   });
 
   it("已审核社区插件显示「社区 + 已审核」徽章", async () => {
@@ -588,6 +594,13 @@ describe("设置 → 插件（55-8）", () => {
     expect(within(card).getByText("plugins.tier_community")).toBeTruthy();
     expect(within(card).getByText("plugins.tier_reviewed")).toBeTruthy();
     expect(within(card).queryByText("plugins.tier_unreviewed")).toBeNull();
+    // 已审核徽章 = ShieldCheck 图标；社区徽章 = Users；均 aria-hidden。
+    const badges = within(card).getByTestId("plugin-tier-badges");
+    expect(badges.querySelector("svg.lucide-users")).toBeTruthy();
+    const checkIcon = badges.querySelector("svg.lucide-shield-check");
+    expect(checkIcon).toBeTruthy();
+    expect(checkIcon?.getAttribute("aria-hidden")).toBe("true");
+    expect(badges.querySelector("svg.lucide-shield-alert")).toBeNull();
   });
 
   it("官方插件安装后仍显示「官方」徽章，不带审核徽章", async () => {
@@ -595,10 +608,48 @@ describe("设置 → 插件（55-8）", () => {
       plugin({ id: "bark", name: "Bark 推送", transport: "http", enabled: true, tier: "official" }),
     ]);
     render(<PluginsSettings />);
-    expect(await screen.findByText("Bark 推送")).toBeTruthy();
-    expect(screen.getByText("plugins.tier_official")).toBeTruthy();
-    expect(screen.queryByText("plugins.tier_reviewed")).toBeNull();
-    expect(screen.queryByText("plugins.tier_unreviewed")).toBeNull();
+    const card = await screen.findByTestId("plugin-item-bark");
+    expect(within(card).getByText("Bark 推送")).toBeTruthy();
+    expect(within(card).getByText("plugins.tier_official")).toBeTruthy();
+    expect(within(card).queryByText("plugins.tier_reviewed")).toBeNull();
+    expect(within(card).queryByText("plugins.tier_unreviewed")).toBeNull();
+    // 官方徽章 = BadgeCheck 图标；无社区 / 审核徽章图标。
+    const badges = within(card).getByTestId("plugin-tier-badges");
+    const officialIcon = badges.querySelector("svg.lucide-badge-check");
+    expect(officialIcon).toBeTruthy();
+    expect(officialIcon?.getAttribute("aria-hidden")).toBe("true");
+    expect(badges.querySelector("svg.lucide-users")).toBeNull();
+    expect(badges.querySelector("svg.lucide-shield-check")).toBeNull();
+    expect(badges.querySelector("svg.lucide-shield-alert")).toBeNull();
+  });
+
+  it("本地（local）插件只显示来源徽章，不带审核徽章", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ id: "local-demo", name: "Local Demo", builtin: false, tier: "local" }),
+    ]);
+    render(<PluginsSettings />);
+    const card = await screen.findByTestId("plugin-item-local-demo");
+    const badges = within(card).getByTestId("plugin-tier-badges");
+    expect(within(card).getByText("plugins.tier_local")).toBeTruthy();
+    expect(within(card).queryByText("plugins.tier_reviewed")).toBeNull();
+    expect(within(card).queryByText("plugins.tier_unreviewed")).toBeNull();
+    expect(badges.querySelector("svg.lucide-users")).toBeNull();
+    expect(badges.querySelector("svg.lucide-shield-check")).toBeNull();
+    expect(badges.querySelector("svg.lucide-shield-alert")).toBeNull();
+  });
+
+  it("内置（builtin）插件只显示内置徽章，不带审核徽章", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ id: "builtin-demo", name: "Builtin Demo", builtin: true, tier: "builtin" }),
+    ]);
+    render(<PluginsSettings />);
+    const card = await screen.findByTestId("plugin-item-builtin-demo");
+    const badges = within(card).getByTestId("plugin-tier-badges");
+    expect(within(card).getByText("plugins.builtin")).toBeTruthy();
+    expect(within(card).queryByText("plugins.tier_reviewed")).toBeNull();
+    expect(within(card).queryByText("plugins.tier_unreviewed")).toBeNull();
+    expect(badges.querySelector("svg.lucide-shield-check")).toBeNull();
+    expect(badges.querySelector("svg.lucide-shield-alert")).toBeNull();
   });
 
   it("宿主写了 lastError（崩溃 / 起不来）就红字显示原因", async () => {
