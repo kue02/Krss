@@ -1076,7 +1076,7 @@
     "mcp_token_revoke_failed": "撤销 Token 失败",
     "mcp_client_config": "MCP 客户端配置示例",
     "mcp_base_url": "对外访问地址",
-    "mcp_base_url_hint": "agent 从哪儿能连到这台 Krss，就填那个地址（如 http://192.0.2.1:8082）。上面的客户端配置示例用它拼 /mcp 地址；不填就用当前浏览器地址（单机部署时两者一样）。",
+    "mcp_base_url_hint": "客户端配置示例会用这个地址拼 /mcp 地址；不填就用当前浏览器地址（单机部署时两者一样）。",
     "mcp_client_config_http": "HTTP 写法",
     "mcp_client_config_sse": "SSE 写法",
     "mcp_client_config_hint": "复制即用，Token 已填好，直接贴进客户端的 MCP 配置里。",
@@ -1110,7 +1110,30 @@
     "backup_settings_count": "{{count}} 项设置",
     "backup_sections_empty": "（文件未包含可识别的内容）",
     "import_export_group": "导入与导出",
-    "import_export_group_desc": "导入 / 导出 OPML，备份与恢复整个库或设置。"
+    "import_export_group_desc": "导入 / 导出 OPML，备份与恢复整个库或设置。",
+    "offline_title": "离线阅读",
+    "offline_desc": "缓存最近几天的未读与星标文章，断网时也能读；离线操作联网后自动同步。",
+    "offline_enable": "启用离线阅读",
+    "offline_stats": "已缓存 {{entries}} 篇 · 已用 {{used}} MB / {{max}} MB",
+    "offline_pending": "{{count}} 条离线操作待同步",
+    "offline_retention": "保留天数",
+    "offline_max_entries": "最多缓存篇数",
+    "offline_max_mb": "空间上限",
+    "offline_days_label": "{{count}} 天",
+    "offline_entries_label": "{{count}} 篇",
+    "offline_mb_label": "{{count}} MB",
+    "offline_prefetch": "立即缓存",
+    "offline_prefetching": "缓存中 {{checked}}/{{total}}",
+    "offline_prefetch_failed": "缓存失败",
+    "offline_clear": "清空离线缓存",
+    "offline_clear_confirm_title": "清空离线缓存？",
+    "offline_clear_confirm_body": "将删除已缓存的文章正文与图片；待同步的离线操作会保留，联网后仍会自动回放。",
+    "offline_clear_confirm": "清空",
+    "offline_clear_failed": "清空失败",
+    "mcp_group_service": "服务状态",
+    "mcp_group_access": "接入与令牌",
+    "mcp_group_client": "客户端配置",
+    "mcp_client_config_copy": "复制配置"
   },
   "user": {
     "profile": "个人资料",
@@ -1933,6 +1956,7 @@
     "permission_network": "访问网络（由宿主代抓，只限声明的域名）",
     "permission_theme.write": "写入主题（应用 VS Code 配色）",
     "permission_ui:custom": "自绘界面面板",
+    "permission_public:http": "提供匿名公开只读路由（由宿主限流并转发）",
     "consent_title": "确认插件权限",
     "consent_name": "即将启用「{{name}}」，它声明了以下权限：",
     "consent_body": "允许后启用该插件，并按声明授权它的全部能力和域名。",
@@ -2519,6 +2543,7 @@
     "run": "运行",
     "open": "打开",
     "close": "关闭",
+    "done": "完成",
     "modal": {
       "close": "关闭"
     },
@@ -2556,13 +2581,18 @@
     },
     "form": {
       "submit": "提交",
-      "required": "请先填完必填项。"
+      "required": "此项必填",
+      "submitting": "提交中…",
+      "select_placeholder": "请选择",
+      "search_placeholder": "搜索…",
+      "no_match": "没有匹配项",
+      "selected_count": "已选 {{count}} 项"
     },
     "error": {
       "forbidden": "插件没有获得所需授权",
       "plugin_reported": "插件执行失败",
       "unreachable": "插件没有响应",
-      "generic": "插件动作失败"
+      "generic": "操作失败，请重试"
     },
     "effect": {
       "unknown": "宿主不认识这个效果 {{effect}}",
@@ -2570,7 +2600,22 @@
       "failed": "宿主执行 {{effect}} 失败"
     },
     "unknown_kind": "插件返回了宿主不认识的结果类型 {{kind}}",
-    "invalid_payload": "插件返回的 {{kind}} 结果格式不正确"
+    "invalid_payload": "插件返回的 {{kind}} 结果格式不正确",
+    "retry": "重试",
+    "links": {
+      "title": "分享链接",
+      "copy": "复制",
+      "copied": "链接已复制",
+      "copied_short": "已复制",
+      "open": "打开",
+      "open_aria": "打开{{label}}"
+    },
+    "panel": {
+      "title": "插件面板",
+      "refresh": "刷新",
+      "empty_title": "还没有内容",
+      "empty_description": ""
+    }
   },
   "plugin_grants": {
     "title": "授权",

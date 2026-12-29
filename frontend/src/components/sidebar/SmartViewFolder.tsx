@@ -23,6 +23,7 @@ import type { FilterRule, ViewMatchedFeed } from "@/types/filters";
 import type { ContentType, Feed, FeedSyncSource, Folder } from "@/types/api";
 import { FeedItem } from "./FeedItem";
 import { feedItemStyles, sidebarItemIconStyles } from "./styles";
+import { PluginSlot } from "@/plugins/PluginSlot";
 
 /**
  * 把后端返回的「匹配订阅」合并进侧栏已有的 Feed 元数据（标题/地址/图标等）。
@@ -185,6 +186,13 @@ export function SmartViewFolder({
             <Pencil className="size-4 shrink-0 text-muted-foreground" />
             {t("actions.edit")}
           </ContextMenuItem>
+          {/* 插件贡献项：挂在删除组之上；宿主不再内置分享入口 */}
+          <PluginSlot
+            surface="filter.contextmenu"
+            variant="menu"
+            selection={{ filterId: view.id }}
+          />
+          <ContextMenuSeparator />
           <ContextMenuItem
             className="text-destructive focus:text-destructive"
             onClick={onDelete}

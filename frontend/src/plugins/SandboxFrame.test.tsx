@@ -129,6 +129,32 @@ describe("SandboxFrame", () => {
     });
   });
 
+  it("context 经 host:init 注入；未传时不带 context 字段；plugin:ui.close 触发 onRequestClose", () => {
+    const onRequestClose = vi.fn();
+    const { frame } = renderFrame({
+      context: { targetType: "folder", targetId: 12, targetName: "技术" },
+      onRequestClose,
+    });
+    const postMessage = spyOnFrame(frame);
+    fireEvent.load(frame);
+    const init = postMessage.mock.calls[0]?.[0] as
+      | { payload?: { context?: unknown } }
+      | undefined;
+    expect(init?.payload?.context).toEqual({
+      targetType: "folder",
+      targetId: 12,
+      targetName: "技术",
+    });
+    const win = (frame as HTMLIFrameElement).contentWindow as Window;
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: win,
+        data: { type: "plugin:ui.close", payload: {} },
+      }),
+    );
+    expect(onRequestClose).toHaveBeenCalledTimes(1);
+  });
+
   it("宿主切主题后发 host:event(type=theme)，插件只重新上色", async () => {
     document.documentElement.classList.remove("dark");
     const { frame } = renderFrame();

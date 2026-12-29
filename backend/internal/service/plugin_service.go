@@ -132,6 +132,8 @@ type pluginService struct {
 	providers ProviderService
 	// pipeline 流水线编排器（P4-5）。nil = 不跑流水线阶段。
 	pipeline *PipelineRunner
+	// hostData 通用宿主只读数据 API 依赖（feeds/folders/filters/entries）。nil = 未装配。
+	hostData *PluginHostDataDeps
 	// verifySessions 内嵌登录安全验证的短期会话（token → 插件 + 验证描述）。
 	verifyMu       sync.Mutex
 	verifySessions map[string]*pluginLoginVerifySession

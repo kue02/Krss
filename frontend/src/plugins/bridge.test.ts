@@ -189,6 +189,9 @@ describe("createPluginBridge", () => {
     expect(message.payload.pluginId).toBe("annotate");
     expect(message.payload.permissions).toEqual(["data", "entries:read"]);
     expect(message.payload.locale).toBe("zh");
+    // 宿主站点源（origin）随 init 下发；非浏览器环境回落空串
+    expect(message.payload.baseUrl).toBe(window.location.origin);
+    expect(typeof message.payload.baseUrl).toBe("string");
     // 主题是可序列化的「变量名 → 值」，插件据此跟宿主同一个配色
     expect(message.payload.theme["--foreground"]).toBe("#111111");
     expect(message.payload.theme["--background"]).toBe("#fafafa");
@@ -339,6 +342,27 @@ describe("createPluginBridge", () => {
     );
 
     expect(mocks.showToast).toHaveBeenCalledWith("已高亮");
+  });
+
+  it("⑤-2 host:init 注入 context；plugin:ui.close 调宿主关闭回调", () => {
+    const onRequestClose = vi.fn();
+    const { bridge, frame } = setup({
+      context: { targetType: "folder", targetId: 12 },
+      onRequestClose,
+    });
+    bridge.sendInit();
+    expect(frame.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "host:init",
+        payload: expect.objectContaining({
+          context: { targetType: "folder", targetId: 12 },
+        }),
+      }),
+      "*",
+    );
+
+    bridge.handleMessage(pluginMessage("plugin:ui.close", {}, frame.win));
+    expect(onRequestClose).toHaveBeenCalledTimes(1);
   });
 
   it("⑥ 宿主这边 10s 内没答完 → 回 error=timeout（默认超时可注入以便测试）", async () => {

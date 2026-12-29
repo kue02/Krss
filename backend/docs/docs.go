@@ -13778,6 +13778,10 @@ const docTemplate = `{
                 "group": {
                     "type": "string"
                 },
+                "height": {
+                    "description": "Height 沙箱富页面（settings.section page）的建议高度（px；0 = 宿主默认 420）。\n只对带 Page 的富面板生效，宿主会收敛到安全区间。",
+                    "type": "integer"
+                },
                 "icon": {
                     "type": "string"
                 },
@@ -14599,6 +14603,9 @@ const docTemplate = `{
                 "filterId": {
                     "type": "integer"
                 },
+                "folderId": {
+                    "type": "integer"
+                },
                 "textRange": {
                     "$ref": "#/definitions/plugin.TextRange"
                 },
@@ -14676,6 +14683,8 @@ const docTemplate = `{
                 "entry.reader.toolbar",
                 "entry.reader.body",
                 "feed.contextmenu",
+                "folder.contextmenu",
+                "filter.contextmenu",
                 "filter.editor.footer",
                 "settings.section",
                 "app.command",
@@ -14689,6 +14698,8 @@ const docTemplate = `{
                 "SurfaceEntryReaderToolbar",
                 "SurfaceEntryReaderBody",
                 "SurfaceFeedContextMenu",
+                "SurfaceFolderContextMenu",
+                "SurfaceFilterContextMenu",
                 "SurfaceFilterEditorFooter",
                 "SurfaceSettingsSection",
                 "SurfaceAppCommand",

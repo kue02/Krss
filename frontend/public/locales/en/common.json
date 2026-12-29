@@ -1076,7 +1076,7 @@
     "mcp_token_revoke_failed": "Failed to revoke the Token",
     "mcp_client_config": "MCP client config example",
     "mcp_base_url": "Public base URL",
-    "mcp_base_url_hint": "The address your agent uses to reach this Krss box (e.g. http://192.0.2.1:8082). The client config example above builds the /mcp URL from it; leave empty to use the current browser address (same thing on single-box deployments).",
+    "mcp_base_url_hint": "The client config example below builds the /mcp URL from this address; leave empty to use the current browser address (same thing on single-box deployments).",
     "mcp_client_config_http": "HTTP flavor",
     "mcp_client_config_sse": "SSE flavor",
     "mcp_client_config_hint": "Ready to paste: the Token is already filled in.",
@@ -1110,7 +1110,30 @@
     "backup_settings_count": "{{count}} settings",
     "backup_sections_empty": "(no recognizable content in this file)",
     "import_export_group": "Import & Export",
-    "import_export_group_desc": "Import / export OPML, and back up or restore the library or settings."
+    "import_export_group_desc": "Import / export OPML, and back up or restore the library or settings.",
+    "offline_title": "Offline reading",
+    "offline_desc": "Cache recent unread and starred articles so you can read them offline; offline changes sync back when you're online.",
+    "offline_enable": "Enable offline reading",
+    "offline_stats": "{{entries}} cached · {{used}} MB used of {{max}} MB",
+    "offline_pending": "{{count}} offline action(s) pending sync",
+    "offline_retention": "Retention",
+    "offline_max_entries": "Max articles",
+    "offline_max_mb": "Storage limit",
+    "offline_days_label": "{{count}} days",
+    "offline_entries_label": "{{count}} articles",
+    "offline_mb_label": "{{count}} MB",
+    "offline_prefetch": "Cache now",
+    "offline_prefetching": "Caching {{checked}}/{{total}}",
+    "offline_prefetch_failed": "Cache failed",
+    "offline_clear": "Clear offline cache",
+    "offline_clear_confirm_title": "Clear offline cache?",
+    "offline_clear_confirm_body": "Cached article content and images will be removed. Pending offline actions are kept and will still sync when you're back online.",
+    "offline_clear_confirm": "Clear",
+    "offline_clear_failed": "Clear failed",
+    "mcp_group_service": "Service",
+    "mcp_group_access": "Access & token",
+    "mcp_group_client": "Client setup",
+    "mcp_client_config_copy": "Copy config"
   },
   "user": {
     "profile": "Profile",
@@ -1933,6 +1956,7 @@
     "permission_network": "Network access (fetched by the host, declared hosts only)",
     "permission_theme.write": "Write themes (apply VS Code color themes)",
     "permission_ui:custom": "Custom UI panels",
+    "permission_public:http": "Serve public read-only routes (rate-limited and proxied by host)",
     "consent_title": "Confirm plugin permissions",
     "consent_name": "Enabling “{{name}}”. It declares the following permissions:",
     "consent_body": "Allow to enable this plugin and grant all its declared capabilities and hosts.",
@@ -2519,6 +2543,7 @@
     "run": "Run",
     "open": "Open",
     "close": "Close",
+    "done": "Done",
     "modal": {
       "close": "Close"
     },
@@ -2556,13 +2581,18 @@
     },
     "form": {
       "submit": "Submit",
-      "required": "Please fill in the required fields."
+      "required": "This field is required",
+      "submitting": "Submitting…",
+      "select_placeholder": "Select…",
+      "search_placeholder": "Search…",
+      "no_match": "No matches",
+      "selected_count": "{{count}} selected"
     },
     "error": {
       "forbidden": "The plugin lacks the required permission",
       "plugin_reported": "The plugin reported an error",
       "unreachable": "The plugin did not respond",
-      "generic": "The plugin action failed"
+      "generic": "Something went wrong. Please try again."
     },
     "effect": {
       "unknown": "The host does not know the effect {{effect}}",
@@ -2570,7 +2600,22 @@
       "failed": "The host failed to run {{effect}}"
     },
     "unknown_kind": "The plugin returned a result type the host does not understand: {{kind}}",
-    "invalid_payload": "The plugin returned a malformed {{kind}} result"
+    "invalid_payload": "The plugin returned a malformed {{kind}} result",
+    "retry": "Retry",
+    "links": {
+      "title": "Share links",
+      "copy": "Copy",
+      "copied": "Link copied",
+      "copied_short": "Copied",
+      "open": "Open",
+      "open_aria": "Open {{label}}"
+    },
+    "panel": {
+      "title": "Plugin panel",
+      "refresh": "Refresh",
+      "empty_title": "Nothing here yet",
+      "empty_description": ""
+    }
   },
   "plugin_grants": {
     "title": "Permissions",

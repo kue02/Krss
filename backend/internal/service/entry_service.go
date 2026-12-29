@@ -30,8 +30,10 @@ type EntryListParams struct {
 	MutedOnly bool
 	// FoldedOnly 只看被规则折叠的条目（列表底部「查看折叠」）。
 	FoldedOnly bool
-	Limit      int
-	Offset     int
+	// PublishedBefore 只取发布时间早于该时刻的条目（MCP mark_all_read 等时间范围筛选用）。
+	PublishedBefore *time.Time
+	Limit           int
+	Offset          int
 }
 
 // EntrySearchParams 搜索增强的参数（service 层自有的类型，避免把 repository 类型暴露到 handler）。
@@ -352,6 +354,7 @@ func (s *entryService) List(ctx context.Context, params EntryListParams) ([]mode
 		IncludeMuted:    params.IncludeMuted,
 		MutedOnly:       params.MutedOnly,
 		FoldedOnly:      params.FoldedOnly,
+		PublishedBefore: params.PublishedBefore,
 		Limit:           limit,
 		Offset:          params.Offset,
 		ContentTruncate: contentTruncate,
@@ -380,15 +383,16 @@ func (s *entryService) Count(ctx context.Context, params EntryListParams) (int, 
 		return len(entries), nil
 	}
 	filter := repository.EntryListFilter{
-		FeedID:       params.FeedID,
-		FolderID:     params.FolderID,
-		ContentType:  params.ContentType,
-		UnreadOnly:   params.UnreadOnly,
-		StarredOnly:  params.StarredOnly,
-		HasThumbnail: params.HasThumbnail,
-		IncludeMuted: params.IncludeMuted,
-		MutedOnly:    params.MutedOnly,
-		FoldedOnly:   params.FoldedOnly,
+		FeedID:          params.FeedID,
+		FolderID:        params.FolderID,
+		ContentType:     params.ContentType,
+		UnreadOnly:      params.UnreadOnly,
+		StarredOnly:     params.StarredOnly,
+		HasThumbnail:    params.HasThumbnail,
+		IncludeMuted:    params.IncludeMuted,
+		MutedOnly:       params.MutedOnly,
+		FoldedOnly:      params.FoldedOnly,
+		PublishedBefore: params.PublishedBefore,
 	}
 	total, err := s.entries.Count(ctx, filter)
 	if err != nil {
@@ -461,6 +465,10 @@ func (s *entryService) listByView(ctx context.Context, viewID int64, params Entr
 		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
 		// 视图不执行动作，AI 条件自然也不该在浏览列表时花钱：这里不注入判定函数（判不成 = 不命中）
 		if !MatchConditions(entryCtx, view.Conditions, now, nil) {
+			continue
+		}
+		// 时间范围筛选（PublishedBefore）：视图路径在内存里兜底同口径过滤，published_at 缺失的条目保留。
+		if params.PublishedBefore != nil && entry.PublishedAt != nil && !entry.PublishedAt.Before(*params.PublishedBefore) {
 			continue
 		}
 		if skipped < params.Offset {
@@ -719,13 +727,14 @@ func (s *entryService) MarkAllAsReadScoped(ctx context.Context, params EntryList
 		contentType = nil
 	}
 	filter := repository.EntryListFilter{
-		FeedID:       params.FeedID,
-		FolderID:     params.FolderID,
-		ContentType:  contentType,
-		UnreadOnly:   true,
-		StarredOnly:  params.StarredOnly,
-		MutedOnly:    params.MutedOnly,
-		IncludeMuted: params.StarredOnly || params.MutedOnly,
+		FeedID:          params.FeedID,
+		FolderID:        params.FolderID,
+		ContentType:     contentType,
+		UnreadOnly:      true,
+		StarredOnly:     params.StarredOnly,
+		MutedOnly:       params.MutedOnly,
+		IncludeMuted:    params.StarredOnly || params.MutedOnly,
+		PublishedBefore: params.PublishedBefore,
 	}
 	if s.syncOutbox != nil {
 		// 必须在本地置已读之前入队：SQL 以 entries.read = 0 为前提圈定本次真正被标掉的条目。

@@ -3941,6 +3941,11 @@ definitions:
         type: array
       group:
         type: string
+      height:
+        description: |-
+          Height 沙箱富页面（settings.section page）的建议高度（px；0 = 宿主默认 420）。
+          只对带 Page 的富面板生效，宿主会收敛到安全区间。
+        type: integer
       icon:
         type: string
       id:
@@ -4509,6 +4514,8 @@ definitions:
         type: array
       filterId:
         type: integer
+      folderId:
+        type: integer
       textRange:
         $ref: '#/definitions/plugin.TextRange'
       viewId:
@@ -4562,6 +4569,8 @@ definitions:
     - entry.reader.toolbar
     - entry.reader.body
     - feed.contextmenu
+    - folder.contextmenu
+    - filter.contextmenu
     - filter.editor.footer
     - settings.section
     - app.command
@@ -4575,6 +4584,8 @@ definitions:
     - SurfaceEntryReaderToolbar
     - SurfaceEntryReaderBody
     - SurfaceFeedContextMenu
+    - SurfaceFolderContextMenu
+    - SurfaceFilterContextMenu
     - SurfaceFilterEditorFooter
     - SurfaceSettingsSection
     - SurfaceAppCommand

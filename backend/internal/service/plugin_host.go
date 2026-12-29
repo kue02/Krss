@@ -85,6 +85,8 @@ type pluginManifest struct {
 	Network *plugin.NetworkConfig `json:"network,omitempty"`
 	// CredentialSites 该插件使用哪些站点的共享凭证（如 ["bilibili"]）。
 	CredentialSites []string `json:"credentialSites,omitempty"`
+	// PublicRoutes 匿名公开只读路由前缀（声明后仍需 public:http 授权；宿主会校验合法性/保留前缀/冲突）。
+	PublicRoutes []plugin.PublicRoute `json:"publicRoutes,omitempty"`
 	// Sections 设置弹窗里渲染的设置分区（label/options 等 UI 文案以此为准，
 	// 不信插件进程 /meta 自报，避免插件往宿主设置界面注入任意字段）。
 	Sections []plugin.SettingsSection `json:"sections,omitempty"`
@@ -442,7 +444,29 @@ func (h *PluginHost) readManifestLocked(dirName string) (pluginManifest, error) 
 	if _, err := pluginIconAssetPath(filepath.Join(h.dir, dirName), rawIcon); err == nil {
 		manifest.Icon = pluginIconURL(dirName)
 	}
+	for i := range manifest.PublicRoutes {
+		prefix, err := plugin.NormalizePublicPrefix(manifest.PublicRoutes[i].Prefix)
+		if err != nil {
+			return pluginManifest{}, fmt.Errorf("插件 %s 的 publicRoutes 无效: %w", manifest.ID, err)
+		}
+		manifest.PublicRoutes[i].Prefix = prefix
+	}
+	if err := plugin.ValidatePublicRoutes(manifest.PublicRoutes); err != nil {
+		return pluginManifest{}, fmt.Errorf("插件 %s 的 publicRoutes 无效: %w", manifest.ID, err)
+	}
+	if len(manifest.PublicRoutes) > 0 && !manifestHasPermission(manifest.Permissions, plugin.PermissionPublicHTTP) {
+		return pluginManifest{}, fmt.Errorf("插件 %s 的 publicRoutes 无效: 声明 publicRoutes 必须同时声明 public:http 权限", manifest.ID)
+	}
 	return manifest, nil
+}
+
+func manifestHasPermission(perms []string, want string) bool {
+	for _, perm := range perms {
+		if strings.TrimSpace(perm) == want {
+			return true
+		}
+	}
+	return false
 }
 
 // DeclaredManifests 磁盘上全部外部插件的 manifest（不管启停、不管进程在不在），按 id 升序。
@@ -551,10 +575,11 @@ func newShellPlugin(manifest pluginManifest) plugin.Plugin {
 		Network:        manifest.Network,
 		// 停用壳也带 manifest 里的设置 schema / 字典 / 标题：停用态下设置页仍能渲染表单
 		// （勾回来之前先填好配置，比如远程访问插件的 token），而不是整块消失。
-		Settings: manifest.Settings,
-		I18n:     manifest.I18n,
-		Title:    manifest.Title,
-		Sync:     manifest.Sync,
+		Settings:     manifest.Settings,
+		I18n:         manifest.I18n,
+		Title:        manifest.Title,
+		Sync:         manifest.Sync,
+		PublicRoutes: manifest.PublicRoutes,
 	}}
 }
 
@@ -862,6 +887,7 @@ func (h *PluginHost) registerLocked(p *externalPluginProcess) error {
 	remote = plugin.AttachAreaManifest(remote, p.manifest.Areas, p.manifest.I18n)
 	remote = plugin.AttachTitle(remote, p.manifest.Title)
 	remote = plugin.AttachIcon(remote, p.manifest.Icon)
+	remote = plugin.AttachPublicRoutes(remote, p.manifest.PublicRoutes)
 	h.registry.Unregister(p.id) // 幂等：换一份适配器（旧 client 可能已死）
 	if err := h.registry.Register(remote); err != nil {
 		return fmt.Errorf("注册外部插件失败: %w", err)
@@ -1204,6 +1230,20 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	}
 	// 权限词不再作为安装门槛：未知词可能是新宿主的能力词，旧宿主放行安装后由授权链路
 	// （declaredPluginGrants）归类到 UnknownCapabilities 并禁止授权，不绕过任何能力门控。
+	// publicRoutes 是匿名公开路由声明，仍须校验前缀合法且同时声明 public:http 权限。
+	for i := range manifest.PublicRoutes {
+		prefix, err := plugin.NormalizePublicPrefix(manifest.PublicRoutes[i].Prefix)
+		if err != nil {
+			return "", fmt.Errorf("%w：publicRoutes 无效：%v", ErrPluginPackageInvalid, err)
+		}
+		manifest.PublicRoutes[i].Prefix = prefix
+	}
+	if err := plugin.ValidatePublicRoutes(manifest.PublicRoutes); err != nil {
+		return "", fmt.Errorf("%w：publicRoutes 无效：%v", ErrPluginPackageInvalid, err)
+	}
+	if len(manifest.PublicRoutes) > 0 && !manifestHasPermission(manifest.Permissions, plugin.PermissionPublicHTTP) {
+		return "", fmt.Errorf("%w：声明 publicRoutes 必须同时声明 public:http 权限", ErrPluginPackageInvalid)
+	}
 	if meta, ok := h.registry.Meta(manifest.ID); ok && meta.Builtin {
 		return "", fmt.Errorf("%w：id %s 是内置插件，不能覆盖", ErrPluginPackageExists, manifest.ID)
 	}
@@ -1228,6 +1268,17 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	targetDir := filepath.Join(h.dir, manifest.ID)
+	if manifests, err := h.scanLocked(); err == nil {
+		existingRoutes := make(map[string][]plugin.PublicRoute, len(manifests))
+		for id, existing := range manifests {
+			if id != manifest.ID {
+				existingRoutes[id] = existing.PublicRoutes
+			}
+		}
+		if err := plugin.PublicRouteConflictWith(manifest.ID, existingRoutes, manifest.PublicRoutes); err != nil {
+			return "", fmt.Errorf("%w：%v", ErrPluginPackageInvalid, err)
+		}
+	}
 	if _, err := os.Stat(targetDir); err == nil {
 		return "", fmt.Errorf("%w：%s 已存在，请先卸载旧版本", ErrPluginPackageExists, manifest.ID)
 	} else if !os.IsNotExist(err) {
@@ -1325,9 +1376,10 @@ func (p placeholderPlugin) Meta() plugin.Meta {
 		Network:         p.manifest.Network,
 		CredentialSites: p.manifest.CredentialSites,
 		// 与停用壳同理：起不来的插件也保留 manifest 设置 schema，排障时能看到并修改配置。
-		Settings: p.manifest.Settings,
-		I18n:     p.manifest.I18n,
-		Title:    p.manifest.Title,
+		Settings:     p.manifest.Settings,
+		I18n:         p.manifest.I18n,
+		Title:        p.manifest.Title,
+		PublicRoutes: p.manifest.PublicRoutes,
 	}
 }
 func (placeholderPlugin) Actions() []plugin.Action                   { return nil }

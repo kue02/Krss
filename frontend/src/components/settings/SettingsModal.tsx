@@ -20,7 +20,7 @@ import { CredentialsSettings } from "./tabs/CredentialsSettings";
 import { NetworkSettings } from "./tabs/NetworkSettings";
 import { AdvancedSettings } from "./tabs/AdvancedSettings";
 import { cn } from "@/lib/utils";
-import { Select } from "@/components/ui/select";
+import { HostSelect } from "@/plugins/HostSelect";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useDraggableDialog } from "@/hooks/useDraggableDialog";
 import { useTabEscapeFromDialog } from "@/hooks/useTabEscapeFromDialog";
@@ -151,7 +151,12 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
       const hasAlertDialog =
         typeof document !== "undefined" &&
         document.querySelector('[role="alertdialog"]') !== null;
-      if (childOverlayOpen || hasAlertDialog) event.preventDefault();
+      // 声明式插件表单等宿主 react-aria 弹层（HeroUI Popover 组合下拉）也 portal 到 body；
+      // 它开着时 Esc 只关这一层，不能连带把设置窗一起关掉。
+      const hasAriaDialog =
+        typeof document !== "undefined" &&
+        document.querySelector('[role="dialog"][data-rac]') !== null;
+      if (childOverlayOpen || hasAlertDialog || hasAriaDialog) event.preventDefault();
     },
     [childOverlayOpen],
   );
@@ -367,7 +372,7 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
           <div className="flex h-full min-h-0 flex-col bg-background safe-area-inset">
             {/* Header */}
             <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-border shrink-0">
-              <Select
+              <HostSelect
                 ariaLabel={t("settings.title")}
                 value={activeTab}
                 onChange={(value) => tryLeave(() => setActiveTab(value as SettingsTab))}

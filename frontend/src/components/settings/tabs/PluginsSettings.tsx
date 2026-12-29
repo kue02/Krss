@@ -44,6 +44,7 @@ import type { PluginCompatIssue, PluginCompatibility, PluginMeta, PluginSection 
 import { PluginFieldControl } from "@/plugins/fields";
 import { SettingsSchemaForm } from "@/plugins/SettingsSchemaForm";
 import { PluginTasksPanel } from "@/plugins/PluginTasksPanel";
+import { PluginDeclarativePanel } from "@/plugins/DeclarativePanel";
 import {
   SyncSourcePluginSection,
   SYNC_SOURCE_KIND,
@@ -724,7 +725,14 @@ function MirrorSettingsBar() {
  * 渲染成指向 `/api/plugins/:id/ui/<page>` 的沙箱 iframe，按 `order` 排序。
  * 不带 page 的贡献由动作机制处理（此处不渲染），不再按插件 id 硬编码任何组件。
  */
-function PluginSettingsPages({ plugin }: { plugin: PluginMeta }) {
+function PluginSettingsPages({
+  plugin,
+  divided = false,
+}: {
+  plugin: PluginMeta;
+  /** 上方还有 schema/旧 sections/凭证时，用一条细线与页面内容分隔；页面独占时由面板顶线分隔即可 */
+  divided?: boolean;
+}) {
   const { t } = useTranslation();
   const contributions = useContributions("settings.section");
   const pages = useMemo(
@@ -739,26 +747,68 @@ function PluginSettingsPages({ plugin }: { plugin: PluginMeta }) {
   if (pages.length === 0) return null;
 
   return (
-    <div className="space-y-3">
-      {pages.map((item) => (
-        <div key={item.id} className="space-y-2">
-          {item.label && (
-            <div className="text-sm font-medium">{item.label}</div>
-          )}
-          <div className="h-[420px] w-full overflow-hidden rounded-lg border border-border/60">
-            <SandboxFrame
-              pluginId={plugin.id}
-              page={item.page}
-              title={item.label || plugin.name}
-              permissions={item.permissions}
-              className="h-full w-full"
-            />
+    <div className={cn("space-y-3", divided && "border-t border-border/50 pt-3")}>
+      {pages.map((item) => {
+        // 富页面高度：优先用贡献声明的 height（px），缺省回落 420；夹到 240–720 区间防异常值
+        const pageHeight = Math.min(720, Math.max(240, item.height ?? 420));
+        return (
+          <div key={item.id} className={item.label ? "space-y-2" : undefined}>
+            {item.label && (
+              <div className="text-sm font-medium">{item.label}</div>
+            )}
+            {/* 页面与插件卡融合：不再套圆角边框/底色，由页面自身内容直接承接 */}
+            <div className="w-full overflow-hidden" style={{ height: pageHeight }}>
+              <SandboxFrame
+                pluginId={plugin.id}
+                page={item.page}
+                title={item.label || plugin.name}
+                permissions={item.permissions}
+                className="h-full w-full"
+              />
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
       <p className="text-[11px] text-muted-foreground/70">
         {t("plugins.settings_page_hint")}
       </p>
+    </div>
+  );
+}
+
+/**
+ * settings.section 里带 `panel: true` 的宿主渲染声明式面板（ResultKindPanel）：
+ * 由插件 `action` 返回 PanelSpec，宿主用原生控件/列表直接画，没有 iframe/独立滚动容器。
+ * 与带 `page` 的沙箱富页面互斥；同样不按插件 id 硬编码。
+ */
+function PluginDeclarativePanels({
+  plugin,
+  divided = false,
+}: {
+  plugin: PluginMeta;
+  divided?: boolean;
+}) {
+  const contributions = useContributions("settings.section");
+  const panels = useMemo(
+    () =>
+      contributions
+        .filter((item) => item.plugin === plugin.id && item.panel && item.action && !item.op)
+        .slice()
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
+    [contributions, plugin.id],
+  );
+  if (panels.length === 0) return null;
+  return (
+    <div className={cn("space-y-4", divided && "border-t border-border/50 pt-3")} data-slot="plugin-declarative-panels">
+      {panels.map((item) => (
+        <PluginDeclarativePanel
+          key={item.id}
+          plugin={plugin.id}
+          loadAction={item.action ?? ""}
+          surface={item.surface ?? "settings.section"}
+          label={item.label || undefined}
+        />
+      ))}
     </div>
   );
 }
@@ -791,14 +841,24 @@ function PluginSettingsPanel({ plugin }: { plugin: PluginMeta }) {
   const hasPages = contributions.some(
     (item) => item.plugin === plugin.id && item.page && !item.op,
   );
+  const hasPanels = contributions.some(
+    (item) => item.plugin === plugin.id && item.panel && item.action && !item.op,
+  );
   const hasCredentialSites = (plugin.credentialSites ?? []).length > 0;
-  if (!hasManifestSections && !hasPages && !hasCredentialSites) return null;
+  if (!hasManifestSections && !hasPages && !hasPanels && !hasCredentialSites) return null;
 
   return (
     <div className="space-y-4 border-t border-border/50 px-3.5 py-3">
       {hasManifestSections && <PluginSectionForm plugin={plugin} />}
       {hasCredentialSites && <CredentialSitesForm plugin={plugin} />}
-      <PluginSettingsPages plugin={plugin} />
+      <PluginSettingsPages
+        plugin={plugin}
+        divided={hasManifestSections || hasCredentialSites}
+      />
+      <PluginDeclarativePanels
+        plugin={plugin}
+        divided={hasManifestSections || hasCredentialSites || hasPages}
+      />
     </div>
   );
 }

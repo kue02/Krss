@@ -241,7 +241,8 @@ func main() {
 	authHandler := handler.NewAuthHandler(authService)
 	domainRateLimitHandler := handler.NewDomainRateLimitHandler(domainRateLimitService)
 	filterHandler := handler.NewFilterHandler(filterService)
-	mcpOutboundService := service.NewMCPOutboundService(settingsRepo, entryService, feedRepo, folderRepo)
+	mcpOutboundService := service.NewMCPOutboundService(settingsRepo, entryService, feedRepo, folderRepo).
+		WithWriteDependencies(feedService, refreshService, filterService, aiService)
 	mcpHandler := handler.NewMCPHandler(mcpService, mcpOutboundService)
 	mcpEndpointHandler := handler.NewMCPEndpointHandler(mcpOutboundService)
 
@@ -299,6 +300,14 @@ func main() {
 			hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			defer cancel()
 			_ = iconService.RefreshProviderIcons(hctx)
+		}),
+		// 通用宿主只读数据 API（/api/plugins/:id/host/*）：feeds/folders/filters/entries。
+		service.WithPluginHostData(service.PluginHostDataDeps{
+			Entries:   entryService,
+			Folders:   folderRepo,
+			Feeds:     feedRepo,
+			Filters:   filterRepo,
+			Recommend: recommendService,
 		}))
 	// 插件翻译通道（translate.text）：AI 设置里的插件翻译 Provider（如 DeepL）经通用能力派发调用。
 	if invoker, ok := pluginService.(interface {

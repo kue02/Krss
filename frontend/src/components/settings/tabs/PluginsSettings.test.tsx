@@ -29,11 +29,14 @@ const mocks = vi.hoisted(() => ({
   fetchPluginCredentials: vi.fn(() => Promise.resolve({})),
   savePluginCredential: vi.fn(() => Promise.resolve({})),
   fetchPluginReadme: vi.fn(() => Promise.resolve("")),
+  invokePluginAction: vi.fn(),
   fetchProviders: vi.fn(),
   selectProvider: vi.fn(),
   fetchSyncSourceStatus: vi.fn(),
   fetchSyncSourceManagedCounts: vi.fn(() => Promise.resolve({})),
   convertAllSyncSourceFeedsToLocal: vi.fn(),
+  listFilters: vi.fn(() => Promise.resolve([])),
+  listFolders: vi.fn(() => Promise.resolve([])),
   fetchRemoteAccess: vi.fn(),
   // 贡献项按 surface 过滤：默认空，单条用例可改
   useContributions: vi.fn((_surface: string): unknown[] => []),
@@ -76,6 +79,7 @@ vi.mock("@/plugins/api", () => ({
   fetchPluginCredentials: mocks.fetchPluginCredentials,
   savePluginCredential: mocks.savePluginCredential,
   fetchPluginReadme: mocks.fetchPluginReadme,
+  invokePluginAction: mocks.invokePluginAction,
   fetchProviders: mocks.fetchProviders,
   selectProvider: mocks.selectProvider,
   fetchSyncSourceStatus: mocks.fetchSyncSourceStatus,
@@ -104,6 +108,30 @@ vi.mock("@/plugins/useContributions", () => ({
   useContributions: mocks.useContributions,
 }));
 
+/**
+ * 插件卡片从 @/api 拉清单；这里打桩返回空清单，
+ * 避免测试里搭 QueryClientProvider 或打真实接口。ApiError 保留给授权竞态用例。
+ */
+vi.mock("@/api", () => ({
+  ApiError: class ApiError extends Error {
+    status: number;
+    code?: string;
+    resetAt: string | null;
+    constructor(message: string, status: number, code?: string, resetAt: string | null = null) {
+      super(message);
+      this.status = status;
+      this.code = code;
+      this.resetAt = resetAt;
+    }
+  },
+  listFilters: mocks.listFilters,
+  listFolders: mocks.listFolders,
+}));
+
+vi.mock("@/hooks/useFeeds", () => ({
+  useFeeds: () => ({ data: [] as { id: string; title: string }[] }),
+}));
+
 // 卡片标题的字典来自 useAreas 的模块级小仓（一次拉全语种），这里直接喂数据。
 vi.mock("@/plugins/useAreas", () => ({
   refreshPluginAreas: mocks.refreshPluginAreas,
@@ -111,6 +139,11 @@ vi.mock("@/plugins/useAreas", () => ({
     areas: [],
     dictionaries: mocks.dictionaries,
     capabilities: [],
+  }),
+  usePluginText: () => ({
+    ctx: { dictionaries: mocks.dictionaries, plugin: "demo", lang: mocks.lang },
+    text: (value: unknown) =>
+      typeof value === "string" ? value : value && typeof value === "object" && "$t" in value ? String((value as { $t: string }).$t) : "",
   }),
 }));
 
@@ -135,6 +168,11 @@ function plugin(overrides: Partial<PluginMeta> = {}): PluginMeta {
 }
 
 afterEach(cleanup);
+
+/** 取某张插件卡内的启停开关（已安装页签顶部还有内置分享卡片的网页开关，不能全局取）。 */
+function cardSwitch(id: string) {
+  return within(screen.getByTestId(`plugin-item-${id}`)).getByRole("switch");
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -262,7 +300,7 @@ describe("设置 → 插件（55-8）", () => {
     expect(panel.hidden).toBe(false);
     expect(screen.getByText("演示用的内置插件")).toBeTruthy();
 
-    const switchControl = screen.getByRole("switch") as HTMLInputElement;
+    const switchControl = cardSwitch("demo") as HTMLInputElement;
     expect(switchControl.checked).toBe(false);
   });
 
@@ -270,7 +308,7 @@ describe("设置 → 插件（55-8）", () => {
     render(<PluginsSettings />);
     await screen.findByText("Demo 插件");
 
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("demo"));
 
     await waitFor(() =>
       expect(mocks.setPluginEnabled).toHaveBeenCalledWith("demo", true),
@@ -286,7 +324,7 @@ describe("设置 → 插件（55-8）", () => {
     render(<PluginsSettings />);
     await screen.findByText("Demo Ext");
 
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("demo-ext"));
 
     await screen.findByText("plugins.consent_title");
     expect(screen.getAllByText("feeds:read").length).toBeGreaterThan(0);
@@ -308,7 +346,7 @@ describe("设置 → 插件（55-8）", () => {
     render(<PluginsSettings />);
     await screen.findByText("Demo Ext");
 
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("demo-ext"));
     await screen.findByText("plugins.consent_title");
     const grantsFetchesBefore = mocks.fetchPluginGrants.mock.calls.length;
     fireEvent.click(screen.getByText("plugins.consent_confirm"));
@@ -340,7 +378,7 @@ describe("设置 → 插件（55-8）", () => {
     render(<PluginsSettings />);
     await screen.findByText("Demo Ext");
 
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("demo-ext"));
 
     await screen.findByText("plugins.consent_title");
     expect(mocks.setPluginEnabled).toHaveBeenCalledWith("demo-ext", true);
@@ -356,7 +394,7 @@ describe("设置 → 插件（55-8）", () => {
     render(<PluginsSettings />);
     await screen.findByText("Demo Ext");
 
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("demo-ext"));
     await screen.findByText("plugins.consent_title");
     fireEvent.click(screen.getByText("plugins.consent_confirm"));
 
@@ -375,7 +413,7 @@ describe("设置 → 插件（55-8）", () => {
     render(<PluginsSettings />);
     await screen.findByText("Demo Ext");
 
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("demo-ext"));
 
     await waitFor(() => expect(mocks.setPluginEnabled).toHaveBeenCalledWith("demo-ext", true));
     expect(mocks.savePluginGrants).not.toHaveBeenCalled();
@@ -427,7 +465,7 @@ describe("设置 → 插件（55-8）", () => {
 
     fireEvent.click(screen.getByText("plugins.tab_installed"));
     await screen.findByText("Bark 推送");
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("bark"));
     await screen.findByText("plugins.consent_title");
   });
 
@@ -520,10 +558,11 @@ describe("设置 → 插件（55-8）", () => {
 
     render(<PluginsSettings />);
 
-    expect(await screen.findByText("Demo Ext")).toBeTruthy();
-    expect(screen.getByText("plugins.tier_thirdparty")).toBeTruthy();
-    expect(screen.queryByText("plugins.external")).toBeNull();
-    expect(screen.queryByText("plugins.builtin")).toBeNull();
+    const card = await screen.findByTestId("plugin-item-demo-ext");
+    expect(within(card).getByText("Demo Ext")).toBeTruthy();
+    expect(within(card).getByText("plugins.tier_thirdparty")).toBeTruthy();
+    expect(within(card).queryByText("plugins.external")).toBeNull();
+    expect(within(card).queryByText("plugins.builtin")).toBeNull();
   });
 
   it("官方插件安装后仍显示「官方」徽章", async () => {
@@ -572,7 +611,7 @@ describe("设置 → 插件（55-8）", () => {
 
     expect(screen.queryByText("推送地址")).toBeNull();
 
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("demo"));
 
     expect(await screen.findByText("推送地址")).toBeTruthy();
   });
@@ -587,7 +626,7 @@ describe("设置 → 插件（55-8）", () => {
 
     expect(screen.queryByText("推送地址")).toBeNull();
 
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(cardSwitch("demo"));
 
     expect(await screen.findByText("推送地址")).toBeTruthy();
     const group = screen.getByTestId("plugin-item-demo");
@@ -622,6 +661,61 @@ describe("设置 → 插件（55-8）", () => {
     expect(iframe?.getAttribute("src")).toContain(
       "/api/plugins/demo/ui/settings.html",
     );
+    // 未声明 height 时容器回落通用高度 420px
+    expect(iframe?.parentElement?.style.height).toBe("420px");
+  });
+
+  it("settings.section 空 label 不渲染页头标题，iframe 容器无多余圆角边框", async () => {
+    mocks.fetchPlugins.mockResolvedValue([plugin({ enabled: true })]);
+    mocks.useContributions.mockImplementation((surface: string) =>
+      surface === "settings.section"
+        ? [
+            {
+              plugin: "demo",
+              id: "demo-page-flat",
+              surface: "settings.section",
+              action: "",
+              label: "",
+              selection: "none",
+              page: "settings.html",
+            },
+          ]
+        : [],
+    );
+    const { container } = render(<PluginsSettings />);
+    await screen.findByText("Demo 插件");
+    const iframe = container.querySelector("iframe");
+    expect(iframe).toBeTruthy();
+    expect(iframe?.getAttribute("title")).toBe("Demo 插件");
+    expect(iframe?.parentElement?.className ?? "").not.toMatch(/border|rounded/);
+    expect(screen.queryByText("插件自定义设置")).toBeNull();
+  });
+
+  it("settings.section 贡献声明 height 时，iframe 容器按该高度渲染", async () => {
+    mocks.fetchPlugins.mockResolvedValue([plugin({ enabled: true })]);
+    mocks.useContributions.mockImplementation((surface: string) =>
+      surface === "settings.section"
+        ? [
+            {
+              plugin: "demo",
+              id: "demo-page",
+              surface: "settings.section",
+              action: "",
+              label: "插件自定义设置",
+              selection: "none",
+              page: "settings.html",
+              permissions: ["settings"],
+              height: 500,
+            },
+          ]
+        : [],
+    );
+    const { container } = render(<PluginsSettings />);
+    await screen.findByText("Demo 插件");
+
+    await screen.findByText("插件自定义设置");
+    const iframe = container.querySelector("iframe");
+    expect(iframe?.parentElement?.style.height).toBe("500px");
   });
 
   it("app.command 有贡献时渲染命令区，没有时不出现", async () => {
@@ -655,11 +749,12 @@ describe("设置 → 插件（55-8）", () => {
     ]);
 
     render(<PluginsSettings />);
-    await screen.findByText("Demo 插件");
+    const card = await screen.findByTestId("plugin-item-demo");
 
-    // 卸载收在行尾「⋯」菜单里：内置插件连菜单都不给
-    expect(screen.queryByLabelText("automation.more_actions")).toBeNull();
-    expect(screen.queryByText("plugins.uninstall")).toBeNull();
+    // 卸载收在行尾「⋯」菜单里：内置插件连菜单都不给（断言限定在插件卡内，
+    // 避免与内置分享卡片的行尾菜单混淆）
+    expect(within(card).queryByLabelText("automation.more_actions")).toBeNull();
+    expect(within(card).queryByText("plugins.uninstall")).toBeNull();
   });
 
   it("外部插件：点「卸载」弹二次确认，确认后调 DELETE 一次并用返回清单刷新", async () => {
@@ -1248,5 +1343,77 @@ describe("设置 → 插件（55-8）", () => {
     expect(
       plainCard.querySelector('[data-testid="plugin-remote-access-section"]'),
     ).toBeNull();
+  });
+});
+
+describe("设置 → 插件 · 声明式面板（settings.section panel 贡献）", () => {
+  it("启用插件后，在授权区下方由宿主直接内嵌渲染 PanelSpec；无 iframe、无原生 select", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ enabled: true, transport: "http", builtin: false, permissions: [] }),
+    ]);
+    mocks.useContributions.mockImplementation((surface: string) =>
+      surface === "settings.section"
+        ? [
+            {
+              plugin: "demo",
+              pluginName: "Demo 插件",
+              id: "panel",
+              surface: "settings.section",
+              action: "settingsPanel",
+              panel: true,
+              label: "",
+              icon: "link",
+              selection: "none",
+            },
+          ]
+        : [],
+    );
+    mocks.invokePluginAction.mockResolvedValue({
+      kind: "panel",
+      message: "",
+      payload: {
+        sections: [
+          {
+            type: "form",
+            title: "新建分享",
+            fields: [
+              {
+                key: "expiryDays",
+                type: "select",
+                label: "有效期",
+                default: "7",
+                options: [
+                  { value: "7", label: "7 天" },
+                  { value: "0", label: "永久" },
+                ],
+              },
+            ],
+            submit: { action: "createLink", label: "生成链接", surface: "settings.section" },
+          },
+          {
+            type: "linkList",
+            title: "已有链接",
+            count: "0 条",
+            emptyTitle: "还没有分享链接",
+            rows: [],
+          },
+        ],
+      },
+    });
+
+    const { container } = render(<PluginsSettings />);
+    await screen.findByText("Demo 插件");
+    await waitFor(() =>
+      expect(container.querySelector('[data-slot="plugin-declarative-panel"]')).not.toBeNull(),
+    );
+    expect(container.textContent).toContain("新建分享");
+    expect(container.textContent).toContain("已有链接");
+    expect(container.querySelectorAll("iframe")).toHaveLength(0);
+    expect(container.querySelectorAll("select")).toHaveLength(0);
+    expect(mocks.invokePluginAction).toHaveBeenCalledWith(
+      "demo",
+      "settingsPanel",
+      expect.objectContaining({ surface: "settings.section", lang: "zh" }),
+    );
   });
 });

@@ -6,11 +6,12 @@
  * 两侧唯一的通道就是 `postMessage` —— 这个文件是宿主那一半：谁能发、发来什么、能不能办、答什么。
  *
  * 协议（`docs/plugins/protocol.md` / 计划 §3.4）：
- *   host→plugin  host:init            {version, pluginId, permissions, locale, theme, entry?, feed?, view?}
+ *   host→plugin  host:init            {version, pluginId, permissions, locale, theme, entry?, feed?, view?, context?}
  *   host→plugin  host:event           {type:"theme", theme, locale}（换肤/换语言，不重跑首屏）
  *   host→plugin  host:data.result     {id, value?, error?}
  *   host→plugin  host:entries.result  {id, entry?, error?}
  *   host→plugin  host:confirm.result  {id, confirmed}
+ *   plugin→host  plugin:ui.close      {}（请求宿主关闭承载页面模态框）
  *   host→plugin  host:net.result      {id, status?, headers?, body?, error?}
  *   host→plugin  host:credentials.result {id, values?, error?}（values 是该 site 的 {field: 真值}）
  *   plugin→host  plugin:loginVerify.createSession {id, descriptor} | plugin:loginVerify.resume {id, token}
@@ -18,7 +19,7 @@
  *   host→plugin  host:export.result   {id, error}（v2 仍不做导出）
  *   plugin→host  plugin:ready | plugin:data.get|set|list|remove | plugin:settings.get|set
  *                | plugin:credentials.get {id, site} | plugin:credentials.set {id, site, values}
- *                | plugin:entries.get | plugin:ui.toast | plugin:ui.confirm | plugin:navigate
+ *                | plugin:entries.get | plugin:ui.toast | plugin:ui.confirm | plugin:ui.close | plugin:navigate
  *                | plugin:net.get | plugin:export
  *
  * 三条硬规矩：
@@ -210,6 +211,10 @@ export type PluginBridgeOptions = {
   feed?: PluginBridgeFeed;
   /** 当前插件视图（可选） */
   view?: PluginBridgeView;
+  /** 页面模态框等入口交给页面的通用上下文（可选）：原样经 host:init.context 注入 */
+  context?: Record<string, unknown>;
+  /** 插件发 `plugin:ui.close` 时回调（页面模态框的取消/完成按钮）；不传 = 忽略 */
+  onRequestClose?: () => void;
   /** 语言，缺省 zh（i18n 的 language） */
   locale?: string;
   /** 提示条；缺省用宿主既有的 toast store */
@@ -335,6 +340,8 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
     entry,
     feed,
     view,
+    context,
+    onRequestClose,
     locale = "zh",
     toast = showToast,
     confirm,
@@ -365,9 +372,12 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
       permissions: [...granted],
       locale,
       theme: getThemeVars(),
+      // 宿主站点源（origin）：插件据此拼自己需要的绝对地址；非浏览器环境（SSR/测试）回落空串
+      baseUrl: typeof window !== "undefined" ? window.location.origin : "",
       ...(entry ? { entry } : {}),
       ...(feed ? { feed } : {}),
       ...(view ? { view } : {}),
+      ...(context ? { context } : {}),
     });
   }
 
@@ -1153,6 +1163,9 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
         return;
       case "plugin:ui.confirm":
         void handleConfirm(payload, id);
+        return;
+      case "plugin:ui.close":
+        onRequestClose?.();
         return;
       case "plugin:navigate":
         handleNavigate(payload);

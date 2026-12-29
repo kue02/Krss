@@ -238,6 +238,25 @@ describe("SettingsModal 打开时落在哪个 tab", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
+
+  it("子级 react-aria 弹层（宿主声明式下拉）打开时按 Esc 先不关闭设置窗", async () => {
+    const onOpenChange = vi.fn();
+    render(<SettingsModal open onOpenChange={onOpenChange} />);
+    await screen.findByText("tab-general");
+
+    const ariaDialog = document.createElement("div");
+    ariaDialog.setAttribute("role", "dialog");
+    ariaDialog.setAttribute("data-rac", "");
+    ariaDialog.textContent = "选择分享目标…";
+    document.body.appendChild(ariaDialog);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    ariaDialog.remove();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
 });
 
 describe("设置标签分组与顺序", () => {

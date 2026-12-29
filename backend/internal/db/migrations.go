@@ -1546,6 +1546,13 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("add feeds.icon_badge_path column: %w", err)
 	}
 
+	// Migration 90: 宿主只读分享拆为官方插件后清理旧的 share_links 表（幂等）。
+	// 说明：旧 #26 分支曾在本地 migrations 里占用过 88（share_links）；合入 main 后 88 归 feeds.article_mode，
+	// 89 归 feeds.icon_badge_path，旧库无论停在旧 88 还是新 88，都由本迁移统一清理 share_links（历史表不保留）。
+	if _, err := db.Exec(`DROP TABLE IF EXISTS share_links`); err != nil {
+		return fmt.Errorf("drop legacy share_links table: %w", err)
+	}
+
 	return nil
 }
 
