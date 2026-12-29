@@ -243,9 +243,9 @@ func verifyPackageSignature(keys map[string]ed25519.PublicKey, sig *packageSigna
 // verifyMarketPackage 市场安装落盘前的签名门禁。
 //
 // 必须在归档旧版本之前调用：签名不过 → 旧版本原样保留，不进安装/回滚流程。
-// 策略口径（tier = official / 空，或配置源 / topic 仓的 thirdparty）：
+// 策略口径（tier = official 为官方；其余 community / local / builtin 都按非官方来源）：
 //   - 官方来源：签名缺失时 enforce 拒绝、warn 放行并记 warn、off 静默放行；签名存在但无效 / keyId 未信任一律拒绝。
-//   - 第三方来源：宿主的内置官方公钥不适用于第三方作者，未签名（或作者自带、宿主未信任的 keyId）按未签名放行
+//   - 非官方来源：宿主的内置官方公钥不适用于社区作者，未签名（或作者自带、宿主未信任的 keyId）按未签名放行
 //     （包字节仍过 sha256 校验与安装确认）；若签名命中宿主信任的公钥但验不过，同样拒绝。
 func (s *pluginService) verifyMarketPackage(ctx context.Context, platform MarketPlatform, pluginID, version, tier string, pkg []byte) error {
 	keys := s.resolveTrustedKeys(ctx)
@@ -260,11 +260,13 @@ func (s *pluginService) verifyMarketPackage(ctx context.Context, platform Market
 	}
 	sha256Hex = actualHex
 	err := verifyPackageSignature(keys, platform.Signature, pluginID, version, platformKey(), sha256Hex, pkg)
-	if tier == "thirdparty" {
+	// 非官方来源（community / local / builtin）：宿主内置官方公钥不适用于社区作者，
+	// 未签名 / 未信任 keyId 按未签名放行；签名命中信任公钥但验不过仍拒绝。
+	if tier != tierOfficial {
 		switch {
 		case errors.Is(err, ErrPluginSignatureMissing):
 			if policy != signingPolicyOff {
-				slog.Warn("plugin market: 第三方包未签名，按第三方来源放行", "plugin", pluginID)
+				slog.Warn("plugin market: 非官方包未签名，按非官方来源放行", "plugin", pluginID)
 			}
 			return nil
 		case errors.Is(err, ErrPluginSignatureUnknownKey):
@@ -272,7 +274,7 @@ func (s *pluginService) verifyMarketPackage(ctx context.Context, platform Market
 			if platform.Signature != nil {
 				keyID = platform.Signature.KeyID
 			}
-			slog.Warn("plugin market: 第三方包签名密钥未信任，按未签名放行", "plugin", pluginID, "keyId", keyID)
+			slog.Warn("plugin market: 非官方包签名密钥未信任，按未签名放行", "plugin", pluginID, "keyId", keyID)
 			return nil
 		case err != nil:
 			return err

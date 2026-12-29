@@ -111,9 +111,10 @@ type pluginService struct {
 	marketURL    string
 	marketClient *http.Client
 	market       marketCache
-	// topicURL GitHub topic 发现（第三方插件仓）。空=默认接口；"off"=关闭。
+	// topicURL GitHub topic 发现（社区插件仓）。空=默认接口；"off"=关闭。
 	topicURL string
-	// marketRawBase 第三方 topic 仓原始文件根地址（缺省 raw.githubusercontent.com；测试 / 自建 GitHub 镜像可覆盖）。
+	// marketRawBase 社区 topic 仓原始文件根地址（显式配置；缺省再回退环境变量 KRSS_PLUGIN_RAW_BASE，
+	// 最后回退 raw.githubusercontent.com；测试 / 自建 GitHub 镜像可覆盖）。
 	marketRawBase string
 	// sites 站点共享凭证（契约 v2）：插件按 manifest.credentialSites 声明要读哪些站点。
 	// nil = 没装（该部署不返回站点凭证）。
@@ -245,7 +246,8 @@ func WithPluginTopic(url string) PluginServiceOption {
 	return func(s *pluginService) { s.topicURL = url }
 }
 
-// WithPluginRawBase 覆盖第三方 topic 仓原始文件根地址（测试 / 自建 GitHub 原始文件镜像用）。
+// WithPluginRawBase 覆盖社区 topic 仓原始文件根地址（测试 / 自建 GitHub 原始文件镜像用；
+// 显式配置优先于环境变量 KRSS_PLUGIN_RAW_BASE）。
 func WithPluginRawBase(base string) PluginServiceOption {
 	return func(s *pluginService) { s.marketRawBase = base }
 }
@@ -651,21 +653,33 @@ func (s *pluginService) Catalog(ctx context.Context) ([]plugin.CatalogItem, erro
 	if s.host != nil {
 		s.host.Decorate(items)
 	}
-	// 来源（契约 v2）：已安装清单也带 tier/source，界面就能显示「官方 / 第三方 / 本地」。
+	// 来源（契约 v2）：已安装清单也带 tier/source/repo/reviewed，界面就能显示
+	// 「官方 / 社区 / 本地」徽章与审核标记。tier 由来源反推，插件自报无效。
+	reviewedList := s.loadReviewed(ctx)
 	for i := range items {
 		if items[i].Builtin {
-			items[i].Tier = "builtin"
+			items[i].Tier = tierBuiltin
 			items[i].Source = "builtin"
 			continue
 		}
 		source := ""
+		repo := ""
 		if s.settings != nil {
 			if st, err := s.settings.Get(ctx, "plugin."+items[i].ID+".source"); err == nil && st != nil {
 				source = strings.TrimSpace(st.Value)
 			}
+			// 新装持久化了 plugin.<id>.repo；旧安装没有该键时回退从 source URL 解析 owner/repo。
+			if st, err := s.settings.Get(ctx, "plugin."+items[i].ID+".repo"); err == nil && st != nil {
+				repo = strings.TrimSpace(st.Value)
+			}
+			if repo == "" {
+				repo = repoFromSource(source)
+			}
 		}
 		items[i].Source = source
 		items[i].Tier = s.tierForSource(source)
+		items[i].Repo = repo
+		items[i].Reviewed = reviewedMatches(reviewedList.entries, repo, items[i].ID, items[i].Version)
 	}
 	return items, nil
 }

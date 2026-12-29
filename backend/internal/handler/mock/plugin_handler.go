@@ -19,6 +19,45 @@ import (
 	gomock "go.uber.org/mock/gomock"
 )
 
+// MockpluginIconFileProvider is a mock of pluginIconFileProvider interface.
+type MockpluginIconFileProvider struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginIconFileProviderMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginIconFileProviderMockRecorder is the mock recorder for MockpluginIconFileProvider.
+type MockpluginIconFileProviderMockRecorder struct {
+	mock *MockpluginIconFileProvider
+}
+
+// NewMockpluginIconFileProvider creates a new mock instance.
+func NewMockpluginIconFileProvider(ctrl *gomock.Controller) *MockpluginIconFileProvider {
+	mock := &MockpluginIconFileProvider{ctrl: ctrl}
+	mock.recorder = &MockpluginIconFileProviderMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginIconFileProvider) EXPECT() *MockpluginIconFileProviderMockRecorder {
+	return m.recorder
+}
+
+// PluginIconFile mocks base method.
+func (m *MockpluginIconFileProvider) PluginIconFile(id string) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PluginIconFile", id)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PluginIconFile indicates an expected call of PluginIconFile.
+func (mr *MockpluginIconFileProviderMockRecorder) PluginIconFile(id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PluginIconFile", reflect.TypeOf((*MockpluginIconFileProvider)(nil).PluginIconFile), id)
+}
+
 // MockpluginSizeProvider is a mock of pluginSizeProvider interface.
 type MockpluginSizeProvider struct {
 	ctrl     *gomock.Controller

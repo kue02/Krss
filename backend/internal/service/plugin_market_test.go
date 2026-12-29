@@ -159,14 +159,16 @@ func TestFetchThirdPartyPlugins_ReadsRegistryAndFallsBack(t *testing.T) {
 	require.Len(t, items, 2)
 
 	require.Equal(t, "wxpusher", items[0].ID, "有 registry.json 的仓库用 registry 里的插件条目")
-	require.Equal(t, "thirdparty", items[0].Tier)
+	require.Equal(t, "community", items[0].Tier)
+	require.Equal(t, "alice/krss-plugin-foo", items[0].Repo)
 	require.Equal(t, raw.URL+"/alice/krss-plugin-foo/main/registry.json", items[0].Source)
 	require.Equal(t, "https://github.com/alice/krss-plugin-foo", items[0].Homepage, "registry 没写 homepage 时回落到仓库地址")
 	require.Equal(t, raw.URL+"/alice/krss-plugin-foo/main/README.md", items[0].ReadmeURL, "registry 没写 readme 时回落仓库 README")
 	require.Len(t, items[0].Platforms, 1)
 
 	require.Equal(t, "bob/krss-plugin-raw", items[1].ID, "没有 registry.json 的仓库退化为仓库级条目，仍可见")
-	require.Equal(t, "thirdparty", items[1].Tier)
+	require.Equal(t, "community", items[1].Tier)
+	require.Equal(t, "bob/krss-plugin-raw", items[1].Repo)
 	require.Empty(t, items[1].Platforms)
 	require.Equal(t, raw.URL+"/bob/krss-plugin-raw/master/README.md", items[1].ReadmeURL)
 }
@@ -239,7 +241,7 @@ func TestFetchPluginMarkets_MultiSourcePriority(t *testing.T) {
 	require.Equal(t, "official", byID["bark"].Tier, "第一个源=official")
 	require.Equal(t, first.URL, byID["bark"].Source)
 	require.Equal(t, "official", byID["rsshub"].Tier)
-	require.Equal(t, "thirdparty", byID["zhihu"].Tier, "第二个源=thirdparty")
+	require.Equal(t, "community", byID["zhihu"].Tier, "第二个源=community")
 	require.Equal(t, second.URL, byID["zhihu"].Source)
 }
 
@@ -255,7 +257,7 @@ func TestFetchPluginMarkets_IgnoresSelfReportedTier(t *testing.T) {
 	defer first.Close()
 	second := newSrv("b")
 	defer second.Close()
-	// a 只出现在第一个源 → official；b 只出现在第二个源 → 即便自报 official 也必须是 thirdparty。
+	// a 只出现在第一个源 → official；b 只出现在第二个源 → 即便自报 official 也必须是 community。
 	items, err := FetchPluginMarkets(context.Background(), first.Client(), []string{first.URL, second.URL})
 	require.NoError(t, err)
 	bySource := map[string]string{}
@@ -263,7 +265,7 @@ func TestFetchPluginMarkets_IgnoresSelfReportedTier(t *testing.T) {
 		bySource[it.ID] = it.Tier
 	}
 	require.Equal(t, "official", bySource["a"], "第一个源的插件恒为 official")
-	require.Equal(t, "thirdparty", bySource["b"], "第二个源自报 official 也不认，按来源顺序记 thirdparty")
+	require.Equal(t, "community", bySource["b"], "第二个源自报 official 也不认，按来源顺序记 community")
 }
 
 // TestFetchPluginMarkets_AllFail 全部源失败才报错；单源失败跳过。
@@ -296,8 +298,19 @@ func TestPluginService_TierForSource(t *testing.T) {
 	svc := &pluginService{marketURL: "https://official/r.json,https://third/r.json"}
 	require.Equal(t, "local", svc.tierForSource(""))
 	require.Equal(t, "official", svc.tierForSource("https://official/r.json"))
-	require.Equal(t, "thirdparty", svc.tierForSource("https://third/r.json"))
+	require.Equal(t, "community", svc.tierForSource("https://third/r.json"))
 	require.Equal(t, "official", svc.tierForSource("official"))
+	require.Equal(t, "builtin", svc.tierForSource("builtin"))
+}
+
+// TestNormalizeTier 旧口径 thirdparty 升级后归一为 community；其余 tier 原样保留。
+func TestNormalizeTier(t *testing.T) {
+	require.Equal(t, "community", normalizeTier("thirdparty"))
+	require.Equal(t, "community", normalizeTier(" ThirdParty "))
+	require.Equal(t, "community", normalizeTier("community"))
+	require.Equal(t, "official", normalizeTier("official"))
+	require.Equal(t, "local", normalizeTier(""))
+	require.Equal(t, "builtin", normalizeTier("builtin"))
 }
 
 // 详情面板要展示 README：registry 里的 Markdown 原文在后端转成 HTML 一起下发，

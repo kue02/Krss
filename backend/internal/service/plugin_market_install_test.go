@@ -1178,8 +1178,8 @@ func thirdPartyRegistryJSON(t *testing.T, pkg []byte, id, version, pkgURL string
 	return body
 }
 
-// TestInstallFromMarket_ThirdPartyRepoInstallable GitHub topic 第三方仓：读取仓内 registry.json 后
-// 与官方插件一样出现在发现清单并可一键安装，来源标 tier=thirdparty（不是 community / not installable）。
+// TestInstallFromMarket_ThirdPartyRepoInstallable GitHub topic 社区仓：读取仓内 registry.json 后
+// 与官方插件一样出现在发现清单并可一键安装，来源标 tier=community（不是 official / not installable）。
 func TestInstallFromMarket_ThirdPartyRepoInstallable(t *testing.T) {
 	ctx := context.Background()
 	pkg := pluginZip(t, "wxpusher", "0.1.0")
@@ -1208,8 +1208,9 @@ func TestInstallFromMarket_ThirdPartyRepoInstallable(t *testing.T) {
 			tp = &items[i]
 		}
 	}
-	require.NotNil(t, tp, "第三方仓插件应进入发现清单")
-	require.Equal(t, "thirdparty", tp.Tier, "来源徽章必须是第三方（自报 official 不认）")
+	require.NotNil(t, tp, "社区仓插件应进入发现清单")
+	require.Equal(t, "community", tp.Tier, "来源徽章必须是社区（自报 official 不认）")
+	require.Equal(t, "someone/krss-plugin-demo", tp.Repo)
 	require.Equal(t, raw.URL+"/someone/krss-plugin-demo/main/registry.json", tp.Source)
 	require.NotEmpty(t, tp.Platforms[platformKey()])
 
@@ -1219,17 +1220,18 @@ func TestInstallFromMarket_ThirdPartyRepoInstallable(t *testing.T) {
 	for _, it := range found {
 		if it.ID == "wxpusher" {
 			hit = true
-			require.Equal(t, "thirdparty", it.Tier)
+			require.Equal(t, "community", it.Tier)
 		}
 	}
-	require.True(t, hit, "搜索也应能看到第三方仓插件")
+	require.True(t, hit, "搜索也应能看到社区仓插件")
 
 	installed, err := svc.InstallFromMarket(ctx, "wxpusher", "")
 	require.NoError(t, err)
 	require.True(t, catalogHas(installed, "wxpusher"))
 	for _, it := range installed {
 		if it.ID == "wxpusher" {
-			require.Equal(t, "thirdparty", it.Tier, "装完后已安装清单来源徽章仍是第三方")
+			require.Equal(t, "community", it.Tier, "装完后已安装清单来源徽章仍是社区")
+			require.Equal(t, "someone/krss-plugin-demo", it.Repo)
 		}
 	}
 }
@@ -1287,7 +1289,8 @@ func TestMarket_ThirdPartyRepoWithoutRegistryFallback(t *testing.T) {
 		}
 	}
 	require.NotNil(t, found, "无 registry 的 topic 仓也应可见")
-	require.Equal(t, "thirdparty", found.Tier)
+	require.Equal(t, "community", found.Tier)
+	require.Equal(t, "someone/krss-plugin-raw", found.Repo)
 	require.Empty(t, found.Platforms)
 
 	_, err = svc.InstallFromMarket(ctx, "someone/krss-plugin-raw", "")
