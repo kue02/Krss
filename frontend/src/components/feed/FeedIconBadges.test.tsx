@@ -1,7 +1,38 @@
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import type { CSSProperties } from "react";
 import { FeedIconBadges } from "./FeedIconBadges";
 import type { FeedBadgeLayer, FeedBadgeGlobalSettings } from "@/lib/feed-badges";
+import { setPluginCatalogSnapshot } from "@/plugins/plugin-catalog-store";
+import type { PluginMeta } from "@/plugins/types";
+
+const pluginCatalog = (overrides: Partial<PluginMeta> = {}): PluginMeta[] => [
+  {
+    id: "gh",
+    name: "GitHub",
+    description: "GitHub 插件",
+    version: "1.0.0",
+    builtin: false,
+    transport: "http",
+    enabled: true,
+    icon: "github",
+    actions: [],
+    sections: [],
+    badges: [
+      {
+        id: "repo",
+        label: "GitHub 仓库",
+        description: "来自 GitHub 的仓库徽标",
+        icon: "/api/plugin-icons/gh/badges/repo",
+      },
+    ],
+    ...overrides,
+  },
+];
+
+afterEach(() => {
+  setPluginCatalogSnapshot(undefined);
+});
 
 const layers = (n: number): FeedBadgeLayer[] =>
   Array.from({ length: n }, (_, index) => {
@@ -10,6 +41,7 @@ const layers = (n: number): FeedBadgeLayer[] =>
         key: "sync:miniflux",
         source: "sync",
         label: "Miniflux",
+        description: "同步源插件的托管标记",
         pluginIcon: "miniflux",
         pluginId: "miniflux",
       };
@@ -19,6 +51,7 @@ const layers = (n: number): FeedBadgeLayer[] =>
         key: "view",
         source: "view",
         label: "View",
+        description: "视图标记说明",
         contentType: "social",
       };
     }
@@ -26,6 +59,7 @@ const layers = (n: number): FeedBadgeLayer[] =>
       key: `gh:repo${index}`,
       source: "plugin",
       label: `GitHub ${index}`,
+      description: `插件徽标说明 ${index}`,
       iconUrl: `/api/plugin-icons/gh/badges/repo${index}`,
       pluginId: "gh",
       badgeId: `repo${index}`,
@@ -76,7 +110,6 @@ describe("FeedIconBadges（v7 右下角徽标摞）", () => {
     fireEvent.pointerDown(document.body);
     expect(root.getAttribute("data-open")).toBeNull();
   });
-
 
   it("展开内容挂到 body 顶层浮层，不被侧栏裁剪；悬浮、点击与外部点击状态互通", async () => {
     render(
@@ -140,7 +173,83 @@ describe("FeedIconBadges（v7 右下角徽标摞）", () => {
     );
   });
 
+  it("条目栏展开同样走顶层浮层（无订阅栏卡片），并透传自定义 CSS 变量", async () => {
+    render(
+      <FeedIconBadges
+        rawLayers={layers(3)}
+        placement="entry"
+        globalOverride={entryGlobal}
+        size={20}
+        style={{ "--fb-ring": "rgb(1, 2, 3)" } as CSSProperties}
+      />,
+    );
+    const root = document.querySelector<HTMLElement>('[data-slot="feed-icon-badges"]')!;
+    fireEvent.mouseEnter(root);
+    const overlay = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>(
+        '[data-slot="feed-icon-badges-overlay"]',
+      );
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    expect(overlay.parentElement).toBe(document.body);
+    expect(overlay.className).not.toContain("krss-fb-portal--sidebar");
+    expect(overlay.querySelector(".krss-fb-portal-card")).toBeNull();
+    expect(overlay.querySelector(".krss-fb-portal-avatar")).toBeNull();
+    expect(overlay.style.getPropertyValue("--fb-ring")).toBe("rgb(1, 2, 3)");
+    expect(root.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.pointerDown(document.body);
+  });
+
+  it("每枚角标悬浮显示标题 + 解释两行说明", async () => {
+    render(
+      <FeedIconBadges rawLayers={layers(3)} placement="entry" globalOverride={entryGlobal} />,
+    );
+    const chip = document.querySelector<HTMLElement>('[data-badge-key="gh:repo1"]')!;
+    expect(chip.getAttribute("aria-label")).toBe("GitHub 1");
+    await act(async () => {
+      fireEvent.pointerMove(chip, { pointerType: "mouse" });
+      await new Promise((resolve) => setTimeout(resolve, 380));
+    });
+    expect(document.querySelector("[role='tooltip']")?.textContent).toContain("GitHub 1");
+    expect(document.querySelector("[role='tooltip']")?.textContent).toContain(
+      "插件徽标说明 1",
+    );
+  });
+
+  it("插件目录未就绪或插件已卸载时插件徽标不渲染；目录就绪后显示声明标题与说明", async () => {
+    const feed = {
+      iconBadgePath: "badge.png",
+      pluginBadges: ["gh:repo", "gone:old"],
+    };
+    render(
+      <FeedIconBadges
+        feed={feed}
+        placement="entry"
+        globalOverride={entryGlobal}
+      />,
+    );
+    const root = document.querySelector<HTMLElement>('[data-slot="feed-icon-badges"]')!;
+    // 目录未加载：不能把内部键 gh:repo 暴露出来，只保留内置图标徽标
+    expect(root.getAttribute("data-badge-count")).toBe("1");
+    expect(root.querySelector('[data-badge-key="gh:repo"]')).toBeNull();
+
+    act(() => {
+      setPluginCatalogSnapshot(pluginCatalog());
+    });
+    const pluginChip = await waitFor(() => {
+      const node = root.querySelector<HTMLElement>('[data-badge-key="gh:repo"]');
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    expect(root.getAttribute("data-badge-count")).toBe("2");
+    expect(pluginChip.getAttribute("aria-label")).toBe("GitHub 仓库");
+    // 已卸载插件残留的 gone:old 键始终跳过
+    expect(root.querySelector('[data-badge-key="gone:old"]')).toBeNull();
+  });
+
   it("全局开关 / 显示范围 / 逐徽标隐藏与订阅覆盖生效", () => {
+    setPluginCatalogSnapshot(pluginCatalog());
     const feed = {
       iconBadgePath: "badge.png",
       syncSource: { pluginId: "miniflux", label: "Miniflux", icon: "miniflux" },

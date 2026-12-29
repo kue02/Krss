@@ -158,7 +158,6 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .krss-fb-chip,
-  .krss-fb-chip,
   .krss-fb-avatar--sidebar.krss-fb-avatar--multi::before {
     transition: none;
   }

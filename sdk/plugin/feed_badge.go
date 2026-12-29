@@ -39,8 +39,9 @@ func IsFeedBadgeID(id string) bool {
 // 标签与图标由宿主从插件清单解析，插件只报告「这条订阅命中哪几枚」。
 type FeedBadgeProvider interface {
 	ID() string
-	// FeedBadges 返回这条订阅应挂载的徽标 id（必须已在 manifest.badges 中声明）；空 = 不挂。
-	FeedBadges(ctx context.Context, feed model.Feed) ([]string, error)
+	// FeedBadges 接收宿主的精简订阅上下文（不含代理 / MCP / 同步字段等敏感数据），
+	// 返回这条订阅应挂载的徽标 id（必须已在 manifest.badges 中声明）；空 = 不挂。
+	FeedBadges(ctx context.Context, feed model.FeedBadgeContext) ([]string, error)
 }
 
 // NamedFeedBadgeProvider 把扩展点与所属插件 id 绑在一起（与 NamedFeedIconProvider 同构）。

@@ -23,7 +23,7 @@ func (p fakeFeedBadgePlugin) Meta() plugin.Meta {
 	return plugin.Meta{ID: p.id, Name: p.id, Builtin: true, Badges: p.badges}
 }
 
-func (p fakeFeedBadgePlugin) FeedBadges(_ context.Context, _ model.Feed) ([]string, error) {
+func (p fakeFeedBadgePlugin) FeedBadges(_ context.Context, _ model.FeedBadgeContext) ([]string, error) {
 	return p.ids, nil
 }
 

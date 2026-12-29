@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -44,4 +45,40 @@ func TestIsValidFeedBadgeScope(t *testing.T) {
 	require.True(t, IsValidFeedBadgeScope(FeedBadgeScopeBoth))
 	require.False(t, IsValidFeedBadgeScope("all"))
 	require.False(t, IsValidFeedBadgeScope(""))
+}
+
+func TestFeedBadgeContext_ExcludesSensitiveFeedFields(t *testing.T) {
+	siteURL := "https://example.com"
+	proxyPass := "proxy-secret-password"
+	feed := Feed{
+		ID:           42,
+		Title:        "GitHub Releases",
+		URL:          "https://github.com/kue02/krss/releases.atom",
+		SiteURL:      &siteURL,
+		Description:  strPtr("private description"),
+		Type:         "article",
+		SourceType:   "rss",
+		ProxyConfig:  &ProxyOverrideConfig{Password: proxyPass},
+		MCPConfig:    strPtr(`{"token":"mcp-secret-token"}`),
+		SyncFields:   map[string]string{"token": "sync-secret-token"},
+		ErrorMessage: strPtr("secret error detail"),
+	}
+
+	ctx := feed.BadgeContext()
+	raw, err := json.Marshal(ctx)
+	require.NoError(t, err)
+	text := string(raw)
+	require.Contains(t, text, `"id":42`)
+	require.Contains(t, text, `"title":"GitHub Releases"`)
+	require.Contains(t, text, `"url":"https://github.com/kue02/krss/releases.atom"`)
+	require.Contains(t, text, `"siteUrl":"https://example.com"`)
+	require.Contains(t, text, `"type":"article"`)
+	require.Contains(t, text, `"sourceType":"rss"`)
+	require.NotContains(t, text, "proxy-secret-password")
+	require.NotContains(t, text, "mcp-secret-token")
+	require.NotContains(t, text, "sync-secret-token")
+	require.NotContains(t, text, "private description")
+	require.NotContains(t, text, "proxyConfig")
+	require.NotContains(t, text, "mcpConfig")
+	require.NotContains(t, text, "syncFields")
 }

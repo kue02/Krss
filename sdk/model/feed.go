@@ -60,6 +60,30 @@ type Feed struct {
 	UpdatedAt      time.Time
 }
 
+// FeedBadgeContext 传给 FeedBadgeProvider 的精简订阅上下文。
+// 只包含判定徽标所需的非敏感字段；ProxyConfig / MCPConfig / SyncFields / Description 等
+// 可能携带凭据或内部配置的数据不得进入插件 RPC。
+type FeedBadgeContext struct {
+	ID         int64   `json:"id"`
+	Title      string  `json:"title"`
+	URL        string  `json:"url"`
+	SiteURL    *string `json:"siteUrl,omitempty"`
+	Type       string  `json:"type,omitempty"`
+	SourceType string  `json:"sourceType,omitempty"`
+}
+
+// BadgeContext 从完整订阅投影出精简上下文（见 FeedBadgeContext）。
+func (f Feed) BadgeContext() FeedBadgeContext {
+	return FeedBadgeContext{
+		ID:         f.ID,
+		Title:      f.Title,
+		URL:        f.URL,
+		SiteURL:    f.SiteURL,
+		Type:       f.Type,
+		SourceType: f.SourceType,
+	}
+}
+
 // FeedIconBadgeOverrides 订阅级「订阅图标角标」覆盖（feeds.icon_badge_overrides，迁移 91）。
 // 所有字段缺省 / nil = 跟随全局；visibility 的键是徽标键（view / icon / sync:<pluginId> /
 // <pluginId>:<badgeId>），值为 "show" 或 "hide"。

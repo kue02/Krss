@@ -723,7 +723,7 @@ func (s *server) feedBadges(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Feed model.Feed `json:"feed"`
+		Feed model.FeedBadgeContext `json:"feed"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, err)

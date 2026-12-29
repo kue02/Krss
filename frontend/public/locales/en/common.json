@@ -1339,7 +1339,8 @@
     "folder_overrides_plugin_loading": "Loading fields for plugin \"{{plugin}}\"…",
     "folder_overrides_plugin_unavailable": "Plugin \"{{plugin}}\" is disabled or unavailable; its feed fields cannot be set.",
     "folder_overrides_plugin_no_fields": "Plugin \"{{plugin}}\" has no feed fields to set.",
-    "folder_overrides_plugin_empty_value": "(empty)"
+    "folder_overrides_plugin_empty_value": "(empty)",
+    "feed_badge_plugin_hint": "Badge supplied by a plugin"
   },
   "entry_list": {
     "all_articles": "All Articles",

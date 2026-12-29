@@ -213,11 +213,15 @@ function FeedIconBadgesView({
     ],
   );
 
-  const globalSettings: FeedBadgeGlobalSettings = globalOverride ?? {
-    enabled: settingsEnabled ?? true,
-    scope: settingsScope ?? "sidebar",
-    hidden: settingsHidden ?? [],
-  };
+  const globalSettings: FeedBadgeGlobalSettings = useMemo(
+    () =>
+      globalOverride ?? {
+        enabled: settingsEnabled ?? true,
+        scope: settingsScope ?? "sidebar",
+        hidden: settingsHidden ?? [],
+      },
+    [globalOverride, settingsEnabled, settingsScope, settingsHidden],
+  );
 
   const effective = useMemo(
     () =>
@@ -464,6 +468,11 @@ function FeedIconBadgesView({
     !multi && visibleLayers.length === 1
       ? feedBadgeTooltip(visibleLayers[0]!, t)
       : undefined;
+  const badgeDescriptions = visibleLayers
+    .map((layer) =>
+      [feedBadgeTooltip(layer, t), layer.description?.trim()].filter(Boolean).join("："),
+    )
+    .join("；");
 
   const cssVars = {
     "--fb-avsize": `${size}px`,
@@ -500,6 +509,10 @@ function FeedIconBadgesView({
         )}
       />
     )
+  );
+
+  const portalStyleVars = Object.fromEntries(
+    Object.entries(style ?? {}).filter(([key]) => key.startsWith("--")),
   );
 
   const badgeStack = (isPortal: boolean) => (
@@ -574,7 +587,8 @@ function FeedIconBadgesView({
         role={multi ? "button" : undefined}
         tabIndex={multi ? 0 : undefined}
         aria-label={multi ? label : (singleBadgeLabel ?? avatarTitle)}
-        aria-expanded={multi ? open : undefined}
+        aria-description={visibleLayers.length ? badgeDescriptions : undefined}
+        aria-expanded={multi ? expanded : undefined}
         aria-controls={multi ? `${uid}-badges` : undefined}
         title={!multi && visibleLayers.length === 0 ? avatarTitle : undefined}
         onClick={multi || onAvatarClick ? handleClick : undefined}
@@ -605,6 +619,7 @@ function FeedIconBadgesView({
             )}
             style={
               {
+                ...portalStyleVars,
                 left: portalRect.left,
                 top: portalRect.top,
                 "--fb-avsize": `${size}px`,

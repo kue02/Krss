@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/kue02/krss/sdk/plugin"
 )
@@ -40,9 +41,18 @@ func pluginBadgeIconURL(pluginID, badgeID string) string {
 	return "/api/plugin-icons/" + pluginID + "/badges/" + badgeID
 }
 
+const (
+	maxPluginBadges                = 32
+	maxPluginBadgeLabelRunes       = 64
+	maxPluginBadgeDescriptionRunes = 280
+)
+
 // validatePluginBadges 校验 manifest.badges：id 必须合法且在插件内唯一；
-// label（短标题）与 description（悬浮提示里的解释文字）都必须由插件作者提供，缺一拒绝安装/加载。
+// label（短标题，≤64 字）与 description（悬浮提示里的解释文字，≤280 字）都必须由插件作者提供，缺一/超限拒绝安装或加载。
 func validatePluginBadges(badges []plugin.FeedBadgeSpec) error {
+	if len(badges) > maxPluginBadges {
+		return fmt.Errorf("badges 数量 %d 超过上限 %d", len(badges), maxPluginBadges)
+	}
 	seen := make(map[string]struct{}, len(badges))
 	for i := range badges {
 		id := strings.TrimSpace(badges[i].ID)
@@ -52,11 +62,19 @@ func validatePluginBadges(badges []plugin.FeedBadgeSpec) error {
 		if _, dup := seen[id]; dup {
 			return fmt.Errorf("badges id=%q 重复", id)
 		}
-		if strings.TrimSpace(badges[i].Label) == "" {
+		label := strings.TrimSpace(badges[i].Label)
+		if label == "" {
 			return fmt.Errorf("badges[%d] (id=%q) 缺少 label：插件徽标必须提供标题文字", i, id)
 		}
-		if strings.TrimSpace(badges[i].Description) == "" {
+		if utf8.RuneCountInString(label) > maxPluginBadgeLabelRunes {
+			return fmt.Errorf("badges[%d] (id=%q) label 超过 %d 字", i, id, maxPluginBadgeLabelRunes)
+		}
+		description := strings.TrimSpace(badges[i].Description)
+		if description == "" {
 			return fmt.Errorf("badges[%d] (id=%q) 缺少 description：插件徽标必须提供一段解释文字", i, id)
+		}
+		if utf8.RuneCountInString(description) > maxPluginBadgeDescriptionRunes {
+			return fmt.Errorf("badges[%d] (id=%q) description 超过 %d 字", i, id, maxPluginBadgeDescriptionRunes)
 		}
 		seen[id] = struct{}{}
 	}
@@ -75,13 +93,9 @@ func normalizePluginBadges(pluginID, pluginDir string, badges []plugin.FeedBadge
 	out := make([]plugin.FeedBadgeSpec, 0, len(badges))
 	for _, badge := range badges {
 		id := strings.TrimSpace(badge.ID)
-		label := strings.TrimSpace(badge.Label)
-		if label == "" {
-			label = id
-		}
 		item := plugin.FeedBadgeSpec{
 			ID:          id,
-			Label:       label,
+			Label:       strings.TrimSpace(badge.Label),
 			Description: strings.TrimSpace(badge.Description),
 		}
 		rawIcon := strings.TrimSpace(badge.Icon)

@@ -1339,7 +1339,8 @@
     "folder_overrides_plugin_loading": "正在加载插件「{{plugin}}」的字段信息…",
     "folder_overrides_plugin_unavailable": "插件「{{plugin}}」已停用或当前不可用，无法设置其订阅字段。",
     "folder_overrides_plugin_no_fields": "插件「{{plugin}}」没有可设置到订阅的字段。",
-    "folder_overrides_plugin_empty_value": "（空）"
+    "folder_overrides_plugin_empty_value": "（空）",
+    "feed_badge_plugin_hint": "插件提供的订阅徽标"
   },
   "entry_list": {
     "all_articles": "全部文章",

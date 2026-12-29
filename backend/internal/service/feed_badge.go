@@ -31,7 +31,7 @@ func (s *iconService) resolveFeedBadges(ctx context.Context, feed model.Feed) []
 			declared[spec.ID] = struct{}{}
 		}
 		pctx, cancel := context.WithTimeout(ctx, providerIconTimeout)
-		ids, err := np.Provider.FeedBadges(pctx, feed)
+		ids, err := np.Provider.FeedBadges(pctx, feed.BadgeContext())
 		cancel()
 		if err != nil {
 			logger.Debug("feed badge provider failed", "module", "service", "action", "fetch", "resource", "feed_badge", "plugin", np.PluginID, "feed_id", feed.ID, "error", err)
@@ -94,4 +94,3 @@ func equalStringSlices(a, b []string) bool {
 	}
 	return true
 }
-

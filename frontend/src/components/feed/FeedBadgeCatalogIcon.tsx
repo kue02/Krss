@@ -49,6 +49,7 @@ export function catalogEntryToLayer(entry: FeedBadgeCatalogEntry, index: number)
     key: entry.key,
     source: entry.source,
     label: entry.label,
+    description: entry.description,
     iconUrl: entry.iconUrl,
     pluginIcon: entry.pluginIcon,
     pluginId: entry.pluginId,

@@ -51,3 +51,34 @@ func TestPluginIconHandler_ServesBundledIconAndFallsBack404(t *testing.T) {
 		require.Equal(t, http.StatusNotFound, rec.Code, id+" 应回 404，让前端回落统一默认图标")
 	}
 }
+
+func TestPluginIconHandler_ServesBadgeIconAndRejectsMissing(t *testing.T) {
+	pluginsDir := t.TempDir()
+	dir := filepath.Join(pluginsDir, "badge-pack")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "badges"), 0o755))
+	manifest := `{"id":"badge-pack","name":"带角标","version":"0.1.0","transport":"http","entrypoint":"./bin","badges":[{"id":"repo","label":"仓库","description":"仓库徽标说明","icon":"badges/repo.svg"}]}`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "badges", "repo.svg"), []byte(`<svg xmlns="http://www.w3.org/2000/svg"><circle cx="4" cy="4" r="3"/></svg>`), 0o644))
+
+	db := testutil.NewTestDB(t)
+	reg := plugin.NewRegistry()
+	host := service.NewPluginHost(reg, repository.NewPluginRepository(db), pluginsDir)
+	t.Cleanup(host.Stop)
+	svc := service.NewPluginService(reg, repository.NewPluginRepository(db), repository.NewSettingsRepository(db), service.WithPluginHost(host))
+	e := echo.New()
+	handler.NewPluginHandler(svc).RegisterPublicRoutes(e.Group("/api"))
+
+	rec := doJSON(e, http.MethodGet, "/api/plugin-icons/badge-pack/badges/repo", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Header().Get("Content-Type"), "image/svg+xml")
+	require.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+	require.Contains(t, rec.Header().Get("Content-Security-Policy"), "default-src 'none'")
+	for _, path := range []string{
+		"/api/plugin-icons/badge-pack/badges/missing",
+		"/api/plugin-icons/missing-pack/badges/repo",
+		"/api/plugin-icons/badge-pack/badges/..%2Frepo",
+	} {
+		rec = doJSON(e, http.MethodGet, path, "")
+		require.Equal(t, http.StatusNotFound, rec.Code, path+" 应回 404")
+	}
+}

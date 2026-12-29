@@ -132,6 +132,7 @@ func TestPluginHandler_ListCarriesBadges(t *testing.T) {
 	require.Len(t, resp.Plugins[0].Badges, 1)
 	require.Equal(t, "repo", resp.Plugins[0].Badges[0].ID)
 	require.Equal(t, "GitHub 仓库", resp.Plugins[0].Badges[0].Label)
+	require.Equal(t, "来自 GitHub 的仓库徽标", resp.Plugins[0].Badges[0].Description)
 	require.Equal(t, "badges/repo.svg", resp.Plugins[0].Badges[0].Icon)
 }
 

@@ -1,8 +1,10 @@
 package service
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -39,6 +41,16 @@ func TestNormalizePluginBadges(t *testing.T) {
 	require.ErrorContains(t, err, "缺少 label")
 	_, err = normalizePluginBadges("gh", dir, []plugin.FeedBadgeSpec{{ID: "repo", Label: "仓库", Description: "  "}})
 	require.ErrorContains(t, err, "缺少 description")
+	_, err = normalizePluginBadges("gh", dir, []plugin.FeedBadgeSpec{{ID: "repo", Label: strings.Repeat("长", 65), Description: "说明"}})
+	require.ErrorContains(t, err, "label 超过")
+	_, err = normalizePluginBadges("gh", dir, []plugin.FeedBadgeSpec{{ID: "repo", Label: "仓库", Description: strings.Repeat("说", 281)}})
+	require.ErrorContains(t, err, "description 超过")
+	tooMany := make([]plugin.FeedBadgeSpec, maxPluginBadges+1)
+	for i := range tooMany {
+		tooMany[i] = plugin.FeedBadgeSpec{ID: fmt.Sprintf("badge%d", i), Label: "徽标", Description: "说明"}
+	}
+	_, err = normalizePluginBadges("gh", dir, tooMany)
+	require.ErrorContains(t, err, "超过上限")
 	require.Nil(t, func() []plugin.FeedBadgeSpec {
 		out, err := normalizePluginBadges("gh", dir, nil)
 		require.NoError(t, err)

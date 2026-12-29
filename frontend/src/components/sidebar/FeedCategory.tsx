@@ -32,6 +32,12 @@ import { openFilterEditorForFolder } from "@/stores/filter-editor-store";
 import type { FilterRule } from "@/types/filters";
 import { contentTypeMeta } from "@/lib/content-type-meta";
 import { ContentTypeBadge } from "@/components/ui/content-type-badge";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useFeedBadgeViewInStack } from "@/hooks/useFeedBadgeViewInStack";
 import type { ContentType, Folder } from "@/types/api";
 import { useSidebarDndOptional } from "./sidebar-dnd";
@@ -235,17 +241,30 @@ export function FeedCategory({
                   const meta = contentTypeMeta[contentType];
                   const Icon = meta.icon;
                   const label = t(meta.labelKey);
+                  const tooltip = t("feeds.feed_badge_view_tooltip", { name: label });
                   return (
-                    <span
-                      data-slot="folder-view-chip"
-                      data-content-type-badge={contentType}
-                      role="img"
-                      aria-label={label}
-                      title={label}
-                      className="flex size-4 shrink-0 items-center justify-center rounded-full bg-secondary/70 text-muted-foreground"
-                    >
-                      <Icon className="size-2.5" />
-                    </span>
+                    <TooltipProvider key="folder-view-chip" delayDuration={300} disableHoverableContent>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span
+                            data-slot="folder-view-chip"
+                            data-content-type-badge={contentType}
+                            role="img"
+                            aria-label={tooltip}
+                            aria-description={t("feeds.feed_badge_view_hint")}
+                            className="flex size-4 shrink-0 items-center justify-center rounded-full bg-secondary/70 text-muted-foreground"
+                          >
+                            <Icon className="size-2.5" />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className="z-[100003] max-w-64 rounded-xl px-3 py-2 text-left">
+                          <div className="text-xs font-medium">{tooltip}</div>
+                          <div className="mt-0.5 text-[11px] text-muted-foreground">
+                            {t("feeds.feed_badge_view_hint")}
+                          </div>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
                   );
                 })()}
                 {unreadCount !== undefined && unreadCount > 0 && (

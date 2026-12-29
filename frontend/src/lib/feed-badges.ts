@@ -92,7 +92,19 @@ export function feedBadgeOverridesEqual(
   a: FeedIconBadgeOverrides | null | undefined,
   b: FeedIconBadgeOverrides | null | undefined,
 ): boolean {
-  return JSON.stringify(normalizeFeedBadgeOverrides(a)) === JSON.stringify(normalizeFeedBadgeOverrides(b));
+  const canonical = (value: FeedIconBadgeOverrides | null | undefined) => {
+    const normalized = normalizeFeedBadgeOverrides(value);
+    if (!normalized) return null;
+    const visibility = normalized.visibility
+      ? Object.fromEntries(
+          Object.entries(normalized.visibility).sort(([left], [right]) =>
+            left.localeCompare(right),
+          ),
+        )
+      : undefined;
+    return { ...normalized, visibility };
+  };
+  return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 }
 
 /** 全局设置 + 订阅级覆盖 → 该订阅实际生效的开关 / 范围 / 单枚可见性 */
@@ -245,19 +257,27 @@ export function resolveFeedBadgeLayers(
     seen.add(FEED_BADGE_KEY_ICON);
   }
 
+  // 插件徽标依赖插件目录解析 label / description / 图标：
+  // 目录未就绪（首屏异步加载 / 失败 / 未登录）时先不渲染，避免把内部键 "plugin:badge" 暴露成提示；
+  // 目录已就绪但找不到插件或徽标声明（插件卸载 / 旧缓存残留键）时同样跳过。
   for (const key of feed.pluginBadges ?? []) {
     if (!key || seen.has(key)) continue;
     const parsed = splitPluginBadgeKey(key);
     if (!parsed) continue;
-    const plugin = plugins?.find((item) => item.id === parsed.pluginId);
+    if (!plugins) continue;
+    const plugin = plugins.find((item) => item.id === parsed.pluginId);
     const badge = findBadge(plugin, parsed.badgeId);
+    if (!plugin || !badge) continue;
     layers.push({
       key,
       source: "plugin",
-      label: badge?.label || `${parsed.pluginId}:${parsed.badgeId}`,
-      description: badge?.description?.trim() || undefined,
-      iconUrl: badge?.icon || `/api/plugin-icons/${parsed.pluginId}/badges/${parsed.badgeId}`,
-      pluginIcon: plugin?.icon,
+      label: badge.label?.trim() || badge.id,
+      description:
+        badge.description?.trim() ||
+        plugin.name?.trim() ||
+        t("feeds.feed_badge_plugin_hint"),
+      iconUrl: badge.icon || `/api/plugin-icons/${parsed.pluginId}/badges/${parsed.badgeId}`,
+      pluginIcon: plugin.icon,
       pluginId: parsed.pluginId,
       badgeId: parsed.badgeId,
     });

@@ -708,7 +708,7 @@ func (p *remotePlugin) FeedIconWithBadge(ctx context.Context, feed model.Feed) (
 
 // FeedBadges 实现 FeedBadgeProvider：把「这条订阅命中哪些 manifest.badges 徽标」转给插件进程。
 // 旧版插件没有 feed-badges 能力时直接返回空列表，不发 RPC。
-func (p *remotePlugin) FeedBadges(ctx context.Context, feed model.Feed) ([]string, error) {
+func (p *remotePlugin) FeedBadges(ctx context.Context, feed model.FeedBadgeContext) ([]string, error) {
 	if !p.hasCapability("feed-badges") {
 		return nil, nil
 	}
