@@ -32,6 +32,7 @@ import { openFilterEditorForFolder } from "@/stores/filter-editor-store";
 import type { FilterRule } from "@/types/filters";
 import { contentTypeMeta } from "@/lib/content-type-meta";
 import { ContentTypeBadge } from "@/components/ui/content-type-badge";
+import { useFeedBadgeViewInStack } from "@/hooks/useFeedBadgeViewInStack";
 import type { ContentType, Folder } from "@/types/api";
 import { useSidebarDndOptional } from "./sidebar-dnd";
 import { PluginSlot } from "@/plugins/PluginSlot";
@@ -116,6 +117,12 @@ export function FeedCategory({
   const [open, , toggle] = useCategoryState(stateKey ?? name, defaultOpen);
   const triggerRef = useRef<HTMLDivElement>(null);
   const dnd = useSidebarDndOptional();
+  // 推荐视图文件夹行没有头像：视图角标收进 16px 图标 chip；关闭角标 / 仅条目 / 隐藏视图徽标时保留文字药丸
+  const viewBadgeInStack = useFeedBadgeViewInStack(
+    undefined,
+    "sidebar",
+    showTypeBadge && Boolean(contentType),
+  );
 
   /** 「移动到文件夹」候选：同类型文件夹里，排除自己与自己的所有后代（否则会成环） */
   const moveTargets = (() => {
@@ -221,9 +228,26 @@ export function FeedCategory({
             {(showTypeBadge ||
               (unreadCount !== undefined && unreadCount > 0)) && (
               <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                {showTypeBadge && contentType && (
+                {showTypeBadge && contentType && !viewBadgeInStack && (
                   <ContentTypeBadge type={contentType} />
                 )}
+                {showTypeBadge && contentType && viewBadgeInStack && (() => {
+                  const meta = contentTypeMeta[contentType];
+                  const Icon = meta.icon;
+                  const label = t(meta.labelKey);
+                  return (
+                    <span
+                      data-slot="folder-view-chip"
+                      data-content-type-badge={contentType}
+                      role="img"
+                      aria-label={label}
+                      title={label}
+                      className="flex size-4 shrink-0 items-center justify-center rounded-full bg-secondary/70 text-muted-foreground"
+                    >
+                      <Icon className="size-2.5" />
+                    </span>
+                  );
+                })()}
                 {unreadCount !== undefined && unreadCount > 0 && (
                   <span className="shrink-0 text-[0.7rem] font-medium tabular-nums text-muted-foreground">
                     {unreadCount}

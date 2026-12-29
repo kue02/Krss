@@ -3,9 +3,12 @@ package service
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kue02/krss/sdk/plugin"
 )
 
 // 插件图标：作者把图标文件放进插件包，manifest 的 icon 写包内相对路径（如 "icon.svg"）。
@@ -30,6 +33,57 @@ var pluginIconContentTypes = map[string]string{
 // pluginIconURL 插件图标对外地址（公开只读，<img> 可直接加载；实现见 PluginHandler.GetPluginIcon）。
 func pluginIconURL(pluginID string) string {
 	return "/api/plugin-icons/" + pluginID
+}
+
+// pluginBadgeIconURL 通用订阅图标角标（manifest.badges[].icon）对外地址。
+func pluginBadgeIconURL(pluginID, badgeID string) string {
+	return "/api/plugin-icons/" + pluginID + "/badges/" + badgeID
+}
+
+// validatePluginBadges 校验 manifest.badges：id 必须合法且在插件内唯一；label 缺省回落 id。
+func validatePluginBadges(badges []plugin.FeedBadgeSpec) error {
+	seen := make(map[string]struct{}, len(badges))
+	for i := range badges {
+		id := strings.TrimSpace(badges[i].ID)
+		if !plugin.IsFeedBadgeID(id) {
+			return fmt.Errorf("badges[%d].id=%q 不合法（只允许字母数字 . _ -，且以字母数字开头）", i, badges[i].ID)
+		}
+		if _, dup := seen[id]; dup {
+			return fmt.Errorf("badges id=%q 重复", id)
+		}
+		seen[id] = struct{}{}
+	}
+	return nil
+}
+
+// normalizePluginBadges 校验并规范化 manifest.badges：label 缺省 id、icon 解析成宿主公开图标地址。
+// 图标文件缺失 / 路径非法时保留空 icon（前端回落插件自身图标），不视为 manifest 错误。
+func normalizePluginBadges(pluginID, pluginDir string, badges []plugin.FeedBadgeSpec) ([]plugin.FeedBadgeSpec, error) {
+	if len(badges) == 0 {
+		return nil, nil
+	}
+	if err := validatePluginBadges(badges); err != nil {
+		return nil, err
+	}
+	out := make([]plugin.FeedBadgeSpec, 0, len(badges))
+	for _, badge := range badges {
+		id := strings.TrimSpace(badge.ID)
+		label := strings.TrimSpace(badge.Label)
+		if label == "" {
+			label = id
+		}
+		item := plugin.FeedBadgeSpec{
+			ID:          id,
+			Label:       label,
+			Description: strings.TrimSpace(badge.Description),
+		}
+		rawIcon := strings.TrimSpace(badge.Icon)
+		if _, err := pluginIconAssetPath(pluginDir, rawIcon); err == nil {
+			item.Icon = pluginBadgeIconURL(pluginID, id)
+		}
+		out = append(out, item)
+	}
+	return out, nil
 }
 
 // pluginIconAssetPath 把 manifest.icon 解析成插件目录内的图标文件路径。
@@ -83,4 +137,39 @@ func (s *pluginService) PluginIconFile(id string) (string, error) {
 		return "", errPluginIconNotFound
 	}
 	return s.host.IconFile(id)
+}
+
+// BadgeIconFile 取外部插件包内某枚通用角标声明的图标文件路径；没声明、文件缺失或非法时返回 errPluginIconNotFound。
+func (h *PluginHost) BadgeIconFile(id, badgeID string) (string, error) {
+	id = strings.TrimSpace(id)
+	badgeID = strings.TrimSpace(badgeID)
+	if h == nil || id == "" || badgeID == "" || !pluginPackageIDPattern.MatchString(id) || !plugin.IsFeedBadgeID(badgeID) {
+		return "", errPluginIconNotFound
+	}
+	dir := filepath.Join(h.dir, id)
+	h.mu.Lock()
+	raw, err := os.ReadFile(filepath.Join(dir, pluginManifestFile))
+	h.mu.Unlock()
+	if err != nil {
+		return "", errPluginIconNotFound
+	}
+	var manifest pluginManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return "", errPluginIconNotFound
+	}
+	for _, badge := range manifest.Badges {
+		if strings.TrimSpace(badge.ID) != badgeID {
+			continue
+		}
+		return pluginIconAssetPath(dir, badge.Icon)
+	}
+	return "", errPluginIconNotFound
+}
+
+// PluginBadgeIconFile 插件服务侧取某枚角标图标文件的入口（handler 走可选接口）。
+func (s *pluginService) PluginBadgeIconFile(id, badgeID string) (string, error) {
+	if s == nil || s.host == nil {
+		return "", errPluginIconNotFound
+	}
+	return s.host.BadgeIconFile(id, badgeID)
 }

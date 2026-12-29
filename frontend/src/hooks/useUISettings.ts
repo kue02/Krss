@@ -9,7 +9,7 @@ import {
   scheduleSettingsFlush,
   type SettingsDeviceClass,
 } from "@/lib/settings-sync";
-import type { ContentType, ListViewType } from "@/types/api";
+import type { ContentType, FeedIconBadgeScope, ListViewType } from "@/types/api";
 import type { ScrollMarkReadTiming } from "@/components/entry-list/useScrollMarkRead";
 import type { ReadDecision } from "@/lib/read-decision";
 import type {
@@ -426,6 +426,12 @@ interface UISettings {
    *   card    = 卡片（描边 + 圆角 + 淡底 + 轻阴影，用户 2026-09-18 要求新增）
    */
   quoteStyle: QuoteStyle;
+  /** 订阅图标角标总开关（默认开）；关闭后所有角标隐藏，推荐视图恢复名称旁文字标签 */
+  feedIconBadges: boolean;
+  /** 图标角标显示范围：仅订阅栏 / 仅条目 / 都显示 */
+  feedIconBadgeScope: FeedIconBadgeScope;
+  /** 全局隐藏的徽标键列表（缺省显示） */
+  feedIconBadgeHidden: string[];
   /**
    * 形状 · 圆角基准（唯一持久化键，数值 px，0–24，默认 8）：
    * 落 `--radius = {v}px`（HeroUI 原生按钮 ×3、表单 `--field-radius` ×1.5）与 `--ui-icon-radius = {v}px`；
@@ -831,6 +837,26 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
       if (value === null || typeof value === "string") out[key] = value;
       continue;
     }
+    // 图标角标显示范围：只认 sidebar / entries / both，脏值丢弃回落默认 sidebar。
+    if (key === "feedIconBadgeScope") {
+      if (value === "sidebar" || value === "entries" || value === "both") {
+        out[key] = value;
+      }
+      continue;
+    }
+    // 图标角标全局隐藏列表：只留非空字符串键，去重、限量，避免脏数据无限膨胀。
+    if (key === "feedIconBadgeHidden" && Array.isArray(value)) {
+      const keys: string[] = [];
+      for (const item of value) {
+        if (typeof item !== "string") continue;
+        const trimmed = item.trim();
+        if (!trimmed || keys.includes(trimmed)) continue;
+        if (keys.length >= 200) break;
+        keys.push(trimmed);
+      }
+      out[key] = keys;
+      continue;
+    }
     // 已读按钮动作：白名单枚举校验，脏值/大小写变体回退 "all"。
     // 否则任何非 "all" 的字符串都会被头部按 "above" 处理，静默反转左右键语义。
     if (key === "markReadAction") {
@@ -1118,6 +1144,9 @@ export const defaultUISettings: UISettings = {
   splitterAutoHide: false,
   reduceMotion: false,
   quoteStyle: "card",
+  feedIconBadges: true,
+  feedIconBadgeScope: "sidebar",
+  feedIconBadgeHidden: [],
   unreadStyle: "badge",
   unreadBadge: DEFAULT_UNREAD_BADGE,
   componentRadius: COMPONENT_RADIUS_DEFAULT,

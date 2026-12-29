@@ -213,6 +213,16 @@ type feedResponse struct {
 	SyncSource *service.FeedSyncSourceInfo `json:"syncSource,omitempty"`
 	// SyncFields 托管订阅额外字段 id → 原始文本值（宿主不解析内容）。
 	SyncFields map[string]string `json:"syncFields,omitempty"`
+	// IconBadgeOverrides 订阅级「订阅图标角标」覆盖（迁移 91）；缺省 = 全部跟随全局。
+	IconBadgeOverrides *model.FeedIconBadgeOverrides `json:"iconBadgeOverrides,omitempty"`
+	// PluginBadges 通用 FeedBadgeProvider 插件给这条订阅命中的徽标键（"<pluginId>:<badgeId>"，迁移 91）。
+	PluginBadges []string `json:"pluginBadges,omitempty"`
+}
+
+// updateFeedIconBadgeOverridesRequest PATCH /feeds/:id/icon-badge-overrides：
+// overrides 缺省 = 不修改；显式 null 或空对象 = 清除覆盖（跟随全局）；对象 = 写入覆盖。
+type updateFeedIconBadgeOverridesRequest struct {
+	Overrides json.RawMessage `json:"overrides"`
 }
 
 // feedProxyResponse PATCH /feeds/:id/proxy 的回显：订阅本体 + 这一条**实际生效**的结果
@@ -294,6 +304,7 @@ func (h *FeedHandler) RegisterRoutes(g *echo.Group) {
 	g.PATCH("/feeds/:id/folder", h.UpdateFolder)
 	g.PATCH("/feeds/:id/ai", h.UpdateAIOverrides)
 	g.PATCH("/feeds/:id/proxy", h.UpdateProxyOverride)
+	g.PATCH("/feeds/:id/icon-badge-overrides", h.UpdateIconBadgeOverrides)
 	g.PATCH("/feeds/:id/mcp-config", h.UpdateMCPConfig)
 	g.GET("/feeds/:id/stats", h.GetStats)
 	g.DELETE("/feeds/:id", h.Delete)
@@ -774,6 +785,52 @@ func (h *FeedHandler) UpdateAIOverrides(c echo.Context) error {
 	return c.JSON(http.StatusOK, toFeedResponse(feed))
 }
 
+// UpdateIconBadgeOverrides 单独设置某个订阅的「订阅图标角标」覆盖（迁移 91）。
+// overrides 缺省 = 不修改（400）；显式 null = 清除覆盖；对象 = 写入覆盖（非法 scope / visibility 400）。
+// @Summary Update feed icon badge overrides
+// @Description Set or clear per-feed overrides (enabled / scope / per-badge visibility) for the feed icon badge stack. Send overrides: null to follow global settings again.
+// @Tags feeds
+// @Accept json
+// @Param id path int true "Feed ID"
+// @Param request body updateFeedIconBadgeOverridesRequest true "Icon badge overrides (overrides: null clears)"
+// @Success 200 {object} feedResponse
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Router /api/feeds/{id}/icon-badge-overrides [patch]
+func (h *FeedHandler) UpdateIconBadgeOverrides(c echo.Context) error {
+	id, err := parseIDParam(c, "id")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	var req updateFeedIconBadgeOverridesRequest
+	if err := c.Bind(&req); err != nil || len(req.Overrides) == 0 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	var overrides *model.FeedIconBadgeOverrides
+	if string(req.Overrides) != "null" {
+		var parsed model.FeedIconBadgeOverrides
+		if err := json.Unmarshal(req.Overrides, &parsed); err != nil {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid overrides"})
+		}
+		if parsed.Scope != nil && !model.IsValidFeedBadgeScope(*parsed.Scope) {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid overrides.scope"})
+		}
+		for key, value := range parsed.Visibility {
+			if key == "" || (value != model.FeedBadgeVisibilityShow && value != model.FeedBadgeVisibilityHide) {
+				return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid overrides.visibility"})
+			}
+		}
+		overrides = &parsed
+	}
+	feed, err := h.service.UpdateIconBadgeOverrides(c.Request().Context(), id, overrides)
+	if err != nil {
+		logger.Error("feed icon badge overrides update failed", "module", "handler", "action", "update", "resource", "feed_badge_overrides", "result", "failed", "feed_id", id, "error", err)
+		return writeServiceError(c, err)
+	}
+	logger.Info("feed icon badge overrides updated", "module", "handler", "action", "update", "resource", "feed_badge_overrides", "result", "ok", "feed_id", feed.ID)
+	return c.JSON(http.StatusOK, toFeedResponse(feed))
+}
+
 // UpdateProxyOverride 单独设置某个订阅的代理覆盖（14 批）：跟随上级 / 走代理 / 直连。
 // 回显里带 effective（实际生效结果与来源），前端直接显示在行上。
 //
@@ -1094,6 +1151,8 @@ func toFeedResponse(feed model.Feed) feedResponse {
 		IsR18:                 feed.IsR18,
 		QualityAutoScore:      feed.QualityAutoScore,
 		SyncFields:            feed.SyncFields,
+		IconBadgeOverrides:    feed.IconBadgeOverrides,
+		PluginBadges:          feed.PluginBadges,
 	}
 }
 

@@ -498,6 +498,8 @@ func (s *iconService) FetchAndSaveIconForFeed(ctx context.Context, feedID int64,
 		if f, err := s.feeds.GetByID(ctx, feedID); err == nil {
 			feed = f
 			haveFeed = true
+			// 通用插件徽标（FeedBadgeProvider）：每次图标抓取顺带按订阅重算并缓存。
+			s.updateFeedBadges(ctx, feed)
 			if feed.IconPath != nil {
 				if hash := s.RemoteIconHash(*feed.IconPath); hash != "" {
 					return *feed.IconPath, "", nil
@@ -830,6 +832,7 @@ func (s *iconService) BackfillIcons(ctx context.Context) error {
 	// 先于通用过期循环执行，被 provider 认领的订阅后面直接跳过，避免头像又被换回 favicon。
 	providerSynced := make(map[int64]bool)
 	for _, feed := range allFeeds {
+		s.updateFeedBadges(ctx, feed)
 		if feed.IconPath != nil && isRemoteIconPath(*feed.IconPath) {
 			providerSynced[feed.ID] = true // 同步源远端图标优先，保持不动
 			continue
@@ -930,9 +933,10 @@ func (s *iconService) BackfillIcons(ctx context.Context) error {
 // RefreshProviderIcons 重新询问 FeedIconProvider 插件并同步所有被认领订阅的主图标与小徽标。
 // 用于插件设置（如 GitHub 头像的主头像选择）保存后立即生效：对比 hash 命中文件就跳过下载。
 func (s *iconService) RefreshProviderIcons(ctx context.Context) error {
-	if s.plugins == nil || s.feeds == nil || len(s.plugins.FeedIconProviders()) == 0 {
+	if s.plugins == nil || s.feeds == nil {
 		return nil
 	}
+	iconProviders := s.plugins.FeedIconProviders()
 	allFeeds, err := s.feeds.List(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("list feeds: %w", err)
@@ -942,6 +946,12 @@ func (s *iconService) RefreshProviderIcons(ctx context.Context) error {
 	for _, feed := range allFeeds {
 		feed := feed
 		g.Go(func() error {
+			if len(feed.PluginBadges) > 0 || len(s.plugins.FeedBadgeProviders()) > 0 {
+				s.updateFeedBadges(gctx, feed)
+			}
+			if len(iconProviders) == 0 {
+				return nil
+			}
 			if feed.IconPath != nil && isRemoteIconPath(*feed.IconPath) {
 				return nil
 			}

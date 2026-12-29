@@ -73,6 +73,8 @@ type pluginManifest struct {
 	Entrypoint   string   `json:"entrypoint"`
 	Autostart    bool     `json:"autostart"`
 	Capabilities []string `json:"capabilities"`
+	// Badges 通用订阅图标角标声明（SDK 0.1.9）：每项含 id/label/icon；读取时把 icon 解析成公开图标地址。
+	Badges []plugin.FeedBadgeSpec `json:"badges,omitempty"`
 	// 56-31：界面贡献 / 视图 / 权限以 manifest 为准（宿主信任边界在磁盘文件上，
 	// 不信插件进程自报的 /meta）；内置轨用代码声明，外部轨用这份声明。
 	Permissions []string `json:"permissions"`
@@ -444,6 +446,12 @@ func (h *PluginHost) readManifestLocked(dirName string) (pluginManifest, error) 
 	if _, err := pluginIconAssetPath(filepath.Join(h.dir, dirName), rawIcon); err == nil {
 		manifest.Icon = pluginIconURL(dirName)
 	}
+	// 通用订阅图标角标（SDK 0.1.9）：id 非法/重复视为 manifest 错误；图标文件缺失按空图标回落插件自身图标。
+	normalizedBadges, err := normalizePluginBadges(dirName, filepath.Join(h.dir, dirName), manifest.Badges)
+	if err != nil {
+		return pluginManifest{}, fmt.Errorf("插件 %s 的 badges 无效: %w", manifest.ID, err)
+	}
+	manifest.Badges = normalizedBadges
 	for i := range manifest.PublicRoutes {
 		prefix, err := plugin.NormalizePublicPrefix(manifest.PublicRoutes[i].Prefix)
 		if err != nil {
@@ -579,6 +587,7 @@ func newShellPlugin(manifest pluginManifest) plugin.Plugin {
 		I18n:         manifest.I18n,
 		Title:        manifest.Title,
 		Sync:         manifest.Sync,
+		Badges:       manifest.Badges,
 		PublicRoutes: manifest.PublicRoutes,
 	}}
 }
@@ -888,6 +897,7 @@ func (h *PluginHost) registerLocked(p *externalPluginProcess) error {
 	remote = plugin.AttachTitle(remote, p.manifest.Title)
 	remote = plugin.AttachIcon(remote, p.manifest.Icon)
 	remote = plugin.AttachPublicRoutes(remote, p.manifest.PublicRoutes)
+	remote = plugin.AttachBadges(remote, p.manifest.Badges)
 	h.registry.Unregister(p.id) // 幂等：换一份适配器（旧 client 可能已死）
 	if err := h.registry.Register(remote); err != nil {
 		return fmt.Errorf("注册外部插件失败: %w", err)
@@ -1218,6 +1228,10 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	// 图标不做白名单/路径校验拒收：icon 只是包内图标文件引用，安装后由 host 解析；
 	// 没提供或文件不存在时前端统一显示默认图标，不影响安装。
 	manifest.Icon = strings.TrimSpace(manifest.Icon)
+	// 通用角标声明：只校验 id 合法且不重复；图标文件缺失在加载时回落插件图标，不阻塞安装。
+	if err := validatePluginBadges(manifest.Badges); err != nil {
+		return "", fmt.Errorf("%w：badges 无效：%v", ErrPluginPackageInvalid, err)
+	}
 	if manifest.Transport == "" {
 		manifest.Transport = plugin.TransportHTTP
 	}
@@ -1379,6 +1393,7 @@ func (p placeholderPlugin) Meta() plugin.Meta {
 		Settings:     p.manifest.Settings,
 		I18n:         p.manifest.I18n,
 		Title:        p.manifest.Title,
+		Badges:       p.manifest.Badges,
 		PublicRoutes: p.manifest.PublicRoutes,
 	}
 }

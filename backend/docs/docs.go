@@ -1098,6 +1098,56 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/feeds/{id}/icon-badge-overrides": {
+            "patch": {
+                "description": "Set or clear per-feed overrides (enabled / scope / per-badge visibility) for the feed icon badge stack. Send overrides: null to follow global settings again.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "feeds"
+                ],
+                "summary": "Update feed icon badge overrides",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Feed ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Icon badge overrides (overrides: null clears)",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.updateFeedIconBadgeOverridesRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.feedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/feeds/{id}/mcp-config": {
             "patch": {
                 "description": "Update connection/tool-resource/arguments/mapping/pagination/title/folder of an MCP subscription (edit mode of the creation wizard)",
@@ -8962,6 +9012,14 @@ const docTemplate = `{
                 "folderId": {
                     "type": "string"
                 },
+                "iconBadgeOverrides": {
+                    "description": "IconBadgeOverrides 订阅级「订阅图标角标」覆盖（迁移 91）；缺省 = 全部跟随全局。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/model.FeedIconBadgeOverrides"
+                        }
+                    ]
+                },
                 "iconBadgePath": {
                     "type": "string"
                 },
@@ -8982,6 +9040,13 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "type": "integer"
+                    }
+                },
+                "pluginBadges": {
+                    "description": "PluginBadges 通用 FeedBadgeProvider 插件给这条订阅命中的徽标键（\"\u003cpluginId\u003e:\u003cbadgeId\u003e\"，迁移 91）。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
                     }
                 },
                 "proxyConfig": {
@@ -10198,6 +10263,13 @@ const docTemplate = `{
                         "$ref": "#/definitions/plugin.ActionMeta"
                     }
                 },
+                "badges": {
+                    "description": "Badges 通用订阅图标角标声明（manifest \"badges\" 段）：设置页统一列表据此列出插件徽标。",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.FeedBadgeSpec"
+                    }
+                },
                 "builtin": {
                     "type": "boolean"
                 },
@@ -11405,6 +11477,17 @@ const docTemplate = `{
             "properties": {
                 "folderId": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_handler.updateFeedIconBadgeOverridesRequest": {
+            "type": "object",
+            "properties": {
+                "overrides": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 }
             }
         },
@@ -13435,6 +13518,23 @@ const docTemplate = `{
                 }
             }
         },
+        "model.FeedIconBadgeOverrides": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "visibility": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "model.FilterCondition": {
             "type": "object",
             "properties": {
@@ -14075,6 +14175,23 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "mime": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.FeedBadgeSpec": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "icon": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "label": {
                     "type": "string"
                 }
             }

@@ -1,11 +1,23 @@
-import type { Feed, FeedArticleMode, ProxyMode } from "@/types/api";
+import type {
+  Feed,
+  FeedArticleMode,
+  FeedIconBadgeOverrides,
+  FeedIconBadgeScope,
+  ProxyMode,
+} from "@/types/api";
 import { getFeedArticleMode } from "@/lib/article-mode";
+import {
+  normalizeFeedBadgeOverrides,
+  patchFeedBadgeOverrides,
+} from "@/lib/feed-badges";
 import type { SyncFeedField } from "@/plugins/types";
 
 export type AiChoice = "keep" | "global" | "on" | "off";
 export type ArticleModeChoice = "keep" | "global" | FeedArticleMode;
 export type R18Choice = "keep" | "on" | "off";
 export type ProxyChoice = "keep" | "inherit" | "proxy" | "direct";
+export type BadgeScopeChoice = "keep" | "global" | FeedIconBadgeScope;
+export type BadgeVisibilityChoice = "keep" | "global" | "show" | "hide";
 
 export interface FolderOverrideSelection {
   autoTranslate: AiChoice;
@@ -16,6 +28,12 @@ export interface FolderOverrideSelection {
   isR18: boolean | undefined;
   /** undefined = 不修改 */
   proxyMode: "inherit" | "proxy" | "direct" | undefined;
+  /** 图标角标：keep = 不修改；global = 跟随全局；on/off = 覆盖开关 */
+  badgeEnabled?: AiChoice;
+  /** 图标角标范围：keep = 不修改；global = 跟随全局；其余为显式覆盖 */
+  badgeScope?: BadgeScopeChoice;
+  /** 逐徽标显隐：key → keep / global（清除覆盖）/ show / hide */
+  badgeVisibility?: Record<string, BadgeVisibilityChoice>;
 }
 
 export type OverrideFieldKey =
@@ -24,7 +42,10 @@ export type OverrideFieldKey =
   | "qualityAutoScore"
   | "articleMode"
   | "isR18"
-  | "proxyMode";
+  | "proxyMode"
+  | "badgeEnabled"
+  | "badgeScope"
+  | `badgeVisibility:${string}`;
 
 export interface StandardOverrideFieldDiff {
   field: OverrideFieldKey;
@@ -33,6 +54,11 @@ export interface StandardOverrideFieldDiff {
   /** i18n key：旧值/新值文案 */
   beforeKey: string;
   afterKey: string;
+  /** 可选：动态名称（如某个徽标的标签）——有值时优先于 labelKey 的翻译结果 */
+  label?: string;
+  /** 可选：动态旧值 / 新值文案（有值时优先于 beforeKey/afterKey） */
+  beforeText?: string;
+  afterText?: string;
 }
 
 /** 插件字段没有 i18n key：字段名/旧值/新值都是 manifest 声明与 syncFields 原始文本 */
@@ -91,15 +117,24 @@ export interface FolderOverridesDiff {
   standardChangedIds: string[];
   /** 每个需要更新插件字段的订阅一条，供逐订阅 PUT /api/feeds/:id 使用 */
   pluginUpdates: PluginFeedUpdate[];
+  /** 每个需要更新图标角标覆盖的订阅一条，供逐订阅 PATCH /api/feeds/:id/icon-badge-overrides 使用 */
+  badgeUpdates: { id: string; overrides: FeedIconBadgeOverrides | null }[];
 }
 
-const FIELD_LABEL_KEYS: Record<OverrideFieldKey, string> = {
+type StandardOverrideFieldKey = Exclude<
+  OverrideFieldKey,
+  `badgeVisibility:${string}`
+>;
+
+const FIELD_LABEL_KEYS: Record<StandardOverrideFieldKey, string> = {
   autoTranslate: "feeds.auto_translate",
   autoSummary: "feeds.auto_summary",
   qualityAutoScore: "feeds.quality_auto_score",
   articleMode: "feeds.reader_mode",
   isR18: "feeds.r18_content",
   proxyMode: "proxy.override_label",
+  badgeEnabled: "feeds.feed_badge_override_title",
+  badgeScope: "feeds.feed_badge_scope_label",
 };
 
 const AI_VALUE_KEYS: Record<"global" | "on" | "off", string> = {
@@ -127,6 +162,19 @@ const PROXY_VALUE_KEYS: Record<ProxyMode, string> = {
   smart: "proxy.smart",
 };
 
+const BADGE_SCOPE_VALUE_KEYS: Record<FeedIconBadgeScope | "global", string> = {
+  global: "feeds.follow_global",
+  sidebar: "feeds.feed_badge_scope_sidebar",
+  entries: "feeds.feed_badge_scope_entries",
+  both: "feeds.feed_badge_scope_both",
+};
+
+const BADGE_VISIBILITY_VALUE_KEYS: Record<"global" | "show" | "hide", string> = {
+  global: "feeds.follow_global",
+  show: "feeds.feed_badge_show",
+  hide: "feeds.feed_badge_hide",
+};
+
 export function hasOverrideSelection(selection: FolderOverrideSelection): boolean {
   return (
     selection.autoTranslate !== "keep" ||
@@ -134,7 +182,12 @@ export function hasOverrideSelection(selection: FolderOverrideSelection): boolea
     selection.qualityAutoScore !== "keep" ||
     selection.articleMode !== "keep" ||
     selection.isR18 !== undefined ||
-    selection.proxyMode !== undefined
+    selection.proxyMode !== undefined ||
+    (selection.badgeEnabled !== undefined && selection.badgeEnabled !== "keep") ||
+    (selection.badgeScope !== undefined && selection.badgeScope !== "keep") ||
+    Object.values(selection.badgeVisibility ?? {}).some(
+      (choice) => choice !== "keep",
+    )
   );
 }
 
@@ -193,6 +246,39 @@ function articleModeDiff(
   };
 }
 
+/** 某个徽标的显示/隐藏标签（设置列表与确认层共用；t 由调用方传入） */
+function badgeVisibilityDiff(
+  feed: Feed,
+  badgeKey: string,
+  badgeLabel: string,
+  choice: BadgeVisibilityChoice,
+): {
+  diff: StandardOverrideFieldDiff;
+  custom: boolean;
+  target: "global" | "show" | "hide";
+  current: "global" | "show" | "hide";
+} | null {
+  if (choice === "keep") return null;
+  const overrides = normalizeFeedBadgeOverrides(feed.iconBadgeOverrides);
+  const explicit = overrides?.visibility?.[badgeKey];
+  const current: "global" | "show" | "hide" =
+    explicit === "show" || explicit === "hide" ? explicit : "global";
+  const target = choice;
+  if (current === target) return null;
+  return {
+    diff: {
+      field: `badgeVisibility:${badgeKey}`,
+      labelKey: "feeds.feed_badge_change_visibility",
+      beforeKey: BADGE_VISIBILITY_VALUE_KEYS[current],
+      afterKey: BADGE_VISIBILITY_VALUE_KEYS[target],
+      label: badgeLabel,
+    },
+    custom: current !== "global",
+    target,
+    current,
+  };
+}
+
 /** 计算本目录下每个订阅在所选字段上的实际变化；只返回真正会变化的订阅与字段 */
 export function computeFolderOverridesDiff(
   feeds: Feed[],
@@ -202,6 +288,7 @@ export function computeFolderOverridesDiff(
   const changed: ChangedFeed[] = [];
   const standardChangedIds: string[] = [];
   const pluginUpdates: PluginFeedUpdate[] = [];
+  const badgeUpdates: { id: string; overrides: FeedIconBadgeOverrides | null }[] = [];
 
   for (const feed of feeds) {
     const diffs: OverrideFieldDiff[] = [];
@@ -275,6 +362,71 @@ export function computeFolderOverridesDiff(
       }
     }
 
+    // 图标角标：开关 / 范围 / 逐徽标显隐（订阅级覆盖，保留未选字段不动）
+    const badgeEnabledChoice = selection.badgeEnabled ?? "keep";
+    const badgeScopeChoice = selection.badgeScope ?? "keep";
+    const badgeVisibilityChoices = selection.badgeVisibility ?? {};
+    let badgeTarget: FeedIconBadgeOverrides | null = normalizeFeedBadgeOverrides(
+      feed.iconBadgeOverrides,
+    );
+    let badgeChanged = false;
+    let badgeCustom = false;
+
+    if (badgeEnabledChoice !== "keep") {
+      const current = badgeTarget?.enabled ?? null;
+      const target: boolean | null =
+        badgeEnabledChoice === "global" ? null : badgeEnabledChoice === "on";
+      if ((current ?? null) !== target) {
+        diffs.push({
+          field: "badgeEnabled",
+          labelKey: "feeds.feed_badge_override_mode_label",
+          beforeKey: AI_VALUE_KEYS[triStateKey(current)],
+          afterKey: AI_VALUE_KEYS[triStateKey(target)],
+        });
+        badgeChanged = true;
+        if (current !== null) badgeCustom = true;
+        badgeTarget = patchFeedBadgeOverrides(badgeTarget, {
+          enabled: target,
+        });
+      }
+    }
+
+    if (badgeScopeChoice !== "keep") {
+      const current: FeedIconBadgeScope | null = badgeTarget?.scope ?? null;
+      const target: FeedIconBadgeScope | null =
+        badgeScopeChoice === "global" ? null : badgeScopeChoice;
+      if (current !== target) {
+        diffs.push({
+          field: "badgeScope",
+          labelKey: "feeds.feed_badge_scope_label",
+          beforeKey: BADGE_SCOPE_VALUE_KEYS[current ?? "global"],
+          afterKey: BADGE_SCOPE_VALUE_KEYS[target ?? "global"],
+        });
+        badgeChanged = true;
+        if (current !== null) badgeCustom = true;
+        badgeTarget = patchFeedBadgeOverrides(badgeTarget, {
+          scope: target,
+        });
+      }
+    }
+
+    for (const [badgeKey, choice] of Object.entries(badgeVisibilityChoices)) {
+      if (choice === "keep") continue;
+      const result = badgeVisibilityDiff(feed, badgeKey, badgeKey, choice);
+      if (!result) continue;
+      diffs.push(result.diff);
+      badgeChanged = true;
+      if (result.custom) badgeCustom = true;
+      badgeTarget = patchFeedBadgeOverrides(badgeTarget, {
+        visibility: {
+          [badgeKey]: result.target === "global" ? null : result.target,
+        },
+      });
+    }
+    if (badgeChanged) {
+      hasCustom ||= badgeCustom;
+    }
+
     // 同步源插件字段：只作用于该插件托管的订阅，按字段当前原始值计算真实变化
     const feedPluginId =
       feed.sourceType === "plugin" ? feed.syncSource?.pluginId : undefined;
@@ -311,6 +463,9 @@ export function computeFolderOverridesDiff(
           syncFields: pluginSyncFields,
         });
       }
+      if (badgeChanged) {
+        badgeUpdates.push({ id: feed.id, overrides: badgeTarget });
+      }
     }
   }
 
@@ -321,5 +476,6 @@ export function computeFolderOverridesDiff(
     changedIds: changed.map((item) => item.feed.id),
     standardChangedIds,
     pluginUpdates,
+    badgeUpdates,
   };
 }

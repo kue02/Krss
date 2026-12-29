@@ -278,6 +278,20 @@ func (mr *MockFeedRepositoryMockRecorder) UpdateErrorMessage(ctx, id, errorMessa
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateErrorMessage", reflect.TypeOf((*MockFeedRepository)(nil).UpdateErrorMessage), ctx, id, errorMessage)
 }
 
+// UpdateIconBadgeOverrides mocks base method.
+func (m *MockFeedRepository) UpdateIconBadgeOverrides(ctx context.Context, id int64, overrides *model.FeedIconBadgeOverrides) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateIconBadgeOverrides", ctx, id, overrides)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpdateIconBadgeOverrides indicates an expected call of UpdateIconBadgeOverrides.
+func (mr *MockFeedRepositoryMockRecorder) UpdateIconBadgeOverrides(ctx, id, overrides any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateIconBadgeOverrides", reflect.TypeOf((*MockFeedRepository)(nil).UpdateIconBadgeOverrides), ctx, id, overrides)
+}
+
 // UpdateIconBadgePath mocks base method.
 func (m *MockFeedRepository) UpdateIconBadgePath(ctx context.Context, id int64, badgePath string) error {
 	m.ctrl.T.Helper()
@@ -304,6 +318,20 @@ func (m *MockFeedRepository) UpdateIconPath(ctx context.Context, id int64, iconP
 func (mr *MockFeedRepositoryMockRecorder) UpdateIconPath(ctx, id, iconPath any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateIconPath", reflect.TypeOf((*MockFeedRepository)(nil).UpdateIconPath), ctx, id, iconPath)
+}
+
+// UpdatePluginBadges mocks base method.
+func (m *MockFeedRepository) UpdatePluginBadges(ctx context.Context, id int64, badgeKeys []string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdatePluginBadges", ctx, id, badgeKeys)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpdatePluginBadges indicates an expected call of UpdatePluginBadges.
+func (mr *MockFeedRepositoryMockRecorder) UpdatePluginBadges(ctx, id, badgeKeys any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdatePluginBadges", reflect.TypeOf((*MockFeedRepository)(nil).UpdatePluginBadges), ctx, id, badgeKeys)
 }
 
 // UpdateProxyOverride mocks base method.

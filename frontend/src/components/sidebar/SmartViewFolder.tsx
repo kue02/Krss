@@ -37,6 +37,8 @@ export interface ResolvedMatchedFeed {
   siteUrl?: string;
   iconPath?: string;
   iconBadgePath?: string;
+  pluginBadges?: string[];
+  iconBadgeOverrides?: Feed["iconBadgeOverrides"];
   folderId?: string;
   contentType?: ContentType;
   sourceType?: Feed["sourceType"];
@@ -59,6 +61,8 @@ export function resolveMatchedFeeds(
       siteUrl: feed?.siteUrl,
       iconPath: feed?.iconPath,
       iconBadgePath: feed?.iconBadgePath,
+      pluginBadges: feed?.pluginBadges,
+      iconBadgeOverrides: feed?.iconBadgeOverrides,
       folderId: feed?.folderId,
       contentType: feed?.type,
       sourceType: feed?.sourceType,
@@ -248,6 +252,8 @@ export function SmartViewFolder({
                       siteUrl={match.siteUrl}
                       iconPath={match.iconPath}
                       iconBadgePath={match.iconBadgePath}
+                      pluginBadges={match.pluginBadges}
+                      iconBadgeOverrides={match.iconBadgeOverrides}
                       // 这里复用的是「视图内该订阅的命中条数」，不是未读数；仅为视觉对齐沿用 unreadCount 位置
                       unreadCount={match.count}
                       isActive={isFeedSelected(match.feedId)}
@@ -271,6 +277,8 @@ export function SmartViewFolder({
                     siteUrl={match.siteUrl}
                     iconPath={match.iconPath}
                     iconBadgePath={match.iconBadgePath}
+                      pluginBadges={match.pluginBadges}
+                      iconBadgeOverrides={match.iconBadgeOverrides}
                     // 这里复用的是「视图内该订阅的命中条数」，不是未读数；仅为视觉对齐沿用 unreadCount 位置
                     unreadCount={match.count}
                     isActive={isFeedSelected(match.feedId)}

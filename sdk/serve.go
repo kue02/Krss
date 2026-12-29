@@ -129,6 +129,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc(plugin.RouteFetchClassifiers, s.fetchClassifier)
 	mux.HandleFunc(plugin.RouteDecorate, s.decorate)
 	mux.HandleFunc(plugin.RouteFeedIcon, s.feedIcon)
+	mux.HandleFunc(plugin.RouteFeedBadges, s.feedBadges)
 	mux.HandleFunc(plugin.RouteReadabilityMatch, s.readabilityMatch)
 	mux.HandleFunc(plugin.RouteReadabilityExtract, s.readabilityExtract)
 	mux.HandleFunc(plugin.RouteOriginalSiteMatch, s.originalSiteMatch)
@@ -612,6 +613,9 @@ func (s *server) capabilities() []string {
 	if _, ok := s.plugin.(plugin.FeedIconProvider); ok {
 		caps = append(caps, "feed-icon")
 	}
+	if _, ok := s.plugin.(plugin.FeedBadgeProvider); ok {
+		caps = append(caps, "feed-badges")
+	}
 	if _, ok := s.plugin.(plugin.ReadabilityExtractor); ok {
 		caps = append(caps, "readability")
 	}
@@ -709,6 +713,31 @@ func (s *server) feedIcon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]string{"icon": icon})
+}
+
+// feedBadges POST /feed-badges {feed} -> {badgeIds}
+func (s *server) feedBadges(w http.ResponseWriter, r *http.Request) {
+	provider, ok := s.plugin.(plugin.FeedBadgeProvider)
+	if !ok {
+		writeError(w, http.StatusNotFound, errors.New("unsupported: feed-badges"))
+		return
+	}
+	var body struct {
+		Feed model.Feed `json:"feed"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	ids, err := provider.FeedBadges(r.Context(), body.Feed)
+	if err != nil {
+		writeJSON(w, map[string]string{"error": err.Error()})
+		return
+	}
+	if ids == nil {
+		ids = []string{}
+	}
+	writeJSON(w, map[string]any{"badgeIds": ids})
 }
 
 // readabilityMatch POST /readability/match {url} -> {match}
