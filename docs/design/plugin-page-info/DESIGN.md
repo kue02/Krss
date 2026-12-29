@@ -74,7 +74,7 @@
 - 大小格式化：`< 1 KB` 按 B，`< 1 MB` 按 KB 一位小数，其余按 MB 一位小数；0/缺省不显示虚假数字。
 - 不改变授权勾选、设置保存、卸载确认、更新确认等既有行为。
 - i18n 中英同步；测试覆盖：规格展示、分组折叠、不兼容按钮悬停/点击原因、不弹安装确认、后端大小与兼容判定。
-- 验收：ego-browser 桌面 1440×900 + 移动 390×844（截图存 `docs/design/plugin-page-info/shots/`：`installed-{1440,390}`、`collapsed-1440`、`discover-{1440,390}`、`hover-blocked-1440`、`click-blocked-1440`、`tap-blocked-390`、`detail-{1440,390}`）；`impeccable detect --json --changed` 返回 `[]`；后端 `make test && make lint`；前端 `bun run test` + `bunx tsc -b`。
+- 验收：ego-browser 桌面 1440×900 + 移动 390×844（截图存 `docs/design/plugin-page-info/shots/`：`installed-{1440,390}`、`expanded-1440`、`uninstall-menu-1440`、`discover-{1440,390}`、`hover-blocked-1440`、`click-blocked-1440`、`tap-blocked-390`、`detail-{1440,390}`）；`impeccable detect --json --changed` 返回 `[]`；后端 `make test && make lint`；前端 `bun run test` + `bunx tsc -b`。
 
 ## 5. 独立审查与修复闭环
 
@@ -90,6 +90,8 @@
 ## 6. 集合树验收记录
 
 - 设计检查：`impeccable detect --json frontend/src/components/settings/tabs/PluginsSettings.tsx` 返回 `[]`。
-- 前端：定向 `PluginsSettings.test.tsx` 34/34；全量 `bun run test` **362 文件 / 3822 用例通过**（114.11s，EXIT=0，日志 `/tmp/krss-plugin-info-preview/integration-frontend-test.log`）；`bunx tsc -b` EXIT=0。
-- 后端：定向 `go test ./internal/service -run 'TestPluginDirSize|TestPluginServiceSizeBytes'` 4/4（含不可读目录用例，0.414s）、`go test ./internal/handler -run 'TestPluginHandler_List'` 通过；全量 `make test && make lint` 结果见 `/tmp/krss-plugin-info-preview/integration-backend-gate.log`（交付前已跑至 EXIT=0 / 0 issues）。
-- 浏览器（局域网预览 `http://192.168.5.2:18191`，`dev`/`dev`，集成树后端 18190、假市场 18092）：桌面 1440×900 已安装 3 张分组卡（Cloudflare 24.1 MB · SDK 0.1.6 · Krss ≥ 1.4.9 标红；Notion 20.8 MB · 兼容；Tailscale 20.8 MB · Krss ≥ 1.4.9 标红）；发现页 AI 摘要（SDK 0.2.0）、Webhook 中继（Krss ≥ 1.5.0）、未来桥接（SDK 1.0.0 + Krss ≥ 1.6.0）均置灰按钮并显示原因；点击未来桥接显示两条原因、`dialogs=1`（仅设置弹窗自身）、无安装确认；移动 390×844 无横向溢出、真实 CDP touch 点按钉住原因浮层、点外收起、键盘 focus/Enter/Space 正常且 Tab 失焦关闭。
+- 前端（最新 `fb619f78`）：定向 `PluginsSettings.test.tsx` 34/34；全量 `bun run test` **362 文件 / 3822 用例通过**（84.00s，EXIT=0，日志 `/tmp/krss-plugin-info-preview/integration-frontend-test-fb619f78.log`）；`bunx tsc -b` EXIT=0。
+- 后端：定向 `go test ./internal/service -run 'TestPluginDirSize|TestPluginServiceSizeBytes'` 4/4（含不可读目录用例，0.414s）、`go test ./internal/handler -run 'TestPluginHandler_List'` 通过；全量 `make test && make lint` 结果见 `/tmp/krss-plugin-info-preview/integration-backend-gate-final.log`（`19697213` 上已跑至 EXIT=0 / 0 issues，`fb619f78` 只改前端分组展示，后端未动）。
+- 浏览器（局域网预览 `http://192.168.5.2:18191`，`dev`/`dev`，集成树后端 18190、假市场 18092）：
+  - 基础功能：桌面 1440×900 已安装 3 张分组卡（Cloudflare 24.1 MB · SDK 0.1.6 · Krss ≥ 1.4.9 标红；Notion 20.8 MB · 兼容；Tailscale 20.8 MB · Krss ≥ 1.4.9 标红）；发现页 AI 摘要（SDK 0.2.0）、Webhook 中继（Krss ≥ 1.5.0）、未来桥接（SDK 1.0.0 + Krss ≥ 1.6.0）均置灰按钮并显示原因；点击未来桥接显示两条原因、`dialogs=1`（仅设置弹窗自身）、无安装确认；移动 390×844 无横向溢出、真实 CDP touch 点按钉住原因浮层、点外收起、键盘 focus/Enter/Space 正常且 Tab 失焦关闭。
+  - 最新反馈微调（默认全部折叠 / 箭头移到图标右边 / 卸载项加图标）：桌面 1440×900 刚打开时 3 张卡均为 `aria-expanded="false"`、`panel.hidden=true`、面板仍在 DOM（`aria-controls` 有效），卡高 72px；展开 Cloudflare 后卡高 157.25px、`aria-expanded="true"`、`panel.hidden=false`，再点收起回到 72px；卡头 DOM 中箭头紧邻图标盒（`icon.nextElementSibling === chevron`），实测图标 x=474、箭头 x=510、标题在箭头右侧；打开「⋯」菜单仅一项「卸载」，`[role="menuitem"]` 内为 `lucide-trash2 size-4`；移动 390×844 三张卡同样默认折叠（卡高 110px）、`scrollWidth=390` 无横向溢出、箭头位于图标右且标题左；截图见 `shots/installed-1440.png`、`shots/expanded-1440.png`、`shots/uninstall-menu-1440.png`、`shots/installed-390.png`。
