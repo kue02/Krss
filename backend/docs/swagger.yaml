@@ -5553,11 +5553,11 @@ paths:
     post:
       description: 按条目原文 URL 匹配已启用、已授权的评论来源，分页拉取顶层评论；未命中可用来源回 available:false。
       parameters:
-      - description: 条目 ID
+      - description: 条目 ID 或 favorite:<id>
         in: path
         name: id
         required: true
-        type: integer
+        type: string
       - description: 排序与分页游标
         in: body
         name: body
@@ -5585,11 +5585,11 @@ paths:
     post:
       description: 按顶层评论 ID 分页拉取楼中楼回复；rootId 为空回 400。
       parameters:
-      - description: 条目 ID
+      - description: 条目 ID 或 favorite:<id>
         in: path
         name: id
         required: true
-        type: integer
+        type: string
       - description: 顶层评论 ID、排序与分页游标
         in: body
         name: body

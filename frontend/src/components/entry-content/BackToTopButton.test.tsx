@@ -45,7 +45,8 @@ function renderButton(options: { initialScrollTop: number; withComments?: boolea
     configurable: true,
   });
 
-  const root = document.createElement("div");
+  const root = document.createElement("section");
+  root.setAttribute("data-slot", "entry.comments");
   Object.defineProperty(root, "getBoundingClientRect", {
     value: () => ({
       top: COMMENT_TOP - scroller.scrollTop,
@@ -53,11 +54,9 @@ function renderButton(options: { initialScrollTop: number; withComments?: boolea
     }),
     configurable: true,
   });
-  const commentRootRef = { current: withComments ? root : null };
+  if (withComments) scroller.appendChild(root);
 
-  render(
-    <BackToTopButton scrollNode={scroller} commentRootRef={commentRootRef} />,
-  );
+  render(<BackToTopButton scrollNode={scroller} />);
   flushRaf();
 
   const scrollToTop = (value: number) => {
@@ -66,7 +65,7 @@ function renderButton(options: { initialScrollTop: number; withComments?: boolea
     flushRaf();
   };
 
-  return { scrollTo, scrollToTop, button: screen.getByTestId("back-to-top-button") };
+  return { scroller, root, scrollTo, scrollToTop, button: screen.getByTestId("back-to-top-button") };
 }
 
 describe("BackToTopButton 无评论区时保持原单段式行为", () => {
@@ -155,5 +154,61 @@ describe("BackToTopButton 评论区两段式状态机", () => {
 
     scrollToTop(10);
     expect(button.getAttribute("data-stage")).toBe("hidden");
+  });
+});
+
+describe("BackToTopButton 自动发现评论区根节点", () => {
+  it("评论区动态挂载后自动从单段式切换为两段式，卸载后恢复单段式", async () => {
+    const { scroller, root, scrollToTop, button } = renderButton({
+      initialScrollTop: 700,
+      withComments: false,
+    });
+    expect(button.getAttribute("data-stage")).toBe("legacy");
+    expect(button.getAttribute("aria-label")).toBe("Back to top");
+
+    await act(async () => {
+      scroller.appendChild(root);
+      await Promise.resolve();
+    });
+    flushRaf();
+    expect(button.getAttribute("data-stage")).toBe("stage1");
+    expect(button.getAttribute("aria-label")).toBe("comments.back_to_comments");
+
+    await act(async () => {
+      root.remove();
+      await Promise.resolve();
+    });
+    flushRaf();
+    expect(button.getAttribute("data-stage")).toBe("legacy");
+    expect(button.getAttribute("aria-label")).toBe("Back to top");
+
+    scrollToTop(0);
+    expect(button.getAttribute("data-stage")).toBe("hidden");
+  });
+
+  it("挂到 body 门户，不受详情页 transform / 移动端分页容器影响", () => {
+    const scroller = document.createElement("div");
+    const { container } = render(<BackToTopButton scrollNode={scroller} />);
+    flushRaf();
+    expect(container.querySelector('[data-testid="back-to-top-button"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="back-to-top-button"]')).toBeTruthy();
+  });
+
+  it("只认当前滚动容器内的评论区，忽略容器外评论节点", async () => {
+    const scroller = document.createElement("div");
+    scroller.scrollTop = 700;
+    Object.defineProperty(scroller, "scrollTo", { value: vi.fn(), configurable: true });
+    Object.defineProperty(scroller, "getBoundingClientRect", {
+      value: () => ({ top: 0, bottom: 800 }),
+      configurable: true,
+    });
+    const outside = document.createElement("section");
+    outside.setAttribute("data-slot", "entry.comments");
+    document.body.appendChild(outside);
+
+    render(<BackToTopButton scrollNode={scroller} />);
+    flushRaf();
+    expect(screen.getByTestId("back-to-top-button").getAttribute("data-stage")).toBe("legacy");
+    outside.remove();
   });
 });

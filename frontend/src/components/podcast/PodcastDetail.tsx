@@ -36,6 +36,7 @@ import { CalendarIcon, ClockIcon, HeadphonesIcon } from "@/components/ui/icons";
 import { formatDuration } from "@/components/video/video-duration";
 import { PluginSidebar } from "@/plugins/PluginSidebar";
 import { EntryCommentSlot } from "@/components/comments/EntryComments";
+import { BackToTopButton } from "@/components/entry-content/BackToTopButton";
 import {
   resolveOriginalSiteFrame,
   useOriginalSiteMatch,
@@ -467,6 +468,7 @@ export function PodcastDetail({
           />
         )}
       </div>
+      {scrollNode && pageActive && <BackToTopButton scrollNode={scrollNode} />}
       {isMobile && pageActive && !showOriginalSite && !pager?.switching && (
         <MobileEntryEdgePeek
           entryId={entryId}

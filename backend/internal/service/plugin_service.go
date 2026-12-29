@@ -104,6 +104,8 @@ type pluginService struct {
 	feedHost PluginFeedHost
 	// feedStats 按 feed id 统计条目数/星标数（RSSHub review detail 展示用）。
 	feedStats PluginFeedStatsReader
+	// favorites 收藏读取（收藏详情评论区按 favorite:<id> 定位原站 URL）；nil = 不支持收藏评论目标。
+	favorites FavoriteCommentReader
 	// data 插件专属数据（56-19，迁移 34 的表）。nil = 该部署没开这块（调用回 ErrPluginDataUnavailable）。
 	data repository.PluginDataRepository
 	// net 插件网络代抓（评论插件的地基，规格 §3）：handler 只取插件 + 转调，SSRF / 白名单 / 超时在这里。

@@ -181,7 +181,6 @@ export function VideoDetail({
   const rootRef = useRef<HTMLDivElement>(null);
   const detailScrollRef = useRef<HTMLDivElement>(null);
   const [scrollNode, setScrollNode] = useState<HTMLDivElement | null>(null);
-  const commentRootRef = useRef<HTMLElement | null>(null);
   const setDetailScrollNode = useCallback((node: HTMLDivElement | null) => {
     detailScrollRef.current = node;
     setScrollNode(node);
@@ -684,7 +683,6 @@ export function VideoDetail({
                 contentType: entry.contentType ?? undefined,
               }}
               scrollNode={scrollNode}
-              commentRootRef={commentRootRef}
             />
             {/* K0 · F1：详情页脚挂点；没有贡献时 AreaMount 返回 null */}
             <AreaMount
@@ -703,7 +701,7 @@ export function VideoDetail({
         )}
       </div>
       {scrollNode && pageActive && (
-        <BackToTopButton scrollNode={scrollNode} commentRootRef={commentRootRef} />
+        <BackToTopButton scrollNode={scrollNode} />
       )}
       {isMobile && pageActive && !showOriginalSite && !pager?.switching && (
         <MobileEntryEdgePeek

@@ -331,3 +331,96 @@ func TestEntryCommentReplies_未命中可用(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, res.Available)
 }
+
+type fakeFavoriteCommentReader struct {
+	fav model.Favorite
+	err error
+}
+
+func (f *fakeFavoriteCommentReader) GetByID(_ context.Context, _ int64) (model.Favorite, error) {
+	if f.err != nil {
+		return model.Favorite{}, f.err
+	}
+	return f.fav, nil
+}
+
+type favoriteCommenter interface {
+	FavoriteComments(ctx context.Context, favoriteID int64, q service.CommentQuery) (*service.CommentsResult, error)
+	FavoriteCommentReplies(ctx context.Context, favoriteID int64, q service.CommentReplyQuery) (*service.CommentsResult, error)
+}
+
+func newFavoriteCommentService(t *testing.T, reader service.FavoriteCommentReader, plugins ...plugin.Plugin) favoriteCommenter {
+	t.Helper()
+	reg := plugin.NewRegistry()
+	for _, p := range plugins {
+		require.NoError(t, reg.Register(p))
+	}
+	svc := service.NewPluginService(reg, newFakePluginRepo(), newSettingsStub(),
+		service.WithFavoriteCommentReader(reader))
+	fc, ok := svc.(favoriteCommenter)
+	require.True(t, ok)
+	return fc
+}
+
+func TestFavoriteComments_成功往返(t *testing.T) {
+	p := &commentTestPlugin{
+		id: "p", builtin: true, provider: "bilibili", label: "B 站评论",
+		hosts: []string{"bilibili.com"}, sorts: []string{"hot", "new"},
+		page: plugin.CommentPage{
+			Items: []plugin.CommentItem{{ID: "c1", Author: plugin.CommentAuthor{Name: "u"}, Content: "hi"}},
+			Total: 1, HasMore: false, Sort: "hot",
+		},
+	}
+	var got plugin.CommentListRequest
+	p.gotList = &got
+	reader := &fakeFavoriteCommentReader{fav: model.Favorite{
+		ID: 7, URL: "https://www.bilibili.com/video/BV1fav", Title: "收藏视频", Kind: "video",
+	}}
+	svc := newFavoriteCommentService(t, reader, p)
+
+	res, err := svc.FavoriteComments(context.Background(), 7, service.CommentQuery{Sort: "new"})
+	require.NoError(t, err)
+	require.True(t, res.Available)
+	require.Len(t, res.Items, 1)
+	require.Equal(t, "favorite:7", got.Target.EntryID)
+	require.Equal(t, "https://www.bilibili.com/video/BV1fav", got.Target.URL)
+	require.Equal(t, "收藏视频", got.Target.Title)
+	require.Equal(t, "video", got.Target.ContentType)
+	require.Empty(t, got.Target.FeedID)
+}
+
+func TestFavoriteCommentReplies_成功往返(t *testing.T) {
+	p := &commentTestPlugin{
+		id: "p", builtin: true, provider: "bilibili", hosts: []string{"bilibili.com"},
+		page: plugin.CommentPage{Items: []plugin.CommentItem{{ID: "r1", RootID: "c1", Author: plugin.CommentAuthor{Name: "u"}, Content: "rep"}}},
+	}
+	var got plugin.CommentRepliesRequest
+	p.gotReplies = &got
+	reader := &fakeFavoriteCommentReader{fav: model.Favorite{ID: 7, URL: "https://www.bilibili.com/video/BV1fav", Title: "收藏视频"}}
+	svc := newFavoriteCommentService(t, reader, p)
+
+	res, err := svc.FavoriteCommentReplies(context.Background(), 7, service.CommentReplyQuery{RootID: "c1", Cursor: "rc"})
+	require.NoError(t, err)
+	require.True(t, res.Available)
+	require.Equal(t, "favorite:7", got.Target.EntryID)
+	require.Equal(t, "c1", got.RootID)
+	require.Equal(t, "rc", got.Cursor)
+}
+
+func TestFavoriteComments_收藏不存在回404(t *testing.T) {
+	p := &commentTestPlugin{id: "p", builtin: true, hosts: []string{"bilibili.com"}}
+	svc := newFavoriteCommentService(t, &fakeFavoriteCommentReader{err: service.ErrFavoriteNotFound}, p)
+	_, err := svc.FavoriteComments(context.Background(), 7, service.CommentQuery{})
+	require.ErrorIs(t, err, service.ErrNotFound)
+}
+
+func TestFavoriteComments_未挂收藏读取回404(t *testing.T) {
+	p := &commentTestPlugin{id: "p", builtin: true, hosts: []string{"bilibili.com"}}
+	reg := plugin.NewRegistry()
+	require.NoError(t, reg.Register(p))
+	svc := service.NewPluginService(reg, newFakePluginRepo(), newSettingsStub())
+	fc, ok := svc.(favoriteCommenter)
+	require.True(t, ok)
+	_, err := fc.FavoriteComments(context.Background(), 7, service.CommentQuery{})
+	require.ErrorIs(t, err, service.ErrNotFound)
+}

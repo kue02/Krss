@@ -266,6 +266,8 @@ func main() {
 	// 站点共享凭证由下方与收藏视图一起装配（需要 pluginHost/pluginService，而插件服务又要读它），
 	// 用闭包延迟取，破初始化环。
 	var siteCredentialService service.SiteCredentialService
+	// 收藏仓储先于插件服务创建：收藏详情评论目标（favorite:<id>）按收藏原站 URL 匹配评论来源。
+	favoriteRepo := repository.NewFavoriteRepository(dbConn)
 	pluginService := service.NewPluginService(pluginRegistry, pluginRepo, settingsRepo,
 		service.WithPluginHost(pluginHost),
 		// 界面直调（56-5）要按选择补条目/订阅/规则明细；只读 GetByID，走现成仓储。
@@ -286,6 +288,8 @@ func main() {
 		service.WithPipelineRunner(pipelineRunner),
 		// 评论插件代抓复用统一出网客户端：按条目所属订阅解析代理（订阅→文件夹→全局，含智能档）。
 		service.WithPluginNetOutboundClient(clientFactory),
+		// 收藏详情评论区：favorite:<id> 解析收藏原站 URL（与条目共用同一套 provider 匹配）。
+		service.WithFavoriteCommentReader(favoriteRepo),
 		// 站点共享凭证（契约 v2）：/plugins/:id/credentials 按 manifest.credentialSites 出参。
 		service.WithSiteCredentialsProvider(func() service.SiteCredentialService { return siteCredentialService }),
 		// 插件设置保存后，若该插件是已启用的 FeedIconProvider（如 GitHub 头像主头像切换），
@@ -436,7 +440,6 @@ func main() {
 		service.WithSiteCredentialProfileResolver(service.NewHTTPSiteProfileResolver(clientFactory)),
 	)
 	bilibiliPlayService.SetSiteCredential(siteCredentialService)
-	favoriteRepo := repository.NewFavoriteRepository(dbConn)
 	favoriteService := service.FavoriteService(service.NewFavoriteService(favoriteRepo, settingsRepo, siteCredentialService, clientFactory).
 		WithReadability(readabilityService).
 		WithAudioResolver(bilibiliPlayService).

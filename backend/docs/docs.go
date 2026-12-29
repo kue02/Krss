@@ -951,8 +951,8 @@ const docTemplate = `{
                 "summary": "条目顶层评论",
                 "parameters": [
                     {
-                        "type": "integer",
-                        "description": "条目 ID",
+                        "type": "string",
+                        "description": "条目 ID 或 favorite:\u003cid\u003e",
                         "name": "id",
                         "in": "path",
                         "required": true
@@ -1000,8 +1000,8 @@ const docTemplate = `{
                 "summary": "评论楼中楼回复",
                 "parameters": [
                     {
-                        "type": "integer",
-                        "description": "条目 ID",
+                        "type": "string",
+                        "description": "条目 ID 或 favorite:\u003cid\u003e",
                         "name": "id",
                         "in": "path",
                         "required": true

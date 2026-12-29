@@ -16,8 +16,10 @@ import (
 
 type stubCommentService struct {
 	service.PluginService
-	comments func(ctx context.Context, id int64, req service.CommentQuery) (*service.CommentsResult, error)
-	replies  func(ctx context.Context, id int64, req service.CommentReplyQuery) (*service.CommentsResult, error)
+	comments         func(ctx context.Context, id int64, req service.CommentQuery) (*service.CommentsResult, error)
+	replies          func(ctx context.Context, id int64, req service.CommentReplyQuery) (*service.CommentsResult, error)
+	favoriteComments func(ctx context.Context, id int64, req service.CommentQuery) (*service.CommentsResult, error)
+	favoriteReplies  func(ctx context.Context, id int64, req service.CommentReplyQuery) (*service.CommentsResult, error)
 }
 
 func (s *stubCommentService) EntryComments(ctx context.Context, id int64, req service.CommentQuery) (*service.CommentsResult, error) {
@@ -30,6 +32,20 @@ func (s *stubCommentService) EntryComments(ctx context.Context, id int64, req se
 func (s *stubCommentService) EntryCommentReplies(ctx context.Context, id int64, req service.CommentReplyQuery) (*service.CommentsResult, error) {
 	if s.replies != nil {
 		return s.replies(ctx, id, req)
+	}
+	return &service.CommentsResult{Available: false, Items: []plugin.CommentItem{}}, nil
+}
+
+func (s *stubCommentService) FavoriteComments(ctx context.Context, id int64, req service.CommentQuery) (*service.CommentsResult, error) {
+	if s.favoriteComments != nil {
+		return s.favoriteComments(ctx, id, req)
+	}
+	return &service.CommentsResult{Available: false, Items: []plugin.CommentItem{}}, nil
+}
+
+func (s *stubCommentService) FavoriteCommentReplies(ctx context.Context, id int64, req service.CommentReplyQuery) (*service.CommentsResult, error) {
+	if s.favoriteReplies != nil {
+		return s.favoriteReplies(ctx, id, req)
 	}
 	return &service.CommentsResult{Available: false, Items: []plugin.CommentItem{}}, nil
 }
@@ -145,4 +161,41 @@ func TestCommentHandler_未命中200空结果(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), `"available":false`)
 	require.Contains(t, rec.Body.String(), `"items":[]`)
+}
+
+func TestCommentHandler_FavoriteComments200(t *testing.T) {
+	svc := &stubCommentService{
+		favoriteComments: func(_ context.Context, id int64, req service.CommentQuery) (*service.CommentsResult, error) {
+			require.Equal(t, int64(7), id)
+			require.Equal(t, "hot", req.Sort)
+			return &service.CommentsResult{Available: true, Items: []plugin.CommentItem{}, Sort: "hot"}, nil
+		},
+	}
+	e := newCommentServer(svc)
+	rec := postComment(t, e, "/api/entries/favorite%3A7/comments", `{"sort":"hot"}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"available":true`)
+}
+
+func TestCommentHandler_FavoriteReplies200(t *testing.T) {
+	svc := &stubCommentService{
+		favoriteReplies: func(_ context.Context, id int64, req service.CommentReplyQuery) (*service.CommentsResult, error) {
+			require.Equal(t, int64(7), id)
+			require.Equal(t, "c1", req.RootID)
+			return &service.CommentsResult{Available: true, Items: []plugin.CommentItem{}}, nil
+		},
+	}
+	e := newCommentServer(svc)
+	rec := postComment(t, e, "/api/entries/favorite%3A7/comments/replies", `{"rootId":"c1"}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"available":true`)
+}
+
+func TestCommentHandler_Favorite非法ID400(t *testing.T) {
+	svc := &stubCommentService{}
+	e := newCommentServer(svc)
+	rec := postComment(t, e, "/api/entries/favorite:abc/comments", `{}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	rec = postComment(t, e, "/api/entries/favorite:0/comments/replies", `{"rootId":"c1"}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
 }

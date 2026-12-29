@@ -16,6 +16,19 @@ interface CommentListProps {
   scrollNode?: HTMLElement | null;
 }
 
+/** 未显式传 scrollNode 时，向上找最近的滚动容器作为哨兵 IO root。 */
+function findScrollableAncestor(node: HTMLElement): HTMLElement | null {
+  let parent = node.parentElement;
+  while (parent) {
+    const overflowY = getComputedStyle(parent).overflowY;
+    if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") {
+      return parent;
+    }
+    parent = parent.parentElement;
+  }
+  return null;
+}
+
 export function CommentList({
   entryId,
   items,
@@ -33,7 +46,7 @@ export function CommentList({
     if (!sentinel || typeof IntersectionObserver === "undefined") return;
     // 内嵌阅读模式下滚动发生在内层滚动容器里，root 必须绑定该容器；
     // 否则仅按视口判断，哨兵可能永远不相交或提前触发。
-    const root = scrollNode ?? null;
+    const root = scrollNode ?? findScrollableAncestor(sentinel);
     if (root && !root.contains(sentinel)) return;
     const observer = new IntersectionObserver(
       (entries) => {

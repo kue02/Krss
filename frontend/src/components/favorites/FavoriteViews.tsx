@@ -26,6 +26,8 @@ import { favoriteSourceMeta, formatFavoriteDate } from "./favorites-meta";
 
 interface FavoriteViewProps {
   item: FavoriteItem;
+  /** 详情页滚动容器（供评论分页哨兵与回到顶部按钮绑定） */
+  scrollNode?: HTMLElement | null;
 }
 
 function isBilibiliUrl(url: string): boolean {
@@ -147,7 +149,7 @@ function FavoriteHeading({ item }: { item: FavoriteItem }) {
 }
 
 /** 视频详情：复用视频视图的播放器切换（应用内播放 / 官方播放器 / 移动播放器）与直链播放器。 */
-export function FavoriteVideoView({ item }: FavoriteViewProps) {
+export function FavoriteVideoView({ item, scrollNode }: FavoriteViewProps) {
   const { t } = useTranslation();
   const extraHosts = useUISettingKey("iframeVideoHosts") ?? [];
   const [biliPlayer, setBiliPlayer] = useState<BilibiliPlayerMode | "native">("native");
@@ -290,13 +292,13 @@ export function FavoriteVideoView({ item }: FavoriteViewProps) {
         entry={favoritePluginEntry(item)}
         selection={{ entryIds: [`favorite:${item.id}`] }}
       />
-      <EntryCommentSlot key={`favorite:${item.id}`} entry={favoritePluginEntry(item)} />
+      <EntryCommentSlot key={`favorite:${item.id}`} entry={favoritePluginEntry(item)} scrollNode={scrollNode} />
     </div>
   );
 }
 
 /** 播客详情：走播客视图（封面 + 节目信息 + 播客播放器面板 + 简介）；原「音乐」形态已并入这里。 */
-export function FavoritePodcastView({ item }: FavoriteViewProps) {
+export function FavoritePodcastView({ item, scrollNode }: FavoriteViewProps) {
   const { t } = useTranslation();
   const { data: content, isLoading, isError, error, refetch } =
     useFavoriteContent(item.id, true);
@@ -407,13 +409,13 @@ export function FavoritePodcastView({ item }: FavoriteViewProps) {
         entry={favoritePluginEntry(item)}
         selection={{ entryIds: [`favorite:${item.id}`] }}
       />
-      <EntryCommentSlot key={`favorite:${item.id}`} entry={favoritePluginEntry(item)} />
+      <EntryCommentSlot key={`favorite:${item.id}`} entry={favoritePluginEntry(item)} scrollNode={scrollNode} />
     </div>
   );
 }
 
 /** 文章详情：按需抓取原文，复用正文阅读排版（ArticleProse）加载全文。 */
-export function FavoriteArticleView({ item }: FavoriteViewProps) {
+export function FavoriteArticleView({ item, scrollNode }: FavoriteViewProps) {
   const { t } = useTranslation();
   const { data: content, isLoading, isError, error, refetch } =
     useFavoriteContent(item.id, true);
@@ -475,14 +477,14 @@ export function FavoriteArticleView({ item }: FavoriteViewProps) {
           entry={favoritePluginEntry(item)}
           selection={{ entryIds: [`favorite:${item.id}`] }}
         />
-        <EntryCommentSlot key={`favorite:${item.id}`} entry={favoritePluginEntry(item)} />
+        <EntryCommentSlot key={`favorite:${item.id}`} entry={favoritePluginEntry(item)} scrollNode={scrollNode} />
       </div>
     </div>
   );
 }
 
 /** 其他形态：社交/图文卡片式展示，不强制跳原站。 */
-export function FavoriteOtherView({ item }: FavoriteViewProps) {
+export function FavoriteOtherView({ item, scrollNode }: FavoriteViewProps) {
   const { t } = useTranslation();
   const cover = useAuthedImageUrl(
     item.coverUrl ? getProxiedImageUrl(item.coverUrl, item.url) : undefined,
@@ -515,7 +517,7 @@ export function FavoriteOtherView({ item }: FavoriteViewProps) {
           entry={favoritePluginEntry(item)}
           selection={{ entryIds: [`favorite:${item.id}`] }}
         />
-        <EntryCommentSlot key={`favorite:${item.id}`} entry={favoritePluginEntry(item)} />
+        <EntryCommentSlot key={`favorite:${item.id}`} entry={favoritePluginEntry(item)} scrollNode={scrollNode} />
       </div>
     </div>
   );

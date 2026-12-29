@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useUpdateCheckStore } from "@/stores/update-check-store";
@@ -7,12 +8,36 @@ import { ToCommentsIcon } from "@/components/comments/comments-icons";
 interface BackToTopButtonProps {
   scrollNode: HTMLDivElement;
   threshold?: number;
-  /**
-   * 评论区根节点。给了且在 DOM 中时，按钮升级为评论区的两段式回到顶部：
-   * stage1 回评论区顶部，到达后 stage2 回页面顶部；没有评论区的普通详情页保持
-   * 原单段式行为（scrollTop > threshold 出现，点击回页面顶部）。
-   */
-  commentRootRef?: RefObject<HTMLElement | null>;
+}
+
+/** 评论区根节点标记：宿主内置评论区的 section 自带该 data-slot。 */
+const COMMENT_ROOT_SELECTOR = '[data-slot="entry.comments"]';
+
+/**
+ * 自动发现当前滚动容器内的评论区根节点。
+ *
+ * 评论挂载点只需渲染 `EntryCommentSlot`（宿主内置评论区自带 `data-slot="entry.comments"`），
+ * 不需要任何页面手传 ref / 登记评论节点；新增加评论挂载点会自动接入两段式回到顶部。
+ * 没有评论区的详情页（或回落到旧 iframe 兼容通道时）返回 null，按钮保持原单段式行为。
+ */
+function useCommentRoot(scrollNode: HTMLElement): HTMLElement | null {
+  const [root, setRoot] = useState<HTMLElement | null>(() =>
+    scrollNode.querySelector<HTMLElement>(COMMENT_ROOT_SELECTOR),
+  );
+
+  useEffect(() => {
+    const sync = () => {
+      const next = scrollNode.querySelector<HTMLElement>(COMMENT_ROOT_SELECTOR);
+      setRoot((prev) => (prev === next ? prev : next));
+    };
+    sync();
+    if (typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(sync);
+    observer.observe(scrollNode, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [scrollNode]);
+
+  return root;
 }
 
 type Stage = "stage1" | "stage2";
@@ -34,7 +59,6 @@ function prefersReducedMotion(): boolean {
 export function BackToTopButton({
   scrollNode,
   threshold = 300,
-  commentRootRef,
 }: BackToTopButtonProps) {
   const { t } = useTranslation();
   // 右下角挂着版本更新提示时让上去一层：两者都贴 right/bottom，
@@ -42,7 +66,8 @@ export function BackToTopButton({
   const hasUpdateToast = useUpdateCheckStore((state) => state.toastVisible);
 
   const [legacyVisible, setLegacyVisible] = useState(false);
-  const [hasComments, setHasComments] = useState(false);
+  const commentRoot = useCommentRoot(scrollNode);
+  const hasComments = Boolean(commentRoot);
   const [stage, setStage] = useState<Stage>("stage1");
   const [pending, setPending] = useState<Pending>(null);
   const [rootOutOfView, setRootOutOfView] = useState(false);
@@ -51,6 +76,7 @@ export function BackToTopButton({
   const stageRef = useRef<Stage>(stage);
   const pendingRef = useRef<Pending>(pending);
   const pendingTargetRef = useRef<number | null>(null);
+  const trackedRootRef = useRef<HTMLElement | null>(null);
   const rafRef = useRef<number | null>(null);
 
   const updateStage = useCallback((next: Stage) => {
@@ -71,9 +97,14 @@ export function BackToTopButton({
   }, [scrollNode]);
 
   const measure = useCallback(() => {
-    const root = commentRootRef?.current ?? null;
-    const rootExists = Boolean(root);
-    setHasComments((prev) => (prev === rootExists ? prev : rootExists));
+    const root = commentRoot;
+    if (trackedRootRef.current !== root) {
+      // 切换条目 / 评论区重新挂载：阶段与在途目标复位，按新评论根重新量一次。
+      trackedRootRef.current = root;
+      updateStage("stage1");
+      updatePending(null);
+      pendingTargetRef.current = null;
+    }
 
     if (!root) {
       setLegacyVisible(scrollNode.scrollTop > threshold);
@@ -94,6 +125,7 @@ export function BackToTopButton({
     const rect = root.getBoundingClientRect();
     const out = rect.top < bounds.top;
     setRootOutOfView((prev) => (prev === out ? prev : out));
+    setLegacyVisible(false);
 
     const currentPending = pendingRef.current;
     if (currentPending === "comments") {
@@ -118,7 +150,7 @@ export function BackToTopButton({
       if (leftRange) updateStage("stage1");
     }
   }, [
-    commentRootRef,
+    commentRoot,
     getViewportBounds,
     scrollNode,
     threshold,
@@ -152,13 +184,14 @@ export function BackToTopButton({
 
   // 评论区头部滚过滚动视口上沿 / 重新进入时更新显隐；滚动监听为主，IO 只做布局变化时的补触发。
   useEffect(() => {
-    if (!hasComments || typeof IntersectionObserver === "undefined") return;
-    const root = commentRootRef?.current;
-    if (!root) return;
+    if (!commentRoot) return;
+    // 评论根切换后补一次量测（measure 内负责阶段复位）；IO 只做布局变化时的补触发。
+    scheduleMeasure();
+    if (typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(() => scheduleMeasure());
-    observer.observe(root);
+    observer.observe(commentRoot);
     return () => observer.disconnect();
-  }, [commentRootRef, hasComments, scheduleMeasure]);
+  }, [commentRoot, scheduleMeasure]);
 
   // 平滑滚动中途用户滚轮 / 触摸 / 拖拽：取消阶段切换，保持当前阶段。
   useEffect(() => {
@@ -184,7 +217,7 @@ export function BackToTopButton({
   const handleClick = () => {
     const reduce = prefersReducedMotion();
     const behavior: ScrollBehavior = reduce ? "auto" : "smooth";
-    const root = commentRootRef?.current;
+    const root = commentRoot;
 
     if (!root) {
       scrollNode.scrollTo({ top: 0, behavior });
@@ -226,7 +259,7 @@ export function BackToTopButton({
     : "Back to top";
   const stageLabel = hidden ? "hidden" : hasComments ? stage : "legacy";
 
-  return (
+  return createPortal(
     <button
       type="button"
       data-testid="back-to-top-button"
@@ -258,6 +291,7 @@ export function BackToTopButton({
           <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" />
         </svg>
       )}
-    </button>
+    </button>,
+    document.body,
   );
 }

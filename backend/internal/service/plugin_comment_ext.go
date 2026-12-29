@@ -30,6 +30,17 @@ const commentMaxItems = 50
 // commentMaxContentRunes 单条评论正文最大 rune 数；超出截断。
 const commentMaxContentRunes = 5000
 
+// FavoriteCommentReader 评论区解析收藏目标所需的最小读取能力（收藏详情传 favorite:<id>）。
+type FavoriteCommentReader interface {
+	GetByID(ctx context.Context, id int64) (model.Favorite, error)
+}
+
+// WithFavoriteCommentReader 挂上收藏读取能力，让收藏详情复用同一套宿主评论区。
+// 不挂 ⇒ favorite:<id> 目标按 404 处理，普通条目评论区不受影响。
+func WithFavoriteCommentReader(reader FavoriteCommentReader) PluginServiceOption {
+	return func(s *pluginService) { s.favorites = reader }
+}
+
 // CommentQuery 顶层评论拉取请求参数（宿主侧入参，handler 校验长度）。
 type CommentQuery struct {
 	Sort   string
@@ -82,6 +93,43 @@ func (s *pluginService) EntryComments(ctx context.Context, entryID int64, q Comm
 	if err != nil {
 		return nil, err
 	}
+	return s.commentsByTarget(ctx, target, q)
+}
+
+// EntryCommentReplies 拉取某顶层评论的楼中楼回复；rootID 为空回 ErrInvalid。
+func (s *pluginService) EntryCommentReplies(ctx context.Context, entryID int64, q CommentReplyQuery) (*CommentsResult, error) {
+	if strings.TrimSpace(q.RootID) == "" {
+		return nil, ErrInvalid
+	}
+	_, target, err := s.commentTarget(ctx, entryID)
+	if err != nil {
+		return nil, err
+	}
+	return s.commentRepliesByTarget(ctx, target, q)
+}
+
+// FavoriteComments 拉取收藏条目顶层评论：收藏详情没有 entries 行，按 favorite:<id> 解析原站 URL / 标题。
+func (s *pluginService) FavoriteComments(ctx context.Context, favoriteID int64, q CommentQuery) (*CommentsResult, error) {
+	target, err := s.favoriteCommentTarget(ctx, favoriteID)
+	if err != nil {
+		return nil, err
+	}
+	return s.commentsByTarget(ctx, target, q)
+}
+
+// FavoriteCommentReplies 拉取收藏条目某顶层评论的楼中楼回复；rootID 为空回 ErrInvalid。
+func (s *pluginService) FavoriteCommentReplies(ctx context.Context, favoriteID int64, q CommentReplyQuery) (*CommentsResult, error) {
+	if strings.TrimSpace(q.RootID) == "" {
+		return nil, ErrInvalid
+	}
+	target, err := s.favoriteCommentTarget(ctx, favoriteID)
+	if err != nil {
+		return nil, err
+	}
+	return s.commentRepliesByTarget(ctx, target, q)
+}
+
+func (s *pluginService) commentsByTarget(ctx context.Context, target plugin.CommentTarget, q CommentQuery) (*CommentsResult, error) {
 	named, info, ok := s.matchCommentProvider(ctx, target)
 	if !ok {
 		return &CommentsResult{Available: false, Items: []plugin.CommentItem{}}, nil
@@ -102,15 +150,7 @@ func (s *pluginService) EntryComments(ctx context.Context, entryID int64, q Comm
 	return s.buildCommentsResult(named.PluginID, info, page, sort, err), nil
 }
 
-// EntryCommentReplies 拉取某顶层评论的楼中楼回复。rootID 为空回 ErrInvalid；其余口径同 EntryComments。
-func (s *pluginService) EntryCommentReplies(ctx context.Context, entryID int64, q CommentReplyQuery) (*CommentsResult, error) {
-	if strings.TrimSpace(q.RootID) == "" {
-		return nil, ErrInvalid
-	}
-	_, target, err := s.commentTarget(ctx, entryID)
-	if err != nil {
-		return nil, err
-	}
+func (s *pluginService) commentRepliesByTarget(ctx context.Context, target plugin.CommentTarget, q CommentReplyQuery) (*CommentsResult, error) {
 	named, info, ok := s.matchCommentProvider(ctx, target)
 	if !ok {
 		return &CommentsResult{Available: false, Items: []plugin.CommentItem{}}, nil
@@ -130,6 +170,26 @@ func (s *pluginService) EntryCommentReplies(ctx context.Context, entryID int64, 
 		return named.Provider.ListCommentReplies(ctx, replyReq)
 	})
 	return s.buildCommentsResult(named.PluginID, info, page, sort, err), nil
+}
+
+// favoriteCommentTarget 按收藏 id 构造评论定位上下文（与条目同口径，复用同一套 provider 匹配）。
+func (s *pluginService) favoriteCommentTarget(ctx context.Context, favoriteID int64) (plugin.CommentTarget, error) {
+	if s.favorites == nil {
+		return plugin.CommentTarget{}, ErrNotFound
+	}
+	fav, err := s.favorites.GetByID(ctx, favoriteID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, ErrFavoriteNotFound) {
+			return plugin.CommentTarget{}, ErrNotFound
+		}
+		return plugin.CommentTarget{}, err
+	}
+	return plugin.CommentTarget{
+		EntryID:     "favorite:" + strconv.FormatInt(favoriteID, 10),
+		URL:         strings.TrimSpace(fav.URL),
+		Title:       strings.TrimSpace(fav.Title),
+		ContentType: strings.TrimSpace(fav.Kind),
+	}, nil
 }
 
 // commentTarget 按条目 id 取条目并构造评论定位上下文；条目不存在回 ErrNotFound。
