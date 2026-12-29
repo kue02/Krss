@@ -175,3 +175,13 @@ func (e PluginActionError) Unwrap() error { return ErrPluginActionFailed }
 
 // ErrPluginActionFailed 插件动作失败（总类；具体原因见 PluginActionError.Reason）。
 var ErrPluginActionFailed = errors.New("plugin action failed")
+
+// 插件依赖门禁（2026-12-30）：manifest.dependencies 的启用 / 停用 / 卸载拦截。
+var (
+	// ErrPluginDependencyUnsatisfied 必选依赖缺失 / 未启用 / 版本过低 → 409，文案列出缺失项。
+	ErrPluginDependencyUnsatisfied = errors.New("plugin dependency unsatisfied")
+	// ErrPluginDependencyCycle 依赖图成环 → 409。
+	ErrPluginDependencyCycle = errors.New("plugin dependency cycle")
+	// ErrPluginRequiredByDependents 插件被其他已启用插件必选依赖，拒绝停用 / 卸载 → 409。
+	ErrPluginRequiredByDependents = errors.New("plugin required by enabled dependents")
+)

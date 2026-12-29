@@ -51,6 +51,70 @@ export interface PluginCompatibility {
   issues?: PluginCompatIssue[];
 }
 
+/** 一条依赖按当前清单解析后的状态（与后端 service.PluginDependencyStatus 对齐）。 */
+export interface PluginDependencyStatus {
+  id: string;
+  name?: string;
+  minVersion?: string;
+  optional?: boolean;
+  installed: boolean;
+  enabled: boolean;
+  version?: string;
+  satisfied: boolean;
+  /** ok | missing | disabled | version */
+  code: string;
+}
+
+/** GET /api/plugins/:id/diagnostics 的返回（与后端 service.PluginDiagnostics 对齐；不含设置值与凭证）。 */
+export interface PluginDiagnostics {
+  generatedAt: string;
+  hostVersion: string;
+  sdkVersion: string;
+  plugin: {
+    id: string;
+    name: string;
+    version: string;
+    builtin: boolean;
+    enabled: boolean;
+    transport: string;
+    tier?: string;
+    source?: string;
+    repo?: string;
+    reviewed: boolean;
+  };
+  runtime: {
+    running: boolean;
+    pid?: number;
+    restarts: number;
+    crashed: boolean;
+    lastError?: string;
+    startedAt?: string;
+  };
+  compatibility: PluginCompatibility;
+  permissions: {
+    declared: string[];
+    granted: string[];
+    missing: string[];
+    unknown: string[];
+    hostsDeclared: string[];
+    hostsGranted: string[];
+    hostsMissing: string[];
+  };
+  replaces: {
+    declared: string[];
+    granted: string[];
+    unknown: string[];
+  };
+  dependencies: PluginDependencyStatus[];
+  storage: {
+    installSizeBytes: number;
+    dataDirBytes: number;
+  };
+  lifecycleVersion?: string;
+  logTail: string;
+  logTruncated: boolean;
+}
+
 export interface PluginMeta {
   id: string;
   name: string;
@@ -65,6 +129,8 @@ export interface PluginMeta {
   minHostVersion?: string;
   /** 相对当前宿主的兼容判定（后端算好，前端不重写版本比较） */
   compatibility?: PluginCompatibility;
+  /** 插件声明的依赖解析状态（后端按当前清单算好；空/缺省 = 无依赖） */
+  dependencies?: PluginDependencyStatus[];
   /** 55-7b：builtin = 编译进二进制（改代码才需重启）；http = 外部进程（即装即用） */
   transport: "builtin" | "http";
   enabled: boolean;

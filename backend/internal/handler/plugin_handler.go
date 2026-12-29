@@ -97,6 +97,8 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.PATCH("/plugins/:id", h.SetEnabled)
 	g.DELETE("/plugins/:id", h.Uninstall)
 	g.GET("/plugins/:id/settings", h.GetSettings)
+	// 诊断快照（依赖状态 / 运行态 / 权限 / 存储 / 日志尾部；不含设置值与凭证）。
+	g.GET("/plugins/:id/diagnostics", h.Diagnostics)
 	g.PUT("/plugins/:id/settings", h.PutSettings)
 	// 站点共享凭证（契约 v2）：只回 manifest.credentialSites 声明过的站点。
 	// GET 返回真值——插件自身要用真实 Cookie 去调第三方；信任模型与 permissions 一致（本机单用户，非沙箱）。
@@ -280,6 +282,8 @@ type pluginCatalogItem struct {
 	MinHostVersion string `json:"minHostVersion,omitempty"`
 	// Compatibility 相对当前宿主的兼容状态（与安装拦截同一套规则）。
 	Compatibility service.PluginCompatibility `json:"compatibility"`
+	// Dependencies 插件依赖解析结果（每个声明的依赖当前是 ok / missing / disabled / version）。
+	Dependencies []service.PluginDependencyStatus `json:"dependencies,omitempty"`
 }
 
 // toCatalogItems 清单出参（三条路由共用一份映射，别各写一遍）。
@@ -310,6 +314,7 @@ func toCatalogItems(items []plugin.CatalogItem) []pluginCatalogItem {
 			SDKVersion:      item.SDKVersion,
 			MinHostVersion:  item.MinHostVersion,
 			Compatibility:   service.CheckPluginCompatibility(item.SDKVersion, item.MinHostVersion),
+			Dependencies:    service.ResolvePluginDependencies(item.Meta, items),
 		})
 	}
 	return out
@@ -500,6 +505,33 @@ func (h *PluginHandler) List(c echo.Context) error {
 		return writeServiceError(c, err)
 	}
 	return c.JSON(http.StatusOK, h.catalogResponse(items))
+}
+
+// pluginDiagnosticsProvider 只由真实现提供（与 pluginSizeProvider 同款类型断言，不扩 PluginService 接口）。
+type pluginDiagnosticsProvider interface {
+	PluginDiagnostics(ctx context.Context, id string) (*service.PluginDiagnostics, error)
+}
+
+// Diagnostics godoc
+// @Summary 读取一个插件的诊断快照
+// @Description 汇总依赖状态 / 运行时 / 兼容性 / 权限声明与授权 / 存储占用 / 日志尾部（最多 32 KiB）。
+// @Description 绝不包含插件设置值与凭证。内置插件也可读（无运行时与日志）。
+// @Tags plugins
+// @Produce json
+// @Param id path string true "插件 id"
+// @Success 200 {object} service.PluginDiagnostics
+// @Failure 404 {object} errorResponse
+// @Router /api/plugins/{id}/diagnostics [get]
+func (h *PluginHandler) Diagnostics(c echo.Context) error {
+	provider, ok := h.service.(pluginDiagnosticsProvider)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "diagnostics not available"})
+	}
+	diag, err := provider.PluginDiagnostics(c.Request().Context(), c.Param("id"))
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, diag)
 }
 
 // SetEnabled godoc

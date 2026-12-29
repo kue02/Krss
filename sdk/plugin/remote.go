@@ -471,6 +471,8 @@ type remotePlugin struct {
 	manifestEvents []string
 	// manifestPublicRoutes 是 manifest 里声明的匿名公开路由前缀（宿主信任边界，以磁盘为准）。
 	manifestPublicRoutes []PublicRoute
+	// manifestDependencies 是 manifest 里声明的插件依赖（宿主信任边界，以磁盘为准）。
+	manifestDependencies []PluginDependency
 }
 
 // APIVersion 外部适配器自报的协议版本（供宿主注册时校验；不属于 plugin.Plugin 主契约）。
@@ -529,6 +531,12 @@ func (p *remotePlugin) WithPublicRoutes(routes []PublicRoute) *remotePlugin {
 	return p
 }
 
+// WithDependencies 把 manifest 里声明的插件依赖挂到适配器上（宿主信任边界，以磁盘为准）。
+func (p *remotePlugin) WithDependencies(deps []PluginDependency) *remotePlugin {
+	p.manifestDependencies = append([]PluginDependency(nil), deps...)
+	return p
+}
+
 // ServePublic 实现 PublicHTTPProvider：把宿主转发来的匿名公开请求送给插件进程的 /public。
 func (p *remotePlugin) ServePublic(ctx context.Context, req PublicHTTPRequest) (PublicHTTPResponse, error) {
 	return p.client.ServePublic(ctx, req)
@@ -580,6 +588,7 @@ func (p *remotePlugin) Meta() Meta {
 		Title:           p.manifestTitle,
 		PublicRoutes:    p.manifestPublicRoutes,
 		Events:          p.manifestEvents,
+		Dependencies:    p.manifestDependencies,
 	}
 }
 
@@ -840,6 +849,15 @@ func AttachEvents(p Plugin, events []string) Plugin {
 func AttachPublicRoutes(p Plugin, routes []PublicRoute) Plugin {
 	if remote, ok := p.(*remotePlugin); ok {
 		return remote.WithPublicRoutes(routes)
+	}
+	return p
+}
+
+// AttachDependencies 给外部插件适配器挂上 manifest 里声明的插件依赖（宿主信任边界，以磁盘为准）。
+// 非外部插件原样返回，不影响。
+func AttachDependencies(p Plugin, deps []PluginDependency) Plugin {
+	if remote, ok := p.(*remotePlugin); ok {
+		return remote.WithDependencies(deps)
 	}
 	return p
 }
