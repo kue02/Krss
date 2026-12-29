@@ -36,14 +36,14 @@ type hostWriteService interface {
 }
 
 type hostWriteFixture struct {
-	svc      hostWriteService
-	entries  *servicemock.MockEntryService
-	feeds    *servicemock.MockFeedService
-	folders *servicemock.MockFolderService
+	svc        hostWriteService
+	entries    *servicemock.MockEntryService
+	feeds      *servicemock.MockFeedService
+	folders    *servicemock.MockFolderService
 	folderRepo *repomock.MockFolderRepository
-	filters  *servicemock.MockFilterService
-	grants   repository.PluginGrantRepository
-	reg      *plugin.Registry
+	filters    *servicemock.MockFilterService
+	grants     repository.PluginGrantRepository
+	reg        *plugin.Registry
 }
 
 const hostWritePluginID = "host-write-probe"
@@ -57,8 +57,8 @@ func newHostWriteFixture(t *testing.T, declared, granted []string, creds service
 	require.NoError(t, reg.Register(fakePluginWithAction{
 		action: fakeAction{id: "noop"},
 		meta: plugin.Meta{
-			ID:             hostWritePluginID,
-			Permissions:    declared,
+			ID:              hostWritePluginID,
+			Permissions:     declared,
 			CredentialSites: []string{"bilibili"},
 		},
 	}))

@@ -80,9 +80,9 @@ func (s *pluginService) PluginHostThemes(ctx context.Context, pluginID string) (
 	out := make([]plugin.HostTheme, 0, len(blob.Themes))
 	for _, item := range blob.Themes {
 		out = append(out, plugin.HostTheme{
-			ID:     themeString(item, "id"),
-			Name:   themeString(item, "name"),
-			Mode:   themeString(item, "mode"),
+			ID:      themeString(item, "id"),
+			Name:    themeString(item, "name"),
+			Mode:    themeString(item, "mode"),
 			Builtin: false,
 		})
 	}
@@ -102,9 +102,9 @@ func (s *pluginService) PluginHostTheme(ctx context.Context, pluginID, themeID s
 		if themeString(item, "id") == themeID {
 			return plugin.HostThemeDetail{
 				HostTheme: plugin.HostTheme{
-					ID:     themeString(item, "id"),
-					Name:   themeString(item, "name"),
-					Mode:   themeString(item, "mode"),
+					ID:      themeString(item, "id"),
+					Name:    themeString(item, "name"),
+					Mode:    themeString(item, "mode"),
 					Builtin: false,
 				},
 				Detail: item,

@@ -90,12 +90,12 @@ func (s *pluginService) Providers(ctx context.Context, kind string) ([]ProviderI
 // 与 sdk/plugin providers_extra.go / translate.go 同源）。
 var providerKindRequiredPermission = map[string]string{
 	plugin.ProviderKindTranslate: plugin.PermissionTranslateText,
-	plugin.ProviderKindSummary:    plugin.PermissionSummaryGenerate,
-	plugin.ProviderKindQuality:    plugin.PermissionQualityJudge,
-	plugin.ProviderKindClassify:   plugin.PermissionClassifyTag,
-	plugin.ProviderKindASR:        plugin.PermissionASRTranscribe,
-	plugin.ProviderKindTheme:      plugin.PermissionThemeWrite,
-	plugin.ProviderKindNotify:     plugin.PermissionNotifySend,
+	plugin.ProviderKindSummary:   plugin.PermissionSummaryGenerate,
+	plugin.ProviderKindQuality:   plugin.PermissionQualityJudge,
+	plugin.ProviderKindClassify:  plugin.PermissionClassifyTag,
+	plugin.ProviderKindASR:       plugin.PermissionASRTranscribe,
+	plugin.ProviderKindTheme:     plugin.PermissionThemeWrite,
+	plugin.ProviderKindNotify:    plugin.PermissionNotifySend,
 }
 
 // providerAuthorized 判断一个 Provider 当前是否满足授权前提（通用规则，不给任何插件开特例）。

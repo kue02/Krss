@@ -133,7 +133,7 @@ func (r *PipelineRunner) RunFetchResponse(ctx context.Context, feed model.Feed, 
 		Feed:               feed,
 		Entry:              entry,
 		ResponseStatusCode: statusCode,
-		ResponseBodyHead:  bodyHead,
+		ResponseBodyHead:   bodyHead,
 	}
 	res := r.runAll(ctx, plugin.StageFetchResponse, req)
 	if res.FetchResponse == nil {

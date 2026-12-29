@@ -23,16 +23,16 @@ type fakeHostWriteAPI struct {
 	err error
 
 	gotFeedID, gotFolderID, gotFilterID, gotEntryID string
-	gotFeed                                          plugin.HostFeedInput
-	gotFeedUpdate                                    plugin.HostFeedUpdate
-	gotFolder                                        plugin.HostFolderInput
-	gotFolderUpdate                                   plugin.HostFolderUpdate
-	gotFilter                                        plugin.HostFilterInput
-	gotToggle                                        bool
-	gotRevert                                        bool
-	gotCredentialsSite                                string
-	gotCredentialsValues                             map[string]string
-	credentials                                      map[string]string
+	gotFeed                                         plugin.HostFeedInput
+	gotFeedUpdate                                   plugin.HostFeedUpdate
+	gotFolder                                       plugin.HostFolderInput
+	gotFolderUpdate                                 plugin.HostFolderUpdate
+	gotFilter                                       plugin.HostFilterInput
+	gotToggle                                       bool
+	gotRevert                                       bool
+	gotCredentialsSite                              string
+	gotCredentialsValues                            map[string]string
+	credentials                                     map[string]string
 }
 
 func (f *fakeHostWriteAPI) PluginHostEntrySetRead(_ context.Context, _, entryID string, read bool) error {

@@ -20,8 +20,8 @@ type EntryListParams struct {
 	FolderID    *int64
 	ContentType *string
 	// ViewID 按「保存筛选视图」取条目（filters.kind = view）：作用域与条件都来自视图
-	ViewID       *int64
-	UnreadOnly   bool
+	ViewID     *int64
+	UnreadOnly bool
 	// ReadOnly 仅取已读条目（与 UnreadOnly 互斥）。
 	ReadOnly     bool
 	StarredOnly  bool
@@ -36,8 +36,8 @@ type EntryListParams struct {
 	PublishedBefore *time.Time
 	// PublishedAfter 只取发布时间晚于该时刻的条目（与 PublishedBefore 组成区间）。
 	PublishedAfter *time.Time
-	Limit           int
-	Offset          int
+	Limit          int
+	Offset         int
 }
 
 // EntrySearchParams 搜索增强的参数（service 层自有的类型，避免把 repository 类型暴露到 handler）。

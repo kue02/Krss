@@ -33,9 +33,9 @@ import (
 // PluginHostWriteDeps 宿主写 API 依赖（都是现成业务服务/仓储的窄接口集合）。
 // 未注入的部署调用写接口回 ErrPluginHostWriteUnavailable，不静默成功。
 type PluginHostWriteDeps struct {
-	Entries  EntryService
-	Feeds    FeedService
-	Folders  FolderService
+	Entries EntryService
+	Feeds   FeedService
+	Folders FolderService
 	// FolderRepo 仅用于移动文件夹时取当前名称（FolderService 未暴露单读）。
 	FolderRepo repository.FolderRepository
 	Filters    FilterService
@@ -388,15 +388,15 @@ func (s *pluginService) PluginHostDeleteFilter(ctx context.Context, pluginID, id
 // hostFilterWriteParams 把 SDK 入参映射成既有 FilterWriteParams；字符串 id 列表转 int64。
 func hostFilterWriteParams(in plugin.HostFilterInput) (FilterWriteParams, error) {
 	params := FilterWriteParams{
-		Name:        strings.TrimSpace(in.Name),
-		Enabled:     in.Enabled,
-		Kind:        strings.TrimSpace(in.Kind),
-		ScopeType:   strings.TrimSpace(in.ScopeType),
-		ScopeView:   strings.TrimSpace(in.ScopeView),
+		Name:         strings.TrimSpace(in.Name),
+		Enabled:      in.Enabled,
+		Kind:         strings.TrimSpace(in.Kind),
+		ScopeType:    strings.TrimSpace(in.ScopeType),
+		ScopeView:    strings.TrimSpace(in.ScopeView),
 		ContentTypes: in.ContentTypes,
-		Icon:        strings.TrimSpace(in.Icon),
-		Conditions:  in.Conditions,
-		Actions:     in.Actions,
+		Icon:         strings.TrimSpace(in.Icon),
+		Conditions:   in.Conditions,
+		Actions:      in.Actions,
 	}
 	if params.Name == "" {
 		return FilterWriteParams{}, ErrInvalid

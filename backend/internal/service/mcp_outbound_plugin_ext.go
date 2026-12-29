@@ -16,7 +16,7 @@ import (
 
 // pluginReadOnlyHint 插件工具默认按只读提示声明；插件若有写意图，应在描述里说明并由用户授权。
 var pluginReadOnlyHint = map[string]any{
-	"readOnlyHint":   true,
+	"readOnlyHint":    true,
 	"destructiveHint": false,
 	"idempotentHint":  true,
 	"openWorldHint":   false,

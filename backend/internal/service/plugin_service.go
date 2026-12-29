@@ -1132,14 +1132,14 @@ const invokeEntryLimit = 100
 
 // 权限名（Meta.Permissions 的合法值，只对外部插件生效）。
 const (
-	permEntriesRead   = "entries:read"
-	permEntriesFull   = "entries:full"
-	permEntriesWrite  = "entries:write"
-	permFeedsRead     = "feeds:read"
-	permFeedsWrite    = "feeds:write"
-	permFiltersRead   = "filters:read"
-	permFiltersWrite  = "filters:write"
-	permFoldersWrite  = "folders:write"
+	permEntriesRead  = "entries:read"
+	permEntriesFull  = "entries:full"
+	permEntriesWrite = "entries:write"
+	permFeedsRead    = "feeds:read"
+	permFeedsWrite   = "feeds:write"
+	permFiltersRead  = "filters:read"
+	permFiltersWrite = "filters:write"
+	permFoldersWrite = "folders:write"
 )
 
 // findContribution 该插件是否在 surface 上声明了这个动作。
