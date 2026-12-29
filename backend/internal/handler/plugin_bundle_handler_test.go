@@ -83,8 +83,14 @@ func newBundleHandlerServer(t *testing.T) *echo.Echo {
 }
 
 func TestPluginBundleHandler_ImportAndRemove(t *testing.T) {
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":1,"plugins":[
+			{"id":"bark","name":"Bark 推送","description":"推送到手机","version":"1.1.0","platforms":{}}
+		]}`))
+	}))
+	defer registry.Close()
 	bundle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"id":"starter","name":"开箱即用","description":"常用组合","plugins":[{"id":"bark"}]}`))
+		_, _ = w.Write([]byte(`{"id":"starter","name":"开箱即用","description":"常用组合","plugins":[{"url":"`+registry.URL+`#bark"}]}`))
 	}))
 	defer bundle.Close()
 	e := newBundleHandlerServer(t)
@@ -109,7 +115,6 @@ func TestPluginBundleHandler_ImportAndRemove(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &market))
 	require.NotEmpty(t, market.Plugins)
-	require.Equal(t, service.BuiltinDefaultBundleID, market.Plugins[0].ID)
 	foundImported := false
 	for _, it := range market.Plugins {
 		if it.ID == bundleID {
@@ -144,8 +149,14 @@ func TestPluginBundleHandler_ImportBadRequest(t *testing.T) {
 }
 
 func TestPluginBundleHandler_InstalledRecordAndRemove(t *testing.T) {
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":1,"plugins":[
+			{"id":"bark","name":"Bark 推送","description":"推送到手机","version":"1.1.0","platforms":{}}
+		]}`))
+	}))
+	defer registry.Close()
 	bundle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"schemaVersion":1,"id":"combo","name":"测试组合","description":"组合包","plugins":[{"id":"bark"}]}`))
+		_, _ = w.Write([]byte(`{"schemaVersion":1,"id":"combo","name":"测试组合","description":"组合包","plugins":[{"url":"`+registry.URL+`#bark"}]}`))
 	}))
 	defer bundle.Close()
 	e := newBundleHandlerServer(t)
@@ -203,24 +214,4 @@ func TestPluginBundleHandler_InstalledRecordAndRemove(t *testing.T) {
 	delRec = httptest.NewRecorder()
 	e.ServeHTTP(delRec, req)
 	require.Equal(t, http.StatusBadRequest, delRec.Code, delRec.Body.String())
-}
-
-func TestPluginBundleHandler_InstallDefaultMemberValidation(t *testing.T) {
-	e := newBundleHandlerServer(t)
-
-	// 非默认包 id：400。
-	rec := doPOSTJSON(t, e, "/api/plugins/market/bundles/install", `{"bundleId":"imported:x","id":"bark"}`)
-	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	require.Contains(t, rec.Body.String(), "默认插件包")
-	// 缺字段：400。
-	rec = doPOSTJSON(t, e, "/api/plugins/market/bundles/install", `{"bundleId":"builtin:starter"}`)
-	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	require.Contains(t, rec.Body.String(), "缺少插件包 id 或插件 id")
-	rec = doPOSTJSON(t, e, "/api/plugins/market/bundles/install", `{bad`)
-	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	require.Contains(t, rec.Body.String(), "请求格式不正确")
-	// 默认包但不属于清单的成员：400。
-	rec = doPOSTJSON(t, e, "/api/plugins/market/bundles/install", `{"bundleId":"builtin:starter","id":"bark"}`)
-	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	require.Contains(t, rec.Body.String(), "不属于默认插件包")
 }

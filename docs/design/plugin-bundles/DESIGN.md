@@ -7,6 +7,12 @@
 草图：`docs/design/plugin-bundles/sketch/index.html`（wireframe；`?view=discover|installed|uninstall`），
 真机截图在 `docs/design/plugin-bundles/sketch/shots/`（`desktop-folder-1440.png` 为内联下拉展开态）。
 
+> **后端口径更新（2026-12-30，链接化与去默认包）**：本文是较早的界面设计稿，下文凡涉及「内置默认包 /
+> `builtin:starter` / 首启自动安装并自动启用成员 / 默认徽标 / 裸 `{id}` 成员 / 按当前市场清单猜来源」的描述，
+> 均已被新后端契约取代：宿主不再内置或自动安装任何包，旧遗留记录与 `plugin.default_bundle.handled` 标记在升级时幂等清理；
+> 成员为 `{url, minVersion?}` 链接形态，按链接指向的 registry 跨仓库解析。最终对外契约以 `docs/plugins/README.md`
+> 与 `docs/plugins/security.md` 为准；界面节奏、卡片与交互设计描述继续沿用。
+
 ## 目标与边界
 
 插件包不只是「发现」里的聚合壳，而是 Krss 里的**持久化集合实体**：既能在发现页被浏览，

@@ -88,12 +88,12 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/market/mirrors", h.MarketMirrors)
 	g.PUT("/plugins/market/mirrors", h.MarketMirrors)
 	g.POST("/plugins/market/install", h.InstallFromMarket)
-	// 插件包：导入链接（记住后留在发现列表）与移除导入；安装记录 / 移除记录 / 默认包成员安装。
+	// （已移除）POST /plugins/market/bundles/install：默认包成员专用自动授权启用链路。
+	// 插件包：导入链接（记住后留在发现列表）与移除导入；安装记录 / 移除记录。
 	g.POST("/plugins/market/bundles/import", h.ImportBundle)
 	g.DELETE("/plugins/market/bundles/imported", h.RemoveImportedBundle)
 	g.POST("/plugins/market/bundles/installed", h.AddInstalledBundle)
 	g.DELETE("/plugins/market/bundles/installed", h.RemoveInstalledBundle)
-	g.POST("/plugins/market/bundles/install", h.InstallDefaultBundleMember)
 	g.PATCH("/plugins/:id", h.SetEnabled)
 	g.DELETE("/plugins/:id", h.Uninstall)
 	g.GET("/plugins/:id/settings", h.GetSettings)
@@ -1585,11 +1585,12 @@ func validUIAssetPath(subpath string) bool {
 	return !strings.ContainsAny(decoded, "\\\x00")
 }
 
-// pluginMarket 只由真实现（pluginService）提供：浏览 / 搜索 / 安装官方市场插件。
+// pluginMarket 只由真实现（pluginService）提供：浏览 / 搜索 / 安装市场插件。
 type pluginMarket interface {
 	Market(ctx context.Context) ([]service.MarketItem, error)
 	SearchMarket(ctx context.Context, query string) ([]service.MarketItem, error)
 	InstallFromMarket(ctx context.Context, id, version string) ([]plugin.CatalogItem, error)
+	InstallFromMarketSource(ctx context.Context, id, version, source string) ([]plugin.CatalogItem, error)
 }
 
 type pluginMarketResponse struct {
@@ -1601,13 +1602,12 @@ type pluginReadme interface {
 	FetchPluginReadme(ctx context.Context, rawURL string) (string, error)
 }
 
-// pluginBundleManager 只由真实现提供：插件包链接导入 / 已安装记录 / 默认包成员安装（测试或精简部署可缺省）。
+// pluginBundleManager 只由真实现提供：插件包链接导入 / 已安装记录（测试或精简部署可缺省）。
 type pluginBundleManager interface {
 	ImportBundle(ctx context.Context, rawURL string) (service.MarketItem, error)
 	RemoveImportedBundle(ctx context.Context, rawURL string) error
 	AddInstalledBundle(ctx context.Context, id string) (service.MarketItem, error)
 	RemoveInstalledBundle(ctx context.Context, id string, uninstallMembers bool) (service.BundleRemoveResult, error)
-	InstallDefaultBundleMember(ctx context.Context, bundleID, pluginID, version string) ([]plugin.CatalogItem, error)
 }
 
 type pluginBundleImportRequest struct {
@@ -1625,12 +1625,6 @@ type pluginBundleInstalledRequest struct {
 type pluginBundleRemoveResponse struct {
 	Plugins []pluginCatalogItem           `json:"plugins"`
 	Failed  []service.BundleMemberFailure `json:"failed,omitempty"`
-}
-
-type pluginBundleMemberInstallRequest struct {
-	BundleID string `json:"bundleId"`
-	ID       string `json:"id"`
-	Version  string `json:"version"`
 }
 
 // ImportBundle godoc
@@ -1745,37 +1739,6 @@ func (h *PluginHandler) RemoveInstalledBundle(c echo.Context) error {
 	return c.JSON(http.StatusOK, pluginBundleRemoveResponse{Plugins: toCatalogItems(result.Plugins), Failed: result.Failed})
 }
 
-// InstallDefaultBundleMember godoc
-// @Summary 安装 / 更新默认插件包成员并自动启用
-// @Description 只允许官方内置默认插件包成员；安装后按默认包口径自动授权并启用，不弹逐插件权限确认。
-// @Tags plugins
-// @Accept json
-// @Produce json
-// @Param body body pluginBundleMemberInstallRequest true "默认包 id、成员插件 id 与版本"
-// @Success 200 {object} pluginCatalogResponse
-// @Failure 400 {object} errorResponse "参数不合法或不是默认包成员"
-// @Failure 404 {object} errorResponse "市场里没有这个插件"
-// @Failure 409 {object} errorResponse "自动启用失败"
-// @Router /api/plugins/market/bundles/install [post]
-func (h *PluginHandler) InstallDefaultBundleMember(c echo.Context) error {
-	m, ok := h.service.(pluginBundleManager)
-	if !ok {
-		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持安装插件包"})
-	}
-	var req pluginBundleMemberInstallRequest
-	if err := c.Bind(&req); err != nil {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "请求格式不正确"})
-	}
-	if strings.TrimSpace(req.BundleID) == "" || strings.TrimSpace(req.ID) == "" {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "缺少插件包 id 或插件 id"})
-	}
-	items, err := m.InstallDefaultBundleMember(c.Request().Context(), req.BundleID, req.ID, req.Version)
-	if err != nil {
-		return writeServiceError(c, err)
-	}
-	return c.JSON(http.StatusOK, pluginCatalogResponse{Plugins: toCatalogItems(items)})
-}
-
 type pluginReadmeResponse struct {
 	HTML string `json:"html"`
 }
@@ -1846,16 +1809,19 @@ func (h *PluginHandler) MarketReadme(c echo.Context) error {
 type pluginMarketInstallRequest struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
+	// Source 可选：来源 registry 基地址；非空时只从该源定位 id，tier 按官方源匹配实时判定。
+	// 留空保持旧行为：在市场清单里按 id 查找。
+	Source string `json:"source,omitempty"`
 }
 
 // InstallFromMarket godoc
 // @Summary 从插件市场安装或更新一个插件
-// @Description 服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；非官方（community / local）来源不要求官方公钥签名，但仍校验 sha256。更新时先归档旧目录、失败回滚，插件数据与设置保留。
-// @Description 包内 manifest.id 必须与索引 id 一致，否则拒绝并清理。
+// @Description 服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘；非官方（community / local）来源不要求官方公钥签名，但仍校验 sha256。更新时先归档旧目录、失败回滚，插件数据与设置保留。
+// @Description 包内 manifest.id 必须与索引 id 一致，否则拒绝并清理；可选 source 指定来源 registry 地址，跨仓库成员安装带其解析出的来源。
 // @Tags plugins
 // @Accept json
 // @Produce json
-// @Param body body pluginMarketInstallRequest true "插件 id 与版本（version 留空 = 最新）"
+// @Param body body pluginMarketInstallRequest true "插件 id、版本（version 留空 = 最新）与可选来源 source"
 // @Success 201 {object} pluginCatalogResponse
 // @Failure 400 {object} errorResponse "参数不合法 / 本机无该平台包"
 // @Failure 404 {object} errorResponse "市场里没有这个插件或版本"
@@ -1873,7 +1839,7 @@ func (h *PluginHandler) InstallFromMarket(c echo.Context) error {
 	if strings.TrimSpace(req.ID) == "" {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "缺少插件 id"})
 	}
-	items, err := m.InstallFromMarket(c.Request().Context(), req.ID, req.Version)
+	items, err := m.InstallFromMarketSource(c.Request().Context(), req.ID, req.Version, req.Source)
 	if err != nil {
 		logger.Error("plugin market install failed", "module", "handler", "action", "install", "resource", "plugin", "result", "failed", "id", req.ID, "error", err)
 		return writeServiceError(c, err)

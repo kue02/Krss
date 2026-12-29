@@ -42,11 +42,19 @@ type reviewedEntry struct {
 	Versions []string `json:"versions"`
 }
 
+// reviewedBundleEntry reviewed.json 里的一条插件包审核记录：repo（大小写不敏感）+ 包原始 id 精确匹配。
+// 包不带版本列表：审核清单覆盖的是「这个仓库的这个包」，与具体版本无关。
+type reviewedBundleEntry struct {
+	Repo string `json:"repo"`
+	ID   string `json:"id"`
+}
+
 // reviewedList 解析后的审核清单（进程内缓存形态）。
 type reviewedList struct {
-	entries []reviewedEntry
-	fetched time.Time
-	failed  bool
+	entries      []reviewedEntry
+	bundleEntries []reviewedBundleEntry
+	fetched      time.Time
+	failed       bool
 }
 
 // reviewedFileNames 仓库根目录里可能被当成「清单文件」的名字（repo 推导时识别路径用）。
@@ -59,8 +67,9 @@ var reviewedRepoFileNames = map[string]bool{
 
 // reviewedJSON 官方仓 reviewed.json 顶层结构。
 type reviewedJSON struct {
-	Version int             `json:"version"`
-	Plugins []reviewedEntry `json:"plugins"`
+	Plugins []reviewedEntry       `json:"plugins"`
+	Bundles []reviewedBundleEntry `json:"bundles"`
+	Version int                   `json:"version"`
 }
 
 // reviewedURLForRegistry 由官方 registry.json 地址推导同目录的 reviewed.json 地址：
@@ -91,13 +100,13 @@ func reviewedURLForRegistry(registryURL string) string {
 
 // parseReviewedList 解析 reviewed.json 原始字节；仅接受 version==1，其它版本按错误降级；
 // 坏条目跳过，空文件返回空清单。
-func parseReviewedList(raw []byte) ([]reviewedEntry, error) {
+func parseReviewedList(raw []byte) ([]reviewedEntry, []reviewedBundleEntry, error) {
 	var parsed reviewedJSON
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if parsed.Version != 1 {
-		return nil, fmt.Errorf("%w: %d", errUnsupportedReviewedVersion, parsed.Version)
+		return nil, nil, fmt.Errorf("%w: %d", errUnsupportedReviewedVersion, parsed.Version)
 	}
 	out := make([]reviewedEntry, 0, len(parsed.Plugins))
 	for _, e := range parsed.Plugins {
@@ -108,7 +117,16 @@ func parseReviewedList(raw []byte) ([]reviewedEntry, error) {
 		}
 		out = append(out, e)
 	}
-	return out, nil
+	bundles := make([]reviewedBundleEntry, 0, len(parsed.Bundles))
+	for _, e := range parsed.Bundles {
+		e.Repo = strings.TrimSpace(e.Repo)
+		e.ID = strings.TrimSpace(e.ID)
+		if e.Repo == "" || e.ID == "" {
+			continue
+		}
+		bundles = append(bundles, e)
+	}
+	return out, bundles, nil
 }
 
 // reviewedMatches 判定某条目是否命中审核清单：repo（大小写不敏感）+ id + 版本
@@ -128,6 +146,23 @@ func reviewedMatches(entries []reviewedEntry, repo, id, version string) bool {
 			if strings.TrimSpace(v) == version {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// reviewedMatchesBundle 判定插件包是否命中审核清单：仅 community 包参与；
+// repo 大小写不敏感匹配来源仓库，id 与清单自报的包原始 id（BundleID）精确匹配。
+// 官方包恒为未审核；repo 或 bundleID 为空直接返回未审核。
+func reviewedMatchesBundle(entries []reviewedBundleEntry, repo, bundleID string) bool {
+	repo = strings.TrimSpace(repo)
+	bundleID = strings.TrimSpace(bundleID)
+	if repo == "" || bundleID == "" {
+		return false
+	}
+	for _, e := range entries {
+		if strings.EqualFold(e.Repo, repo) && e.ID == bundleID {
+			return true
 		}
 	}
 	return false
@@ -248,7 +283,7 @@ func (s *pluginService) fetchReviewedList(ctx context.Context) reviewedList {
 		out.failed = true
 		return out
 	}
-	entries, err := parseReviewedList(raw)
+	entries, bundleEntries, err := parseReviewedList(raw)
 	if err != nil {
 		if errors.Is(err, errUnsupportedReviewedVersion) {
 			slog.Warn("plugin review: 审核清单版本不受支持，按未审核降级", "url", reviewedURL, "err", err)
@@ -259,12 +294,19 @@ func (s *pluginService) fetchReviewedList(ctx context.Context) reviewedList {
 		return out
 	}
 	out.entries = entries
+	out.bundleEntries = bundleEntries
 	return out
 }
 
-// annotateMarketReviewed 给市场条目回填 reviewed 标记：按条目自身版本比对清单。
+// annotateMarketReviewed 给市场条目回填 reviewed 标记：插件按 repo+id+版本比对，
+// 插件包按 community + repo + 包原始 id 比对；成员插件的 reviewed 由解析链路回填。
 func annotateMarketReviewed(items []MarketItem, list reviewedList) {
 	for i := range items {
+		if items[i].Kind == "bundle" {
+			items[i].Reviewed = items[i].Tier == tierCommunity &&
+				reviewedMatchesBundle(list.bundleEntries, items[i].Repo, items[i].BundleID)
+			continue
+		}
 		items[i].Reviewed = reviewedMatches(list.entries, items[i].Repo, items[i].ID, items[i].Version)
 	}
 }
