@@ -25,11 +25,11 @@ export function CommentHeader({
   onSortChange,
   entryUrl,
 }: CommentHeaderProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const visibleSorts = sorts.filter((sort) => sort === "hot" || sort === "new");
   const countLabel =
     typeof total === "number" && total > 0
-      ? new Intl.NumberFormat("zh-CN").format(total)
+      ? new Intl.NumberFormat(i18n?.language || "zh-CN").format(total)
       : undefined;
   const originalSafe = entryUrl && isSafeUrl(entryUrl) ? entryUrl : undefined;
 

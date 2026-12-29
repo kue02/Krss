@@ -1,8 +1,7 @@
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isSafeUrl } from "@/lib/url";
 import { cn } from "@/lib/utils";
-import { FeedIcon } from "@/components/ui/feed-icon";
+import { FeedAvatar } from "@/components/ui/feed-avatar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { CommentAuthor as CommentAuthorType } from "./comments.types";
 
@@ -20,34 +19,21 @@ interface CommentAuthorProps {
  */
 export function CommentAuthor({ author, size = 40, className }: CommentAuthorProps) {
   const { t } = useTranslation();
-  const [avatarFailed, setAvatarFailed] = useState(false);
 
   const safeProfile =
     author.profileUrl && isSafeUrl(author.profileUrl) ? author.profileUrl : undefined;
   const avatarUrl =
-    author.avatarUrl && isSafeUrl(author.avatarUrl) && !avatarFailed
-      ? author.avatarUrl
-      : undefined;
+    author.avatarUrl && isSafeUrl(author.avatarUrl) ? author.avatarUrl : undefined;
 
-  const avatar = avatarUrl ? (
-    <img
+  const avatar = (
+    <FeedAvatar
       src={avatarUrl}
+      size={size}
+      rounded="circle"
       alt={author.name}
-      width={size}
-      height={size}
-      loading="lazy"
       referrerPolicy="no-referrer"
-      onError={() => setAvatarFailed(true)}
-      className="shrink-0 rounded-full object-cover"
-      style={{ width: size, height: size }}
+      className="object-cover"
     />
-  ) : (
-    <span
-      className="flex shrink-0 items-center justify-center rounded-full bg-secondary text-muted-foreground"
-      style={{ width: size, height: size }}
-    >
-      <FeedIcon style={{ width: Math.round(size * 0.5), height: Math.round(size * 0.5) }} />
-    </span>
   );
 
   const name = (

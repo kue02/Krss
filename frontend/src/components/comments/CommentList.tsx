@@ -12,6 +12,8 @@ interface CommentListProps {
   loadMoreError: CommentError | null;
   onLoadMore: () => void;
   onRetryLoadMore: () => void;
+  /** 真正的滚动容器；传入后自动加载哨兵以其为 IntersectionObserver root（内嵌阅读模式时不依赖视口）。 */
+  scrollNode?: HTMLElement | null;
 }
 
 export function CommentList({
@@ -22,21 +24,26 @@ export function CommentList({
   loadMoreError,
   onLoadMore,
   onRetryLoadMore,
+  scrollNode,
 }: CommentListProps) {
   const sentinelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
     if (!sentinel || typeof IntersectionObserver === "undefined") return;
+    // 内嵌阅读模式下滚动发生在内层滚动容器里，root 必须绑定该容器；
+    // 否则仅按视口判断，哨兵可能永远不相交或提前触发。
+    const root = scrollNode ?? null;
+    if (root && !root.contains(sentinel)) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) onLoadMore();
       },
-      { rootMargin: "120px 0px" },
+      { root, rootMargin: "120px 0px" },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [onLoadMore]);
+  }, [onLoadMore, scrollNode]);
 
   return (
     <div className="mt-3">

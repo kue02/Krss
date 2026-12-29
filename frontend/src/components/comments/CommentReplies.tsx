@@ -42,7 +42,8 @@ export function CommentReplies({ entryId, root, sort }: CommentRepliesProps) {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
-    const isFirst = !cursor;
+    // 首次展开时 items 为空（首请求可能已带顶层 repliesCursor），按「有没有已加载回复」区分首屏 / 加载更多。
+    const isFirst = items.length === 0;
     if (isFirst) setLoadingFirst(true);
     else setLoadingMore(true);
     setError(null);

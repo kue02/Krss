@@ -16,13 +16,16 @@ export function formatCommentTime(
 }
 
 /** 赞数：likeText 优先；否则 likeCount > 0 千分位格式化；都没有返回 undefined。 */
-export function formatCommentLike(item: {
-  likeCount?: number;
-  likeText?: string;
-}): string | undefined {
+export function formatCommentLike(
+  item: {
+    likeCount?: number;
+    likeText?: string;
+  },
+  locale = "zh-CN",
+): string | undefined {
   if (item.likeText?.trim()) return item.likeText.trim();
   if (typeof item.likeCount === "number" && item.likeCount > 0) {
-    return new Intl.NumberFormat("zh-CN").format(item.likeCount);
+    return new Intl.NumberFormat(locale).format(item.likeCount);
   }
   return undefined;
 }

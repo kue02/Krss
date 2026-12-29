@@ -60,6 +60,7 @@ export function EntryComments({
   const applyResult = useCallback((res: CommentsResult, append: boolean) => {
     if (!res.available) {
       setStatus("unavailable");
+      setReloading(false);
       return;
     }
     setProvider(res.provider);
@@ -70,6 +71,7 @@ export function EntryComments({
       setItems([]);
       setHasMore(false);
       setStatus("error");
+      setReloading(false);
       return;
     }
     setError(undefined);
@@ -99,6 +101,7 @@ export function EntryComments({
         if (seq !== seqRef.current || controller.signal.aborted) return;
         // 宿主接口不可用（网络 / 5xx）→ 回落旧 iframe 兼容通道
         setStatus("unavailable");
+        setReloading(false);
       }
     },
     [entry.id, applyResult],
@@ -123,8 +126,10 @@ export function EntryComments({
     void loadFirstPage(sort);
   };
 
-  const loadMore = useCallback(async () => {
-    if (loadingMore || !hasMore || loadMoreError) return;
+  const loadMore = useCallback(async (retrying = false) => {
+    // 自动分页在失败后暂停（等用户点重试），重试时允许越过 loadMoreError 闸门。
+    if (loadingMore || !hasMore) return;
+    if (loadMoreError && !retrying) return;
     const seq = ++seqRef.current;
     controllerRef.current?.abort();
     const controller = new AbortController();
@@ -138,10 +143,14 @@ export function EntryComments({
         signal: controller.signal,
       });
       if (seq !== seqRef.current) return;
+      if (res.error) {
+        // 分页失败只记错误，保留已加载列表与游标 / hasMore，重试从原游标继续。
+        setLoadMoreError(res.error);
+        return;
+      }
       setItems((prev) => [...prev, ...res.items]);
       setNextCursor(res.nextCursor);
       setHasMore(res.hasMore);
-      if (res.error) setLoadMoreError(res.error);
     } catch {
       if (seq !== seqRef.current || controller.signal.aborted) return;
       setLoadMoreError({ kind: "network", message: "", retryable: true });
@@ -176,13 +185,14 @@ export function EntryComments({
             entryUrl={entry.url}
           />
           <CommentList
+            scrollNode={scrollNode}
             entryId={entry.id}
             items={items}
             sort={activeSort}
             loadingMore={loadingMore}
             loadMoreError={loadMoreError}
-            onLoadMore={loadMore}
-            onRetryLoadMore={loadMore}
+            onLoadMore={() => void loadMore()}
+            onRetryLoadMore={() => void loadMore(true)}
           />
         </>
       )}

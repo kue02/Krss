@@ -14,9 +14,9 @@ interface CommentRowProps {
 
 /** 单条评论（顶层与楼中楼回复复用）：头像 / 作者 / 时间 / 赞数 / 纯文本正文。 */
 export function CommentRow({ item, avatarSize = 40, replies }: CommentRowProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const time = formatCommentTime(item, t);
-  const like = formatCommentLike(item);
+  const like = formatCommentLike(item, i18n?.language || "zh-CN");
 
   return (
     <li className="py-3 first:pt-0 last:pb-0">
