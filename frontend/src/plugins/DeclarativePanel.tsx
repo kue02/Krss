@@ -741,6 +741,9 @@ export function PluginDeclarativePanel({
   const [error, setError] = useState<string | null>(null);
   const [reloadError, setReloadError] = useState<string | undefined>(undefined);
   const [formVersion, setFormVersion] = useState(0);
+  // 表单提交后要等刷新拿到**新** PanelSpec 再 remount 表单；若提交瞬间就递增 formVersion，
+  // 表单会用旧默认值初始化，随后新 spec 到达也不会重算 state（开关/输入回弹成保存前的值）。
+  const pendingFormReset = useRef(false);
 
   const load = useCallback(
     async (mode: "initial" | "refresh", source?: PanelSpec | null) => {
@@ -768,6 +771,10 @@ export function PluginDeclarativePanel({
           throw new Error(tRef.current("plugin_area.invalid_payload", { kind: "panel" }));
         }
         setSpec(parsed);
+        if (mode === "refresh" && pendingFormReset.current) {
+          pendingFormReset.current = false;
+          setFormVersion((value) => value + 1);
+        }
         setError(null);
         setReloadError(undefined);
       } catch (err) {
@@ -791,7 +798,7 @@ export function PluginDeclarativePanel({
   }, [load, spec]);
 
   const submitted = useCallback(() => {
-    setFormVersion((value) => value + 1);
+    pendingFormReset.current = true;
   }, []);
 
   const content = useMemo(() => {

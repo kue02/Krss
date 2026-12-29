@@ -450,6 +450,45 @@ describe("PluginDeclarativePanel · info 分节", () => {
     expect(screen.getAllByRole("button", { name: /plugin_area\.info\.copy_aria/i })).toHaveLength(1);
   });
 
+  it("表单保存后等新 PanelSpec 到达再重置：开关显示刷新后的值而非旧默认值", async () => {
+    let saved = false;
+    const specWith = (greaderDefault: boolean) => {
+      const base = infoPanelSpec();
+      base.sections[1] = {
+        type: "form",
+        title: "访问设置",
+        fields: [
+          { key: "greaderEnabled", type: "switch", label: "启用 Google Reader API", default: greaderDefault },
+        ],
+        submit: { action: "saveSettings", label: "保存设置", style: "primary", surface: "settings.section" },
+      };
+      return base;
+    };
+    mocks.invokePluginAction.mockImplementation(async (_plugin: string, action: string) => {
+      if (action === "saveSettings") {
+        saved = true;
+        return { kind: "data", payload: {}, message: "设置已保存" };
+      }
+      return { kind: "panel", payload: specWith(!saved) };
+    });
+    const { container } = render(
+      <PluginDeclarativePanel plugin="reader-api" loadAction="settingsPanel" surface="settings.section" />,
+    );
+    await screen.findByText("客户端接入");
+    const sw = screen.getByRole("switch", { name: "启用 Google Reader API" }) as HTMLInputElement;
+    expect(sw.checked).toBe(true);
+    sw.click();
+    expect(sw.checked).toBe(false);
+    press(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() =>
+      expect(mocks.invokePluginAction.mock.calls.filter((call) => call[1] === "settingsPanel").length).toBe(2),
+    );
+    const after = container.querySelector(
+      'input[aria-label="启用 Google Reader API"]',
+    ) as HTMLInputElement;
+    expect(after.checked).toBe(false);
+  });
+
   it("复制值为纯文本；info 动作两段确认、失败行内报错、成功后重拉面板", async () => {
     let failRotate = true;
     mocks.invokePluginAction.mockImplementation(async (_plugin: string, action: string) => {
