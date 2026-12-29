@@ -73,7 +73,7 @@
 ```
 
 - SDK 新增 `plugin.FeedBadgeSpec`、manifest `Meta.Badges` 校验与规范化；`badges[]` 最多 32 枚；`badges[].id` 必填且唯一（≤64 字符）；`label`（≤64 字）与 `description`（≤280 字）去首尾空白后都必须非空（否则 manifest 校验报错）；`icon` 相对插件包路径（校验越界 / 符号链接 / 类型 / 大小，和插件图标同一套安全规则）。
-- 插件通过通用 `FeedBadgeProvider` 可选能力（`feed-badges` RPC）按订阅回答**命中的徽标 id 列表**；RPC 只传精简的 `model.FeedBadgeContext`（`id/title/url/siteUrl/type/sourceType`），由 `Feed.BadgeContext()` 投影，不发送 `ProxyConfig` / `MCPConfig` / `SyncFields` / 描述 / 错误信息等敏感字段。插件未声明 / 未启用 / 调用失败 / 超时不影响订阅其它功能（只丢弃该插件徽标）。
+- 插件通过通用 `FeedBadgeProvider` 可选能力（`feed-badges` RPC）按订阅回答**命中的动态徽标列表**（`[]FeedBadgeHit{id,label?,description?,revision?}`，见 §7.6）；RPC 只传精简的 `model.FeedBadgeContext`（`id/title/url/siteUrl/type/sourceType`），由 `Feed.BadgeContext()` 投影，不发送 `ProxyConfig` / `MCPConfig` / `SyncFields` / 描述 / 错误信息等敏感字段。插件未声明 / 未启用 / 调用失败 / 超时不影响订阅其它功能（只丢弃该插件徽标）。
 - 宿主统一徽标键：`view`（宿主视图标记）、`icon`（旧 `feed.iconBadgePath` 图标徽标）、`sync:<pluginId>`（同步源）、`<pluginId>:<badgeId>`（插件 manifest 徽标）。
 - 宿主将命中键持久化到 `feeds.plugin_badges`（迁移 91，`SchemaVersion=91`）；在图标抓取 / 回填 / `RefreshProviderIcons` 时随订阅重算并缓存；`FeedService.Add` 与刷新 `saveEntries` 两条入库路径都会经 `EnqueueIconFetch → FetchAndSaveIconForFeed` 触发重算。
 - `GET /api/plugins` 下发每个插件的 `badges`（含解析后的图标 URL `/api/plugin-icons/<pluginId>/badges/<badgeId>`）与 `sync` 声明；公开只读 `GET /api/plugin-icons/:id/badges/:badge` 返回徽标图片（带 CSP / `nosniff`）。前端设置页和编辑订阅的徽标目录直接由 `buildFeedBadgeCatalog(plugins, t)` 构建。
@@ -221,6 +221,7 @@ UI settings 键（`useUISettings.ts`，同步登记默认值 / 归一化 / 导�
 - 文件夹批量角标四态（不修改 / 跟随全局 / 显示 / 隐藏）与编辑订阅三态（跟随全局 / 显示 / 隐藏）为当前实现。
 - 条目展开列在推荐流 / 文章列表中已验证可见；后续如果新增更矮的条目行样式（例如单行紧凑模式），需复查 `overflow-hidden` 与行高是否足够。
 - `Esc` 收起会移走焦点（键盘用户需 Tab 回来），这是为了避免 `:focus-visible` 残留导致「按了 Esc 还展开」。
+- **动态徽标生命周期口径待 k 确认**：k 原句「比如 Miniflux，它就不是一次性的」当前按口误处理（Miniflux 同步徽标 = `oneshot`，主播正在直播 = `persistent`，逻辑见 §7.6）；若 k 原意相反，改 manifest / `sync` 生命周期常量即可。
 ## 7.6 动态徽标排序与生命周期（子树 `feat/feed-badge-activity-20261229`，2026-12-29）
 
 ### 需求与语义
@@ -253,7 +254,7 @@ UI settings 键（`useUISettings.ts`，同步登记默认值 / 归一化 / 导�
   - 后端把 feed1 `sync:miniflux.changedAt` 更新为 14:55 后刷新 → 旧消费 token 失效，重新 `sync:miniflux` 置顶（截图 `activity-05`）；
   - 悬浮 `bilibili:live` 显示动态文案「主播正在直播 / 房间：今晚 8 点开播 · 已播 2 小时」，离开后顺序不变且 `localStorage` 无 `bilibili:live`（persistent 不消费，截图 `activity-06`）；
   - 预览最终状态已清空消费记录、恢复 `sync:miniflux` 置顶；截图 `/tmp/feed-badge-shots/activity-09-final.png`。
-- 审查：见 §7.7（待独立子代理复核后补）。
+- 审查：见 §7.7。
 
 ### 待观察
 
@@ -261,3 +262,12 @@ UI settings 键（`useUISettings.ts`，同步登记默认值 / 归一化 / 导�
 - 多枚展开时消费提交在整组浮层收起后触发，收起瞬间会重排；若 k 希望单枚 tooltip 一关闭即重排（即使浮层还开着），可调整提交时机。
 - `sync` 徽标的变化时间目前只在同步源 `newCount/updatedCnt > 0` 时刷新；仅元数据（标题/图标）变更不刷新。
 - 假插件仅用于预览演示，未提交入仓库。
+
+
+## 7.7 动态徽标独立复核（2026-12-29）
+
+只读复核范围 `97c0f024..682982c0`（`7d8c00d6`、`e0ec9f62`、`682982c0`），工作树干净；结论：**可交付（P0 0 项，P1 0 项）**。
+
+- 已确认需求语义、SDK/API 兼容、后端迁移 92/状态写入、前端排序/消费/提交链路、全量测试与文档证据均满足；未发现阻塞交付的缺陷。
+- 保留 P2（非阻塞，已记入本文件待观察与后续跟进）：① `badge_states` 整列读改写存在低概率并发覆盖窗口（下一次刷新自愈）；② `Date.parse` 对 RFC3339Nano 6/9 位小数的依赖（当前 V8 / JavaScriptCore 实测可解析）；③ 多标签页未监听 `storage`、消费记录长期累积、`viewedBadgesRef` 未按 `feedId` 隔离、消费广播导致同页角标实例一起重渲染；④ 少量测试盲区（非法 `lifecycle` 拒绝、旧 `{badgeIds}` 兼容分支、`postProcessTouched` 接线、仅文案变化刷新 `changedAt`）；⑤ 文档口径（本轮已补 protocol manifest `lifecycle` 说明、修正旧描述并补齐待拍板项）；⑥ 上一轮保留的待观察项仍在（单枚角标不可键盘聚焦、`feed-icon` RPC 仍发完整 `Feed`、每行 `TooltipProvider` 成本、关闭角标后 `ContentTypeBadge` 原生 `title`）。
+- 复核证据：前端全量 386 文件 / 4047 用例 EXIT=0；后端全量 `go test ./... -race` 0 FAIL / 0 DATA RACE、`make lint` 0 issues；swagger 已同步；ego 实测截图 `activity-01..09` 与 DESIGN §7.6 记录一致。
