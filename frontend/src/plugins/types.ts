@@ -254,6 +254,11 @@ export type PluginContribution = {
    */
   height?: number;
   /**
+   * settings.section 的宿主渲染声明式面板：不带 page，宿主在插件授权区下方调 action，
+   * 按返回的 `panel`（PanelSpec）用原生控件渲染表单/列表并负责刷新。与 page 互斥。
+   */
+  panel?: boolean;
+  /**
    * 主机后缀匹配（如 bilibili.com / youtube.com）：前端按当前条目 URL 的 host 过滤；
    * 空 = 不限制。只对带 page 的富面板有意义。
    *

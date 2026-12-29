@@ -154,6 +154,101 @@ describe("useInvokePluginAction", () => {
     expect(mocks.showToast).not.toHaveBeenCalled();
   });
 
+  it("formModal 结果解析 FormSpec 后压进宿主表单模态框（带 surface/selection），非法 payload 回落结果模态框", async () => {
+    const payload = {
+      title: "分享文件夹「技术」",
+      fields: [
+        {
+          key: "expiryDays",
+          type: "select",
+          label: "有效期",
+          default: "30",
+          options: [
+            { value: "30", label: "30 天" },
+            { value: "0", label: "永久" },
+          ],
+        },
+        { key: "webEnabled", type: "switch", label: "开放网页版", default: true },
+      ],
+      rules: [{ type: "anyOf", keys: ["expiryDays", "webEnabled"], message: "必选其一" }],
+      submit: { action: "createLink", label: "生成链接", surface: "settings.section" },
+    };
+    mocks.invokePluginAction.mockResolvedValueOnce({
+      kind: "formModal",
+      message: "",
+      payload,
+    });
+    const { result } = setup();
+    await act(async () => {
+      await result.current.mutateAsync({ selection });
+    });
+    expect(mocks.openAreaView).toHaveBeenCalledWith({
+      kind: "formModal",
+      plugin: "demo",
+      surface: "entry.contextmenu",
+      selection,
+      spec: expect.objectContaining({
+        title: "分享文件夹「技术」",
+        fields: expect.arrayContaining([
+          expect.objectContaining({ key: "expiryDays", defaultValue: "30" }),
+          expect.objectContaining({ key: "webEnabled", defaultValue: true }),
+        ]),
+      }),
+    });
+    expect(mocks.showToast).not.toHaveBeenCalled();
+
+    mocks.openAreaView.mockClear();
+    const invalid = { kind: "formModal", payload: { ...payload, title: "  " } };
+    mocks.invokePluginAction.mockResolvedValueOnce(invalid);
+    await act(async () => {
+      await result.current.mutateAsync({ selection });
+    });
+    expect(mocks.openAreaView).toHaveBeenCalledWith({
+      kind: "result",
+      plugin: "demo",
+      response: { parsed: invalid },
+    });
+  });
+
+  it("linkResult 结果解析 LinkResultSpec 后压进宿主链接结果模态框；不安全 URL 整份回落结果模态框", async () => {
+    const payload = {
+      title: "分享链接已生成",
+      items: [
+        { label: "网页", url: "https://krss.example/share/abc", open: true },
+        { label: "JSON", url: "/share/abc/json" },
+      ],
+    };
+    mocks.invokePluginAction.mockResolvedValueOnce({
+      kind: "linkResult",
+      message: "",
+      payload,
+    });
+    const { result } = setup();
+    await act(async () => {
+      await result.current.mutateAsync({ selection });
+    });
+    expect(mocks.openAreaView).toHaveBeenCalledWith({
+      kind: "linkResult",
+      plugin: "demo",
+      spec: expect.objectContaining({ title: "分享链接已生成" }),
+    });
+
+    mocks.openAreaView.mockClear();
+    const invalid = {
+      kind: "linkResult",
+      payload: { title: "x", items: [{ label: "网页", url: "javascript:alert(1)" }] },
+    };
+    mocks.invokePluginAction.mockResolvedValueOnce(invalid);
+    await act(async () => {
+      await result.current.mutateAsync({ selection });
+    });
+    expect(mocks.openAreaView).toHaveBeenCalledWith({
+      kind: "result",
+      plugin: "demo",
+      response: { parsed: invalid },
+    });
+  });
+
   it("refresh 里的 feeds → invalidateQueries({queryKey:[\"feeds\"]})", async () => {
     mocks.invokePluginAction.mockResolvedValue({ refresh: ["feeds"] });
     const { result, invalidate } = setup();

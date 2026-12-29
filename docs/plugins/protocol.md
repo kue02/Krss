@@ -218,6 +218,126 @@ PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manif
 `baseUrl` 是当前请求推导出的对外 origin（宿主按 Host / 代理头注入，无尾斜杠；推导不出为空串），插件用它拼完整公开链接，不是用户输入。`InvokeResult` 的 `kind: "dialog"` 结果载荷（`payload`）支持可选 `copy` 字符串：有值时宿主在对话框渲染「复制」按钮（复制该文本），无值时与旧行为一致。
 
 `InvokeResult` 的 `kind: "pageModal"` 是通用富页面模态框：`payload` 为 `{ "title": string, "page": string, "size"?: "sm"|"md"|"lg", "context"?: object }`。宿主在 App 顶层用插件模态框（桌面居中 / 移动底部抽屉）加载 `/api/plugins/<id>/ui/<page>` 沙箱页面，并把 `context` 原样经 `host:init.context` 注入；`page` 必须是插件 `ui/` 目录下的安全相对路径（禁止绝对路径、`..`、反斜杠与协议）。页面用 `krss.close()` 请求宿主关闭模态框。适合右键菜单等「一点就卸载」的触发器：模态框挂在全局容器，不随菜单卸载。
+
+### 声明式宿主 UI（`formModal` / `linkResult` / `panel`）
+
+插件不交付 HTML/JS，只返回纯 JSON 声明；宿主用 HeroUI 原生控件渲染（宿主层按通用规则解析，不写插件 id 特判）。所有文案字段 `Text` 支持字面量或 `{"$t":"key"}`（按请求 `lang` 解析），一律按纯文本渲染。
+
+**`kind: "formModal"`**：动态表单模态框，`payload` 为 `FormSpec`：
+
+```json
+{
+  "title": "分享文件夹「技术」",
+  "description": "生成只读分享链接",
+  "icon": "share2",
+  "size": "md",
+  "fields": [
+    {
+      "key": "target",
+      "type": "select",
+      "label": "分享目标",
+      "required": true,
+      "default": "",
+      "exclusiveGroup": "target",
+      "sections": [
+        {"id": "views", "label": "内容视图", "options": [{"value": "view:article", "label": "文章视图"}]},
+        {"id": "folders", "label": "订阅文件夹", "options": [{"value": "folder:7", "label": "技术", "depth": 0}]}
+      ]
+    },
+    {
+      "key": "feeds",
+      "type": "multiSelect",
+      "label": "或按订阅分享",
+      "exclusiveGroup": "target",
+      "searchable": true,
+      "options": [{"value": "1", "label": "少数派"}]
+    },
+    {"key": "expiryDays", "type": "select", "label": "有效期", "default": "7", "options": [{"value": "7", "label": "7 天"}]},
+    {"key": "webEnabled", "type": "switch", "label": "开放网页版", "default": true}
+  ],
+  "rules": [{"type": "anyOf", "keys": ["target", "feeds"], "message": "请选择分享目标或至少一个订阅"}],
+  "submit": {"action": "createLink", "label": "生成链接", "surface": "settings.section", "params": {"targetType": "folder"}},
+  "cancelLabel": "取消"
+}
+```
+
+- 字段 `type` 仅支持 `select` / `multiSelect` / `switch` / `text` / `textarea` / `number` / `url`；`select` / `multiSelect` 必须且只能给 `options` 或 `sections` 之一，`value` 非空且不重复；`default` 形状随类型（`switch`: bool、`multiSelect`: string[]、其它: string）且必须是合法选项值。
+- `exclusiveGroup`：同组字段互斥，某一个拿到非空值会清空同组其它字段（例如「选文件夹」与「多选订阅」二选一）。
+- `rules`：`anyOf`（keys 至少一项非空）/ `allOf`（keys 全部非空），失败时标红相关字段并展示 `message`；`required` 字段单独必填校验。
+- 宿主在 App 顶层用 `PluginModal` 渲染（不随右键菜单卸载）；不通过校验不发请求；提交时调用 `submit.action`，`surface` 缺省沿用本次触发挂点（跨挂点声明时 selection 置空），`params` = `submit.params` 打底 + 各字段值（`switch` 还原 bool、`multiSelect` 还原 string[]）。提交失败保留输入并给行内错误 + 重试；提交成功关闭表单并按结果 `kind` 继续展示（常见为 `linkResult`）。
+
+**`kind: "linkResult"`**：宿主链接结果模态框，`payload` 为 `LinkResultSpec`：
+
+```json
+{
+  "title": "分享链接已生成",
+  "description": "可选说明",
+  "icon": "link",
+  "size": "md",
+  "items": [
+    {"label": "网页", "url": "https://krss.example/share/abc", "open": true, "hint": "可选"},
+    {"label": "JSON", "url": "/share/abc/json"}
+  ],
+  "note": "可选脚注",
+  "doneLabel": "完成"
+}
+```
+
+- 每条 `label` + `url` 由宿主渲染成只读输入框 + 复制按钮（`copyToClipboard`，带已复制反馈）；`open: true` 时仅在 URL 是绝对 `http://` / `https://` 才额外显示打开按钮（`window.open(..., "_blank", "noopener,noreferrer")`）。
+- URL 白名单：仅 `http://` / `https://` 或宿主相对路径（单 `/` 开头，禁止 `//host`、`\`、控制字符、超长），不合法时整份 `linkResult` 判非法、宿主回落通用结果提示。
+
+**`kind: "panel"`**：设置卡片内嵌的 host 渲染面板，需配合 `settings.section` 贡献项声明 `"panel": true` + `"action"`（`panel` 与 `page` 互斥，且只有 `settings.section` 接受 `panel`）；宿主在授权区下方的插件设置卡片里直接渲染（无 iframe、无独立滚动容器，整页只走设置抽屉一层滚动），按贡献 `order` 排序。`payload` 为 `PanelSpec`：
+
+```json
+{
+  "sections": [
+    {
+      "type": "form",
+      "title": "新建分享",
+      "description": "可选说明",
+      "fields": [/* 同 FormSpec.fields */],
+      "rules": [/* 同 FormSpec.rules */],
+      "submit": {"action": "createLink", "label": "生成链接", "surface": "settings.section"}
+    },
+    {
+      "type": "linkList",
+      "title": "已有链接",
+      "count": "2 条",
+      "emptyTitle": "还没有分享链接",
+      "emptyDescription": "可选空态说明",
+      "rows": [
+        {
+          "key": "abc123",
+          "title": "技术",
+          "badges": [{"label": "文件夹", "tone": "neutral"}, {"label": "有效", "tone": "success"}],
+          "meta": ["创建于 2026-12-29 10:00", "7 天后过期"],
+          "links": [{"label": "JSON", "url": "/share/abc123/json"}],
+          "actions": [
+            {
+              "id": "revoke",
+              "action": "revokeLink",
+              "label": "撤销",
+              "style": "danger",
+              "surface": "settings.section",
+              "params": {"id": "abc123"},
+              "confirm": "撤销后该公开链接立即失效。",
+              "confirmLabel": "确认撤销",
+              "cancelLabel": "取消"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "refresh": {"action": "settingsPanel", "label": "刷新", "surface": "settings.section"}
+}
+```
+
+- 面板首次挂载调贡献的 `action` 拉 `PanelSpec`（`kind` 必须为 `panel`）；加载中显示骨架，失败给行内错误 + 重试；`refresh` 缺省回退贡献 `action`，表单提交成功 / 行内动作成功 / 点刷新都按 `refresh` 重拉面板并刷新表单初值。`refresh.params` 可带固定参数。
+- `linkList.rows` 的 `badges[].tone` 仅 `neutral` / `info` / `success` / `warning` / `danger`；`links` 与 `linkResult.items` 同 URL 校验/复制/打开规则；`actions` 走同一 `invoke` 门禁，声明 `confirm` 时宿主先显示两段式确认条（取消/确认），失败保留列表并给行内错误。
+- 数量与安全边界（超出整份判非法）：表单最多 64 字段、选项最多 2000、规则最多 32；面板最多 16 段、列表行最多 500、每行链接/动作各 8 条、每份链接结果最多 20 条；`params` 仅纯 JSON（深度 ≤ 8、数组 ≤ 200、字符串 ≤ 4096）。动作/图标/表面标识仅收安全字符，禁止 HTML/脚本/内联样式。
+
+> `pageModal` 仍保留兼容（见上）；新插件优先用上述声明式能力，不再为配置/结果弹框或设置面板交付自绘 iframe。`pageModal` 的兼容路径不要求 `ui:custom` 之外的额外开关，但新建插件不再需要 `ui:custom`。
 ## 扫码登录（qr 动作）
 
 `result: "qr"` 的动作走通用扫码协议（契约 v2 §4.4，详见 [通用化-契约-v2.md](通用化-契约-v2.md) §7）：

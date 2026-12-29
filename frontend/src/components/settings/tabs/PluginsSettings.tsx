@@ -44,6 +44,7 @@ import type { PluginCompatIssue, PluginCompatibility, PluginMeta, PluginSection 
 import { PluginFieldControl } from "@/plugins/fields";
 import { SettingsSchemaForm } from "@/plugins/SettingsSchemaForm";
 import { PluginTasksPanel } from "@/plugins/PluginTasksPanel";
+import { PluginDeclarativePanel } from "@/plugins/DeclarativePanel";
 import {
   SyncSourcePluginSection,
   SYNC_SOURCE_KIND,
@@ -776,6 +777,43 @@ function PluginSettingsPages({
 }
 
 /**
+ * settings.section 里带 `panel: true` 的宿主渲染声明式面板（ResultKindPanel）：
+ * 由插件 `action` 返回 PanelSpec，宿主用原生控件/列表直接画，没有 iframe/独立滚动容器。
+ * 与带 `page` 的沙箱富页面互斥；同样不按插件 id 硬编码。
+ */
+function PluginDeclarativePanels({
+  plugin,
+  divided = false,
+}: {
+  plugin: PluginMeta;
+  divided?: boolean;
+}) {
+  const contributions = useContributions("settings.section");
+  const panels = useMemo(
+    () =>
+      contributions
+        .filter((item) => item.plugin === plugin.id && item.panel && item.action && !item.op)
+        .slice()
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
+    [contributions, plugin.id],
+  );
+  if (panels.length === 0) return null;
+  return (
+    <div className={cn("space-y-4", divided && "border-t border-border/50 pt-3")} data-slot="plugin-declarative-panels">
+      {panels.map((item) => (
+        <PluginDeclarativePanel
+          key={item.id}
+          plugin={plugin.id}
+          loadAction={item.action ?? ""}
+          surface={item.surface ?? "settings.section"}
+          label={item.label || undefined}
+        />
+      ))}
+    </div>
+  );
+}
+
+/**
  * 已安装插件的设置区：manifest sections 表单 + settings.section 富页面。
  * 两段都为空则不占位（插件只有清单卡片，符合「没声明就没有」）。
  */
@@ -803,8 +841,11 @@ function PluginSettingsPanel({ plugin }: { plugin: PluginMeta }) {
   const hasPages = contributions.some(
     (item) => item.plugin === plugin.id && item.page && !item.op,
   );
+  const hasPanels = contributions.some(
+    (item) => item.plugin === plugin.id && item.panel && item.action && !item.op,
+  );
   const hasCredentialSites = (plugin.credentialSites ?? []).length > 0;
-  if (!hasManifestSections && !hasPages && !hasCredentialSites) return null;
+  if (!hasManifestSections && !hasPages && !hasPanels && !hasCredentialSites) return null;
 
   return (
     <div className="space-y-4 border-t border-border/50 px-3.5 py-3">
@@ -813,6 +854,10 @@ function PluginSettingsPanel({ plugin }: { plugin: PluginMeta }) {
       <PluginSettingsPages
         plugin={plugin}
         divided={hasManifestSections || hasCredentialSites}
+      />
+      <PluginDeclarativePanels
+        plugin={plugin}
+        divided={hasManifestSections || hasCredentialSites || hasPages}
       />
     </div>
   );

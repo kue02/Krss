@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   fetchPluginCredentials: vi.fn(() => Promise.resolve({})),
   savePluginCredential: vi.fn(() => Promise.resolve({})),
   fetchPluginReadme: vi.fn(() => Promise.resolve("")),
+  invokePluginAction: vi.fn(),
   fetchProviders: vi.fn(),
   selectProvider: vi.fn(),
   fetchSyncSourceStatus: vi.fn(),
@@ -78,6 +79,7 @@ vi.mock("@/plugins/api", () => ({
   fetchPluginCredentials: mocks.fetchPluginCredentials,
   savePluginCredential: mocks.savePluginCredential,
   fetchPluginReadme: mocks.fetchPluginReadme,
+  invokePluginAction: mocks.invokePluginAction,
   fetchProviders: mocks.fetchProviders,
   selectProvider: mocks.selectProvider,
   fetchSyncSourceStatus: mocks.fetchSyncSourceStatus,
@@ -137,6 +139,11 @@ vi.mock("@/plugins/useAreas", () => ({
     areas: [],
     dictionaries: mocks.dictionaries,
     capabilities: [],
+  }),
+  usePluginText: () => ({
+    ctx: { dictionaries: mocks.dictionaries, plugin: "demo", lang: mocks.lang },
+    text: (value: unknown) =>
+      typeof value === "string" ? value : value && typeof value === "object" && "$t" in value ? String((value as { $t: string }).$t) : "",
   }),
 }));
 
@@ -1336,5 +1343,77 @@ describe("设置 → 插件（55-8）", () => {
     expect(
       plainCard.querySelector('[data-testid="plugin-remote-access-section"]'),
     ).toBeNull();
+  });
+});
+
+describe("设置 → 插件 · 声明式面板（settings.section panel 贡献）", () => {
+  it("启用插件后，在授权区下方由宿主直接内嵌渲染 PanelSpec；无 iframe、无原生 select", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ enabled: true, transport: "http", builtin: false, permissions: [] }),
+    ]);
+    mocks.useContributions.mockImplementation((surface: string) =>
+      surface === "settings.section"
+        ? [
+            {
+              plugin: "demo",
+              pluginName: "Demo 插件",
+              id: "panel",
+              surface: "settings.section",
+              action: "settingsPanel",
+              panel: true,
+              label: "",
+              icon: "link",
+              selection: "none",
+            },
+          ]
+        : [],
+    );
+    mocks.invokePluginAction.mockResolvedValue({
+      kind: "panel",
+      message: "",
+      payload: {
+        sections: [
+          {
+            type: "form",
+            title: "新建分享",
+            fields: [
+              {
+                key: "expiryDays",
+                type: "select",
+                label: "有效期",
+                default: "7",
+                options: [
+                  { value: "7", label: "7 天" },
+                  { value: "0", label: "永久" },
+                ],
+              },
+            ],
+            submit: { action: "createLink", label: "生成链接", surface: "settings.section" },
+          },
+          {
+            type: "linkList",
+            title: "已有链接",
+            count: "0 条",
+            emptyTitle: "还没有分享链接",
+            rows: [],
+          },
+        ],
+      },
+    });
+
+    const { container } = render(<PluginsSettings />);
+    await screen.findByText("Demo 插件");
+    await waitFor(() =>
+      expect(container.querySelector('[data-slot="plugin-declarative-panel"]')).not.toBeNull(),
+    );
+    expect(container.textContent).toContain("新建分享");
+    expect(container.textContent).toContain("已有链接");
+    expect(container.querySelectorAll("iframe")).toHaveLength(0);
+    expect(container.querySelectorAll("select")).toHaveLength(0);
+    expect(mocks.invokePluginAction).toHaveBeenCalledWith(
+      "demo",
+      "settingsPanel",
+      expect.objectContaining({ surface: "settings.section", lang: "zh" }),
+    );
   });
 });

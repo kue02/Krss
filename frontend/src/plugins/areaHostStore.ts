@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { AreaContribution, DataPayload, ModalSpec, PageModalSpec } from "./areas";
+import type { FormSpec, LinkResultSpec, PanelSpec } from "./declarative";
 import type { ActionResponse, PluginSelection } from "./types";
 
 /**
@@ -19,6 +20,25 @@ export type AreaView =
   | { kind: "modal"; plugin: string; spec: ModalSpec }
   /** 动作返回 `kind: "pageModal"`：顶层 PluginModal + 沙箱页面（插件 ui 目录相对页） */
   | { kind: "pageModal"; plugin: string; spec: PageModalSpec }
+  /** 动作返回 `kind: "formModal"`：顶层 PluginModal + 宿主原生动态表单，提交沿用触发时的 surface/selection */
+  | {
+      kind: "formModal";
+      plugin: string;
+      spec: FormSpec;
+      surface: string;
+      selection: PluginSelection;
+    }
+  /** 动作返回 `kind: "linkResult"`：顶层 PluginModal + 宿主原生链接结果（复制/安全打开） */
+  | { kind: "linkResult"; plugin: string; spec: LinkResultSpec }
+  /** 动作返回 `kind: "panel"`：顶层模态框里渲染宿主声明式面板（设置卡片内嵌不走这条栈） */
+  | {
+      kind: "panel";
+      plugin: string;
+      spec: PanelSpec;
+      action: string;
+      surface: string;
+      selection: PluginSelection;
+    }
   /** 数据源面板（贡献带 `query`） */
   | { kind: "query"; plugin: string; contribution: AreaContribution; selection: PluginSelection }
   /** 旧轨认识的结果（`ActionResultView` 画），含宿主不认识的 kind */

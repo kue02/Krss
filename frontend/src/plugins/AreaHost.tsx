@@ -7,6 +7,7 @@ import { ContextMenuItem } from "@/components/ui/context-menu";
 import { showToast } from "@/stores/toast-store";
 import { cn } from "@/lib/utils";
 import { invokePluginAction } from "./api";
+import { useDeclarativeForm } from "./useDeclarativeForm";
 import {
   ComponentTree,
   ListItemView,
@@ -41,6 +42,14 @@ import {
   type AreaOutcome,
   type HostErrorState,
 } from "./areaResult";
+import { parsePanelSpec, type PanelSpec } from "./declarative";
+import {
+  DeclarativeFields,
+  DeclarativeSubmitButton,
+  HostInlineError,
+  HostLinkRow,
+} from "./DeclarativeUI";
+import { DeclarativePanel } from "./DeclarativePanel";
 import {
   applyHostEffectSelections,
   getHostEffect,
@@ -129,40 +138,35 @@ interface AreaRunner {
  * `REFRESH_QUERY_KEYS` 白名单、同一个 `writeOrDownload`）；区别只在结果怎么画：
  * 旧轨一律 toast + `ActionResultView`，这里按 `classifyAreaResult` 分派。
  */
-function useAreaRunner(contribution: AreaContribution, selection: PluginSelection): AreaRunner {
+interface OutcomeOrigin {
+  surface: string;
+  selection: PluginSelection;
+  action?: string;
+}
+
+/**
+ * 结果分派器（只依赖 plugin）：动作结果可能来自统一贡献 runner，也可能来自宿主动态表单模态框
+ * 提交 createLink 之后的二次调用，共用同一套分类/副作用/toast 逻辑。
+ */
+function useAreaPresenter(plugin: string) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const lang = pluginLang(i18n.language);
-  const { ctx } = usePluginText(contribution.plugin);
+  const { ctx } = usePluginText(plugin);
 
-  const invoke = useCallback(
-    async (input: AreaInvokeInput) => {
-      const result = await invokePluginAction(contribution.plugin, input.action, {
-        surface: contribution.area,
-        selection,
-        config: input.config,
-        params: input.params,
-        query: input.query,
-        payload: input.payload,
-        lang,
-      });
-
-      // 副作用（与结果怎么画无关）：文件落盘 / 失效缓存
-      if (result.files && result.files.length > 0) void writeOrDownload(result.files);
-      const refresh = result.refresh ?? contribution.refresh ?? [];
-      for (const name of refresh) {
+  const applyRefresh = useCallback(
+    (names: readonly string[] | undefined) => {
+      for (const name of names ?? []) {
         const queryKey = REFRESH_QUERY_KEYS[name];
         if (queryKey) void queryClient.invalidateQueries({ queryKey });
       }
-
-      return { result, outcome: classifyAreaResult(result) };
     },
-    [contribution.area, contribution.plugin, contribution.refresh, lang, queryClient, selection],
+    [queryClient],
   );
 
   const runEffects = useCallback(
     async (effects: readonly HostEffect[]) => {
-      const outcomes = await runHostEffects(effects, { pluginId: contribution.plugin });
+      const outcomes = await runHostEffects(effects, { pluginId: plugin });
       for (const outcome of outcomes) {
         if (outcome.type === "applied") {
           applyHostEffectSelections(outcome.result.selections ?? []);
@@ -195,11 +199,11 @@ function useAreaRunner(contribution: AreaContribution, selection: PluginSelectio
         });
       }
     },
-    [contribution.plugin, ctx, t],
+    [ctx, plugin, t],
   );
 
   const present = useCallback(
-    (outcome: AreaOutcome) => {
+    (outcome: AreaOutcome, origin?: OutcomeOrigin) => {
       switch (outcome.type) {
         case "none":
           return;
@@ -207,16 +211,38 @@ function useAreaRunner(contribution: AreaContribution, selection: PluginSelectio
           showToast(outcome.message);
           return;
         case "modal":
-          openAreaView({ kind: "modal", plugin: contribution.plugin, spec: outcome.spec });
+          openAreaView({ kind: "modal", plugin, spec: outcome.spec });
           return;
         case "pageModal":
-          openAreaView({ kind: "pageModal", plugin: contribution.plugin, spec: outcome.spec });
+          openAreaView({ kind: "pageModal", plugin, spec: outcome.spec });
+          return;
+        case "formModal":
+          openAreaView({
+            kind: "formModal",
+            plugin,
+            spec: outcome.spec,
+            surface: origin?.surface ?? "settings.section",
+            selection: origin?.selection ?? {},
+          });
+          return;
+        case "linkResult":
+          openAreaView({ kind: "linkResult", plugin, spec: outcome.spec });
+          return;
+        case "panel":
+          openAreaView({
+            kind: "panel",
+            plugin,
+            spec: outcome.spec,
+            action: origin?.action ?? outcome.spec.refresh?.action ?? "",
+            surface: origin?.surface ?? "settings.section",
+            selection: origin?.selection ?? {},
+          });
           return;
         case "render":
-          openAreaView({ kind: "result", plugin: contribution.plugin, response: outcome.response });
+          openAreaView({ kind: "result", plugin, response: outcome.response });
           return;
         case "data":
-          openAreaView({ kind: "data", plugin: contribution.plugin, payload: outcome.payload });
+          openAreaView({ kind: "data", plugin, payload: outcome.payload });
           return;
         case "hostEffects":
           return runEffects(outcome.effects);
@@ -236,7 +262,54 @@ function useAreaRunner(contribution: AreaContribution, selection: PluginSelectio
           return;
       }
     },
-    [contribution.plugin, runEffects, t],
+    [plugin, runEffects, t],
+  );
+
+  return { present, runEffects, applyRefresh, lang, ctx };
+}
+
+/**
+ * 一条贡献背后的动作调用 + 结果分派。
+ *
+ * 刷新 / 导出文件这些「副作用」与旧轨 `useInvokePluginAction` 同口径（同一个
+ * `REFRESH_QUERY_KEYS` 白名单、同一个 `writeOrDownload`）；区别只在结果怎么画：
+ * 旧轨一律 toast + `ActionResultView`，这里按 `classifyAreaResult` 分派。
+ */
+function useAreaRunner(contribution: AreaContribution, selection: PluginSelection): AreaRunner {
+  const {
+    present: presentOutcome,
+    runEffects,
+    applyRefresh,
+    lang,
+  } = useAreaPresenter(contribution.plugin);
+
+  const invoke = useCallback(
+    async (input: AreaInvokeInput) => {
+      const result = await invokePluginAction(contribution.plugin, input.action, {
+        surface: contribution.area,
+        selection,
+        config: input.config,
+        params: input.params,
+        query: input.query,
+        payload: input.payload,
+        lang,
+      });
+      // 副作用（与结果怎么画无关）：文件落盘 / 失效缓存
+      if (result.files && result.files.length > 0) void writeOrDownload(result.files);
+      applyRefresh(result.refresh ?? contribution.refresh ?? []);
+      return { result, outcome: classifyAreaResult(result) };
+    },
+    [applyRefresh, contribution.area, contribution.plugin, contribution.refresh, lang, selection],
+  );
+
+  const present = useCallback(
+    (outcome: AreaOutcome) =>
+      presentOutcome(outcome, {
+        surface: contribution.area,
+        selection,
+        action: contribution.action,
+      }),
+    [contribution.action, contribution.area, presentOutcome, selection],
   );
 
   return { invoke, present, runEffects };
@@ -1116,6 +1189,9 @@ type DataView = Extract<AreaView, { kind: "data" }>;
 type NoticeView = Extract<AreaView, { kind: "notice" }>;
 type ConfirmView = Extract<AreaView, { kind: "confirm" }>;
 type FormView = Extract<AreaView, { kind: "form" }>;
+type FormModalView = Extract<AreaView, { kind: "formModal" }>;
+type LinkResultView = Extract<AreaView, { kind: "linkResult" }>;
+type PanelView = Extract<AreaView, { kind: "panel" }>;
 
 /** 模态框容器：插件只给内容，容器规则全在 `PluginModal` 里。 */
 function AreaModalShell({
@@ -1452,6 +1528,236 @@ function AreaFormView({ view }: { view: FormView }) {
 }
 
 /**
+ * 动态表单模态框（kind=formModal）：宿主 PluginModal + 原生 HeroUI 控件。
+ * 校验在本地完成（required / anyOf / allOf），提交调插件动作；成功则替换栈顶继续展示结果，
+ * 失败保留已填值并在表单内联错误条 + 重试。
+ */
+function AreaFormModalView({ view }: { view: FormModalView }) {
+  const { t, i18n } = useTranslation();
+  const { text } = usePluginText(view.plugin);
+  const presenter = useAreaPresenter(view.plugin);
+  const close = useAreaHostStore((state) => state.pop);
+  const form = useDeclarativeForm(view.spec);
+  const [busy, setBusy] = useState(false);
+  const [submitError, setSubmitError] = useState<string | undefined>(undefined);
+
+  const submit = useCallback(async () => {
+    if (busy) return;
+    const validation = form.validate(t("plugin_area.form.required"), text);
+    if (!validation.ok) return;
+    const submitSpec = view.spec.submit;
+    const surface = submitSpec.surface ?? view.surface;
+    const selection =
+      submitSpec.surface && submitSpec.surface !== view.surface ? {} : view.selection;
+    setBusy(true);
+    setSubmitError(undefined);
+    try {
+      const result = await invokePluginAction(view.plugin, submitSpec.action, {
+        surface,
+        selection,
+        params: form.params(),
+        lang: pluginLang(i18n.language),
+      });
+      if (result.files && result.files.length > 0) void writeOrDownload(result.files);
+      presenter.applyRefresh(result.refresh ?? []);
+      const outcome = classifyAreaResult(result);
+      setBusy(false);
+      close();
+      void presenter.present(outcome, { surface, selection, action: submitSpec.action });
+    } catch (error) {
+      setBusy(false);
+      setSubmitError(
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : t("plugin_area.error.generic"),
+      );
+    }
+  }, [busy, close, form, i18n.language, presenter, t, text, view]);
+
+  const changeField = useCallback(
+    (key: string, value: string | string[] | boolean) => {
+      setSubmitError(undefined);
+      form.changeField(key, value);
+    },
+    [form],
+  );
+
+  const title = view.spec.title !== undefined ? text(view.spec.title) : "";
+  const description = view.spec.description !== undefined ? text(view.spec.description) : "";
+  const cancelLabel =
+    view.spec.cancelLabel !== undefined ? text(view.spec.cancelLabel) : t("plugin_area.confirm.cancel");
+  const submitLabel =
+    view.spec.submit.label !== undefined ? text(view.spec.submit.label) : t("plugin_area.form.submit");
+  const submitStyle =
+    view.spec.submit.style === "danger"
+      ? "danger"
+      : view.spec.submit.style === "secondary" || view.spec.submit.style === "ghost"
+        ? "secondary"
+        : "primary";
+
+  return (
+    <AreaModalShell
+      title={title}
+      icon={view.spec.icon}
+      size={view.spec.size ?? "md"}
+      testId="plugin-area-form-modal"
+      footer={
+        <>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-9 px-3.5"
+            isDisabled={busy}
+            onPress={close}
+          >
+            {cancelLabel}
+          </Button>
+          <DeclarativeSubmitButton
+            label={submitLabel}
+            icon={view.spec.submit.icon}
+            style={submitStyle}
+            pending={busy}
+            pendingLabel={t("plugin_area.form.submitting")}
+            onPress={() => void submit()}
+          />
+        </>
+      }
+    >
+      <div className="space-y-3.5" data-slot="plugin-form-modal-body">
+        {description && <p className="text-xs leading-relaxed text-muted-foreground">{description}</p>}
+        <DeclarativeFields
+          fields={view.spec.fields}
+          values={form.values}
+          fieldErrors={form.fieldErrors}
+          invalid={form.invalid}
+          disabled={busy}
+          resolve={text}
+          onChange={changeField}
+        />
+        {form.formError && <HostInlineError message={form.formError} />}
+        {submitError && (
+          <HostInlineError
+            message={submitError}
+            onRetry={() => void submit()}
+            retryLabel={t("plugin_area.retry")}
+          />
+        )}
+      </div>
+    </AreaModalShell>
+  );
+}
+
+/**
+ * 链接结果模态框（kind=linkResult）：宿主原生复制/安全打开；URL 已在解析层校验，非法整份拒绝。
+ */
+function AreaLinkResultView({ view }: { view: LinkResultView }) {
+  const { t } = useTranslation();
+  const { text } = usePluginText(view.plugin);
+  const close = useAreaHostStore((state) => state.pop);
+  const title = view.spec.title !== undefined ? text(view.spec.title) : t("plugin_area.links.title");
+  const description =
+    view.spec.description !== undefined ? text(view.spec.description) : "";
+  const note = view.spec.note !== undefined ? text(view.spec.note) : "";
+  const doneLabel =
+    view.spec.doneLabel !== undefined ? text(view.spec.doneLabel) : t("plugin_area.done");
+  return (
+    <AreaModalShell
+      title={title}
+      icon={view.spec.icon}
+      size={view.spec.size ?? "md"}
+      testId="plugin-area-link-result"
+      footer={
+        <Button size="sm" variant="primary" className="h-9 px-4" onPress={close}>
+          {doneLabel}
+        </Button>
+      }
+    >
+      <div className="space-y-3.5" data-slot="plugin-link-result-body">
+        {description && <p className="text-xs leading-relaxed text-muted-foreground">{description}</p>}
+        <div className="space-y-3.5">
+          {view.spec.items.map((item, index) => (
+            <HostLinkRow key={`${index}-${item.url}`} item={item} resolve={text} />
+          ))}
+        </div>
+        {note && <p className="text-xs leading-relaxed text-muted-foreground">{note}</p>}
+      </div>
+    </AreaModalShell>
+  );
+}
+
+/** 面板模态框（kind=panel）：非设置页的通用兜底，复用同一套宿主声明式面板组件。 */
+function AreaPanelView({ view }: { view: PanelView }) {
+  const { t, i18n } = useTranslation();
+  const { text } = usePluginText(view.plugin);
+  const close = useAreaHostStore((state) => state.pop);
+  const [spec, setSpec] = useState<PanelSpec>(view.spec);
+  const [reloading, setReloading] = useState(false);
+  const [reloadError, setReloadError] = useState<string | undefined>(undefined);
+  const [formVersion, setFormVersion] = useState(0);
+  const lang = pluginLang(i18n.language);
+
+  const reload = useCallback(async () => {
+    const refresh = spec.refresh;
+    const action = refresh?.action ?? view.action;
+    if (!action) {
+      setReloadError(t("plugin_area.invalid_payload", { kind: "panel" }));
+      return;
+    }
+    const actionSurface = refresh?.surface ?? view.surface;
+    const selection =
+      refresh?.surface && refresh.surface !== view.surface ? {} : view.selection;
+    setReloading(true);
+    setReloadError(undefined);
+    try {
+      const result = await invokePluginAction(view.plugin, action, {
+        surface: actionSurface,
+        selection,
+        params: refresh?.params,
+        lang,
+      });
+      const parsed = result.kind === "panel" ? parsePanelSpec(result.payload) : null;
+      if (!parsed) throw new Error(t("plugin_area.invalid_payload", { kind: "panel" }));
+      setSpec(parsed);
+    } catch (error) {
+      setReloadError(
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : t("plugin_area.error.generic"),
+      );
+    } finally {
+      setReloading(false);
+    }
+  }, [lang, spec.refresh, t, view.action, view.plugin, view.selection, view.surface]);
+
+  return (
+    <AreaModalShell
+      title={t("plugin_area.panel.title")}
+      size="md"
+      testId="plugin-area-panel-modal"
+      footer={
+        <Button size="sm" variant="primary" className="h-9 px-4" onPress={close}>
+          {t("plugin_area.close")}
+        </Button>
+      }
+    >
+      <DeclarativePanel
+        spec={spec}
+        plugin={view.plugin}
+        surface={view.surface}
+        selection={view.selection}
+        lang={lang}
+        resolve={text}
+        formVersion={formVersion}
+        reloading={reloading}
+        reloadError={reloadError}
+        onReload={() => void reload()}
+        onSubmitted={() => setFormVersion((value) => value + 1)}
+      />
+    </AreaModalShell>
+  );
+}
+
+/**
  * 顶层弹层宿主：挂在 App 顶层（与 `PluginActionDialog` 同级），画栈顶那一层。
  *
  * 用栈而不是单值：数据源面板里的行内动作还可能再弹一层，关掉上面那层要回到数据源面板。
@@ -1467,6 +1773,12 @@ export function AreaHostDialog() {
       return <AreaModalView key={key} view={top} />;
     case "pageModal":
       return <AreaPageModalView key={key} view={top} />;
+    case "formModal":
+      return <AreaFormModalView key={key} view={top} />;
+    case "linkResult":
+      return <AreaLinkResultView key={key} view={top} />;
+    case "panel":
+      return <AreaPanelView key={key} view={top} />;
     case "query":
       return <AreaQueryView key={key} view={top} />;
     case "result":

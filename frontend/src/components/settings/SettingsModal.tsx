@@ -151,7 +151,12 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
       const hasAlertDialog =
         typeof document !== "undefined" &&
         document.querySelector('[role="alertdialog"]') !== null;
-      if (childOverlayOpen || hasAlertDialog) event.preventDefault();
+      // 声明式插件表单等宿主 react-aria 弹层（HeroUI Popover 组合下拉）也 portal 到 body；
+      // 它开着时 Esc 只关这一层，不能连带把设置窗一起关掉。
+      const hasAriaDialog =
+        typeof document !== "undefined" &&
+        document.querySelector('[role="dialog"][data-rac]') !== null;
+      if (childOverlayOpen || hasAlertDialog || hasAriaDialog) event.preventDefault();
     },
     [childOverlayOpen],
   );

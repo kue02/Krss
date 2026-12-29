@@ -2543,6 +2543,7 @@
     "run": "Run",
     "open": "Open",
     "close": "Close",
+    "done": "Done",
     "modal": {
       "close": "Close"
     },
@@ -2580,13 +2581,18 @@
     },
     "form": {
       "submit": "Submit",
-      "required": "Please fill in the required fields."
+      "required": "This field is required",
+      "submitting": "Submitting…",
+      "select_placeholder": "Select…",
+      "search_placeholder": "Search…",
+      "no_match": "No matches",
+      "selected_count": "{{count}} selected"
     },
     "error": {
       "forbidden": "The plugin lacks the required permission",
       "plugin_reported": "The plugin reported an error",
       "unreachable": "The plugin did not respond",
-      "generic": "The plugin action failed"
+      "generic": "Something went wrong. Please try again."
     },
     "effect": {
       "unknown": "The host does not know the effect {{effect}}",
@@ -2594,7 +2600,22 @@
       "failed": "The host failed to run {{effect}}"
     },
     "unknown_kind": "The plugin returned a result type the host does not understand: {{kind}}",
-    "invalid_payload": "The plugin returned a malformed {{kind}} result"
+    "invalid_payload": "The plugin returned a malformed {{kind}} result",
+    "retry": "Retry",
+    "links": {
+      "title": "Share links",
+      "copy": "Copy",
+      "copied": "Link copied",
+      "copied_short": "Copied",
+      "open": "Open",
+      "open_aria": "Open {{label}}"
+    },
+    "panel": {
+      "title": "Plugin panel",
+      "refresh": "Refresh",
+      "empty_title": "Nothing here yet",
+      "empty_description": ""
+    }
   },
   "plugin_grants": {
     "title": "Permissions",
