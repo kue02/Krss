@@ -344,6 +344,27 @@ describe("createPluginBridge", () => {
     expect(mocks.showToast).toHaveBeenCalledWith("已高亮");
   });
 
+  it("⑤-2 host:init 注入 context；plugin:ui.close 调宿主关闭回调", () => {
+    const onRequestClose = vi.fn();
+    const { bridge, frame } = setup({
+      context: { targetType: "folder", targetId: 12 },
+      onRequestClose,
+    });
+    bridge.sendInit();
+    expect(frame.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "host:init",
+        payload: expect.objectContaining({
+          context: { targetType: "folder", targetId: 12 },
+        }),
+      }),
+      "*",
+    );
+
+    bridge.handleMessage(pluginMessage("plugin:ui.close", {}, frame.win));
+    expect(onRequestClose).toHaveBeenCalledTimes(1);
+  });
+
   it("⑥ 宿主这边 10s 内没答完 → 回 error=timeout（默认超时可注入以便测试）", async () => {
     mocks.fetchPluginData.mockReturnValue(new Promise(() => {}));
     const { bridge, frame } = setup({ timeoutMs: 10 });

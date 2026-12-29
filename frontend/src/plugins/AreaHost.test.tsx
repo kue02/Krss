@@ -1043,3 +1043,44 @@ describe("K1 行内动作两态 + 宿主效果 theme.write", () => {
     expect(mocks.invokePluginAction).toHaveBeenCalledTimes(2);
   });
 });
+
+
+describe("AreaHostDialog · pageModal（顶层富页面模态框）", () => {
+  it("用 PluginModal + 沙箱 iframe 渲染页面，并注入 context；plugin:ui.close 关闭弹层", async () => {
+    renderHost(<div />);
+    act(() => {
+      openAreaView({
+        kind: "pageModal",
+        plugin: "share-links",
+        spec: {
+          title: "分享文件夹",
+          page: "dialog.html",
+          size: "md",
+          context: { targetType: "folder", targetId: 12, targetName: "技术" },
+        },
+      });
+    });
+    const dialog = await screen.findByTestId("plugin-page-modal");
+    expect(dialog.textContent).toContain("分享文件夹");
+    const iframe = screen.getByTitle("分享文件夹") as HTMLIFrameElement;
+    expect(iframe.getAttribute("src")).toBe("/api/plugins/share-links/ui/dialog.html");
+    const win = iframe.contentWindow as Window;
+    const postMessage = vi.spyOn(win, "postMessage").mockImplementation(() => undefined);
+    fireEvent.load(iframe);
+    const init = postMessage.mock.calls[0]?.[0] as { payload?: { context?: unknown } };
+    expect(init.payload?.context).toEqual({
+      targetType: "folder",
+      targetId: 12,
+      targetName: "技术",
+    });
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: win,
+          data: { type: "plugin:ui.close", payload: {} },
+        }),
+      );
+    });
+    await waitFor(() => expect(useAreaHostStore.getState().stack).toHaveLength(0));
+  });
+});

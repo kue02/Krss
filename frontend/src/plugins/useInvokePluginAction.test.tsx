@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { renderHook, waitFor, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useInvokePluginAction } from "./useInvokePluginAction";
+import { parseActionResult } from "./action-result";
 import type { PluginContribution, PluginInvokeResult } from "./types";
 
 const mocks = vi.hoisted(() => ({
@@ -111,6 +112,44 @@ describe("useInvokePluginAction", () => {
       kind: "result",
       plugin: "demo",
       response: { parsed: dialogResult },
+    });
+    expect(mocks.showToast).not.toHaveBeenCalled();
+  });
+
+  it("pageModal 结果压进全局 pageModal 视图（带 title/page/size/context），不弹空 toast", async () => {
+    const pageModalResult: PluginInvokeResult = {
+      kind: "pageModal",
+      message: "",
+      payload: {
+        title: "分享文件夹",
+        page: "dialog.html",
+        size: "md",
+        context: { targetType: "folder", targetId: 12, targetName: "技术" },
+      },
+    };
+    mocks.invokePluginAction.mockResolvedValue(pageModalResult);
+    vi.mocked(parseActionResult).mockReturnValueOnce({
+      kind: "pageModal",
+      title: "分享文件夹",
+      page: "dialog.html",
+      size: "md",
+      context: { targetType: "folder", targetId: 12, targetName: "技术" },
+    });
+    const { result } = setup();
+
+    await act(async () => {
+      await result.current.mutateAsync({ selection });
+    });
+
+    expect(mocks.openAreaView).toHaveBeenCalledWith({
+      kind: "pageModal",
+      plugin: "demo",
+      spec: {
+        title: "分享文件夹",
+        page: "dialog.html",
+        size: "md",
+        context: { targetType: "folder", targetId: 12, targetName: "技术" },
+      },
     });
     expect(mocks.showToast).not.toHaveBeenCalled();
   });

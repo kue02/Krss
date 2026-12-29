@@ -685,6 +685,13 @@ export type ActionResponse =
   | { kind: "inline"; message: string; level?: "success" | "error" | "info" }
   | { kind: "dialog"; title: string; body: string; danger?: boolean; copy?: string }
   | {
+      kind: "pageModal";
+      title: string;
+      page: string;
+      size?: "sm" | "md" | "lg";
+      context?: Record<string, unknown>;
+    }
+  | {
       kind: "qr";
       /** 二维码图片（data URL 或图床 URL）；兼容旧字段 `url`（宿主解析时回退） */
       image: string;

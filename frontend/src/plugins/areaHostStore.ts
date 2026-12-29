@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { AreaContribution, DataPayload, ModalSpec } from "./areas";
+import type { AreaContribution, DataPayload, ModalSpec, PageModalSpec } from "./areas";
 import type { ActionResponse, PluginSelection } from "./types";
 
 /**
@@ -17,6 +17,8 @@ import type { ActionResponse, PluginSelection } from "./types";
 export type AreaView =
   /** 插件贡献的模态框 / 动作返回 `kind: "modal"` */
   | { kind: "modal"; plugin: string; spec: ModalSpec }
+  /** 动作返回 `kind: "pageModal"`：顶层 PluginModal + 沙箱页面（插件 ui 目录相对页） */
+  | { kind: "pageModal"; plugin: string; spec: PageModalSpec }
   /** 数据源面板（贡献带 `query`） */
   | { kind: "query"; plugin: string; contribution: AreaContribution; selection: PluginSelection }
   /** 旧轨认识的结果（`ActionResultView` 画），含宿主不认识的 kind */

@@ -724,7 +724,14 @@ function MirrorSettingsBar() {
  * 渲染成指向 `/api/plugins/:id/ui/<page>` 的沙箱 iframe，按 `order` 排序。
  * 不带 page 的贡献由动作机制处理（此处不渲染），不再按插件 id 硬编码任何组件。
  */
-function PluginSettingsPages({ plugin }: { plugin: PluginMeta }) {
+function PluginSettingsPages({
+  plugin,
+  divided = false,
+}: {
+  plugin: PluginMeta;
+  /** 上方还有 schema/旧 sections/凭证时，用一条细线与页面内容分隔；页面独占时由面板顶线分隔即可 */
+  divided?: boolean;
+}) {
   const { t } = useTranslation();
   const contributions = useContributions("settings.section");
   const pages = useMemo(
@@ -739,19 +746,17 @@ function PluginSettingsPages({ plugin }: { plugin: PluginMeta }) {
   if (pages.length === 0) return null;
 
   return (
-    <div className="space-y-3">
+    <div className={cn("space-y-3", divided && "border-t border-border/50 pt-3")}>
       {pages.map((item) => {
         // 富页面高度：优先用贡献声明的 height（px），缺省回落 420；夹到 240–720 区间防异常值
         const pageHeight = Math.min(720, Math.max(240, item.height ?? 420));
         return (
-          <div key={item.id} className="space-y-2">
+          <div key={item.id} className={item.label ? "space-y-2" : undefined}>
             {item.label && (
               <div className="text-sm font-medium">{item.label}</div>
             )}
-            <div
-              className="w-full overflow-hidden rounded-lg border border-border/60"
-              style={{ height: pageHeight }}
-            >
+            {/* 页面与插件卡融合：不再套圆角边框/底色，由页面自身内容直接承接 */}
+            <div className="w-full overflow-hidden" style={{ height: pageHeight }}>
               <SandboxFrame
                 pluginId={plugin.id}
                 page={item.page}
@@ -805,7 +810,10 @@ function PluginSettingsPanel({ plugin }: { plugin: PluginMeta }) {
     <div className="space-y-4 border-t border-border/50 px-3.5 py-3">
       {hasManifestSections && <PluginSectionForm plugin={plugin} />}
       {hasCredentialSites && <CredentialSitesForm plugin={plugin} />}
-      <PluginSettingsPages plugin={plugin} />
+      <PluginSettingsPages
+        plugin={plugin}
+        divided={hasManifestSections || hasCredentialSites}
+      />
     </div>
   );
 }

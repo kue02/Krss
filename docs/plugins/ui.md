@@ -122,7 +122,7 @@
 <script>
   krss.ready();
   krss.onInit(function (init) {
-    // init = {version, pluginId, permissions, locale, theme, baseUrl, entry?, feed?, view?}
+    // init = {version, pluginId, permissions, locale, theme, baseUrl, entry?, feed?, view?, context?}
     const theme = krss.theme();
   });
   krss.onTheme(function (theme) {
@@ -153,6 +153,7 @@
 | `krss.onEvent(fn)` | `fn(payload)` | — | 收宿主主动事件（`host:event`）；当前宿主只推主题/语言变化，预留 selection 等事件 |
 | `krss.onTheme(fn)` | `fn(themeVars)` | — | 订阅主题变化；`host:init` 与 `host:theme` 到达时都会回调一次；已 init 再注册也立刻拿到当前主题 |
 | `krss.theme()` | — | `{变量名: 值}` | 当前主题 CSS 变量；未 init 时给空对象，调用方 `??` 兜底 |
+| `krss.close()` | — | — | 请求宿主关闭承载当前页面的模态框（动作返回 `pageModal` 时有效；设置页等无模态框场景忽略） |
 
 ### 插件数据（`data`）
 
@@ -238,7 +239,7 @@ bridge 每条消息对应的权限门（宿主 `frontend/src/plugins/bridge.ts`�
 | `feeds.list` | `plugin:feeds.list` | `feeds:read` 或 `feeds:write` | `permission denied` |
 | `net.get` | `plugin:net.get` | `network` | `permission denied: network` |
 | `actions.invoke` | `plugin:actions.invoke` | 无（限本插件声明动作） | 非本插件动作回 `unknown action` |
-| `ui.toast` / `ui.confirm` / `navigate` | `plugin:ui.toast` / `plugin:ui.confirm` / `plugin:navigate` | 无 | — |
+| `ui.toast` / `ui.confirm` / `ui.close` / `navigate` | `plugin:ui.toast` / `plugin:ui.confirm` / `plugin:ui.close` / `plugin:navigate` | 无 | — |
 
 `ui:custom` 不对应某条 bridge 消息：它是「能不能访问 `/api/plugins/<id>/ui/*` 沙箱资源、能不能注册 custom 视图」的入口门。
 
@@ -263,6 +264,7 @@ plugin:actions.invoke                {id, actionId, params?}
 plugin:net.get                       {id, url, method?, headers?, body?}
 plugin:ui.toast                      {message}
 plugin:ui.confirm                    {id, title, body}
+plugin:ui.close                      {}（请求宿主关闭承载页面模态框）
 plugin:navigate                      {viewId? | entryId?}
 plugin:export                        {id}（保留桩：当前一律回 error，导出仍由宿主接管）
 ```
@@ -272,7 +274,7 @@ plugin:export                        {id}（保留桩：当前一律回 error，
 ### 宿主 → 插件
 
 ```text
-host:init                            {version, pluginId, permissions, locale, theme, baseUrl, entry?, feed?, view?}
+host:init                            {version, pluginId, permissions, locale, theme, baseUrl, entry?, feed?, view?, context?}
 host:theme                           {theme}
 host:event                           {type: "theme", theme, locale}（主题/语言变化；后续可带 selection 等事件）
 host:data.result                     {id, value?, error?}
@@ -299,7 +301,8 @@ host:export.result                    {id, error?}
 - `theme`：`{变量名: 值}` 主题 CSS 变量；
 - `entry?`：当前条目身份 `{id, title?, url?, feedId?}`（正文不在这里）；
 - `feed?`：当前订阅身份 `{id, title?, url?, type?}`（`feed.edit` 弹窗面板上下文；订阅细节不在 init 里，需要时按权限走 bridge 拉取）；未传时该字段不出现；
-- `view?`：当前自定义视图 `{id, title?}`。
+- `view?`：当前自定义视图 `{id, title?}`；
+- `context?`：页面模态框（动作返回 `kind: "pageModal"`）交给页面的通用上下文对象，原样注入；其他场景不出现。
 
 ## 初始化时序与事件
 

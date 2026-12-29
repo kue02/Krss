@@ -217,6 +217,7 @@ PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manif
 
 `baseUrl` 是当前请求推导出的对外 origin（宿主按 Host / 代理头注入，无尾斜杠；推导不出为空串），插件用它拼完整公开链接，不是用户输入。`InvokeResult` 的 `kind: "dialog"` 结果载荷（`payload`）支持可选 `copy` 字符串：有值时宿主在对话框渲染「复制」按钮（复制该文本），无值时与旧行为一致。
 
+`InvokeResult` 的 `kind: "pageModal"` 是通用富页面模态框：`payload` 为 `{ "title": string, "page": string, "size"?: "sm"|"md"|"lg", "context"?: object }`。宿主在 App 顶层用插件模态框（桌面居中 / 移动底部抽屉）加载 `/api/plugins/<id>/ui/<page>` 沙箱页面，并把 `context` 原样经 `host:init.context` 注入；`page` 必须是插件 `ui/` 目录下的安全相对路径（禁止绝对路径、`..`、反斜杠与协议）。页面用 `krss.close()` 请求宿主关闭模态框。适合右键菜单等「一点就卸载」的触发器：模态框挂在全局容器，不随菜单卸载。
 ## 扫码登录（qr 动作）
 
 `result: "qr"` 的动作走通用扫码协议（契约 v2 §4.4，详见 [通用化-契约-v2.md](通用化-契约-v2.md) §7）：

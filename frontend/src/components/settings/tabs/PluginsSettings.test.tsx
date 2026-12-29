@@ -658,6 +658,32 @@ describe("设置 → 插件（55-8）", () => {
     expect(iframe?.parentElement?.style.height).toBe("420px");
   });
 
+  it("settings.section 空 label 不渲染页头标题，iframe 容器无多余圆角边框", async () => {
+    mocks.fetchPlugins.mockResolvedValue([plugin({ enabled: true })]);
+    mocks.useContributions.mockImplementation((surface: string) =>
+      surface === "settings.section"
+        ? [
+            {
+              plugin: "demo",
+              id: "demo-page-flat",
+              surface: "settings.section",
+              action: "",
+              label: "",
+              selection: "none",
+              page: "settings.html",
+            },
+          ]
+        : [],
+    );
+    const { container } = render(<PluginsSettings />);
+    await screen.findByText("Demo 插件");
+    const iframe = container.querySelector("iframe");
+    expect(iframe).toBeTruthy();
+    expect(iframe?.getAttribute("title")).toBe("Demo 插件");
+    expect(iframe?.parentElement?.className ?? "").not.toMatch(/border|rounded/);
+    expect(screen.queryByText("插件自定义设置")).toBeNull();
+  });
+
   it("settings.section 贡献声明 height 时，iframe 容器按该高度渲染", async () => {
     mocks.fetchPlugins.mockResolvedValue([plugin({ enabled: true })]);
     mocks.useContributions.mockImplementation((surface: string) =>

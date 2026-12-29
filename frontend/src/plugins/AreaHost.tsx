@@ -17,6 +17,7 @@ import { PluginFieldControl } from "./fields";
 import { PluginIcon } from "./icons";
 import { PluginModal } from "./PluginModal";
 import { PluginRadixModal } from "./PluginRadixModal";
+import { SandboxFrame } from "./SandboxFrame";
 import { ActionResultView } from "./action-result";
 import { fitsAreaSelection } from "./area-selection";
 import {
@@ -207,6 +208,9 @@ function useAreaRunner(contribution: AreaContribution, selection: PluginSelectio
           return;
         case "modal":
           openAreaView({ kind: "modal", plugin: contribution.plugin, spec: outcome.spec });
+          return;
+        case "pageModal":
+          openAreaView({ kind: "pageModal", plugin: contribution.plugin, spec: outcome.spec });
           return;
         case "render":
           openAreaView({ kind: "result", plugin: contribution.plugin, response: outcome.response });
@@ -1105,6 +1109,7 @@ function AreaQueryPanelBody({
 /* ------------------------------------------------------------------ 顶层弹层 */
 
 type ModalView = Extract<AreaView, { kind: "modal" }>;
+type PageModalView = Extract<AreaView, { kind: "pageModal" }>;
 type QueryView = Extract<AreaView, { kind: "query" }>;
 type ResultView = Extract<AreaView, { kind: "result" }>;
 type DataView = Extract<AreaView, { kind: "data" }>;
@@ -1160,6 +1165,41 @@ function AreaModalShell({
       data-testid={testId}
     >
       {children}
+    </PluginModal>
+  );
+}
+
+/**
+ * 富页面模态框：宿主顶层 PluginModal + 插件沙箱页（pageModal）。
+ *
+ * 页面必须由 App 顶层的 AreaHostDialog 承载，不能挂在右键菜单/临时触发器的子树里 ——
+ * 菜单一关子树就卸载，模态框会跟着消失。context 经 host:init 注入，页面用 `window.krss.close()`
+ * 请求关闭（取消/完成按钮）。
+ */
+function AreaPageModalView({ view }: { view: PageModalView }) {
+  const close = useAreaHostStore((state) => state.pop);
+  const title = view.spec.title;
+  return (
+    <PluginModal
+      isOpen
+      onClose={close}
+      title={title}
+      size={view.spec.size ?? "md"}
+      data-testid="plugin-page-modal"
+    >
+      <div
+        className="h-[min(64dvh,540px)] min-h-[300px] w-full overflow-hidden"
+        data-testid="plugin-page-modal-body"
+      >
+        <SandboxFrame
+          pluginId={view.plugin}
+          page={view.spec.page}
+          title={title}
+          context={view.spec.context}
+          onRequestClose={close}
+          className="h-full w-full"
+        />
+      </div>
     </PluginModal>
   );
 }
@@ -1425,6 +1465,8 @@ export function AreaHostDialog() {
   switch (top.kind) {
     case "modal":
       return <AreaModalView key={key} view={top} />;
+    case "pageModal":
+      return <AreaPageModalView key={key} view={top} />;
     case "query":
       return <AreaQueryView key={key} view={top} />;
     case "result":

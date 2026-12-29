@@ -4,7 +4,7 @@ import { Alert, Button } from "@heroui/react";
 import { invokePluginAction, savePluginCredential } from "./api";
 import { copyToClipboard, showToast } from "@/stores/toast-store";
 import { writeOrDownload } from "./useInvokePluginAction";
-import { isSafeHref, isSafeImageSrc } from "./areas";
+import { isSafeHref, isSafeImageSrc, parsePageModalSpec } from "./areas";
 import type {
   ActionResponse,
   DiffBlock,
@@ -57,6 +57,11 @@ export function parseActionResult(result: PluginInvokeResult): ActionResponse {
         danger: payload.danger === true,
         copy: optStr(payload.copy),
       };
+    case "pageModal": {
+      const spec = parsePageModalSpec(payload);
+      if (!spec) return { kind: "unknown", kindName: kind };
+      return { kind: "pageModal", ...spec };
+    }
     case "qr":
       return {
         kind: "qr",
@@ -163,6 +168,9 @@ function ActionResultBody({
           copy={response.copy}
         />
       );
+    case "pageModal":
+      // 页面模态框由 App 顶层的 AreaHost 渲染（PluginModal + SandboxFrame），这里不占版面。
+      return null;
     case "qr":
       return <QrResult plugin={plugin} response={response} />;
     case "preview":

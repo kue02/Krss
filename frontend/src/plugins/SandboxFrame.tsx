@@ -47,6 +47,10 @@ export type SandboxFrameProps = {
   feed?: PluginBridgeFeed;
   /** 当前插件视图（可选） */
   view?: PluginBridgeView;
+  /** 页面模态框交给页面的通用上下文（可选）：原样经 host:init.context 注入 */
+  context?: Record<string, unknown>;
+  /** 插件请求关闭承载本页的模态框（`plugin:ui.close`） */
+  onRequestClose?: () => void;
   /** 语言，缺省 `zh`（与 i18n 一致时由调用方传 `i18n.language`） */
   locale?: string;
   /** 插件请求切视图 / 打开条目时回调；不传 = 忽略这类请求 */
@@ -76,6 +80,8 @@ export function SandboxFrame({
   entry,
   feed,
   view,
+  context,
+  onRequestClose,
   locale = "zh",
   onNavigate,
   className,
@@ -108,6 +114,8 @@ export function SandboxFrame({
   const feedType = feed?.type ?? "";
   const viewId = view?.id ?? "";
   const viewTitle = view?.title ?? "";
+  /** context 用 JSON 串做依赖：父组件每帧现造对象也不重建 bridge，内容真变才重建 */
+  const contextJson = context ? JSON.stringify(context) : "";
 
   /** 待确认的请求：`resolve` 是插件那条 `plugin:ui.confirm` 的回执出口 */
   const [confirmRequest, setConfirmRequest] = useState<
@@ -179,6 +187,10 @@ export function SandboxFrame({
         view: viewId
           ? { id: viewId, ...(viewTitle ? { title: viewTitle } : {}) }
           : undefined,
+        context: contextJson
+          ? (JSON.parse(contextJson) as Record<string, unknown>)
+          : undefined,
+        onRequestClose,
         locale,
         confirm: requestConfirm,
         pickCredentialAccount: requestPickCredential,
@@ -201,6 +213,8 @@ export function SandboxFrame({
       feedType,
       viewId,
       viewTitle,
+      contextJson,
+      onRequestClose,
       onNavigate,
     ],
   );
