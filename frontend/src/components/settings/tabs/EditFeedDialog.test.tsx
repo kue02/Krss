@@ -697,7 +697,7 @@ describe("EditFeedDialog（三期：即时保存 / 层级文件夹 / 来自插�
     });
   });
 
-  it("文件夹下拉列出同 type 完整层级并缩进；选中/清空立即 PATCH 且乐观更新", async () => {
+  it("文件夹下拉是侧边栏同款可折叠树：有三角与垂直引导线，选中/清空立即 PATCH 且乐观更新", async () => {
     mocks.folders.current = [
       buildFolder({ id: "root", name: "技术", sortOrder: 0 }),
       buildFolder({ id: "child", name: "前端", parentId: "root", sortOrder: 0 }),
@@ -712,12 +712,33 @@ describe("EditFeedDialog（三期：即时保存 / 层级文件夹 / 来自插�
     expect(screen.getByRole("option", { name: "前端" })).toBeTruthy();
     const grandOption = screen.getByRole("option", { name: "框架" });
     expect(screen.queryByRole("option", { name: "视频" })).toBeNull();
-    const indented = grandOption.querySelector<HTMLElement>(
-      'span[style*="padding-left"]',
-    );
-    expect(indented?.style.paddingLeft).toBe("28px");
 
-    fireEvent.click(grandOption);
+    const rootBranch = screen
+      .getByRole("option", { name: "技术" })
+      .closest('[data-folder-tree-depth="0"]') as HTMLElement;
+    const childBranch = screen
+      .getByRole("option", { name: "前端" })
+      .closest('[data-folder-tree-depth="1"]') as HTMLElement;
+    const grandBranch = grandOption.closest(
+      '[data-folder-tree-depth="2"]',
+    ) as HTMLElement;
+    expect(rootBranch.className).not.toContain("border-l");
+    expect(childBranch.className).toContain("border-l");
+    expect(grandBranch.className).toContain("border-l");
+
+    // 三角只负责展开/收起：收起父级后子文件夹隐藏，再展开恢复
+    const collapseButton = within(rootBranch).getByRole("button", {
+      name: /common\.collapse 技术/,
+    });
+    fireEvent.click(collapseButton);
+    expect(screen.queryByRole("option", { name: "前端" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "框架" })).toBeNull();
+    fireEvent.click(
+      within(rootBranch).getByRole("button", { name: /common\.expand 技术/ }),
+    );
+    expect(screen.getByRole("option", { name: "前端" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("option", { name: "框架" }));
     await waitFor(() => {
       expect(mocks.moveFeed).toHaveBeenCalledWith({
         id: "feed-1",
@@ -739,7 +760,7 @@ describe("EditFeedDialog（三期：即时保存 / 层级文件夹 / 来自插�
     });
   });
 
-  it("文件夹同名不同层级在真实 Select 中按 value 区分，选子级 PATCH 到子级", async () => {
+  it("文件夹同名不同层级按 value 区分，选子级 PATCH 到子级", async () => {
     mocks.folders.current = [
       buildFolder({ id: "parent", name: "专题", sortOrder: 0 }),
       buildFolder({ id: "child", name: "专题", parentId: "parent", sortOrder: 0 }),
@@ -749,9 +770,8 @@ describe("EditFeedDialog（三期：即时保存 / 层级文件夹 / 来自插�
     const options = await screen.findAllByRole("option", { name: "专题" });
     expect(options).toHaveLength(2);
     expect(
-      options[1]!.querySelector<HTMLElement>('span[style*="padding-left"]')?.style
-        .paddingLeft,
-    ).toBe("14px");
+      options[1]!.closest('[data-folder-tree-depth="1"]')?.className,
+    ).toContain("border-l");
     fireEvent.click(options[1]!);
     await waitFor(() => {
       expect(mocks.moveFeed).toHaveBeenCalledWith({

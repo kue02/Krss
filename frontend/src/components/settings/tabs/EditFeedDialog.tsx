@@ -22,9 +22,9 @@ import {
 } from "@/stores/filter-editor-store";
 import { copyToClipboard } from "@/stores/toast-store";
 import { useUpdateFeedProxy, useProxySources } from "@/hooks/useProxySources";
-import { Select } from "@/components/ui/select";
 import { formatRelativeTime } from "@/lib/date-utils";
 import { buildFeedFolderOptions } from "@/lib/feed-folder-options";
+import { FeedFolderTreeSelect } from "./FeedFolderTreeSelect";
 import { getFeedArticleMode } from "@/lib/article-mode";
 import {
   describeActions,
@@ -1582,7 +1582,7 @@ export function EditFeedDialog({
             <span className={fieldLabelClass}>
               {t("feeds.edit_folder_label")}
             </span>
-            <Select
+            <FeedFolderTreeSelect
               ariaLabel={t("feeds.edit_folder_label")}
               value={folderId}
               onChange={handleFolderChange}
