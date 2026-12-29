@@ -544,7 +544,7 @@ describe("设置 → 插件（55-8）", () => {
     expect(await screen.findByText("包里的插件")).toBeTruthy();
   });
 
-  it("来源徽章按 tier 显示，不再用「内置 / 外部」", async () => {
+  it("社区插件显示「社区 + 未审核」徽章；旧口径 thirdparty 归一为 community", async () => {
     mocks.fetchPlugins.mockResolvedValue([
       plugin({
         id: "demo-ext",
@@ -560,18 +560,45 @@ describe("设置 → 插件（55-8）", () => {
 
     const card = await screen.findByTestId("plugin-item-demo-ext");
     expect(within(card).getByText("Demo Ext")).toBeTruthy();
-    expect(within(card).getByText("plugins.tier_thirdparty")).toBeTruthy();
+    expect(within(card).getByText("plugins.tier_community")).toBeTruthy();
+    expect(within(card).getByText("plugins.tier_unreviewed")).toBeTruthy();
+    expect(within(card).queryByText("plugins.tier_reviewed")).toBeNull();
     expect(within(card).queryByText("plugins.external")).toBeNull();
     expect(within(card).queryByText("plugins.builtin")).toBeNull();
+    // 徽章图标 aria-hidden
+    expect(card.querySelector("[aria-hidden='true']")).toBeTruthy();
   });
 
-  it("官方插件安装后仍显示「官方」徽章", async () => {
+  it("已审核社区插件显示「社区 + 已审核」徽章", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({
+        id: "demo-reviewed",
+        name: "Demo Reviewed",
+        builtin: false,
+        transport: "http",
+        enabled: true,
+        tier: "community",
+        reviewed: true,
+      }),
+    ]);
+
+    render(<PluginsSettings />);
+
+    const card = await screen.findByTestId("plugin-item-demo-reviewed");
+    expect(within(card).getByText("plugins.tier_community")).toBeTruthy();
+    expect(within(card).getByText("plugins.tier_reviewed")).toBeTruthy();
+    expect(within(card).queryByText("plugins.tier_unreviewed")).toBeNull();
+  });
+
+  it("官方插件安装后仍显示「官方」徽章，不带审核徽章", async () => {
     mocks.fetchPlugins.mockResolvedValue([
       plugin({ id: "bark", name: "Bark 推送", transport: "http", enabled: true, tier: "official" }),
     ]);
     render(<PluginsSettings />);
     expect(await screen.findByText("Bark 推送")).toBeTruthy();
     expect(screen.getByText("plugins.tier_official")).toBeTruthy();
+    expect(screen.queryByText("plugins.tier_reviewed")).toBeNull();
+    expect(screen.queryByText("plugins.tier_unreviewed")).toBeNull();
   });
 
   it("宿主写了 lastError（崩溃 / 起不来）就红字显示原因", async () => {
@@ -838,6 +865,18 @@ describe("设置 → 插件（55-8）", () => {
         installed: false,
         updateAvailable: false,
       },
+      {
+        id: "demo-community",
+        name: "Community Demo",
+        description: "社区插件",
+        version: "0.2.0",
+        tier: "community",
+        repo: "alice/demo",
+        reviewed: false,
+        platforms: { "darwin-arm64": { url: "https://y", sha256: "b", size: 1 } },
+        installed: false,
+        updateAvailable: false,
+      },
     ]);
     mocks.installFromMarket.mockResolvedValue([
       plugin({ id: "bark", name: "Bark 推送", builtin: false, transport: "http" }),
@@ -847,7 +886,14 @@ describe("设置 → 插件（55-8）", () => {
     // 市场清单在「发现」页签里
     fireEvent.click(screen.getByText("plugins.tab_discover"));
     await screen.findByText("Bark 推送");
-    fireEvent.click(screen.getByText("plugins.market_install"));
+    // 发现页：官方只显示官方徽章；社区条目带社区 + 未审核徽章
+    expect(screen.getAllByText("plugins.tier_official")).toHaveLength(1);
+    expect(await screen.findByText("Community Demo")).toBeTruthy();
+    expect(screen.getAllByText("plugins.tier_community")).toHaveLength(1);
+    expect(screen.getAllByText("plugins.tier_unreviewed")).toHaveLength(1);
+    fireEvent.click(
+      within(screen.getByTestId("plugin-market-item-bark")).getByText("plugins.market_install"),
+    );
 
     // 先弹安装确认：亮出权限与代抓主机，点「确认」才真正安装
     await screen.findByText("plugins.install_permissions");
