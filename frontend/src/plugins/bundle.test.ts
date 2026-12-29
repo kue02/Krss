@@ -307,7 +307,7 @@ describe("resolveBundleMembers", () => {
       needsUpdate: false,
       installable: false,
     });
-    expect(resolutions[0].unavailable).toBeUndefined();
+    expect(resolutions[0]?.unavailable).toBeUndefined();
   });
 
   it("市场状态兜底：本地清单没有但市场标了 installed 也算已装；市场版本更旧不自动降级", () => {
