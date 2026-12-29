@@ -1,6 +1,9 @@
 package plugin
 
-import "sort"
+import (
+	"sort"
+	"strings"
+)
 
 // 注册表扩展点枚举（P4-3 异步任务 / P4-4 Provider / P4-5 流水线）。
 //
@@ -146,4 +149,157 @@ func (r *Registry) PipelineStagesByPlugin() map[string][]PipelineStage {
 		}
 	}
 	return out
+}
+
+// FavoriteSources 全部**已启用**插件声明的收藏来源（按 pluginID/order/id 稳定排序）。
+func (r *Registry) FavoriteSources() []FavoriteSourceEntry {
+	r.mu.RLock()
+	ids := make([]string, 0, len(r.plugins))
+	raw := make(map[string][]FavoriteSourceDescriptor, len(r.plugins))
+	for id, p := range r.plugins {
+		if !r.enabled[id] {
+			continue
+		}
+		provider, ok := p.(FavoriteSourceProvider)
+		if !ok {
+			continue
+		}
+		raw[id] = provider.FavoriteSources()
+		ids = append(ids, id)
+	}
+	r.mu.RUnlock()
+
+	sort.Strings(ids)
+	out := make([]FavoriteSourceEntry, 0)
+	for _, id := range ids {
+		for _, desc := range raw[id] {
+			if strings.TrimSpace(desc.ID) == "" {
+				continue
+			}
+			out = append(out, FavoriteSourceEntry{PluginID: id, Desc: desc})
+		}
+	}
+	return out
+}
+
+// LookupFavoriteSource 取一个收藏来源提供方（**不管启停**；宿主调用前再单独校验启用位与授权）。
+func (r *Registry) LookupFavoriteSource(pluginID, sourceID string) (FavoriteSourceProvider, FavoriteSourceDescriptor, bool) {
+	r.mu.RLock()
+	p, ok := r.plugins[pluginID]
+	r.mu.RUnlock()
+	if !ok {
+		return nil, FavoriteSourceDescriptor{}, false
+	}
+	provider, ok := p.(FavoriteSourceProvider)
+	if !ok {
+		return nil, FavoriteSourceDescriptor{}, false
+	}
+	for _, desc := range provider.FavoriteSources() {
+		if desc.ID == sourceID {
+			return provider, desc, true
+		}
+	}
+	return nil, FavoriteSourceDescriptor{}, false
+}
+
+// MCPTools 全部**已启用**插件声明的 MCP 工具（按 pluginID/id 稳定排序）。
+func (r *Registry) MCPTools() []MCPToolEntry {
+	r.mu.RLock()
+	ids := make([]string, 0, len(r.plugins))
+	raw := make(map[string][]MCPToolDescriptor, len(r.plugins))
+	for id, p := range r.plugins {
+		if !r.enabled[id] {
+			continue
+		}
+		provider, ok := p.(MCPToolProvider)
+		if !ok {
+			continue
+		}
+		raw[id] = provider.MCPTools()
+		ids = append(ids, id)
+	}
+	r.mu.RUnlock()
+
+	sort.Strings(ids)
+	out := make([]MCPToolEntry, 0)
+	for _, id := range ids {
+		for _, desc := range raw[id] {
+			if strings.TrimSpace(desc.ID) == "" {
+				continue
+			}
+			out = append(out, MCPToolEntry{PluginID: id, Desc: desc})
+		}
+	}
+	return out
+}
+
+// LookupMCPTool 取一个 MCP 工具提供方（**不管启停**）。
+func (r *Registry) LookupMCPTool(pluginID, toolID string) (MCPToolProvider, MCPToolDescriptor, bool) {
+	r.mu.RLock()
+	p, ok := r.plugins[pluginID]
+	r.mu.RUnlock()
+	if !ok {
+		return nil, MCPToolDescriptor{}, false
+	}
+	provider, ok := p.(MCPToolProvider)
+	if !ok {
+		return nil, MCPToolDescriptor{}, false
+	}
+	for _, desc := range provider.MCPTools() {
+		if desc.ID == toolID {
+			return provider, desc, true
+		}
+	}
+	return nil, MCPToolDescriptor{}, false
+}
+
+// SearchProviders 全部**已启用**插件声明的搜索来源（按 pluginID/id 稳定排序）。
+func (r *Registry) SearchProviders() []SearchProviderEntry {
+	r.mu.RLock()
+	ids := make([]string, 0, len(r.plugins))
+	raw := make(map[string][]SearchProviderInfo, len(r.plugins))
+	for id, p := range r.plugins {
+		if !r.enabled[id] {
+			continue
+		}
+		provider, ok := p.(SearchProvider)
+		if !ok {
+			continue
+		}
+		raw[id] = provider.SearchProviders()
+		ids = append(ids, id)
+	}
+	r.mu.RUnlock()
+
+	sort.Strings(ids)
+	out := make([]SearchProviderEntry, 0)
+	for _, id := range ids {
+		for _, info := range raw[id] {
+			if strings.TrimSpace(info.ID) == "" {
+				continue
+			}
+			out = append(out, SearchProviderEntry{PluginID: id, Info: info})
+		}
+	}
+	return out
+}
+
+// LookupSearchProvider 取一个搜索提供方（**不管启停**）。
+func (r *Registry) LookupSearchProvider(pluginID, providerID string) (SearchProvider, SearchProviderInfo, bool) {
+	r.mu.RLock()
+	p, ok := r.plugins[pluginID]
+	r.mu.RUnlock()
+	if !ok {
+		return nil, SearchProviderInfo{}, false
+	}
+	provider, ok := p.(SearchProvider)
+	if !ok {
+		return nil, SearchProviderInfo{}, false
+	}
+	for _, info := range provider.SearchProviders() {
+		if info.ID == providerID {
+			return provider, info, true
+		}
+	}
+	return nil, SearchProviderInfo{}, false
 }

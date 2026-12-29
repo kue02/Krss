@@ -19,6 +19,26 @@ const PermissionSyncSource = "sync.source"
 // 契约类型见 sdk/plugin/translate.go。
 const PermissionTranslateText = "translate.text"
 
+// PermissionFavoritesSync 「提供收藏来源并拉取收藏」——允许插件声明收藏来源描述、
+// 并响应宿主对其收藏条目的分页拉取。只读侧（不取消收藏）。契约见 favorite_source.go。
+const PermissionFavoritesSync = "favorites.sync"
+
+// PermissionFavoritesWrite 「取消收藏」——允许插件响应宿主对其收藏来源的取消收藏请求。
+// 与 PermissionFavoritesSync 拆开：读收藏与写（删）收藏是两道独立授权。契约见 favorite_source.go。
+const PermissionFavoritesWrite = "favorites.write"
+
+// PermissionThemeRead 「读取主题库」——允许插件列出 / 读取宿主导入主题库条目。
+// 删除主题仍走 PermissionThemeWrite（theme.write）。契约见 theme_host.go。
+const PermissionThemeRead = "theme:read"
+
+// PermissionMCPTool 「提供 MCP 工具」——允许插件声明并响应宿主 MCP 出站工具调用。
+// 契约见 mcp_tool.go。
+const PermissionMCPTool = "mcp.tool"
+
+// PermissionSearchProvider 「提供搜索扩展结果」——允许插件在宿主条目搜索之外补充
+// 结果 / 建议。契约见 search.go。
+const PermissionSearchProvider = "search.provider"
+
 // permissionEntry 词表单一出处：顺序即 PermissionWords() 的排序。
 // 加词只在这里加一行（词 + 中英说明），IsValidPermission / PermissionWords /
 // PermissionDescription 全部从这张表派生，不再另抄。
@@ -44,8 +64,13 @@ var permissionTable = []permissionEntry{
 	{PermissionPublicHTTP, PermissionText{Zh: "提供匿名公开只读路由（由宿主限流并转发）", En: "Serve public read-only routes (rate-limited and proxied by host)"}},
 	{PermissionRemoteAccess, PermissionText{Zh: "提供远程访问（把 Krss 通过隧道开放到外网 / Tailnet）", En: "Provide remote access (expose Krss through a tunnel)"}},
 	{PermissionThemeWrite, PermissionText{Zh: "写入主题（应用 VS Code 配色）", En: "Write themes (apply VS Code color themes)"}},
+	{PermissionThemeRead, PermissionText{Zh: "读取主题库（列出 / 读取导入主题）", En: "Read theme library (list / read imported themes)"}},
 	{PermissionSyncSource, PermissionText{Zh: "作为外部同步源（拉取订阅与条目、回写已读/星标状态）", En: "Act as an external sync source (pull feeds & entries, write back read/starred state)"}},
 	{PermissionTranslateText, PermissionText{Zh: "作为翻译通道（接收待翻译文本并返回译文）", En: "Act as a translation channel (receive texts and return translations)"}},
+	{PermissionFavoritesSync, PermissionText{Zh: "提供收藏来源并拉取收藏（只读）", En: "Provide a favorite source and pull favorites (read-only)"}},
+	{PermissionFavoritesWrite, PermissionText{Zh: "取消其收藏来源的收藏", En: "Unfavorite items from its favorite source"}},
+	{PermissionMCPTool, PermissionText{Zh: "提供 MCP 工具（声明工具并响应调用）", En: "Provide MCP tools (declare tools and respond to calls)"}},
+	{PermissionSearchProvider, PermissionText{Zh: "提供搜索扩展结果 / 建议", En: "Provide supplementary search results or suggestions"}},
 	{PermissionUICustom, PermissionText{Zh: "自绘界面面板", En: "Custom UI panels"}},
 }
 
