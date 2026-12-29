@@ -24,8 +24,21 @@ func publishEntryStateEvent(read bool, eventRead, eventUnread string, entryIDs [
 	if read {
 		name = eventRead
 	}
+	// 契约：EntryIDs 为去重后的列表（保持首次出现顺序）；nil / 空保持 nil。
+	var uniqueIDs []int64
+	if len(entryIDs) > 0 {
+		seen := make(map[int64]struct{}, len(entryIDs))
+		uniqueIDs = make([]int64, 0, len(entryIDs))
+		for _, id := range entryIDs {
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			uniqueIDs = append(uniqueIDs, id)
+		}
+	}
 	payload := plugin.EventEntriesStatePayload{
-		EntryIDs: entryIDs,
+		EntryIDs: uniqueIDs,
 		FeedID:   feedID,
 		FolderID: folderID,
 		All:      all,
@@ -34,15 +47,62 @@ func publishEntryStateEvent(read bool, eventRead, eventUnread string, entryIDs [
 }
 
 func publishFeedEvent(name string, feed model.Feed) {
-	emitPluginEvent(name, plugin.EventFeedPayload{Feed: feed})
+	emitPluginEvent(name, plugin.EventFeedPayload{Feed: sanitizeFeedForEvent(feed)})
 }
 
 func publishFolderEvent(name string, folder model.Folder) {
-	emitPluginEvent(name, plugin.EventFolderPayload{Folder: folder})
+	emitPluginEvent(name, plugin.EventFolderPayload{Folder: sanitizeFolderForEvent(folder)})
 }
 
 func publishFilterEvent(name string, filter model.Filter) {
-	emitPluginEvent(name, plugin.EventFilterPayload{Filter: filter})
+	emitPluginEvent(name, plugin.EventFilterPayload{Filter: sanitizeFilterForEvent(filter)})
+}
+
+// sanitizeFeedForEvent 事件载荷只保留公开安全字段：订阅里的代理密码/用户名、MCP 连接配置、
+// 同步源插件额外字段（可能含远端密钥）与抓取错误详情（可能带鉴权 URL）一律剥离，不外发给订阅者。
+// 代理的类型/主机/端口保留，便于插件知道订阅配置变了，但不含凭证。
+func sanitizeFeedForEvent(feed model.Feed) model.Feed {
+	if feed.ProxyConfig != nil {
+		pc := *feed.ProxyConfig
+		pc.Username = ""
+		pc.Password = ""
+		feed.ProxyConfig = &pc
+	}
+	feed.MCPConfig = nil
+	feed.SyncFields = nil
+	feed.ErrorMessage = nil
+	return feed
+}
+
+// sanitizeFolderForEvent 同 feed：剥离文件夹级代理覆盖里的用户名/密码。
+func sanitizeFolderForEvent(folder model.Folder) model.Folder {
+	if folder.ProxyConfig != nil {
+		pc := *folder.ProxyConfig
+		pc.Username = ""
+		pc.Password = ""
+		folder.ProxyConfig = &pc
+	}
+	return folder
+}
+
+// sanitizeFilterActionsForEvent 事件载荷里的规则动作：剥离 webhook 地址（可能带 token）与
+// 插件动作的私有配置（可能是密钥/回调地址），只保留插件名 + 动作名。
+func sanitizeFilterActionsForEvent(a model.FilterActions) model.FilterActions {
+	a.WebhookURL = ""
+	if len(a.PluginActions) > 0 {
+		refs := make([]model.PluginActionRef, len(a.PluginActions))
+		for i, ref := range a.PluginActions {
+			refs[i] = model.PluginActionRef{Plugin: ref.Plugin, Action: ref.Action}
+		}
+		a.PluginActions = refs
+	}
+	return a
+}
+
+func sanitizeFilterForEvent(filter model.Filter) model.Filter {
+	filter.Actions = sanitizeFilterActionsForEvent(filter.Actions)
+	filter.LastError = nil
+	return filter
 }
 
 // int64PtrValue 安全解引用可空 id（nil → 0）。

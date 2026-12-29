@@ -225,6 +225,10 @@ func (c *RemoteClient) deliverLifecycle(ctx context.Context, ev LifecycleEvent) 
 		Error string `json:"error"`
 	}
 	if err := c.do(ctx, http.MethodPost, RouteLifecycle, ev, &out); err != nil {
+		// 旧版 SDK 没有 /lifecycle 端点（404）：视为插件未实现钩子，不当作错误刷日志。
+		if isNotFound(err) {
+			return nil
+		}
 		return err
 	}
 	if out.Error != "" {

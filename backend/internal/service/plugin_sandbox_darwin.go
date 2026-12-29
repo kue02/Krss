@@ -41,7 +41,7 @@ func sandboxExecAvailable() bool {
 // 全部内容读写），最后重新放行插件自身目录（含 .home / tmp / socket / settings.json）。
 // 子进程派生由 deny process-fork 封死。
 //
-// remoteAccess=false（普通插件，既有口径，profile 逐字节保持不变）：
+// remoteAccess=false（普通插件）：
 // 网络封死回环出站与 TCP 入站，只放行自身 plugin.sock 的 Unix socket 供宿主 RPC；
 // 公网直连保留（官方 bark 推送 / B 站扫码登录直接用 net/http，不走宿主 /net）。
 //

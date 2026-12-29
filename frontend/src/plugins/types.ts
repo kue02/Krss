@@ -74,6 +74,7 @@ export interface PluginDiagnostics {
     id: string;
     name: string;
     version: string;
+    sdkVersion?: string;
     builtin: boolean;
     enabled: boolean;
     transport: string;

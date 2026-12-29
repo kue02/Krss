@@ -3293,6 +3293,8 @@ definitions:
         type: string
       reviewed:
         type: boolean
+      sdkVersion:
+        type: string
       source:
         type: string
       tier:

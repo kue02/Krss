@@ -114,7 +114,9 @@
 | `refresh.done` | 一轮刷新结束（携带新 / 更新 / 失败摘要）。 |
 | `filter.matched` | 过滤规则命中一条条目并记账后。 |
 
-「全部已读」这类按范围操作会发 `entry.read`，载荷 `all=true` 且 `entryIds` 为空，范围由 `feedId` / `folderId` 表示（0 = 不限定）。宿主不提供单条 `entry.deleted` 事件（没有单条删除入口，删除订阅/文件夹带来的级联删除见 `feed.deleted` / `folder.deleted`）。
+「全部已读」这类按范围操作会发 `entry.read`，载荷 `all=true` 且 `entryIds` 为空，范围由 `feedId` / `folderId` 表示（0 = 不限定）；`entryIds` 自动去重。单条星标事件若未查订阅则 `feedId` 可能为 0。宿主不提供单条 `entry.deleted` 事件（没有单条删除入口，删除订阅/文件夹带来的级联删除见 `feed.deleted` / `folder.deleted`）。
+
+**覆盖边界**：事件覆盖用户/服务层 API 触发的变更（含新建订阅首抓失败分支，且 `feed.created` 先于首批 `entry.created`）；OPML 导入、备份恢复、规则引擎派生动作、MCP/同步源拉取回写等批量/派生路径不逐条发事件；文件夹批量改类型只发 `folder.updated`，不逐个子订阅发 `feed.updated`。事件载荷统一脱敏：不含代理用户名/密码、MCP 配置、同步字段、抓取错误详情、webhook 地址、插件动作私有配置与规则 lastError。
 
 事件载荷结构与 `EventHandler` 接口见 [go-api.md](go-api.md) 的「宿主事件订阅」。
 

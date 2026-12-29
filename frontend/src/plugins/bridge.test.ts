@@ -964,8 +964,31 @@ describe("createPluginBridge · 沙箱桥原语（clipboard / external / file）
     );
   });
 
-  it("plugin:external.open 只放行 http/https 并以 noopener,noreferrer 打开", async () => {
-    const open = vi.fn(() => ({}) as Window);
+  it("plugin:clipboard.write 优先 navigator.clipboard.writeText（成功时不走 execCommand 回退）", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
+    const { bridge, frame } = setup();
+    bridge.handleMessage(
+      pluginMessage("plugin:clipboard.write", { id: "c0", text: "hello" }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:data.result", payload: { id: "c0", value: true } },
+        "*",
+      ),
+    );
+    expect(writeText).toHaveBeenCalledWith("hello");
+    expect(execCommand).not.toHaveBeenCalled();
+  });
+
+  it("plugin:external.open 只放行 http/https 并以 noopener,noreferrer 打开（返回 null 也视为成功）", async () => {
+    // 按 HTML 规范，带 noopener 的 window.open 一律返回 null；不能因此判失败。
+    const open = vi.fn(() => null);
     Object.defineProperty(window, "open", { value: open, configurable: true });
     const { bridge, frame } = setup();
     bridge.handleMessage(
@@ -995,11 +1018,20 @@ describe("createPluginBridge · 沙箱桥原语（clipboard / external / file）
   });
 
   it("plugin:file.save 触发 Blob 下载并清洗文件名；超 10MiB 拒绝", async () => {
-    const createObjectURL = vi.fn(() => "blob:mock");
+    let savedBlob: Blob | null = null;
+    const createObjectURL = vi.fn((blob: Blob) => {
+      savedBlob = blob;
+      return "blob:mock";
+    });
     const revokeObjectURL = vi.fn();
     Object.defineProperty(URL, "createObjectURL", { value: createObjectURL, configurable: true });
     Object.defineProperty(URL, "revokeObjectURL", { value: revokeObjectURL, configurable: true });
-    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const downloads: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      downloads.push(this.download);
+    });
     const { bridge, frame } = setup();
     bridge.handleMessage(
       pluginMessage(
@@ -1016,6 +1048,8 @@ describe("createPluginBridge · 沙箱桥原语（clipboard / external / file）
     );
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(click).toHaveBeenCalledTimes(1);
+    expect(downloads).toEqual(["a_b_.md"]);
+    expect((savedBlob as Blob | null)?.type).toBe("text/markdown");
 
     const big = "x".repeat(10 * 1024 * 1024 + 1);
     bridge.handleMessage(

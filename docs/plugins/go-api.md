@@ -397,12 +397,16 @@ type LifecycleEvent struct {
 - 触发口径：首次启用 = `install`；版本变化后启用（含市场更新后自动启用）= `upgrade{FromVersion, ToVersion}`；同版本再次启用 = `enable`；停用前 = `disable`；卸载且进程在跑 = `uninstall`（停用态卸载不拉起进程跑钩子）。
 - 版本记录在宿主 settings 表内部键 `plugin-lifecycle.<id>`（不污染 `plugin.<id>.*` 设置；卸载时清）；`upgrade` 先更新记录再派发。
 - 超时：install / upgrade / enable 10s，disable / uninstall 5s；与请求 ctx 解耦（`WithoutCancel`）。钩子出错只记 warning，不阻断启停 / 卸载。
+- 口径补充：disable / uninstall 以「派发瞬间插件处于启用态」为准（不要求之前记录过版本）；市场更新（Archive 停旧进程）只在新进程就绪后派发一次 `upgrade{FromVersion,ToVersion}`，不会额外派发 `disable`，清理旧状态请放在 upgrade 钩子里做迁移。
+- 旧版 SDK（无 `/lifecycle` 路由，回 404）由 SDK 适配层视为未实现钩子（no-op），不记 warning。
+- 版本号口径：外部插件的 `Version` 统一以磁盘 `plugin.json`（`Decorate` 覆盖）为信任边界，不采信插件进程 `/meta` 自报；依赖校验、诊断与生命周期 upgrade 判定因此一致；启动按必选依赖拓扑序拉起启用插件，依赖未启用 / 成环时按 id 兜底启动，不阻断其他插件。
 
 ## 持久数据目录 DataDir
 
 - 外部插件启动时宿主准备 `<dataDir>/plugin-data/<id>/`（`0700`）并把绝对路径注入环境变量 `KRSS_PLUGIN_DATA_DIR`；SDK 提供 `plugin.DataDir()`（环境变量缺失时返回空串，插件应回落到自己的目录）。
 - 位于安装目录之外：市场更新会归档重装安装目录，数据目录原样保留；卸载时宿主删除该目录。
 - 宿主 Go 实现可用 `PluginHost.DataDir(id)` 取同一路径；诊断接口 `GET /api/plugins/:id/diagnostics` 的 `storage.dataDirBytes` 为目录占用。
+- 宿主数据目录布局：`<dataDir>/plugin-data/<id>/`；Darwin 沙箱 profile 拒绝数据目录/家目录后仅追加放行本插件自己的 `plugin-data/<id>`，其他插件目录仍被拒（单测见 `plugin_host_capabilities_test.go`）。
 
 ## 收藏来源 FavoriteSourceProvider
 

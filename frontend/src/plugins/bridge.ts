@@ -610,16 +610,24 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
         }
       }
       if (typeof document === "undefined") throw new Error("clipboard is not available");
+      // 回退用临时 textarea 会抢焦点：记下原焦点并在 finally 恢复，避免破坏插件/设置弹窗焦点陷阱。
+      const previousFocus =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
       const area = document.createElement("textarea");
-      area.value = text;
-      area.setAttribute("readonly", "");
-      area.style.position = "fixed";
-      area.style.top = "-1000px";
-      area.style.opacity = "0";
-      document.body.appendChild(area);
-      area.select();
-      const copied = typeof document.execCommand === "function" && document.execCommand("copy");
-      document.body.removeChild(area);
+      let copied = false;
+      try {
+        area.value = text;
+        area.setAttribute("readonly", "");
+        area.style.position = "fixed";
+        area.style.top = "-1000px";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        copied = typeof document.execCommand === "function" && document.execCommand("copy");
+      } finally {
+        area.remove();
+        previousFocus?.focus({ preventScroll: true });
+      }
       if (!copied) throw new Error("clipboard write was rejected");
       reply({ value: true });
     } catch (error) {
@@ -637,11 +645,11 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
       return;
     }
     try {
-      const opened =
-        typeof window !== "undefined" ? window.open(raw, "_blank", "noopener,noreferrer") : null;
-      if (!opened) {
-        reply({ error: "popup blocked by the browser" });
-        return;
+      // 规范：带 noopener 时 window.open 无论成功与否都返回 null，不能拿返回值判断是否被拦截
+      // （现代浏览器一律返回 null）。这里只负责发起打开，拦截与否交给浏览器 UI；
+      // 抛异常（如环境不支持）才回错误。
+      if (typeof window !== "undefined") {
+        window.open(raw, "_blank", "noopener,noreferrer");
       }
       reply({ value: true });
     } catch (error) {

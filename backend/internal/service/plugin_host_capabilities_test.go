@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -286,15 +287,18 @@ func TestPluginChildEnvDataDir(t *testing.T) {
 // ---- 宿主事件发射（新事件目录） ----
 
 type captureEventPublisher struct {
-	mu     sync.Mutex
-	events []plugin.Event
-	active bool
+	mu      sync.Mutex
+	events  []plugin.Event
+	payload []string
+	active  bool
 }
 
 func (p *captureEventPublisher) Publish(name string, payload any) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.events = append(p.events, plugin.Event{Name: name, Payload: []byte(name)})
+	raw, _ := json.Marshal(payload)
+	p.events = append(p.events, plugin.Event{Name: name, Payload: raw})
+	p.payload = append(p.payload, string(raw))
 }
 func (p *captureEventPublisher) Active() bool { return p.active }
 func (p *captureEventPublisher) take() []plugin.Event {
@@ -302,6 +306,16 @@ func (p *captureEventPublisher) take() []plugin.Event {
 	defer p.mu.Unlock()
 	out := append([]plugin.Event(nil), p.events...)
 	p.events = nil
+	p.payload = nil
+	return out
+}
+
+func (p *captureEventPublisher) takeRaw() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := append([]string(nil), p.payload...)
+	p.events = nil
+	p.payload = nil
 	return out
 }
 
@@ -342,6 +356,74 @@ func TestEmitPluginEventsHelpers(t *testing.T) {
 	publishFeedEvent(plugin.EventFeedDeleted, model.Feed{ID: 1})
 	require.Empty(t, pub.take())
 }
+
+// TestPluginEventPayloadsStripCredentials 事件载荷不得带出订阅代理口令、MCP 配置、同步字段、
+// 抓取错误详情与规则 webhook/插件动作私有配置（文档承诺「载荷只含公开安全字段」）。
+func TestPluginEventPayloadsStripCredentials(t *testing.T) {
+	pub := &captureEventPublisher{active: true}
+	SetPluginEventBus(pub)
+	t.Cleanup(func() { SetPluginEventBus(nil) })
+
+	feed := model.Feed{
+		ID:    7,
+		Title: "demo",
+		ProxyMode: func() *model.ProxyMode {
+			m := model.ProxyModeProxy
+			return &m
+		}(),
+		ProxyConfig:  &model.ProxyOverrideConfig{Type: "http", Host: "proxy.local", Port: 8080, Username: "SECRET-PROXY-USER", Password: "SECRET-PROXY-PASS"},
+		MCPConfig:    capStrPtr("SECRET-MCP-CONFIG"),
+		SyncFields:   map[string]string{"token": "SECRET-SYNC-TOKEN"},
+		ErrorMessage: capStrPtr("SECRET-ERROR-URL"),
+	}
+	folder := model.Folder{
+		ID:          3,
+		Name:        "folder",
+		ProxyConfig: &model.ProxyOverrideConfig{Type: "http", Host: "fproxy.local", Port: 8081, Username: "SECRET-FOLDER-USER", Password: "SECRET-FOLDER-PASS"},
+	}
+	filter := model.Filter{
+		ID:        9,
+		Name:      "rule",
+		LastError: capStrPtr("SECRET-LAST-ERROR"),
+		Actions: model.FilterActions{
+			Webhook:    true,
+			WebhookURL: "https://hook.example/SECRET-WEBHOOK",
+			PluginActions: []model.PluginActionRef{
+				{Plugin: "bark", Action: "push", Config: map[string]string{"device_key": "SECRET-ACTION-KEY"}},
+			},
+		},
+	}
+	publishFeedEvent(plugin.EventFeedUpdated, feed)
+	publishFolderEvent(plugin.EventFolderUpdated, folder)
+	publishFilterEvent(plugin.EventFilterUpdated, filter)
+	publishEntryStateEvent(true, plugin.EventEntryRead, plugin.EventEntryUnread, []int64{1, 2, 1, 3}, 7, 0, false)
+
+	raw := pub.takeRaw()
+	require.Len(t, raw, 4)
+	all := strings.Join(raw, "\n")
+	for _, secret := range []string{
+		"SECRET-PROXY-USER", "SECRET-PROXY-PASS", "SECRET-MCP-CONFIG", "SECRET-SYNC-TOKEN", "SECRET-ERROR-URL",
+		"SECRET-FOLDER-USER", "SECRET-FOLDER-PASS", "SECRET-LAST-ERROR", "SECRET-WEBHOOK", "SECRET-ACTION-KEY",
+	} {
+		require.NotContains(t, all, secret)
+	}
+	// 非敏感结构仍保留：代理 host / 端口，规则动作的插件名 + 动作名。
+	require.Contains(t, raw[0], "proxy.local")
+	require.Contains(t, raw[0], "8080")
+	require.Contains(t, raw[1], "fproxy.local")
+	require.Contains(t, raw[2], `"plugin":"bark"`)
+	require.Contains(t, raw[2], `"action":"push"`)
+	// 条目 id 去重（保持首次出现顺序）。
+	require.Contains(t, raw[3], `"entryIds":[1,2,3]`)
+
+	// 深拷贝：脱敏不应改写调用方持有的原始结构（凭证仍在，供宿主自身使用）。
+	require.Equal(t, "SECRET-PROXY-PASS", feed.ProxyConfig.Password)
+	require.Equal(t, "SECRET-FOLDER-PASS", folder.ProxyConfig.Password)
+	require.Equal(t, "https://hook.example/SECRET-WEBHOOK", filter.Actions.WebhookURL)
+	require.Equal(t, "SECRET-ACTION-KEY", filter.Actions.PluginActions[0].Config["device_key"])
+}
+
+func capStrPtr(s string) *string { return &s }
 
 // ---- 诊断日志尾部 ----
 

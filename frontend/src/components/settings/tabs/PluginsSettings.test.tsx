@@ -2552,3 +2552,98 @@ describe("设置 → 插件 · 依赖与诊断（宿主能力补齐）", () => {
     expect(screen.getByText("plugins.diag_perm_none")).toBeTruthy();
   });
 });
+
+describe("设置 → 插件 · 诊断弹窗竞态与复制下载", () => {
+  function diagFor(id: string, hostVersion: string) {
+    return {
+      generatedAt: "2026-12-30T00:00:00Z",
+      hostVersion,
+      sdkVersion: "0.1.7",
+      plugin: {
+        id,
+        name: id.toUpperCase(),
+        version: "0.1.0",
+        sdkVersion: "0.1.5",
+        builtin: false,
+        enabled: true,
+        transport: "http",
+        tier: "external",
+        source: "local",
+        reviewed: false,
+      },
+      runtime: { running: true, restarts: 0, crashed: false },
+      compatibility: { compatible: true },
+      permissions: {
+        declared: [],
+        granted: [],
+        missing: [],
+        unknown: [],
+        hostsDeclared: [],
+        hostsGranted: [],
+        hostsMissing: [],
+      },
+      replaces: { declared: [], granted: [], unknown: [] },
+      dependencies: [],
+      storage: { installSizeBytes: 100, dataDirBytes: 0 },
+      logTail: "",
+      logTruncated: false,
+    };
+  }
+
+  it("快速切换插件时丢弃晚到的旧响应（标题 B、内容不变成 A）", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ id: "pa", name: "A 插件" }),
+      plugin({ id: "pb", name: "B 插件" }),
+    ]);
+    let resolveA!: (v: unknown) => void;
+    let resolveB!: (v: unknown) => void;
+    mocks.fetchPluginDiagnostics.mockImplementation((id: string) =>
+      id === "pa"
+        ? new Promise((r) => (resolveA = r))
+        : new Promise((r) => (resolveB = r)),
+    );
+    render(<PluginsSettings />);
+    fireEvent.click(await screen.findByTestId("plugin-diagnostics-button-pa"));
+    await waitFor(() => expect(mocks.fetchPluginDiagnostics).toHaveBeenCalledWith("pa"));
+    fireEvent.click(screen.getByTestId("plugin-diagnostics-button-pb"));
+    await waitFor(() => expect(mocks.fetchPluginDiagnostics).toHaveBeenCalledWith("pb"));
+
+    resolveB(diagFor("pb", "2.0.0"));
+    expect(await screen.findByText("2.0.0")).toBeTruthy();
+    resolveA(diagFor("pa", "1.0.0"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText("2.0.0")).toBeTruthy();
+    expect(screen.queryByText("1.0.0")).toBeNull();
+  });
+
+  it("复制诊断走剪贴板并显示已复制；下载 JSON 触发文件下载", async () => {
+    mocks.fetchPlugins.mockResolvedValue([plugin({ id: "demo", name: "Demo 插件" })]);
+    mocks.fetchPluginDiagnostics.mockResolvedValue(diagFor("demo", "1.5.0"));
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const createObjectURL = vi.fn(() => "blob:diag");
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", { value: createObjectURL, configurable: true });
+    Object.defineProperty(URL, "revokeObjectURL", { value: revokeObjectURL, configurable: true });
+    const downloads: string[] = [];
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        downloads.push(this.download);
+      });
+
+    render(<PluginsSettings />);
+    fireEvent.click(await screen.findByTestId("plugin-diagnostics-button-demo"));
+    expect(await screen.findByTestId("plugin-diagnostics-content")).toBeTruthy();
+    fireEvent.click(screen.getByText("plugins.diag_copy"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copiedText = String(writeText.mock.calls[0]?.[0] ?? "");
+    expect(copiedText).toContain('"hostVersion": "1.5.0"');
+    await waitFor(() => expect(screen.getByText("plugins.diag_copied")).toBeTruthy());
+
+    fireEvent.click(screen.getByText("plugins.diag_download"));
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(downloads).toEqual(["krss-plugin-demo-diagnostics.json"]);
+    click.mockRestore();
+  });
+});

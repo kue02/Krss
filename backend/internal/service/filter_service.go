@@ -909,7 +909,7 @@ func (s *filterService) ApplyToEntries(ctx context.Context, feed model.Feed, ent
 			// webhook / 插件动作是「要出网」的动作：异步投递，结果写回规则的 last_error
 			entry.ID = entryID
 			PluginEventBusFn().Publish(plugin.EventFilterMatched, plugin.EventFilterMatchedPayload{
-				Feed: feed, Entry: entry, FilterID: filter.ID, Actions: effective,
+				Feed: sanitizeFeedForEvent(feed), Entry: entry, FilterID: filter.ID, Actions: sanitizeFilterActionsForEvent(effective),
 			})
 			s.dispatchWebhook(ctx, filter, feed, entry, effective, now)
 			s.dispatchPluginActions(ctx, filter, feed, entry, effective, now)

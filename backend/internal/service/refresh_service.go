@@ -443,11 +443,12 @@ func (s *refreshService) publishEntryEvent(ctx context.Context, eventName string
 	if f, err := s.feeds.GetByID(ctx, feedID); err == nil {
 		feed = f
 	}
+	feed = sanitizeFeedForEvent(feed)
 	if eventName == plugin.EventEntryUpdated {
-		bus.Publish(plugin.EventEntryUpdated, plugin.EventEntryUpdatedPayload{Feed: feed, Entry: entry})
+		bus.Publish(plugin.EventEntryUpdated, plugin.EventEntryUpdatedPayload{Feed: sanitizeFeedForEvent(feed), Entry: entry})
 		return
 	}
-	bus.Publish(plugin.EventEntryCreated, plugin.EventEntryCreatedPayload{Feed: feed, Entry: entry})
+	bus.Publish(plugin.EventEntryCreated, plugin.EventEntryCreatedPayload{Feed: sanitizeFeedForEvent(feed), Entry: entry})
 }
 
 // fetchRequestPipeline 咨询 fetch.request 阶段插件：改写 URL / 请求头，或跳过本次抓取。

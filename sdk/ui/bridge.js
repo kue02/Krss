@@ -545,7 +545,7 @@
 
     /**
      * 用系统浏览器打开外部链接：Promise<true>。只接受 http/https 绝对地址，
-     * 宿主以 noopener,noreferrer 打开新标签；非法 scheme 或被浏览器拦截时 reject。
+     * 宿主以 noopener,noreferrer 打开新标签；非法 scheme 时 reject（浏览器拦截弹窗不报错）。
      */
     openExternal: function (url) {
       return request("plugin:external.open", { url: requireText("url", url) });

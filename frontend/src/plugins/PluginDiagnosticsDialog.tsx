@@ -51,30 +51,38 @@ export function PluginDiagnosticsDialog({
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 请求序号：快速切换/关闭插件时，晚到的旧响应不得覆盖当前弹窗（标题 B、内容 A）。
+  const requestSeq = useRef(0);
 
   const pluginId = plugin?.id ?? "";
 
   const load = useCallback(async (id: string) => {
     if (!id) return;
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
     setCopyError(null);
     try {
       const diag = await fetchPluginDiagnostics(id);
+      if (seq !== requestSeq.current) return;
       setData(diag);
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       setData(null);
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    // 失效掉上一个插件的在途请求（关闭弹窗时也要失效）。
+    requestSeq.current += 1;
     setData(null);
     setError(null);
     setCopied(false);
     setCopyError(null);
+    setLoading(false);
     if (!pluginId) return;
     void load(pluginId);
   }, [pluginId, load]);
@@ -186,7 +194,7 @@ export function PluginDiagnosticsDialog({
               ) : error ? (
                 <div className="space-y-2.5 py-2">
                   <p role="alert" className="text-xs text-destructive">
-                    {t("plugins.diag_load_failed")}：{error}
+                    {t("plugins.diag_load_failed")}: {error}
                   </p>
                   <Button
                     size="sm"
@@ -208,11 +216,20 @@ export function PluginDiagnosticsDialog({
                       <OverviewRow label={t("plugins.diag_plugin_version")}>
                         {data.plugin.version ? `v${data.plugin.version}` : "—"}
                       </OverviewRow>
+                      {data.plugin.sdkVersion && (
+                        <OverviewRow label={t("plugins.diag_plugin_sdk_version")}>
+                          {data.plugin.sdkVersion}
+                        </OverviewRow>
+                      )}
                       <OverviewRow label={t("plugins.diag_sdk_version")}>
                         {data.sdkVersion || "—"}
                       </OverviewRow>
                       <OverviewRow label={t("plugins.diag_source")}>
-                        {[data.plugin.tier, data.plugin.source].filter(Boolean).join(" · ") || "—"}
+                        {data.plugin.builtin
+                          ? t("plugins.diag_transport_builtin")
+                          : [data.plugin.tier, data.plugin.source, data.plugin.repo]
+                              .filter(Boolean)
+                              .join(" · ") || "—"}
                       </OverviewRow>
                       <OverviewRow label={t("plugins.diag_runtime_status")}>
                         {statusLabel[statusKey]}
@@ -227,7 +244,9 @@ export function PluginDiagnosticsDialog({
                         {data.lifecycleVersion || "—"}
                       </OverviewRow>
                       <OverviewRow label={t("plugins.diag_install_size")}>
-                        {formatBytes(data.storage.installSizeBytes)}
+                        {data.plugin.builtin
+                          ? t("plugins.diag_bundled")
+                          : formatBytes(data.storage.installSizeBytes)}
                       </OverviewRow>
                       <OverviewRow label={t("plugins.diag_data_size")}>
                         {formatBytes(data.storage.dataDirBytes)}
@@ -273,6 +292,34 @@ export function PluginDiagnosticsDialog({
                             className="rounded-md border border-destructive/40 px-1.5 py-0.5 text-[11px] leading-4 text-destructive"
                           >
                             {cap} · {t("plugins.diag_perm_unknown")}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {(data.replaces.declared.length > 0 || data.replaces.unknown.length > 0) && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="text-[11px] text-muted-foreground">
+                          {t("plugins.diag_replaces")}
+                        </span>
+                        {data.replaces.declared.map((rp) => (
+                          <span
+                            key={`replace-${rp}`}
+                            className={cn(
+                              "rounded-md border px-1.5 py-0.5 text-[11px] leading-4",
+                              data.replaces.granted.includes(rp)
+                                ? "border-border/60 bg-secondary/60 text-foreground"
+                                : "border-destructive/40 text-destructive",
+                            )}
+                          >
+                            {rp}
+                          </span>
+                        ))}
+                        {data.replaces.unknown.map((rp) => (
+                          <span
+                            key={`replace-unknown-${rp}`}
+                            className="rounded-md border border-destructive/40 px-1.5 py-0.5 text-[11px] leading-4 text-destructive"
+                          >
+                            {rp} · {t("plugins.diag_perm_unknown")}
                           </span>
                         ))}
                       </div>

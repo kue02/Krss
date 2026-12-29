@@ -292,7 +292,12 @@ func (s *feedService) Add(ctx context.Context, feedURL string, folderID *int64, 
 			ErrorMessage: &errMsg,
 			IsR18:        isR18,
 		}
-		return s.feeds.Create(ctx, feed)
+		created, err := s.feeds.Create(ctx, feed)
+		if err != nil {
+			return model.Feed{}, err
+		}
+		publishFeedEvent(plugin.EventFeedCreated, created)
+		return created, nil
 	}
 
 	finalTitle := strings.TrimSpace(titleOverride)
@@ -323,6 +328,8 @@ func (s *feedService) Add(ctx context.Context, feedURL string, folderID *int64, 
 	}
 
 	logger.Info("feed created", "module", "service", "action", "create", "resource", "feed", "result", "ok", "feed_id", created.ID, "feed_title", created.Title, "host", network.ExtractHost(created.URL))
+	// 先发 feed.created 再发首批条目的 entry.created，保证订阅者收到条目事件时已知道这个订阅。
+	publishFeedEvent(plugin.EventFeedCreated, created)
 
 	// 异步补图标：不阻塞新增订阅的返回；稍后由图标队列下载并回填 icon_path。
 	if s.icons != nil {
@@ -355,7 +362,7 @@ func (s *feedService) Add(ctx context.Context, feedURL string, folderID *int64, 
 			continue
 		}
 		newEntries = append(newEntries, entry)
-		PluginEventBusFn().Publish(plugin.EventEntryCreated, plugin.EventEntryCreatedPayload{Feed: created, Entry: entry})
+		PluginEventBusFn().Publish(plugin.EventEntryCreated, plugin.EventEntryCreatedPayload{Feed: sanitizeFeedForEvent(created), Entry: entry})
 	}
 
 	// 规则引擎挂在入库之后：新订阅的第一批条目也要过一遍
@@ -378,7 +385,6 @@ func (s *feedService) Add(ctx context.Context, feedURL string, folderID *int64, 
 		s.decisionScorer.ScoreNewEntriesAsync(ctx, created, newEntries)
 	}
 
-	publishFeedEvent(plugin.EventFeedCreated, created)
 	return created, nil
 }
 
@@ -448,6 +454,8 @@ func (s *feedService) AddMCP(ctx context.Context, input MCPFeedAddInput) (model.
 	}
 	logger.Info("mcp feed created", "module", "service", "action", "create", "resource", "feed", "result", "ok",
 		"feed_id", created.ID, "feed_title", created.Title, "mcp_server_id", config.ServerID.Int64(), "kind", config.Kind)
+	// 先发 feed.created 再发首批条目事件。
+	publishFeedEvent(plugin.EventFeedCreated, created)
 
 	// 首批条目：立刻拉一次（这条路径与刷新路径共用 MCPService.FetchFeedItems）。
 	// 取数失败不吞：写进该源的 error_message（界面行内红字），订阅行照样建出来。
@@ -458,7 +466,6 @@ func (s *feedService) AddMCP(ctx context.Context, input MCPFeedAddInput) (model.
 		created.ErrorMessage = &errMsg
 		logger.Warn("mcp feed first fetch failed", "module", "service", "action", "fetch", "resource", "feed", "result", "failed",
 			"feed_id", created.ID, "mcp_server_id", config.ServerID.Int64(), "error", fetchErr)
-		publishFeedEvent(plugin.EventFeedCreated, created)
 		return created, nil
 	}
 
@@ -480,7 +487,7 @@ func (s *feedService) AddMCP(ctx context.Context, input MCPFeedAddInput) (model.
 			continue
 		}
 		newEntries = append(newEntries, entry)
-		PluginEventBusFn().Publish(plugin.EventEntryCreated, plugin.EventEntryCreatedPayload{Feed: created, Entry: entry})
+		PluginEventBusFn().Publish(plugin.EventEntryCreated, plugin.EventEntryCreatedPayload{Feed: sanitizeFeedForEvent(created), Entry: entry})
 	}
 
 	// 规则引擎挂在入库之后（与 Add 同一处）：MCP 订阅的第一批条目也要过一遍
@@ -502,7 +509,6 @@ func (s *feedService) AddMCP(ctx context.Context, input MCPFeedAddInput) (model.
 		s.decisionScorer.ScoreNewEntriesAsync(ctx, created, newEntries)
 	}
 
-	publishFeedEvent(plugin.EventFeedCreated, created)
 	return created, nil
 }
 

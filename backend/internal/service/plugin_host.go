@@ -1537,6 +1537,11 @@ func (h *PluginHost) Decorate(items []plugin.CatalogItem) {
 			if manifest, err := h.readManifestLocked(items[i].ID); err == nil {
 				items[i].SDKVersion = manifest.SDKVersion
 				items[i].MinHostVersion = manifest.MinHostVersion
+				// 版本号同属信任边界：依赖门禁 / 诊断 / upgrade 生命周期统一以磁盘 manifest 为准，
+				// 不采信运行中进程 /meta 自报（可能来自旧二进制或与磁盘不一致）。
+				if v := strings.TrimSpace(manifest.Version); v != "" {
+					items[i].Version = v
+				}
 			}
 		}
 		p, ok := h.procs[items[i].ID]

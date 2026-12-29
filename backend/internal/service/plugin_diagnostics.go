@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -39,16 +40,17 @@ type PluginDiagnostics struct {
 }
 
 type PluginDiagnosticsPlugin struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Version   string `json:"version"`
-	Builtin   bool   `json:"builtin"`
-	Enabled   bool   `json:"enabled"`
-	Transport string `json:"transport"`
-	Tier      string `json:"tier,omitempty"`
-	Source    string `json:"source,omitempty"`
-	Repo      string `json:"repo,omitempty"`
-	Reviewed  bool   `json:"reviewed"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Version    string `json:"version"`
+	SDKVersion string `json:"sdkVersion,omitempty"`
+	Builtin    bool   `json:"builtin"`
+	Enabled    bool   `json:"enabled"`
+	Transport  string `json:"transport"`
+	Tier       string `json:"tier,omitempty"`
+	Source     string `json:"source,omitempty"`
+	Repo       string `json:"repo,omitempty"`
+	Reviewed   bool   `json:"reviewed"`
 }
 
 type PluginDiagnosticsRuntime struct {
@@ -86,13 +88,18 @@ type PluginDiagnosticsService interface {
 	PluginDiagnostics(ctx context.Context, pluginID string) (*PluginDiagnostics, error)
 }
 
-// PluginDiagnostics 汇总一个插件的诊断信息（只读；不触发启停、不调用插件）。
+// PluginDiagnostics 汇总一个插件的诊断信息：只读取状态、不写设置/凭证、不主动调用插件；
+// 为与清单接口口径一致会先确保内置/外部插件清单已同步（外部扫描可能启动已启用但尚未运行的插件）。
 func (s *pluginService) PluginDiagnostics(ctx context.Context, id string) (*PluginDiagnostics, error) {
 	if err := s.ensureBuiltin(ctx); err != nil {
 		return nil, err
 	}
 	s.ensureExternal(ctx)
 	items := s.registry.Catalog()
+	if s.host != nil {
+		// 与清单接口同一口径：外部插件的版本 / SDK / minHostVersion 以磁盘 manifest 覆盖。
+		s.host.Decorate(items)
+	}
 	item, ok := findCatalogItem(items, id)
 	if !ok {
 		return nil, ErrPluginNotFound
@@ -102,16 +109,17 @@ func (s *pluginService) PluginDiagnostics(ctx context.Context, id string) (*Plug
 		HostVersion: config.AppVersion,
 		SDKVersion:  plugin.SDKVersion,
 		Plugin: PluginDiagnosticsPlugin{
-			ID:        item.ID,
-			Name:      item.Name,
-			Version:   item.Version,
-			Builtin:   item.Builtin,
-			Enabled:   item.Enabled,
-			Transport: item.Transport,
-			Tier:      item.Tier,
-			Source:    item.Source,
-			Repo:      item.Repo,
-			Reviewed:  item.Reviewed,
+			ID:         item.ID,
+			Name:       item.Name,
+			Version:    item.Version,
+			SDKVersion: item.SDKVersion,
+			Builtin:    item.Builtin,
+			Enabled:    item.Enabled,
+			Transport:  item.Transport,
+			Tier:       item.Tier,
+			Source:     item.Source,
+			Repo:       item.Repo,
+			Reviewed:   item.Reviewed,
 		},
 		Runtime:          PluginDiagnosticsRuntime{},
 		Compatibility:    CheckPluginCompatibility(item.SDKVersion, item.MinHostVersion),
@@ -136,21 +144,24 @@ func (s *pluginService) PluginDiagnostics(ctx context.Context, id string) (*Plug
 		}
 	}
 	if s.grants != nil {
-		if g, err := s.PluginGrants(ctx, id); err == nil {
-			diag.Permissions = PluginDiagnosticsPermission{
-				Declared:      nonNilStrings(g.Declared),
-				Granted:       nonNilStrings(g.Granted),
-				Missing:       nonNilStrings(missingStrings(g.Declared, g.Granted)),
-				Unknown:       nonNilStrings(g.UnknownCapabilities),
-				HostsDeclared: nonNilStrings(g.HostsDeclared),
-				HostsGranted:  nonNilStrings(g.HostsGranted),
-				HostsMissing:  nonNilStrings(missingStrings(g.HostsDeclared, g.HostsGranted)),
-			}
-			diag.Replaces = PluginDiagnosticsReplaces{
-				Declared: nonNilStrings(g.ReplacesDeclared),
-				Granted:  nonNilStrings(g.ReplacesGranted),
-				Unknown:  nonNilStrings(g.UnknownReplaces),
-			}
+		g, err := s.PluginGrants(ctx, id)
+		if err != nil {
+			// 不把「授权读取失败」伪装成「未声明任何权限」，让调用方看到真实错误。
+			return nil, fmt.Errorf("load plugin grants: %w", err)
+		}
+		diag.Permissions = PluginDiagnosticsPermission{
+			Declared:      nonNilStrings(g.Declared),
+			Granted:       nonNilStrings(g.Granted),
+			Missing:       nonNilStrings(missingStrings(g.Declared, g.Granted)),
+			Unknown:       nonNilStrings(g.UnknownCapabilities),
+			HostsDeclared: nonNilStrings(g.HostsDeclared),
+			HostsGranted:  nonNilStrings(g.HostsGranted),
+			HostsMissing:  nonNilStrings(missingStrings(g.HostsDeclared, g.HostsGranted)),
+		}
+		diag.Replaces = PluginDiagnosticsReplaces{
+			Declared: nonNilStrings(g.ReplacesDeclared),
+			Granted:  nonNilStrings(g.ReplacesGranted),
+			Unknown:  nonNilStrings(g.UnknownReplaces),
 		}
 	}
 	if !item.Builtin {

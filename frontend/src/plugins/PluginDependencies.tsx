@@ -14,7 +14,6 @@ export function unresolvedRequiredDependencies(
 /**
  * 依赖区块（已安装卡片展开区 / 诊断弹窗口径一致）：
  * 单列紧凑列表，无依赖声明时由调用方决定是否整块不渲染（诊断弹窗里显示「无依赖」）。
- * `showHeading` 为 false 时只画行（诊断弹窗首行由外层渲染标题）。
  */
 export function PluginDependenciesList({
   dependencies,

@@ -13343,6 +13343,9 @@ const docTemplate = `{
                 "reviewed": {
                     "type": "boolean"
                 },
+                "sdkVersion": {
+                    "type": "string"
+                },
                 "source": {
                     "type": "string"
                 },
