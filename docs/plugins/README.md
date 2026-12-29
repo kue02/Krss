@@ -29,7 +29,7 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 
 第三方作者可以独立建仓发布插件，和官方仓走同一套安装 / 更新流程，唯一区别是来源徽章标「第三方」（`tier=thirdparty`）：
 
-1. 仓库默认分支根目录放一份 `registry.json`（格式与官方仓一致：插件 id、名称、版本、description、README、`platforms` 各平台包 URL 与 `sha256`）；
+1. 仓库默认分支根目录放一份 `registry.json`（格式与官方仓一致：插件 id、名称、版本、description、README、`iconUrl` 市场图标、`platforms` 各平台包 URL 与 `sha256`）；
 2. 给仓库打 GitHub topic `krss-plugin`；
 3. 插件即可出现在「发现」清单里，像官方插件一样一键安装 / 更新；同 id 与官方 / 优先配置源冲突时以官方为准。
 
@@ -53,6 +53,8 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
   }
 }
 ```
+
+`iconUrl`（可选）：发现页图标的原始 `https://` 地址。插件未安装时本机没有插件包，由宿主按该地址代理拉取并缓存，不 302 暴露用户 IP。安全口径与 manifest 外部图标一致：仅 https、SSRF 拒绝私网 / 回环 / 链路本地与非 https 重定向、超时 10 秒、上限 2MB、仅接受图片内容；未配置或拉取失败时发现页回落默认图标。
 
 签名方案（detached，签名不写进包内 manifest）：
 

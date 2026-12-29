@@ -1867,6 +1867,7 @@
     "compat_sdk_minor": "需要 SDK v{{required}}，当前内置 SDK v{{current}}（0.x 次版本不匹配）",
     "compat_sdk_too_old": "需要 SDK v{{required}}，当前内置 SDK v{{current}}",
     "compat_host_too_old": "需要 Krss v{{required}}，当前 v{{current}}",
+    "compat_version_invalid": "版本号 {{required}} 不是合法的语义化版本",
     "compat_issue_generic": "当前宿主不满足该插件的版本要求",
     "compat_blocked_title": "暂时无法安装",
     "compat_blocked_label": "{{action}}不可用：{{reason}}",
