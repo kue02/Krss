@@ -49,17 +49,24 @@ export function resolvePrefetchPlan(
   feed: Pick<Feed, "articleMode" | "readerMode" | "autoSummary" | "autoTranslate"> | undefined,
   context: PrefetchContext,
 ): PrefetchPlan {
+  const articleMode = resolveFeedArticleMode(feed, context.autoReadability);
+  const isSite = articleMode === "site";
   return {
-    readerMode: resolveFeedArticleMode(feed, context.autoReadability) === "reader",
-    autoSummary: entry.autoSummary
-      ? true
-      : (feed?.autoSummary ?? context.autoSummary),
+    readerMode: articleMode === "reader",
+    // 「原文网站」打开后正文栏直接内嵌原站：后台不再自动翻译/摘要，避免不可见请求与模型额度消耗
+    autoSummary: isSite
+      ? false
+      : entry.autoSummary
+        ? true
+        : (feed?.autoSummary ?? context.autoSummary),
     // 翻译与摘要同一口径（条目级 > 订阅级 > 全局），走唯一一份解析器
-    autoTranslate: resolveEntryAutoTranslate({
-      entry,
-      feed,
-      aiSettings: context,
-    }),
+    autoTranslate: isSite
+      ? false
+      : resolveEntryAutoTranslate({
+          entry,
+          feed,
+          aiSettings: context,
+        }),
   };
 }
 

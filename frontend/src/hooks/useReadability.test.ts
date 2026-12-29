@@ -42,11 +42,33 @@ function makeEntry(patch: Partial<Entry> = {}): Entry {
   };
 }
 
-function renderReadability(entry: Entry, autoReadability: boolean) {
+function renderReadability(
+  entry: Entry,
+  autoReadability: boolean,
+  modeKey?: string,
+) {
   return renderHook(
-    ({ entry: currentEntry, auto }: { entry: Entry; auto: boolean }) =>
-      useReadability({ entry: currentEntry, autoReadability: auto }),
-    { initialProps: { entry, auto: autoReadability } },
+    ({
+      entry: currentEntry,
+      auto,
+      mode,
+    }: {
+      entry: Entry;
+      auto: boolean;
+      mode?: string;
+    }) =>
+      useReadability({
+        entry: currentEntry,
+        autoReadability: auto,
+        modeKey: mode,
+      }),
+    {
+      initialProps: { entry, auto: autoReadability, mode: modeKey } as {
+        entry: Entry;
+        auto: boolean;
+        mode?: string;
+      },
+    },
   );
 }
 
@@ -200,6 +222,132 @@ describe("useReadability 正文打开方式", () => {
     });
     expect(result.current.isReadableActive).toBe(false);
     expect(result.current.baseContent).toBe("<p>rss content</p>");
+  });
+
+  it("手动抓取条目 A 期间切到已有缓存的条目 B：A 回来后不改写 B 的显示状态", async () => {
+    let resolveFetch!: (value: string) => void;
+    mockFetchReadableContent.mockReturnValue(
+      new Promise<string>((resolve) => {
+        resolveFetch = resolve;
+      }),
+    );
+    const entryA = makeEntry({ id: "entry-A", content: "<p>rss A</p>" });
+    const entryB = makeEntry({
+      id: "entry-B",
+      content: "<p>rss B</p>",
+      readableContent: "<p>cached B</p>",
+    });
+    const { result, rerender } = renderReadability(entryA, false, "rss");
+
+    act(() => {
+      void result.current.handleToggleReadable();
+    });
+    await waitFor(() => {
+      expect(mockFetchReadableContent).toHaveBeenCalledTimes(1);
+    });
+
+    rerender({ entry: entryB, auto: false, mode: "rss" });
+    expect(result.current.isReadableActive).toBe(false);
+    expect(result.current.baseContent).toBe("<p>rss B</p>");
+
+    await act(async () => {
+      resolveFetch("<p>full A</p>");
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(result.current.isReadableLoading).toBe(false);
+    });
+    expect(result.current.isReadableActive).toBe(false);
+    expect(result.current.baseContent).toBe("<p>rss B</p>");
+    expect(mockShowToast).not.toHaveBeenCalled();
+  });
+
+  it("手动抓取失败后切走条目：错误不会串到新条目上", async () => {
+    let rejectFetch!: (reason: Error) => void;
+    mockFetchReadableContent.mockReturnValue(
+      new Promise<string>((_resolve, reject) => {
+        rejectFetch = reject;
+      }),
+    );
+    const entryA = makeEntry({ id: "entry-A" });
+    const entryB = makeEntry({ id: "entry-B", content: "<p>rss B</p>" });
+    const { result, rerender } = renderReadability(entryA, false, "rss");
+
+    act(() => {
+      void result.current.handleToggleReadable();
+    });
+    await waitFor(() => {
+      expect(mockFetchReadableContent).toHaveBeenCalledTimes(1);
+    });
+    rerender({ entry: entryB, auto: false, mode: "rss" });
+
+    await act(async () => {
+      rejectFetch(new Error("boom A"));
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(result.current.isReadableLoading).toBe(false);
+    });
+    expect(result.current.readableError).toBeNull();
+    expect(result.current.baseContent).toBe("<p>rss B</p>");
+  });
+
+  it("手动抓取进行中订阅切为原文网站：抓回来后保持正文 RSS，不强行进阅读模式", async () => {
+    let resolveFetch!: (value: string) => void;
+    mockFetchReadableContent.mockReturnValue(
+      new Promise<string>((resolve) => {
+        resolveFetch = resolve;
+      }),
+    );
+    const entry = makeEntry({ content: "<p>rss content</p>" });
+    const { result, rerender } = renderReadability(entry, false, "rss");
+
+    act(() => {
+      void result.current.handleToggleReadable();
+    });
+    await waitFor(() => {
+      expect(mockFetchReadableContent).toHaveBeenCalledTimes(1);
+    });
+    rerender({ entry, auto: false, mode: "site" });
+
+    await act(async () => {
+      resolveFetch("<p>full content</p>");
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(result.current.isReadableLoading).toBe(false);
+    });
+    expect(result.current.isReadableActive).toBe(false);
+    expect(result.current.baseContent).toBe("<p>rss content</p>");
+    expect(mockShowToast).not.toHaveBeenCalled();
+  });
+
+  it("手动抓取进行中订阅切为原文网站：抓取失败也不在当前页面弹错误", async () => {
+    let rejectFetch!: (reason: Error) => void;
+    mockFetchReadableContent.mockReturnValue(
+      new Promise<string>((_resolve, reject) => {
+        rejectFetch = reject;
+      }),
+    );
+    const entry = makeEntry({ content: "<p>rss content</p>" });
+    const { result, rerender } = renderReadability(entry, false, "rss");
+
+    act(() => {
+      void result.current.handleToggleReadable();
+    });
+    await waitFor(() => {
+      expect(mockFetchReadableContent).toHaveBeenCalledTimes(1);
+    });
+    rerender({ entry, auto: false, mode: "site" });
+
+    await act(async () => {
+      rejectFetch(new Error("boom"));
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(result.current.isReadableLoading).toBe(false);
+    });
+    expect(result.current.readableError).toBeNull();
   });
 
   it("条目先无 url，随后拿到缓存全文时仍能自动应用到阅读模式", async () => {

@@ -73,6 +73,27 @@ describe("resolvePrefetchPlan", () => {
     expect(resolvePrefetchPlan(entry(), feed({ articleMode: "reader" }), ctx()).readerMode).toBe(true);
   });
 
+  it("原文网站模式：自动翻译与自动摘要都不预载（正文栏内嵌原站，不跑后台 AI）", () => {
+    const context = ctx({ autoSummary: true, autoTranslate: true });
+    const siteFeed = feed({ articleMode: "site", autoSummary: true, autoTranslate: true });
+    expect(
+      resolvePrefetchPlan(
+        entry({ autoSummary: true, autoTranslate: true }),
+        siteFeed,
+        context,
+      ),
+    ).toEqual({ readerMode: false, autoSummary: false, autoTranslate: false });
+    // 手动打开原站（阅读模式下的站点开关）不影响；这里只钉订阅级 site
+    expect(
+      buildPrefetchTask({
+        entry: entry({ autoSummary: true }),
+        feed: siteFeed,
+        context,
+        run: vi.fn(),
+      }),
+    ).toBeNull();
+  });
+
   it("摘要：条目级规则标记最大，订阅级次之，全局垫底", () => {
     const context = ctx({ autoSummary: true });
     // 条目级开着，其他全关

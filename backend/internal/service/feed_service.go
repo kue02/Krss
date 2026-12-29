@@ -1736,6 +1736,25 @@ func hasDynamicTime(items []*gofeed.Item) bool {
 	return firstTime != nil
 }
 
+// sanitizeEntryLink 只保留带 host 的 http/https 链接：订阅源可能塞入 javascript:/data: 等危险 scheme，
+// 而条目链接会被「原文网站」直接挂进 iframe、也会被外链按钮/新窗口打开。
+func sanitizeEntryLink(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" {
+		return ""
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+		return trimmed
+	default:
+		return ""
+	}
+}
+
 func itemToEntry(feedID int64, item *gofeed.Item, ignoreDynamicTime bool) model.Entry {
 	entry := model.Entry{
 		FeedID: feedID,
@@ -1747,9 +1766,7 @@ func itemToEntry(feedID int64, item *gofeed.Item, ignoreDynamicTime bool) model.
 		entry.Title = &title
 	}
 
-	var link string
-	if item.Link != "" {
-		link = strings.TrimSpace(item.Link)
+	if link := sanitizeEntryLink(item.Link); link != "" {
 		entry.URL = &link
 	}
 
@@ -1760,7 +1777,9 @@ func itemToEntry(feedID int64, item *gofeed.Item, ignoreDynamicTime bool) model.
 		entry.EnclosureURL = audioURL
 		entry.EnclosureType = audioType
 		if entry.URL == nil || *entry.URL == "" {
-			entry.URL = audioURL
+			if safeAudioURL := sanitizeEntryLink(*audioURL); safeAudioURL != "" {
+				entry.URL = &safeAudioURL
+			}
 		}
 	}
 	entry.DurationSeconds = extractDurationSeconds(item)

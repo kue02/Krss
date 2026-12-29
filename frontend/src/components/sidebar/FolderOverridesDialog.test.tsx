@@ -253,6 +253,46 @@ describe("FolderOverridesDialog", () => {
     expect(screen.queryByText("feeds.folder_overrides_confirm_title")).toBeNull();
   });
 
+  it("阅读与网络选「原文网站」→ 确认层显示旧值→site，只提交实际变化的订阅", async () => {
+    const onOpenChange = vi.fn();
+    const feeds = [
+      feed({ id: "f1", title: "跟随全局的订阅" }),
+      feed({ id: "f2", title: "已是原文网站", articleMode: "site" }),
+      feed({ id: "f3", title: "阅读模式的订阅", articleMode: "reader" }),
+    ];
+    renderDialog(feeds, onOpenChange);
+    goToSection("feeds.folder_overrides_section_reading_network");
+    clickOptionInRow("feeds.reader_mode", "feeds.reader_mode_site");
+    await openConfirm();
+
+    const changedRow = document.querySelector(
+      '[data-confirm-feed="f3"]',
+    ) as HTMLElement;
+    expect(changedRow).not.toBeNull();
+    const diffRow = changedRow.querySelector(
+      '[data-diff-field="articleMode"]',
+    ) as HTMLElement;
+    expect(diffRow.textContent).toContain("feeds.reader_mode");
+    expect(diffRow.textContent).toContain("feeds.reader_mode_on");
+    expect(diffRow.textContent).toContain("feeds.reader_mode_site");
+    expect(document.querySelector('[data-confirm-feed="f2"]')).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "feeds.folder_overrides_confirm_action" }),
+    );
+    await waitFor(() => {
+      expect(mockMutateAsync).toHaveBeenCalledWith({
+        feedIds: ["f1", "f3"],
+        autoTranslate: undefined,
+        autoSummary: undefined,
+        qualityAutoScore: undefined,
+        articleMode: "site",
+        isR18: undefined,
+        proxyMode: undefined,
+      });
+    });
+  });
+
   it("确认列表按「已有自定义 / 其他」分组：已有自定义徽标只给前者", async () => {
     const feeds = [
       // 当前 autoTranslate=false（显式关，已有自定义）→ 目标是开

@@ -9,6 +9,13 @@ const state = vi.hoisted(() => ({
   match: undefined as { matched: boolean; pluginId?: string } | undefined,
   pending: false,
   feedMode: null as "reader" | "rss" | "site" | null,
+  entryUrl: undefined as string | undefined,
+  resolveAutoTranslate: false,
+}));
+
+const aiHookArgs = vi.hoisted(() => ({
+  translation: [] as Array<{ autoTranslate?: boolean; bilingual?: boolean }>,
+  summary: [] as Array<{ autoSummary?: boolean }>,
 }));
 
 const viewProps = vi.hoisted(
@@ -74,11 +81,18 @@ vi.mock("@/lib/entry-cache", () => ({
   findCachedListEntry: () => undefined,
 }));
 vi.mock("@/hooks/useEntries", () => ({
-  useEntry: () => ({ data: entry, isLoading: false, isError: false, refetch: vi.fn() }),
+  useEntry: () => ({
+    data: state.entryUrl ? { ...entry, url: state.entryUrl } : entry,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
   useMarkAsRead: () => ({ mutate: vi.fn() }),
   useMarkAsStarred: () => ({ mutate: vi.fn() }),
 }));
-vi.mock("@/hooks/useAISettings", () => ({ useAISettings: () => ({ data: {} }) }));
+vi.mock("@/hooks/useAISettings", () => ({
+  useAISettings: () => ({ data: { autoSummary: true } }),
+}));
 vi.mock("@/hooks/useGeneralSettings", () => ({ useGeneralSettings: () => ({ data: {} }) }));
 vi.mock("@/hooks/useFeeds", () => ({
   useFeeds: () => ({
@@ -102,19 +116,25 @@ vi.mock("@/hooks/useReadability", () => ({
   }),
 }));
 vi.mock("@/hooks/useAISummary", () => ({
-  useAISummary: () => ({ aiSummary: null, isLoadingSummary: false, summaryError: null, handleToggleSummary: vi.fn() }),
+  useAISummary: (args: { autoSummary?: boolean }) => {
+    aiHookArgs.summary.push(args);
+    return { aiSummary: null, isLoadingSummary: false, summaryError: null, handleToggleSummary: vi.fn() };
+  },
 }));
 vi.mock("@/hooks/useAITranslation", () => ({
-  useAITranslation: () => ({
-    isTranslating: false,
-    hasTranslation: false,
-    translationDisabled: false,
-    displayTitle: undefined,
-    translatedContentBlocks: null,
-    combinedTranslatedContent: null,
-    translationError: null,
-    handleToggleTranslation: vi.fn(),
-  }),
+  useAITranslation: (args: { autoTranslate?: boolean; bilingual?: boolean }) => {
+    aiHookArgs.translation.push(args);
+    return {
+      isTranslating: false,
+      hasTranslation: false,
+      translationDisabled: false,
+      displayTitle: undefined,
+      translatedContentBlocks: null,
+      combinedTranslatedContent: null,
+      translationError: null,
+      handleToggleTranslation: vi.fn(),
+    };
+  },
 }));
 vi.mock("@/stores/translation-store", () => ({
   useTranslationStore: () => undefined,
@@ -123,7 +143,7 @@ vi.mock("@/components/entry-list/deferred-removal", () => ({
   deferUnreadRemovals: vi.fn(),
 }));
 vi.mock("@/lib/auto-translate", () => ({
-  resolveEntryAutoTranslate: () => false,
+  resolveEntryAutoTranslate: () => state.resolveAutoTranslate,
 }));
 vi.mock("@/hooks/useUISettings", () => ({
   useUISettingKey: (key: string) =>
@@ -140,7 +160,11 @@ beforeEach(() => {
   state.match = undefined;
   state.pending = false;
   state.feedMode = null;
+  state.entryUrl = undefined;
+  state.resolveAutoTranslate = false;
   viewProps.length = 0;
+  aiHookArgs.translation.length = 0;
+  aiHookArgs.summary.length = 0;
 });
 
 afterEach(() => cleanup());
@@ -214,6 +238,27 @@ describe("EntryContent 订阅级正文打开方式三态", () => {
     expect(screen.queryByTestId("entry-body")).toBeNull();
 
     screen.getByText("toggle-original-site").click();
+    await screen.findByTestId("entry-body");
+    expect(screen.queryByTestId("original-site")).toBeNull();
+  });
+
+  it("原文网站模式下不把自动翻译/自动摘要传给 AI hooks", async () => {
+    state.feedMode = "site";
+    state.resolveAutoTranslate = true;
+    await renderContent();
+
+    await screen.findByTestId("original-site");
+    expect(aiHookArgs.translation.length).toBeGreaterThan(0);
+    expect(aiHookArgs.translation.at(-1)?.autoTranslate).toBe(false);
+    expect(aiHookArgs.summary.length).toBeGreaterThan(0);
+    expect(aiHookArgs.summary.at(-1)?.autoSummary).toBe(false);
+  });
+
+  it("entry.url 为非 http(s) 协议时，订阅设为原文网站也不自动挂原站 iframe", async () => {
+    state.feedMode = "site";
+    state.entryUrl = "javascript:alert(1)";
+    await renderContent();
+
     await screen.findByTestId("entry-body");
     expect(screen.queryByTestId("original-site")).toBeNull();
   });

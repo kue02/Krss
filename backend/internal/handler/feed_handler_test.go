@@ -613,6 +613,65 @@ func TestFeedHandler_UpdateAIOverrides_LegacyReaderMode(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 }
 
+func TestFeedHandler_UpdateAIOverrides_ArticleModeLegacyFalseNullAndExplicitClear(t *testing.T) {
+	cases := []struct {
+		name      string
+		body      map[string]any
+		wantSet   bool
+		wantValue *string
+	}{
+		{
+			name:      "legacy readerMode=false 映射为 rss",
+			body:      map[string]any{"readerMode": false},
+			wantSet:   true,
+			wantValue: strPtr(model.ArticleModeRSS),
+		},
+		{
+			name:      "legacy readerMode=null 清空跟随全局",
+			body:      map[string]any{"readerMode": nil},
+			wantSet:   true,
+			wantValue: nil,
+		},
+		{
+			name:      "articleMode=null 显式清空跟随全局",
+			body:      map[string]any{"articleMode": nil},
+			wantSet:   true,
+			wantValue: nil,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+
+			mockService := mock.NewMockFeedService(ctrl)
+			mockRefreshService := mock.NewMockRefreshService(ctrl)
+			h := handler.NewFeedHandlerHelper(mockService, mockRefreshService)
+
+			e := newTestEcho()
+			req := newJSONRequest(http.MethodPatch, "/feeds/1/ai", tc.body)
+			c, rec := newTestContext(e, req)
+			setPathParams(c, map[string]string{"id": "1"})
+
+			mockService.EXPECT().
+				UpdateAIOverrides(gomock.Any(), int64(1), service.KeepTriState(), service.KeepTriState(), gomock.Any(), service.KeepTriState(), service.KeepTriState()).
+				DoAndReturn(func(_ context.Context, _ int64, _, _ service.TriStateBool, articleMode service.TriStateString, _, _ service.TriStateBool) (model.Feed, error) {
+					require.Equal(t, tc.wantSet, articleMode.Set)
+					if tc.wantValue == nil {
+						require.Nil(t, articleMode.Value)
+					} else {
+						require.NotNil(t, articleMode.Value)
+						require.Equal(t, *tc.wantValue, *articleMode.Value)
+					}
+					return model.Feed{ID: 1}, nil
+				})
+
+			require.NoError(t, h.UpdateAIOverrides(c))
+			require.Equal(t, http.StatusOK, rec.Code)
+		})
+	}
+}
+
 func TestFeedHandler_UpdateAIOverrides_InvalidArticleMode(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()

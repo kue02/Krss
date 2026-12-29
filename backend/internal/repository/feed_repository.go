@@ -72,11 +72,12 @@ func (r *feedRepository) Create(ctx context.Context, feed model.Feed) (model.Fee
 	if feed.Type == "" {
 		feed.Type = "article"
 	}
+	articleMode, legacyReaderMode := deriveArticleModeColumns(feed)
 	// sort_order 取同文件夹最大值 +1，新订阅排到末尾（而不是恒为 0 挤到最前）。
 	_, err := r.db.ExecContext(
 		ctx,
-		`INSERT INTO feeds (id, folder_id, title, url, site_url, description, summary_prompt_reminder, type, etag, last_modified, error_message, created_at, updated_at, source_type, mcp_config, sync_fields, is_r18, sort_order)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT MAX(sort_order) + 1 FROM feeds WHERE folder_id IS ?), 0))`,
+		`INSERT INTO feeds (id, folder_id, title, url, site_url, description, summary_prompt_reminder, type, etag, last_modified, error_message, created_at, updated_at, source_type, mcp_config, sync_fields, is_r18, article_mode, reader_mode, sort_order)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT MAX(sort_order) + 1 FROM feeds WHERE folder_id IS ?), 0))`,
 		feed.ID,
 		nullableInt64(feed.FolderID),
 		feed.Title,
@@ -94,6 +95,8 @@ func (r *feedRepository) Create(ctx context.Context, feed model.Feed) (model.Fee
 		nullableString(feed.MCPConfig),
 		encodeSyncFields(feed.SyncFields),
 		boolToInt(feed.IsR18),
+		nullableString(articleMode),
+		nullableBool(legacyReaderMode),
 		nullableInt64(feed.FolderID),
 	)
 	if err != nil {
@@ -104,6 +107,8 @@ func (r *feedRepository) Create(ctx context.Context, feed model.Feed) (model.Fee
 		return model.Feed{}, fmt.Errorf("read feed sort order: %w", err)
 	}
 	feed.SortOrder = sortOrder
+	feed.ArticleMode = articleMode
+	feed.ReaderMode = legacyReaderMode
 	feed.CreatedAt = now
 	feed.UpdatedAt = now
 	return feed, nil

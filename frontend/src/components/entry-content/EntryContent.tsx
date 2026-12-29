@@ -27,6 +27,7 @@ import { EntryContentHeader } from "./EntryContentHeader";
 import { EntryContentBody } from "./EntryContentBody";
 import { EntryToc } from "./EntryToc";
 import { OriginalSiteView } from "./OriginalSiteView";
+import { isSafeUrl } from "@/lib/url";
 import {
   resolveOriginalSiteFrame,
   useOriginalSiteMatch,
@@ -282,9 +283,10 @@ export function EntryContent({
     generalSettings?.autoReadability,
   );
   const autoReadability = articleMode === "reader";
+  const hasSafeEntryUrl = Boolean(entry?.url && isSafeUrl(entry.url));
   const showOriginalSite =
     pageActive &&
-    Boolean(entry?.url) &&
+    hasSafeEntryUrl &&
     (siteOverride && siteOverride.entryId === entry?.id
       ? siteOverride.value
       : articleMode === "site");
@@ -319,7 +321,11 @@ export function EntryContent({
     handleForceRefreshReadable,
     handleRescoreQuality,
     isRescoringQuality,
-  } = useReadability({ entry, autoReadability: pageActive && autoReadability });
+  } = useReadability({
+    entry,
+    autoReadability: pageActive && autoReadability,
+    modeKey: articleMode,
+  });
 
   // 处理顺序：全文抓取 → 翻译 → 摘要。
   // 自动翻译先等阅读模式收敛，避免拿源摘要先翻一遍、全文回来又重翻。
@@ -340,7 +346,8 @@ export function EntryContent({
     entry,
     isReadableActive,
     readableContent,
-    autoTranslate: pageActive && autoTranslate && !readabilityPending,
+    autoTranslate:
+      pageActive && autoTranslate && !readabilityPending && !showOriginalSite,
     targetLanguage,
     bilingual: aiSettings?.translationDisplayMode === "bilingual",
   });
@@ -356,7 +363,7 @@ export function EntryContent({
       entry,
       isReadableActive,
       readableContent,
-      autoSummary: pageActive && autoSummary,
+      autoSummary: pageActive && autoSummary && !showOriginalSite,
       targetLanguage,
       translatedContent: combinedTranslatedContent,
       translatedTitle: displayTitle,

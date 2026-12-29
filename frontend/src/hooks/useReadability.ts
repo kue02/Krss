@@ -12,6 +12,8 @@ import type { Entry } from "@/types/api";
 interface UseReadabilityOptions {
   entry: Entry | undefined;
   autoReadability: boolean;
+  /** 当前订阅生效的正文打开方式（rss/reader/site）；变化时撤回旧模式的手动/自动显示状态 */
+  modeKey?: string;
 }
 
 interface UseReadabilityReturn {
@@ -34,6 +36,7 @@ interface UseReadabilityReturn {
 export function useReadability({
   entry,
   autoReadability,
+  modeKey,
 }: UseReadabilityOptions): UseReadabilityReturn {
   const [isReadableLoading, setIsReadableLoading] = useState(false);
   const [readabilitySettled, setReadabilitySettled] = useState(false);
@@ -48,6 +51,9 @@ export function useReadability({
   activeEntryIdRef.current = entry?.id;
   const autoReadabilityRef = useRef(autoReadability);
   autoReadabilityRef.current = autoReadability;
+  const effectiveModeKey = modeKey ?? (autoReadability ? "reader" : "rss");
+  const modeKeyRef = useRef(effectiveModeKey);
+  modeKeyRef.current = effectiveModeKey;
   // 本地抓到的全文带上 entryId，切条目瞬间不会把上一条的全文当成新条目的缓存。
   const [localReadable, setLocalReadable] = useState<{
     entryId: string;
@@ -94,6 +100,7 @@ export function useReadability({
     setLocalReadable(null);
     setShowReadable(false);
     setReadableError(null);
+    setIsReadableLoading(false);
     setReadabilitySettled(false);
     autoReadAttemptedRef.current = null;
     autoAppliedKeyRef.current = null;
@@ -118,58 +125,79 @@ export function useReadability({
     }
 
     if (!entry.url || isReadableLoading) return;
+    const entryIdAtStart = entry.id;
+    const modeAtStart = modeKeyRef.current;
+    const isCurrentContext = () =>
+      activeEntryIdRef.current === entryIdAtStart &&
+      modeKeyRef.current === modeAtStart;
     setIsReadableLoading(true);
     setReadabilitySettled(false);
     setReadableError(null);
     try {
       // 用户主动获取全文：带 rescore=1，让后端用全文重新打分
       const content = await fetchReadableContent(entry.id, undefined, false, true);
-      setLocalReadable({ entryId: entry.id, content });
+      // 全文按条目缓存总是安全的；但切走条目 / 切了订阅打开方式后不能改写当前显示状态
+      setLocalReadable({ entryId: entryIdAtStart, content });
+      if (!isCurrentContext()) return;
       setShowReadable(true);
       showToast(t("entry.auto_readability_on"));
-      refreshQualityLabel(entry.id);
+      refreshQualityLabel(entryIdAtStart);
     } catch (err) {
+      if (!isCurrentContext()) return;
       const message =
         err instanceof Error ? err.message : "Failed to fetch readable content";
       setReadableError(message);
     } finally {
-      setIsReadableLoading(false);
-      setReadabilitySettled(true);
+      // 条目已切走时 reset effect 已清理，不覆盖新条目的 loading/settled 状态
+      if (activeEntryIdRef.current === entryIdAtStart) {
+        setIsReadableLoading(false);
+        setReadabilitySettled(true);
+      }
     }
   }, [entry, hasReadableContent, isReadableLoading, refreshQualityLabel]);
 
   const handleForceRefreshReadable = useCallback(async () => {
     if (!entry || !entry.url || isReadableLoading) return;
+    const entryIdAtStart = entry.id;
+    const modeAtStart = modeKeyRef.current;
+    const isCurrentContext = () =>
+      activeEntryIdRef.current === entryIdAtStart &&
+      modeKeyRef.current === modeAtStart;
     setIsReadableLoading(true);
     setReadabilitySettled(false);
     setReadableError(null);
     try {
       // 用户主动强制获取全文：带 rescore=1，让后端用全文重新打分
       const content = await fetchReadableContent(entry.id, undefined, true, true);
-      setLocalReadable({ entryId: entry.id, content });
+      setLocalReadable({ entryId: entryIdAtStart, content });
+      if (!isCurrentContext()) return;
       setShowReadable(true);
       showToast(t("entry.force_readable_on"));
-      refreshQualityLabel(entry.id);
+      refreshQualityLabel(entryIdAtStart);
     } catch (err) {
+      if (!isCurrentContext()) return;
       const message =
         err instanceof Error ? err.message : "Failed to fetch readable content";
       setReadableError(message);
     } finally {
-      setIsReadableLoading(false);
-      setReadabilitySettled(true);
+      if (activeEntryIdRef.current === entryIdAtStart) {
+        setIsReadableLoading(false);
+        setReadabilitySettled(true);
+      }
     }
   }, [entry, isReadableLoading, t, refreshQualityLabel]);
 
   // 自动模式（阅读模式）随条目 / 订阅或全局设置变化而生效：
-  // - 变 false（例如订阅从「阅读模式」切到「原文」）：当前条目的正文立即切回 RSS 原文；
+  // - 变 false / 切到「原文网站」：当前条目的正文立即切回 RSS 原文；
   // - 变 true：优先用已有 readableContent（缓存或本会话抓过的），否则自动抓取；
-  // - 同一条目同一种自动模式下，用户手动切到原文 / 阅读模式后不再被 effect 强行拉回。
+  // - 同一条目同一种模式（含 site）下，用户手动切到原文 / 阅读模式后不再被 effect 强行拉回。
   useEffect(() => {
     if (!entry) {
       setReadabilitySettled(true);
       return;
     }
-    const autoKey = `${entry.id}:${autoReadability ? "1" : "0"}`;
+    const entryIdAtStart = entry.id;
+    const autoKey = `${entry.id}:${effectiveModeKey}:${autoReadability ? "1" : "0"}`;
     if (!autoReadability) {
       if (autoAppliedKeyRef.current !== autoKey) {
         autoAppliedKeyRef.current = autoKey;
@@ -221,20 +249,25 @@ export function useReadability({
             err instanceof Error
               ? err.message
               : "Failed to fetch readable content";
-          if (activeEntryIdRef.current === entry.id) {
+          if (
+            activeEntryIdRef.current === entryIdAtStart &&
+            autoReadabilityRef.current
+          ) {
             setReadableError(message);
           }
         })
         .finally(() => {
-          setIsReadableLoading(false);
-          setReadabilitySettled(true);
+          if (activeEntryIdRef.current === entryIdAtStart) {
+            setIsReadableLoading(false);
+            setReadabilitySettled(true);
+          }
         });
       return;
     }
 
     // 没有 url，或自动抓取已经尝试过（失败也认了）：视为已有结论，让摘要继续。
     setReadabilitySettled(true);
-  }, [autoReadability, entry, isReadableLoading, localReadableContent, t]);
+  }, [autoReadability, effectiveModeKey, entry, isReadableLoading, localReadableContent, t]);
 
   // 手动重新打分（工具栏按钮）：后端异步打分，前端补拉标签刷新徽章。
   const handleRescoreQuality = useCallback(async () => {
