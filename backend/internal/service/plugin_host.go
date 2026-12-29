@@ -1217,8 +1217,8 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	if manifest.Name == "" || manifest.Version == "" {
 		return "", fmt.Errorf("%w：plugin.json 的 name/version 不能为空", ErrPluginPackageInvalid)
 	}
-	// 图标不做白名单/路径校验拒收：icon 只是包内图标文件引用，安装后由 host 解析；
-	// 没提供或文件不存在时前端统一显示默认图标，不影响安装。
+	// 图标不做白名单/路径校验拒收：icon 可为包内相对路径或外部 https 网址，安装后由
+	// host 解析；没提供或来源非法时前端统一显示默认图标，不影响安装。
 	manifest.Icon = strings.TrimSpace(manifest.Icon)
 	if manifest.Transport == "" {
 		manifest.Transport = plugin.TransportHTTP

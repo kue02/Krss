@@ -141,8 +141,8 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/:id/ui/*", h.GetUIAssets)
 }
 
-// RegisterPublicRoutes 公开只读路由：插件包内图标给 <img> 用，不能带 Authorization 头。
-// 只暴露插件作者打包进插件目录的静态图片文件，不暴露插件数据 / 设置 / 动作。
+// RegisterPublicRoutes 公开只读路由：插件图标（包内文件或宿主代理的外部网址）给 <img> 用，
+// 不能带 Authorization 头。只暴露图标字节，不暴露插件数据 / 设置 / 动作。
 func (h *PluginHandler) RegisterPublicRoutes(g *echo.Group) {
 	g.GET("/plugin-icons/:id", h.GetPluginIcon)
 }
