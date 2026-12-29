@@ -12,6 +12,7 @@ import { CalendarIcon, ClockIcon } from "@/components/ui/icons";
 import { FeedIcon } from "@/components/ui/feed-icon";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { PluginPanel } from "@/plugins/PluginPanel";
+import { PluginSidebar } from "@/plugins/PluginSidebar";
 import { AreaMount } from "@/plugins/AreaHost";
 import { useEntryDecorations } from "@/components/reader/useEntryDecorations";
 import { useReaderTextRange } from "@/components/reader/useReaderTextRange";
@@ -390,6 +391,18 @@ export function EntryContentBody({
        * 宽度对齐正文栏，与阅读器排版一致。
        */}
       <div className="mx-auto w-full max-w-[clamp(45ch,60vw,65ch)] px-4 pb-8 sm:px-5">
+        {/* 阅读器侧栏挂点：动作入口 / 沙箱面板，位于评论面板之上；无贡献时整块不占位 */}
+        <PluginSidebar
+          surface="reader.sidebar"
+          entry={{
+            id: entry.id,
+            title: entry.title,
+            url: entry.url,
+            feedId: entry.feedId,
+            contentType: entry.contentType ?? undefined,
+          }}
+          selection={{ entryIds: [entry.id] }}
+        />
         <PluginPanel
           surface="entry.detail.footer"
           entry={{

@@ -19,6 +19,9 @@ export const SURFACES = [
   "view.toolbar",
   "entry.detail.footer",
   "feed.edit",
+  "add-feed.source",
+  "reader.sidebar",
+  "entry.detail.sidebar",
 ] as const;
 
 export type Surface = (typeof SURFACES)[number];
