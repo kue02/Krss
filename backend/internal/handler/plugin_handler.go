@@ -106,6 +106,24 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/:id/host/folders", h.PluginHostFolders)
 	g.GET("/plugins/:id/host/filters", h.PluginHostFilters)
 	g.GET("/plugins/:id/host/entries", h.PluginHostEntries)
+	// 站点凭证（插件 token 域，复用站点共享凭证层）：GET 读声明站点字段，PUT 写字段。
+	g.GET("/plugins/:id/host/credentials", h.PluginHostCredentials)
+	g.PUT("/plugins/:id/host/credentials", h.PluginHostSaveCredentials)
+	// 通用宿主写 API（插件 token 域）：条目状态 / 订阅 / 文件夹 / 规则，按权限门执行。
+	g.POST("/plugins/:id/host/entries/:entryId/read", h.PluginHostEntryMarkRead)
+	g.POST("/plugins/:id/host/entries/:entryId/starred", h.PluginHostEntryMarkStarred)
+	g.POST("/plugins/:id/host/feeds", h.PluginHostCreateFeed)
+	g.PUT("/plugins/:id/host/feeds/:feedId", h.PluginHostUpdateFeed)
+	g.POST("/plugins/:id/host/feeds/:feedId/move", h.PluginHostMoveFeed)
+	g.DELETE("/plugins/:id/host/feeds/:feedId", h.PluginHostDeleteFeed)
+	g.POST("/plugins/:id/host/folders", h.PluginHostCreateFolder)
+	g.PUT("/plugins/:id/host/folders/:folderId", h.PluginHostUpdateFolder)
+	g.POST("/plugins/:id/host/folders/:folderId/move", h.PluginHostMoveFolder)
+	g.DELETE("/plugins/:id/host/folders/:folderId", h.PluginHostDeleteFolder)
+	g.POST("/plugins/:id/host/filters", h.PluginHostCreateFilter)
+	g.PUT("/plugins/:id/host/filters/:filterId", h.PluginHostUpdateFilter)
+	g.POST("/plugins/:id/host/filters/:filterId/toggle", h.PluginHostToggleFilter)
+	g.DELETE("/plugins/:id/host/filters/:filterId", h.PluginHostDeleteFilter)
 	// 网络代抓（视频评论插件的地基，规格 §3）：同 /plugins/:id/data/* 一样走登录态 JWT。
 	// 插件在沙箱里不能联网，由宿主按白名单 + SSRF 拦截代抓第三方 API。
 	g.POST("/plugins/:id/net", h.PluginNet)

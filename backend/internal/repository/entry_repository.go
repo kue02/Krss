@@ -26,6 +26,8 @@ type EntryListFilter struct {
 	// ContentTypes 多选内容类型（内容类型视图/插件声明式视图可能映射多个类型）；非空时按 f.type IN (...) 过滤。
 	ContentTypes []string
 	UnreadOnly   bool
+	// ReadOnly 仅取已读条目（与 UnreadOnly 互斥；两者同时为 true 时取已读口径）。
+	ReadOnly     bool
 	StarredOnly  bool
 	HasThumbnail bool
 	// 默认（两个都为 false）= 隐藏被规则静音的条目
@@ -44,6 +46,8 @@ type EntryListFilter struct {
 	OnlyQualityAutoScore bool
 	// PublishedBefore 只取发布时间（缺失时回落到 created_at）早于该时刻的条目。
 	PublishedBefore *time.Time
+	// PublishedAfter 只取发布时间晚于该时刻的条目（与 PublishedBefore 组成区间）。
+	PublishedAfter *time.Time
 }
 
 // ListContentTruncate 列表/搜索默认的 content 截断字符数：卡片只需要开头一点正文，全文细读走 GetByID。
@@ -438,6 +442,8 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 
 	if filter.UnreadOnly {
 		conditions = append(conditions, "e.read = 0")
+	} else if filter.ReadOnly {
+		conditions = append(conditions, "e.read = 1")
 	}
 
 	if filter.StarredOnly {
@@ -464,6 +470,10 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 	if filter.PublishedBefore != nil {
 		conditions = append(conditions, "COALESCE(e.published_at, e.created_at) < ?")
 		args = append(args, formatTime(*filter.PublishedBefore))
+	}
+	if filter.PublishedAfter != nil {
+		conditions = append(conditions, "COALESCE(e.published_at, e.created_at) > ?")
+		args = append(args, formatTime(*filter.PublishedAfter))
 	}
 
 	if len(conditions) > 0 {
@@ -554,6 +564,8 @@ func (r *entryRepository) Count(ctx context.Context, filter EntryListFilter) (in
 	}
 	if filter.UnreadOnly {
 		conditions = append(conditions, "e.read = 0")
+	} else if filter.ReadOnly {
+		conditions = append(conditions, "e.read = 1")
 	}
 	if filter.StarredOnly {
 		conditions = append(conditions, "e.starred = 1")
@@ -575,6 +587,10 @@ func (r *entryRepository) Count(ctx context.Context, filter EntryListFilter) (in
 	if filter.PublishedBefore != nil {
 		conditions = append(conditions, "COALESCE(e.published_at, e.created_at) < ?")
 		args = append(args, formatTime(*filter.PublishedBefore))
+	}
+	if filter.PublishedAfter != nil {
+		conditions = append(conditions, "COALESCE(e.published_at, e.created_at) > ?")
+		args = append(args, formatTime(*filter.PublishedAfter))
 	}
 	if len(conditions) > 0 {
 		query += " WHERE " + strings.Join(conditions, " AND ")
