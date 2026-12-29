@@ -95,12 +95,15 @@ const (
 // 宿主才允许该 settings 动作执行 feed 写（hostOps：feed.updateUrl / feed.merge）。
 // 与 feeds:read 并列，不隐含 reads —— 写动作要显式声明。
 const (
-	PermissionEntriesRead = "entries:read"
-	PermissionEntriesFull = "entries:full"
-	PermissionFeedsRead   = "feeds:read"
-	PermissionFeedsWrite  = "feeds:write"
-	PermissionFiltersRead = "filters:read"
-	PermissionExport      = "export"
+	PermissionEntriesRead   = "entries:read"
+	PermissionEntriesFull   = "entries:full"
+	PermissionEntriesWrite  = "entries:write"
+	PermissionFeedsRead     = "feeds:read"
+	PermissionFeedsWrite    = "feeds:write"
+	PermissionFiltersRead   = "filters:read"
+	PermissionFiltersWrite  = "filters:write"
+	PermissionFoldersWrite  = "folders:write"
+	PermissionExport        = "export"
 )
 
 // IsValidPermission / PermissionWords / PermissionDescription 的词表与中英说明
