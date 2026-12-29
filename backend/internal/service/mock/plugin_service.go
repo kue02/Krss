@@ -234,6 +234,21 @@ func (mr *MockPluginServiceMockRecorder) PutSettings(ctx, id, values any) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutSettings", reflect.TypeOf((*MockPluginService)(nil).PutSettings), ctx, id, values)
 }
 
+// RemoteAccessList mocks base method.
+func (m *MockPluginService) RemoteAccessList(ctx context.Context) (service.RemoteAccessListResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RemoteAccessList", ctx)
+	ret0, _ := ret[0].(service.RemoteAccessListResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RemoteAccessList indicates an expected call of RemoteAccessList.
+func (mr *MockPluginServiceMockRecorder) RemoteAccessList(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoteAccessList", reflect.TypeOf((*MockPluginService)(nil).RemoteAccessList), ctx)
+}
+
 // SetEnabled mocks base method.
 func (m *MockPluginService) SetEnabled(ctx context.Context, id string, enabled bool) ([]plugin.CatalogItem, error) {
 	m.ctrl.T.Helper()

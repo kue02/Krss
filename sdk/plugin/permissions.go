@@ -33,6 +33,7 @@ type permissionEntry struct {
 // 它不是可向用户授予的能力，不出现在授权面板 / 安装确认清单里。
 var permissionTable = []permissionEntry{
 	{PermissionData, PermissionText{Zh: "读写插件自己的数据", En: "Read and write its own data"}},
+	{PermissionCredentials, PermissionText{Zh: "使用站点凭证库（读取已保存账号的登录态）", En: "Use site credentials (read saved account logins)"}},
 	{PermissionEntriesFull, PermissionText{Zh: "读取条目全文", En: "Read full entry content"}},
 	{PermissionEntriesRead, PermissionText{Zh: "读取条目（标题与摘要）", En: "Read entries (title and summary)"}},
 	{PermissionExport, PermissionText{Zh: "导出数据", En: "Export data"}},
@@ -40,6 +41,7 @@ var permissionTable = []permissionEntry{
 	{PermissionFeedsWrite, PermissionText{Zh: "修改订阅（合并 / 改地址）", En: "Modify feeds (merge / change URL)"}},
 	{PermissionFiltersRead, PermissionText{Zh: "读取过滤规则", En: "Read filter rules"}},
 	{PermissionNetwork, PermissionText{Zh: "访问网络（由宿主代抓，只限声明的域名）", En: "Network access (fetched by the host, declared hosts only)"}},
+	{PermissionRemoteAccess, PermissionText{Zh: "提供远程访问（把 Krss 通过隧道开放到外网 / Tailnet）", En: "Provide remote access (expose Krss through a tunnel)"}},
 	{PermissionThemeWrite, PermissionText{Zh: "写入主题（应用 VS Code 配色）", En: "Write themes (apply VS Code color themes)"}},
 	{PermissionSyncSource, PermissionText{Zh: "作为外部同步源（拉取订阅与条目、回写已读/星标状态）", En: "Act as an external sync source (pull feeds & entries, write back read/starred state)"}},
 	{PermissionTranslateText, PermissionText{Zh: "作为翻译通道（接收待翻译文本并返回译文）", En: "Act as a translation channel (receive texts and return translations)"}},

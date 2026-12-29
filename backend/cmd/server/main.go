@@ -250,7 +250,9 @@ func main() {
 	// 外部插件宿主（55-7b）：$KRSS_DATA_DIR/plugins/<id>/ = manifest + 可执行，不重启即装即用。
 	pluginHost := service.NewPluginHost(pluginRegistry, pluginRepo, filepath.Join(cfg.DataDir, "plugins"),
 		service.WithPluginAPIBase(pluginAPIBase(cfg.Addr)),
-		service.WithPluginDataDir(cfg.DataDir))
+		service.WithPluginDataDir(cfg.DataDir),
+		// remote.access 等权限词的 spawn 前门禁：未授权的远程访问插件不走放松沙箱 / rlimit。
+		service.WithHostGrantRepo(pluginGrantRepo))
 	// 每 5s 扫一次插件目录（不上 fsnotify）：丢个文件夹进去，5s 内就发现并拉起。
 	pluginWatchCtx, pluginWatchCancel := context.WithCancel(context.Background())
 	pluginHost.Watch(pluginWatchCtx, 5*time.Second)
@@ -378,11 +380,11 @@ func main() {
 	}
 	podcastTranscriptHandler := handler.NewPodcastTranscriptHandler(transcriptService)
 
-	// 统一站点凭证层（site → 字段，供插件/播放器/收藏同步共享）+ 收藏视图：
-	// 账号列表、主账号标记、昵称头像等收藏模型归收藏模块自有存储。
+	// 统一站点凭证库（站点一对多账号 + site → 字段，供收藏同步/评论插件/播放器/设置凭证库共享）。
 	siteCredentialService = service.NewSiteCredentialService(settingsRepo,
 		service.WithSiteCredentialPluginHost(pluginHost),
 		service.WithSiteCredentialPluginWriter(pluginService),
+		service.WithSiteCredentialProfileResolver(service.NewHTTPSiteProfileResolver(clientFactory)),
 	)
 	bilibiliPlayService.SetSiteCredential(siteCredentialService)
 	favoriteRepo := repository.NewFavoriteRepository(dbConn)

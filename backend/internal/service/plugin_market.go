@@ -79,10 +79,14 @@ type MarketItem struct {
 	Installed        bool                      `json:"installed"`
 	InstalledVersion string                    `json:"installedVersion,omitempty"`
 	UpdateAvailable  bool                      `json:"updateAvailable"`
+	// Size 当前平台安装包大小（字节，取 platforms[当前平台].size）；当前平台无包时缺省。
+	Size int64 `json:"size,omitempty"`
 	// SDKVersion / MinHostVersion 兼容声明（registry 索引 + 包内 manifest 同源）：
 	// 缺省 = 旧插件，不拦截；显式声明后安装/更新由 checkPluginCompat 校验。
 	SDKVersion     string `json:"sdkVersion,omitempty"`
 	MinHostVersion string `json:"minHostVersion,omitempty"`
+	// Compatibility 相对当前宿主 SDK / 应用版本的兼容判定（与安装拦截共用规则）。
+	Compatibility PluginCompatibility `json:"compatibility"`
 }
 
 // marketRegistry registry.json 顶层结构。
@@ -153,7 +157,7 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 		// **绝不读 registry 自报的 tier**：来源决定档次，由 FetchPluginMarkets 按 URL 顺序赋值。
 		// 这里单源取用时默认 official（它就是第一个源）。
 		tier := "official"
-		out = append(out, MarketItem{
+		item := MarketItem{
 			ID:             it.ID,
 			Name:           it.Name,
 			Description:    it.Description,
@@ -170,9 +174,32 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 			Platforms:      it.Platforms,
 			SDKVersion:     it.SDKVersion,
 			MinHostVersion: it.MinHostVersion,
-		})
+		}
+		decorateMarketItem(&item)
+		out = append(out, item)
 	}
 	return out, nil
+}
+
+// decorateMarketItem 补齐随宿主环境变化的展示 / 判定字段：当前平台包大小与兼容状态。
+// FetchPluginMarket 产出也会装饰一次；Market 从缓存复制后仍会重跑本函数，确保缓存切片
+// 被复用时按当前宿主/平台重算，不依赖缓存里的旧值。
+func decorateMarketItem(item *MarketItem) {
+	if item == nil {
+		return
+	}
+	if pf, ok := item.Platforms[platformKey()]; ok {
+		item.Size = pf.Size
+	} else {
+		item.Size = 0
+	}
+	item.Compatibility = CheckPluginCompatibility(item.SDKVersion, item.MinHostVersion)
+}
+
+func decorateMarketItems(items []MarketItem) {
+	for i := range items {
+		decorateMarketItem(&items[i])
+	}
 }
 
 // marketHosts 取 registry 索引里声明的代抓主机（没有就空）。
@@ -628,7 +655,9 @@ func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 	// 复制一份，避免缓存切片被就地改写状态。
 	out := make([]MarketItem, len(items))
 	copy(out, items)
-	return marketState(out, catalog), nil
+	out = marketState(out, catalog)
+	decorateMarketItems(out)
+	return out, nil
 }
 
 // SearchMarket 在官方清单 + 社区（GitHub topic）里按关键字过滤（id/名称/描述）。
@@ -661,6 +690,7 @@ func (s *pluginService) SearchMarket(ctx context.Context, query string) ([]Marke
 		} else {
 			added := 0
 			for _, c := range community {
+				decorateMarketItem(&c)
 				if match(c) {
 					out = append(out, c)
 					added++

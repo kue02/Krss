@@ -315,3 +315,18 @@ func TestJWTAuthMiddleware_PluginDataToken(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, call("/api/plugins/annotate/net/audit", "good-token-123456"), "/net/audit 是登录态路由，插件 token 不认")
 	require.Equal(t, http.StatusUnauthorized, call("/api/entries", "good-token-123456"), "非插件路由不认插件 token")
 }
+
+func TestRedactLogPath(t *testing.T) {
+	cases := map[string]string{
+		"/api/plugin-login-verify/secret-token":                 "/api/plugin-login-verify/***",
+		"/api/plugin-login-verify/secret-token/account/unhuman": "/api/plugin-login-verify/***",
+		"/api/plugin-login-verify/":                             "/api/plugin-login-verify/",
+		"/api/plugin-login-verify":                              "/api/plugin-login-verify",
+		"/api/plugins":                                          "/api/plugins",
+	}
+	for in, want := range cases {
+		if got := gh.RedactLogPath(in); got != want {
+			t.Fatalf("redactLogPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

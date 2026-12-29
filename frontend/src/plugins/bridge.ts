@@ -13,6 +13,8 @@
  *   host→plugin  host:confirm.result  {id, confirmed}
  *   host→plugin  host:net.result      {id, status?, headers?, body?, error?}
  *   host→plugin  host:credentials.result {id, values?, error?}（values 是该 site 的 {field: 真值}）
+ *   plugin→host  plugin:loginVerify.createSession {id, descriptor} | plugin:loginVerify.resume {id, token}
+ *   host→plugin  host:loginVerify.result {id, session?, result?, error?}
  *   host→plugin  host:export.result   {id, error}（v2 仍不做导出）
  *   plugin→host  plugin:ready | plugin:data.get|set|list|remove | plugin:settings.get|set
  *                | plugin:credentials.get {id, site} | plugin:credentials.set {id, site, values}
@@ -31,16 +33,20 @@ import { getEntry, listEntries, listFeeds, listFolders } from "@/api";
 import { showToast } from "@/stores/toast-store";
 import type { ContentType, Entry, EntryListParams } from "@/types/api";
 import {
+  createPluginLoginVerifySession,
   deletePluginData,
-  fetchPluginCredentials,
+  fetchPluginCredentialBundle,
   fetchPluginData,
   fetchPluginNet,
   fetchPluginSettings,
   listPluginData,
   putPluginData,
+  resumePluginLoginVerify,
   savePluginCredential,
+  savePluginCredentialAccount,
   savePluginSettings,
 } from "./api";
+import type { PluginCredentialAccount } from "./api";
 import { fetchPluginContributions, invokePluginAction } from "./api";
 import {
   matchesPanel,
@@ -215,6 +221,15 @@ export type PluginBridgeOptions = {
   confirm?: (request: { title: string; body?: string }) => Promise<boolean>;
   /** 切视图 / 打开条目；不传 = 忽略（沙箱不能自己改宿主路由） */
   navigate?: (target: { viewId?: string; entryId?: string }) => void;
+  /**
+   * 插件调用凭证且站点有多个账号、插件尚未选过账号时，由宿主弹层让用户选择。
+   * 返回账号 id；取消返回 null（此时插件拿到 error，不会默默用默认账号）。
+   */
+  pickCredentialAccount?: (request: {
+    pluginId: string;
+    site: string;
+    accounts: PluginCredentialAccount[];
+  }) => Promise<string | null>;
   /** 请求超时（毫秒），缺省 10s */
   timeoutMs?: number;
 };
@@ -324,6 +339,7 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
     toast = showToast,
     confirm,
     navigate,
+    pickCredentialAccount,
     timeoutMs = BRIDGE_TIMEOUT_MS,
   } = options;
 
@@ -607,7 +623,9 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
    *
    * 凭证按「站点」存、跨插件共享（契约 v2 §1.2）：插件读自己声明的站点拿到真值去请求站点；
    * 写只落在 `site.<site>.<field>`，宿主只允许写该插件 manifest.CredentialSites 声明的站点。
-   * 与 plugin:settings 一样要 `settings` 权限（凭证属于设置的一种），没有就回 error、不打接口。
+   * 凭证能力现在要插件声明 `credentials` 权限（旧 settings 权限不再放行），没有就回 error、不打接口。
+   * 读时若该站点在凭证库里有多个账号、插件尚未选过账号，先通过宿主选账号弹层选一个并持久化，
+   * 再返回所选账号对应的凭证真值。
    * 消息形状（与后端 / SDK owner 对齐，勿改）：
    *   plugin→host `plugin:credentials.get {id, site}` / `plugin:credentials.set {id, site, values}`；
    *   host→plugin `host:credentials.result {id, values}`（values 为该 site 的 `{field: 真值}`），失败 `{id, error}`。
@@ -622,8 +640,8 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
       error?: string;
     }) => post("host:credentials.result", { id, ...body });
 
-    if (!can("settings")) {
-      reply({ error: "permission denied: settings" });
+    if (!can("credentials")) {
+      reply({ error: "permission denied: credentials" });
       return;
     }
     // 契约 v2 §6.5：site 必须是非空字符串（数字/对象一律拒绝，不 trim 出空串再当站点用）
@@ -634,15 +652,41 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
     }
     try {
       if (action === "get") {
-        const sites = await withTimeout(
-          fetchPluginCredentials(pluginId),
+        const first = await withTimeout(
+          fetchPluginCredentialBundle(pluginId),
           timeoutMs,
         );
-        if (!sites.ok) {
-          reply({ error: sites.error });
+        if (!first.ok) {
+          reply({ error: first.error });
           return;
         }
-        reply({ values: sites.value[site] ?? {} });
+        let bundle = first.value;
+        const accounts = bundle.accounts[site] ?? [];
+        const selected = bundle.selection[site] ?? "";
+        if (accounts.length > 1 && !selected && pickCredentialAccount) {
+          const picked = await withTimeout(
+            pickCredentialAccount({ pluginId, site, accounts }),
+            BRIDGE_NET_TIMEOUT_MS,
+          );
+          if (!picked.ok) {
+            reply({ error: picked.error });
+            return;
+          }
+          if (!picked.value) {
+            reply({ error: "credential selection cancelled" });
+            return;
+          }
+          const saved = await withTimeout(
+            savePluginCredentialAccount(pluginId, site, picked.value),
+            timeoutMs,
+          );
+          if (!saved.ok) {
+            reply({ error: saved.error });
+            return;
+          }
+          bundle = saved.value;
+        }
+        reply({ values: bundle.sites[site] ?? {} });
         return;
       }
       const values: Record<string, string> = {};
@@ -667,6 +711,62 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
         pluginId,
         keys: Object.keys(values).map((field) => `site.${site}.${field}`),
       });
+    } catch (error) {
+      reply({ error: errorMessage(error) });
+    }
+  }
+
+  /**
+   * 内嵌登录安全验证（plugin:loginVerify.createSession/resume）：凭证能力的延伸。
+   * 创建短期代理会话交还插件让弹窗内嵌 iframe 加载；验证通过后续扫拿到新二维码。
+   * 两件事都要 `credentials` 权限，没有就回 error、不打接口。
+   */
+  async function handleLoginVerify(
+    action: "createSession" | "resume",
+    payload: Record<string, unknown>,
+    id: string,
+  ): Promise<void> {
+    const reply = (body: { session?: unknown; result?: unknown; error?: string }) =>
+      post("host:loginVerify.result", { id, ...body });
+    if (!can("credentials")) {
+      reply({ error: "permission denied: credentials" });
+      return;
+    }
+    try {
+      if (action === "createSession") {
+        const descriptor = payload.descriptor;
+        if (!descriptor || typeof descriptor !== "object" || Array.isArray(descriptor)) {
+          reply({ error: "descriptor is required" });
+          return;
+        }
+        const outcome = await withTimeout(
+          createPluginLoginVerifySession(pluginId, {
+            ...(descriptor as Record<string, unknown>),
+            lang: locale === "en" ? "en" : "zh",
+          }),
+          timeoutMs,
+        );
+        if (!outcome.ok) {
+          reply({ error: outcome.error });
+          return;
+        }
+        reply({ session: outcome.value });
+        return;
+      }
+      const token = str(payload.token);
+      if (!token) {
+        reply({ error: "token is required" });
+        return;
+      }
+      const outcome = await withTimeout(
+        resumePluginLoginVerify(pluginId, token),
+        BRIDGE_INVOKE_TIMEOUT_MS,
+      );
+      if (!outcome.ok) {
+        reply({ error: outcome.error });
+        return;
+      }
+      reply({ result: outcome.value });
     } catch (error) {
       reply({ error: errorMessage(error) });
     }
@@ -1023,6 +1123,12 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
         return;
       case "plugin:credentials.set":
         void handleCredentials("set", payload, id);
+        return;
+      case "plugin:loginVerify.createSession":
+        void handleLoginVerify("createSession", payload, id);
+        return;
+      case "plugin:loginVerify.resume":
+        void handleLoginVerify("resume", payload, id);
         return;
       case "plugin:entries.get":
         void handleEntriesGet(payload, id);

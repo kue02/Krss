@@ -19,6 +19,44 @@ import (
 	gomock "go.uber.org/mock/gomock"
 )
 
+// MockpluginSizeProvider is a mock of pluginSizeProvider interface.
+type MockpluginSizeProvider struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginSizeProviderMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginSizeProviderMockRecorder is the mock recorder for MockpluginSizeProvider.
+type MockpluginSizeProviderMockRecorder struct {
+	mock *MockpluginSizeProvider
+}
+
+// NewMockpluginSizeProvider creates a new mock instance.
+func NewMockpluginSizeProvider(ctrl *gomock.Controller) *MockpluginSizeProvider {
+	mock := &MockpluginSizeProvider{ctrl: ctrl}
+	mock.recorder = &MockpluginSizeProviderMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginSizeProvider) EXPECT() *MockpluginSizeProviderMockRecorder {
+	return m.recorder
+}
+
+// PluginSizeBytes mocks base method.
+func (m *MockpluginSizeProvider) PluginSizeBytes(id string) int64 {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PluginSizeBytes", id)
+	ret0, _ := ret[0].(int64)
+	return ret0
+}
+
+// PluginSizeBytes indicates an expected call of PluginSizeBytes.
+func (mr *MockpluginSizeProviderMockRecorder) PluginSizeBytes(id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PluginSizeBytes", reflect.TypeOf((*MockpluginSizeProvider)(nil).PluginSizeBytes), id)
+}
+
 // MockpluginMirrorSettings is a mock of pluginMirrorSettings interface.
 type MockpluginMirrorSettings struct {
 	ctrl     *gomock.Controller
