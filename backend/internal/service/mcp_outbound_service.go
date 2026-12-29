@@ -535,12 +535,16 @@ func (s *mcpOutboundService) Tools(ctx context.Context) []MCPToolDescriptor {
 			},
 		)
 	}
-	return tools
+	return s.appendPluginTools(ctx, tools)
 }
 
 func (s *mcpOutboundService) CallTool(ctx context.Context, name string, args map[string]any) (mcp.CallToolResult, error) {
 	if args == nil {
 		args = map[string]any{}
+	}
+	// 插件工具（`<pluginId>.<toolId>`）优先路由；未注册则回内置工具链路兜底。
+	if result, routed, err := s.callPluginTool(ctx, name, args); routed {
+		return result, err
 	}
 	switch name {
 	case "list_feeds":

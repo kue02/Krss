@@ -309,6 +309,11 @@ func main() {
 			Filters:   filterRepo,
 			Recommend: recommendService,
 		}))
+	// 扩展点桥接（收藏来源 / MCP 工具 / 搜索来源）：收藏服务、MCP 出站、条目搜索懒取本桥接。
+	// 未实现这些接口的插件不出现在枚举里；桥接未装配时消费方保持旧行为（零回归）。
+	if extBridge, ok := pluginService.(service.PluginExtensionBridge); ok {
+		service.SetPluginExtensionBridge(extBridge)
+	}
 	// 插件翻译通道（translate.text）：AI 设置里的插件翻译 Provider（如 DeepL）经通用能力派发调用。
 	if invoker, ok := pluginService.(interface {
 		InvokeCapability(ctx context.Context, pluginID, key string, payload json.RawMessage) (plugin.CapabilityResult, error)

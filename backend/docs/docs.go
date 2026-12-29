@@ -2596,6 +2596,123 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/plugins/{id}/host/themes": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "列出主题库导入主题（插件 token 域，theme:read）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件 id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.HostThemesResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/plugins/{id}/host/themes/{themeId}": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "读取单条主题详情（插件 token 域，theme:read）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件 id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "主题 id",
+                        "name": "themeId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.HostThemeDetail"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "删除一条导入主题（插件 token 域，theme.write；内置主题不可删）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件 id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "主题 id",
+                        "name": "themeId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/{id}/net": {
             "post": {
                 "description": "只对声明了 network 权限的插件开放。目标必须过主机白名单、不是私网 / loopback，\n整体 15s 超时、响应体截断到 2 MiB、只回文本类（json/text/javascript）。\n安全红线：不把宿主 cookie / token 透传给外网；日志不打印敏感头。",
@@ -8661,6 +8778,13 @@ const docTemplate = `{
                 "hasMore": {
                     "type": "boolean"
                 },
+                "providerHits": {
+                    "description": "ProviderHits 插件搜索扩展来源补充命中（search.provider）；仅搜索接口填。",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.SearchHit"
+                    }
+                },
                 "total": {
                     "description": "Total 仅搜索接口填（命中总数，供前端分页/「共 N 条」）；列表接口不填，序列化为 0 但前端忽略。",
                     "type": "integer"
@@ -8960,6 +9084,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "folderId": {
+                    "type": "string"
+                },
+                "iconBadgePath": {
                     "type": "string"
                 },
                 "iconPath": {
@@ -13814,6 +13941,10 @@ const docTemplate = `{
                     "description": "Page 富面板挂点（entry.detail.footer）的 HTML 入口，相对 ` + "`" + `/api/plugins/:id/ui/` + "`" + `。\n声明了 Page 的贡献必须是富面板 surface（见 registry.sanitizeContributions），\n否则丢弃 —— 防止把 iframe 面板塞进按钮 / 右键菜单。",
                     "type": "string"
                 },
+                "panel": {
+                    "description": "Panel 设置卡片里的宿主渲染声明式面板（settings.section 专用）：该贡献不带 Page，\n宿主在插件授权区下方调用 Action，按返回的 ResultKindPanel（PanelSpec）用原生组件渲染并负责刷新。\n与 Page 互斥；不需要 ui:custom 权限。",
+                    "type": "boolean"
+                },
                 "permissions": {
                     "description": "Permissions 由宿主在聚合时注入该插件声明的 Meta.Permissions（与 View.Permissions 同口径），\n前端据此建沙箱 bridge（缺了 network / data 之类会 permission denied）。",
                     "type": "array",
@@ -14083,6 +14214,55 @@ const docTemplate = `{
                 "type": {
                     "description": "\"text\" | \"secret\" | \"select\" | \"bool\"",
                     "type": "string"
+                }
+            }
+        },
+        "plugin.HostTheme": {
+            "type": "object",
+            "properties": {
+                "builtin": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.HostThemeDetail": {
+            "type": "object",
+            "properties": {
+                "builtin": {
+                    "type": "boolean"
+                },
+                "detail": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "id": {
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.HostThemesResponse": {
+            "type": "object",
+            "properties": {
+                "themes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.HostTheme"
+                    }
                 }
             }
         },
@@ -14564,6 +14744,35 @@ const docTemplate = `{
                     }
                 },
                 "key": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.SearchHit": {
+            "type": "object",
+            "properties": {
+                "author": {
+                    "description": "Author 可选作者。",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID 插件内条目标识。",
+                    "type": "string"
+                },
+                "sourceLabel": {
+                    "description": "SourceLabel 可选覆盖展示名；缺省时宿主用 SearchProviderInfo.Label。",
+                    "type": "string"
+                },
+                "summary": {
+                    "description": "Summary 可选摘要（纯文本）。",
+                    "type": "string"
+                },
+                "title": {
+                    "description": "Title 结果标题。",
+                    "type": "string"
+                },
+                "url": {
+                    "description": "URL 可选原文链接。",
                     "type": "string"
                 }
             }
