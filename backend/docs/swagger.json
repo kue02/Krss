@@ -1433,6 +1433,41 @@
                 }
             }
         },
+        "/api/plugins/market/icon/{id}": {
+            "get": {
+                "description": "清单里只放 iconUrl，打开发现页时由宿主代理拉取并按 URL 缓存；返回图片字节，未配置 / 拉取失败返回 404。",
+                "produces": [
+                    "image/*"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "按需拉取发现页市场图标（registry iconUrl）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "市场条目插件 id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "404": {
+                        "description": "未配置图标或拉取失败",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/market/install": {
             "post": {
                 "description": "服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；第三方来源不要求官方公钥签名，但仍校验 sha256。更新时先归档旧目录、失败回滚，插件数据与设置保留。\n包内 manifest.id 必须与索引 id 一致，否则拒绝并清理。",
@@ -12365,6 +12400,10 @@
                     }
                 },
                 "icon": {
+                    "type": "string"
+                },
+                "iconUrl": {
+                    "description": "市场图标原始 https 地址（未安装时由宿主代理拉取缓存）",
                     "type": "string"
                 },
                 "id": {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render } from "@testing-library/react";
-import { PluginLogo, isPluginIconURL } from "./plugin-icon";
+import { marketPluginIconURL, PluginLogo, isPluginIconURL } from "./plugin-icon";
 
 describe("PluginLogo 插件图标", () => {
   it("有插件自带图标地址时渲染 img", () => {
@@ -21,6 +21,17 @@ describe("PluginLogo 插件图标", () => {
       expect(container.querySelector("svg")).not.toBeNull();
       unmount();
     }
+  });
+
+  it("市场代理图标地址也识别为图标 URL", () => {
+    expect(isPluginIconURL("/api/plugins/market/icon/bark")).toBe(true);
+    expect(marketPluginIconURL("bark")).toBe("/api/plugins/market/icon/bark");
+    const { container } = render(
+      <PluginLogo icon={marketPluginIconURL("bark")} className="size-4" />,
+    );
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(
+      "/api/plugins/market/icon/bark",
+    );
   });
 
   it("图片加载失败时回退统一默认图标", () => {

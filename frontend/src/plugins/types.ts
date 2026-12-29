@@ -39,7 +39,7 @@ export interface PluginSection {
 
 /** 插件一条版本要求不满足：结构与后端 service.PluginCompatIssue 对齐。 */
 export interface PluginCompatIssue {
-  /** sdk_major | sdk_minor | sdk_too_old | host_too_old */
+  /** sdk_major | sdk_minor | sdk_too_old | host_too_old | version_invalid */
   code: string;
   requiredVersion: string;
   currentVersion: string;

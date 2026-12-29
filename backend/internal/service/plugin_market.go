@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
 
 	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/repository"
@@ -67,6 +68,7 @@ type MarketItem struct {
 	Version     string `json:"version"` // 源里的最新版本
 	Author      string `json:"author,omitempty"`
 	Icon        string `json:"icon,omitempty"`
+	IconURL     string `json:"iconUrl,omitempty"`  // 市场图标原始 https 地址（未安装时由宿主代理拉取缓存）
 	Homepage    string `json:"homepage,omitempty"`   // 插件主页（仓库里的插件目录）
 	ReadmeURL   string `json:"readmeUrl,omitempty"`  // 插件自身 README 的原始地址（详情弹窗按需拉取）
 	Readme      string `json:"readme,omitempty"`     // README 原文（旧字段，兼容内联清单）
@@ -105,6 +107,7 @@ type marketItem struct {
 	Version     string `json:"version"`
 	Author      string `json:"author,omitempty"`
 	Icon        string `json:"icon,omitempty"`
+	IconURL     string `json:"iconUrl,omitempty"`
 	Homepage    string `json:"homepage,omitempty"`
 	ReadmeURL   string `json:"readmeUrl,omitempty"`
 	Readme      string `json:"readme,omitempty"`
@@ -165,6 +168,7 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 			Version:        it.Version,
 			Author:         it.Author,
 			Icon:           it.Icon,
+			IconURL:        it.IconURL,
 			Homepage:       it.Homepage,
 			ReadmeURL:      it.ReadmeURL,
 			Readme:         it.Readme,
@@ -337,14 +341,17 @@ func downloadAndVerify(ctx context.Context, client *http.Client, platform Market
 //
 // 为什么在后端转：前端没有 remark 生态的直接依赖，加一套要改 bun.lock（CI 用
 // --frozen-lockfile）；后端 goldmark 是纯 Go，转换一次随 registry 缓存复用。
-// 安全口径：goldmark 默认不解析内联 HTML（raw HTML 原样转义），README 里的
-// <script> 之类不会变成标签；前端再过一遍 parseHtml 的 rehype-sanitize 双保险。
+// 开 GFM 扩展：表格 / 任务列表 / 删除线 / 自动链接按 GitHub 风格渲染。
+// 安全口径：不开 html.Unsafe，raw HTML 仍原样转义（<script> 之类不会变成标签）；
+// 前端再过一遍 parseHtml 的 rehype-sanitize 双保险。
+var readmeRenderer = goldmark.New(goldmark.WithExtensions(extension.GFM))
+
 func renderReadme(src string) string {
 	if strings.TrimSpace(src) == "" {
 		return ""
 	}
 	var buf bytes.Buffer
-	if err := goldmark.Convert([]byte(src), &buf); err != nil {
+	if err := readmeRenderer.Convert([]byte(src), &buf); err != nil {
 		return ""
 	}
 	return buf.String()
@@ -432,6 +439,26 @@ func (s *pluginService) FetchPluginReadme(ctx context.Context, rawURL string) (s
 	readmeCache.m[u.String()] = readmeCacheEntry{html: html, fetched: time.Now()}
 	readmeCache.mu.Unlock()
 	return html, nil
+}
+
+// FetchPluginMarketIcon 按市场条目 id 取其 registry 声明的 iconUrl，复用外部图标代理缓存链路。
+// 条目不存在 / 未声明 iconUrl / 拉取失败返回 errPluginIconNotFound（handler 回 404，前端回落默认图标）。
+// 安全口径与已安装插件的外部图标一致：仅 https 公网、SSRF 逐跳复核、超时 / 大小 / 类型限制、按 URL 缓存。
+func (s *pluginService) FetchPluginMarketIcon(ctx context.Context, id string) (IconAsset, error) {
+	items, err := s.Market(ctx)
+	if err != nil {
+		return IconAsset{}, errPluginIconNotFound
+	}
+	id = strings.TrimSpace(id)
+	for _, it := range items {
+		if it.ID == id {
+			if strings.TrimSpace(it.IconURL) == "" {
+				return IconAsset{}, errPluginIconNotFound
+			}
+			return s.FetchRemotePluginIcon(ctx, it.IconURL)
+		}
+	}
+	return IconAsset{}, errPluginIconNotFound
 }
 
 // marketState 把 registry 条目与本机已装插件合并出安装/更新状态。

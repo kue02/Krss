@@ -2886,6 +2886,9 @@ definitions:
         type: array
       icon:
         type: string
+      iconUrl:
+        description: 市场图标原始 https 地址（未安装时由宿主代理拉取缓存）
+        type: string
       id:
         type: string
       installed:
@@ -6762,6 +6765,29 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 插件市场清单（官方 + 第三方插件仓，带本机安装 / 更新状态）
+      tags:
+      - plugins
+  /api/plugins/market/icon/{id}:
+    get:
+      description: 清单里只放 iconUrl，打开发现页时由宿主代理拉取并按 URL 缓存；返回图片字节，未配置 / 拉取失败返回 404。
+      parameters:
+      - description: 市场条目插件 id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - image/*
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+        "404":
+          description: 未配置图标或拉取失败
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 按需拉取发现页市场图标（registry iconUrl）
       tags:
       - plugins
   /api/plugins/market/install:

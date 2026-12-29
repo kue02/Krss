@@ -2,9 +2,19 @@ import { useEffect, useState } from "react";
 import { Puzzle } from "lucide-react";
 import { apiUrl } from "@/lib/server-url";
 
-/** 插件自带图标的地址前缀（由宿主从插件包内图标文件解析并公开服务）。 */
+/** 宿主代理图标的地址前缀：已安装插件包内/外部图标 + 发现页市场图标。 */
+const PLUGIN_ICON_PREFIXES = ["/api/plugin-icons/", "/api/plugins/market/icon/"];
+
+/** 插件自带图标的地址前缀（由宿主解析并公开服务；本地文件与外部网址都走宿主代理）。 */
 export function isPluginIconURL(icon?: string): icon is string {
-  return Boolean(icon && icon.startsWith("/api/plugin-icons/"));
+  return Boolean(
+    icon && PLUGIN_ICON_PREFIXES.some((p) => icon.startsWith(p)),
+  );
+}
+
+/** 发现页市场图标的宿主代理地址（registry 的 iconUrl 由后端按需拉取缓存）。 */
+export function marketPluginIconURL(id: string): string {
+  return `/api/plugins/market/icon/${encodeURIComponent(id)}`;
 }
 
 /**
