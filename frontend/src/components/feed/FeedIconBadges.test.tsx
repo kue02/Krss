@@ -4,6 +4,7 @@ import type { CSSProperties } from "react";
 import { FeedIconBadges } from "./FeedIconBadges";
 import type { FeedBadgeLayer, FeedBadgeGlobalSettings } from "@/lib/feed-badges";
 import { setPluginCatalogSnapshot } from "@/plugins/plugin-catalog-store";
+import { resetFeedBadgeConsumedForTest } from "@/lib/feed-badge-consumption";
 import type { PluginMeta } from "@/plugins/types";
 
 const pluginCatalog = (overrides: Partial<PluginMeta> = {}): PluginMeta[] => [
@@ -32,6 +33,8 @@ const pluginCatalog = (overrides: Partial<PluginMeta> = {}): PluginMeta[] => [
 
 afterEach(() => {
   setPluginCatalogSnapshot(undefined);
+  resetFeedBadgeConsumedForTest({});
+  window.localStorage.clear();
 });
 
 const layers = (n: number): FeedBadgeLayer[] =>
@@ -330,5 +333,97 @@ describe("FeedIconBadges（v7 右下角徽标摞）", () => {
     expect(
       document.querySelector('[data-slot="feed-icon-badges"]')?.className,
     ).toContain("krss-fb-avatar--mirror");
+  });
+});
+
+describe("FeedIconBadges 最新变化 / 一次性消费 / 持续动态", () => {
+  it("提示被看过并收起后一次性 Miniflux 沉底、持续直播顶到最前；Miniflux 再变化重新置顶", async () => {
+    setPluginCatalogSnapshot(
+      pluginCatalog({
+        badges: [
+          {
+            id: "live",
+            label: "主播正在直播",
+            description: "直播动态",
+            lifecycle: "persistent",
+            icon: "/api/plugin-icons/gh/badges/live",
+          },
+        ],
+      }),
+    );
+    const feed = {
+      id: "feed-1",
+      syncSource: { pluginId: "miniflux", label: "Miniflux", icon: "miniflux" },
+      pluginBadges: ["gh:live"],
+      badgeStates: {
+        "sync:miniflux": { changedAt: "2026-12-29T12:00:00Z" },
+        "gh:live": {
+          label: "主播正在直播",
+          description: "房间：今晚打游戏",
+          revision: "live-1",
+          changedAt: "2026-12-29T11:00:00Z",
+        },
+      },
+    };
+    const { rerender } = render(
+      <FeedIconBadges
+        feed={feed}
+        placement="entry"
+        globalOverride={entryGlobal}
+      />,
+    );
+    const inlineKeys = () =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '[data-slot="feed-icon-badges"] > .krss-fb-stack > [data-badge-key]',
+        ),
+      ).map((node) => node.getAttribute("data-badge-key"));
+    expect(inlineKeys()).toEqual(["sync:miniflux", "gh:live"]);
+
+    const root = document.querySelector<HTMLElement>('[data-slot="feed-icon-badges"]')!;
+    fireEvent.mouseEnter(root);
+    const overlay = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>(
+        '[data-slot="feed-icon-badges-overlay"]',
+      );
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    const syncChip = overlay.querySelector<HTMLElement>('[data-badge-key="sync:miniflux"]')!;
+    await act(async () => {
+      fireEvent.pointerMove(syncChip, { pointerType: "mouse" });
+      await new Promise((resolve) => setTimeout(resolve, 380));
+    });
+    expect(document.querySelector("[role='tooltip']")?.textContent).toContain("feeds.sync_source_tooltip");
+
+    // 悬停期间顺序保持稳定（不在鼠标下换位）
+    expect(
+      Array.from(overlay.querySelectorAll<HTMLElement>("[data-badge-key]")).map((node) =>
+        node.getAttribute("data-badge-key"),
+      ),
+    ).toEqual(["sync:miniflux", "gh:live"]);
+
+    fireEvent.mouseLeave(overlay);
+    await waitFor(
+      () => expect(document.querySelector('[data-slot="feed-icon-badges-overlay"]')).toBeNull(),
+      { timeout: 800 },
+    );
+    await waitFor(() => expect(inlineKeys()).toEqual(["gh:live", "sync:miniflux"]));
+
+    // Miniflux 再次更新（changedAt 变新）→ 旧消费 token 失效，重新排最前
+    rerender(
+      <FeedIconBadges
+        feed={{
+          ...feed,
+          badgeStates: {
+            ...feed.badgeStates,
+            "sync:miniflux": { changedAt: "2026-12-29T13:00:00Z" },
+          },
+        }}
+        placement="entry"
+        globalOverride={entryGlobal}
+      />,
+    );
+    await waitFor(() => expect(inlineKeys()).toEqual(["sync:miniflux", "gh:live"]));
   });
 });

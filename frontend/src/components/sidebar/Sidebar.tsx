@@ -1405,6 +1405,7 @@ function SidebarImpl({
                       iconPath={feed.iconPath}
               iconBadgePath={feed.iconBadgePath}
               pluginBadges={feed.pluginBadges}
+              badgeStates={feed.badgeStates}
               iconBadgeOverrides={feed.iconBadgeOverrides}
                       unreadCount={displayCounts.get(feed.id) || 0}
                       isActive={isFeedSelected(feed.id)}
@@ -1436,6 +1437,7 @@ function SidebarImpl({
                     iconPath={feed.iconPath}
               iconBadgePath={feed.iconBadgePath}
               pluginBadges={feed.pluginBadges}
+              badgeStates={feed.badgeStates}
               iconBadgeOverrides={feed.iconBadgeOverrides}
                     unreadCount={displayCounts.get(feed.id) || 0}
                     isActive={isFeedSelected(feed.id)}
@@ -1707,6 +1709,7 @@ function FolderNode({
               iconPath={feed.iconPath}
               iconBadgePath={feed.iconBadgePath}
               pluginBadges={feed.pluginBadges}
+              badgeStates={feed.badgeStates}
               iconBadgeOverrides={feed.iconBadgeOverrides}
               unreadCount={unreadCounts.get(feed.id) || 0}
               isActive={isFeedSelected(feed.id)}
@@ -1738,6 +1741,7 @@ function FolderNode({
             iconPath={feed.iconPath}
               iconBadgePath={feed.iconBadgePath}
               pluginBadges={feed.pluginBadges}
+              badgeStates={feed.badgeStates}
               iconBadgeOverrides={feed.iconBadgeOverrides}
             unreadCount={unreadCounts.get(feed.id) || 0}
             isActive={isFeedSelected(feed.id)}

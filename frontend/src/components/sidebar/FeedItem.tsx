@@ -46,6 +46,8 @@ interface FeedItemProps {
   iconBadgePath?: string;
   /** 插件通用徽标键（`<pluginId>:<badgeId>`） */
   pluginBadges?: string[];
+  /** 动态徽标状态（排序 / 消费用） */
+  badgeStates?: Feed["badgeStates"];
   /** 订阅级图标角标覆盖 */
   iconBadgeOverrides?: FeedIconBadgeOverrides | null;
   unreadCount?: number;
@@ -114,6 +116,7 @@ export function FeedItem({
   iconPath,
   iconBadgePath,
   pluginBadges,
+  badgeStates,
   iconBadgeOverrides,
   unreadCount,
   isActive = false,
@@ -221,6 +224,8 @@ export function FeedItem({
             )}
           >
             <FeedIconBadges
+              feedId={feedId}
+              badgeStates={badgeStates}
               iconPath={iconPath}
               syncSource={syncSource}
               iconBadgePath={iconBadgePath}
@@ -413,6 +418,8 @@ export function FeedItem({
             )}
           >
             <FeedIconBadges
+              feedId={feedId}
+              badgeStates={badgeStates}
               iconPath={iconPath}
               syncSource={syncSource}
               iconBadgePath={iconBadgePath}

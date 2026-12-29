@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   feedBadgeOverridesEqual,
+  orderFeedBadgeLayers,
   resolveFeedBadgeLayers,
 } from "./feed-badges";
 import type { PluginMeta } from "@/plugins/types";
@@ -85,5 +86,128 @@ describe("resolveFeedBadgeLayers 插件徽标", () => {
       t,
     });
     expect(layers[0]?.description).toBe("GitHub");
+  });
+});
+
+describe("resolveFeedBadgeLayers 动态状态 / 生命周期", () => {
+  const plugin: PluginMeta = {
+    id: "gh",
+    name: "GitHub",
+    description: "GitHub 插件",
+    version: "1.0.0",
+    builtin: false,
+    transport: "http",
+    enabled: true,
+    actions: [],
+    sections: [],
+    badges: [
+      { id: "live", label: "正在直播", description: "直播间动态", lifecycle: "oneshot" },
+      { id: "repo", label: "仓库更新", description: "仓库有推送" },
+    ],
+  };
+
+  it("插件动态 title / description 覆盖 manifest；lifecycle 缺省 persistent，sync 是一次性", () => {
+    const layers = resolveFeedBadgeLayers(
+      {
+        iconBadgePath: "badge.png",
+        syncSource: { pluginId: "miniflux", label: "Miniflux", icon: "miniflux" },
+        pluginBadges: ["gh:live", "gh:repo"],
+        badgeStates: {
+          "sync:miniflux": { changedAt: "2026-12-29T12:00:00Z" },
+          "gh:live": {
+            label: "主播正在直播",
+            description: "房间：今晚打游戏",
+            revision: "room-1",
+            changedAt: "2026-12-29T11:00:00Z",
+          },
+          "gh:repo": { changedAt: "2026-12-29T10:00:00Z", revision: "c1" },
+        },
+      },
+      { plugins: [plugin], t },
+    );
+    const byKey = Object.fromEntries(layers.map((layer) => [layer.key, layer]));
+    expect(byKey["sync:miniflux"]).toMatchObject({
+      lifecycle: "oneshot",
+      changedAt: "2026-12-29T12:00:00Z",
+    });
+    expect(byKey["icon"]).toMatchObject({ lifecycle: "persistent" });
+    expect(byKey["gh:live"]).toMatchObject({
+      label: "主播正在直播",
+      description: "房间：今晚打游戏",
+      lifecycle: "oneshot",
+      revision: "room-1",
+      changedAt: "2026-12-29T11:00:00Z",
+    });
+    expect(byKey["gh:repo"]).toMatchObject({
+      label: "仓库更新",
+      description: "仓库有推送",
+      lifecycle: "persistent",
+      changedAt: "2026-12-29T10:00:00Z",
+    });
+  });
+});
+
+describe("orderFeedBadgeLayers 最新变化 / 一次性消费 / 持续", () => {
+  const sync = (changedAt?: string) => ({
+    key: "sync:miniflux",
+    source: "sync" as const,
+    label: "Miniflux",
+    lifecycle: "oneshot" as const,
+    changedAt,
+  });
+  const live = (changedAt?: string) => ({
+    key: "gh:live",
+    source: "plugin" as const,
+    label: "主播正在直播",
+    lifecycle: "persistent" as const,
+    changedAt,
+  });
+  const view = { key: "view", source: "view" as const, label: "View", lifecycle: "persistent" as const };
+
+  it("最新变化的排最前，其次持续 / 未消费，静态徽标垫底", () => {
+    const ordered = orderFeedBadgeLayers(
+      [sync("2026-12-29T12:00:00Z"), live("2026-12-29T11:00:00Z"), view],
+      { feedId: "1", consumed: {} },
+    );
+    expect(ordered.map((l) => l.key)).toEqual(["sync:miniflux", "gh:live", "view"]);
+
+    // 直播是新发生的持续动态（比 Miniflux 更新）→ 直播在前
+    const liveNewer = orderFeedBadgeLayers(
+      [sync("2026-12-29T11:00:00Z"), live("2026-12-29T12:00:00Z"), view],
+      { feedId: "1", consumed: {} },
+    );
+    expect(liveNewer.map((l) => l.key)).toEqual(["gh:live", "sync:miniflux", "view"]);
+  });
+
+  it("一次性 Miniflux 被消费后沉底，持续直播顶到最前；Miniflux 再变化时自动失效重新置顶", () => {
+    const token = `${"2026-12-29T12:00:00Z"}|`;
+    const consumed = { "1": { "sync:miniflux": token } };
+    const layers = [sync("2026-12-29T12:00:00Z"), live("2026-12-29T11:00:00Z"), view];
+    expect(orderFeedBadgeLayers(layers, { feedId: "1", consumed }).map((l) => l.key)).toEqual([
+      "gh:live",
+      "sync:miniflux",
+      "view",
+    ]);
+
+    // 同 feed 下再次变化（changedAt / revision 变了）→ 旧 token 失效，重新置顶
+    const updated = [sync("2026-12-29T13:00:00Z"), live("2026-12-29T11:00:00Z"), view];
+    expect(orderFeedBadgeLayers(updated, { feedId: "1", consumed }).map((l) => l.key)).toEqual([
+      "sync:miniflux",
+      "gh:live",
+      "view",
+    ]);
+  });
+
+  it("持续徽标不会被消费；不同 feed 的消费互不影响；同一时间戳保持原顺序", () => {
+    const consumed = { "1": { "gh:live": `${"2026-12-29T11:00:00Z"}|` } };
+    const layers = [live("2026-12-29T11:00:00Z"), sync("2026-12-29T11:00:00Z")];
+    expect(orderFeedBadgeLayers(layers, { feedId: "1", consumed }).map((l) => l.key)).toEqual([
+      "gh:live",
+      "sync:miniflux",
+    ]);
+    expect(orderFeedBadgeLayers(layers, { feedId: "2", consumed }).map((l) => l.key)).toEqual([
+      "gh:live",
+      "sync:miniflux",
+    ]);
   });
 });

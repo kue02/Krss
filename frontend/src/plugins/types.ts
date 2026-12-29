@@ -51,6 +51,9 @@ export interface PluginCompatibility {
   issues?: PluginCompatIssue[];
 }
 
+/** 插件徽标的生命周期：persistent = 持续动态；oneshot = 一次性动态（被看过消费后沉底，有新变化再置顶） */
+export type PluginFeedBadgeLifecycle = "persistent" | "oneshot";
+
 /** 插件声明的一枚订阅图标角标（manifest badges） */
 export interface PluginFeedBadgeSpec {
   id: string;
@@ -58,6 +61,8 @@ export interface PluginFeedBadgeSpec {
   description?: string;
   /** 宿主解析后的徽标图标 URL（`/api/plugin-icons/<pluginId>/badges/<id>`）；缺省回落插件主图标 */
   icon?: string;
+  /** 插件声明的生命周期；省略 = persistent */
+  lifecycle?: PluginFeedBadgeLifecycle;
 }
 
 export interface PluginMeta {

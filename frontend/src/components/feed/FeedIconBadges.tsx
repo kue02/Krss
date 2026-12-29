@@ -22,7 +22,9 @@ import {
   buildFeedBadgeCatalog,
   coversPlacement,
   FEED_BADGE_KEY_VIEW,
+  feedBadgeStateToken,
   feedBadgeTooltip,
+  orderFeedBadgeLayers,
   resolveFeedBadgeLayers,
   resolveFeedBadgeSettings,
   type FeedBadgeGlobalSettings,
@@ -30,6 +32,10 @@ import {
   type FeedBadgePlacement,
 } from "@/lib/feed-badges";
 import { FeedIcon } from "@/components/ui/feed-icon";
+import {
+  consumeFeedBadges,
+  useFeedBadgeConsumed,
+} from "@/lib/feed-badge-consumption";
 import type {
   ContentType,
   Feed,
@@ -40,12 +46,16 @@ import "./feed-icon-badges.css";
 
 type AvatarFeedSlice = Pick<
   Feed,
-  "iconPath" | "iconBadgePath" | "syncSource" | "pluginBadges" | "iconBadgeOverrides"
->;
+  "iconPath" | "iconBadgePath" | "syncSource" | "pluginBadges" | "badgeStates" | "iconBadgeOverrides"
+> & { id?: Feed["id"] };
 
 interface FeedIconBadgesProps {
-  /** 订阅对象（图标 / 同步源 / 通用插件徽标 / 订阅级覆盖） */
+  /** 订阅对象（图标 / 同步源 / 通用插件徽标 / 动态状态 / 订阅级覆盖） */
   feed?: AvatarFeedSlice;
+  /** 订阅 id：不传 feed 整对象时（侧栏 FeedItem）用于记录一次性徽标消费状态 */
+  feedId?: Feed["id"];
+  /** 动态徽标状态（不传 feed 整对象时由侧栏显式透传） */
+  badgeStates?: Feed["badgeStates"];
   /** 单独传图标路径时覆盖 feed.iconPath（设置页 / 预览用） */
   iconPath?: string;
   /** 完整图片地址（打包进前端的示例图标 `/preview-icons/…`） */
@@ -138,15 +148,19 @@ function BadgeIcon({
 }
 
 /**
- * 订阅图标 + 右下角徽标摞（v7 定稿）。
+ * 订阅图标 + 右下角徽标摞（v7 定稿 + 动态排序）。
  *
- * - 身份（同步源优先，其次旧图标徽标）整枚钉在头像右下角；其余往右紧叠，出头像右缘最多 6px，
- *   再多的徽标自动收紧步进（总宽锁死 16px）。
- * - 悬浮 / 聚焦 / 点击时身份不动，后层向左下汇成一列；订阅栏在下方垫白底小卡片，条目栏不垫。
+ * - 排最前的可见徽标（最新变化 > 持续动态 > 未消费一次性 > 静态徽标）整枚钉在头像右下角；
+ *   其余往右紧叠，出头像右缘最多 6px，再多的徽标自动收紧步进（总宽锁死 16px）。
+ * - 悬浮 / 聚焦 / 点击时最前徽标不动，后层向左下汇成一列；订阅栏在下方垫白底小卡片，条目栏不垫。
+ * - 一次性徽标（oneshot）的悬浮说明被看过并收起后记入本地消费，沉到活跃徽标之后；
+ *   changedAt / revision 变化（新动态）时自动失效、重新置顶。持续徽标（persistent）不消费。
  * - 全局开关 / 显示范围 / 逐徽标隐藏；订阅级覆盖可改开关、范围和逐徽标可见性。
  */
 function FeedIconBadgesView({
   feed,
+  feedId,
+  badgeStates,
   iconPath,
   imageSrc,
   syncSource,
@@ -180,6 +194,7 @@ function FeedIconBadgesView({
   const unreadStyle = useUISettingKey("unreadStyle");
   const unreadBadge = useUISettingKey("unreadBadge");
   const [iconFailed, setIconFailed] = useState(false);
+  const consumedMap = useFeedBadgeConsumed();
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [focusVisible, setFocusVisible] = useState(false);
@@ -197,21 +212,33 @@ function FeedIconBadgesView({
 
   const resolvedFeed = useMemo<AvatarFeedSlice>(
     () => ({
+      id: feedId ?? feed?.id,
       iconPath: iconPath ?? feed?.iconPath,
       iconBadgePath: iconBadgePath ?? feed?.iconBadgePath,
       syncSource: syncSource ?? feed?.syncSource,
       pluginBadges: pluginBadges ?? feed?.pluginBadges,
+      badgeStates: badgeStates ?? feed?.badgeStates,
       iconBadgeOverrides: overrides !== undefined ? overrides : feed?.iconBadgeOverrides,
     }),
     [
       feed,
+      feedId,
+      badgeStates,
       iconPath,
       iconBadgePath,
       syncSource,
       pluginBadges,
       overrides,
+      feed?.id,
+      feed?.iconPath,
+      feed?.iconBadgePath,
+      feed?.syncSource,
+      feed?.pluginBadges,
+      feed?.badgeStates,
+      feed?.iconBadgeOverrides,
     ],
   );
+  const resolvedFeedId = resolvedFeed.id;
 
   const globalSettings: FeedBadgeGlobalSettings = useMemo(
     () =>
@@ -239,6 +266,7 @@ function FeedIconBadgesView({
         iconBadgePath: resolvedFeed.iconBadgePath,
         syncSource: resolvedFeed.syncSource,
         pluginBadges: resolvedFeed.pluginBadges,
+        badgeStates: resolvedFeed.badgeStates,
       },
       {
         plugins,
@@ -252,6 +280,7 @@ function FeedIconBadgesView({
     resolvedFeed.iconBadgePath,
     resolvedFeed.syncSource,
     resolvedFeed.pluginBadges,
+    resolvedFeed.badgeStates,
     plugins,
     contentType,
     showViewBadge,
@@ -275,13 +304,62 @@ function FeedIconBadgesView({
     return candidates.filter((layer) => effective.isVisible(layer.key));
   }, [rawLayers, canShowByGlobal, candidates, effective]);
 
-  const multi = visibleLayers.length > 1;
+  const displayLayers = useMemo(
+    () =>
+      rawLayers
+        ? visibleLayers
+        : orderFeedBadgeLayers(visibleLayers, {
+            feedId: resolvedFeedId,
+            consumed: consumedMap,
+          }),
+    [rawLayers, visibleLayers, resolvedFeedId, consumedMap],
+  );
+
+  const multi = displayLayers.length > 1;
   const step =
-    visibleLayers.length > 1
-      ? Math.min(3, 6 / (visibleLayers.length - 1))
+    displayLayers.length > 1
+      ? Math.min(3, 6 / (displayLayers.length - 1))
       : 3;
 
-  const expanded = multi && visibleLayers.length > 1 && (open || hovered || focusVisible);
+  const expanded = multi && (open || hovered || focusVisible);
+
+  // 一次性徽标在它的悬浮说明真正被打开（hover / 聚焦触发 tooltip）后记为已消费；
+  // 多枚时等收起浮层再统一提交，避免鼠标还停在角标上时顺序突然变化。
+  const viewedBadgesRef = useRef<Map<string, string>>(new Map());
+  const feedIdRef = useRef(resolvedFeedId);
+  feedIdRef.current = resolvedFeedId;
+  const commitViewedBadges = useCallback(() => {
+    const viewed = viewedBadgesRef.current;
+    if (viewed.size === 0) return;
+    const entries = Array.from(viewed, ([key, token]) => ({ key, token }));
+    viewed.clear();
+    consumeFeedBadges(feedIdRef.current, entries);
+  }, []);
+  const prevExpandedRef = useRef(false);
+  useEffect(() => {
+    if (prevExpandedRef.current && !expanded) commitViewedBadges();
+    prevExpandedRef.current = expanded;
+  }, [expanded, commitViewedBadges]);
+  useEffect(
+    () => () => {
+      commitViewedBadges();
+    },
+    [commitViewedBadges],
+  );
+  const handleBadgeTooltipOpenChange = useCallback(
+    (layer: FeedBadgeLayer, isPortal: boolean, nextOpen: boolean) => {
+      // 多枚徽标收起态的内联角标不弹提示（悬浮头像会先展开浮层）；只认浮层里角标的提示打开。
+      if (multi && !isPortal) return;
+      if (!nextOpen) {
+        if (!multi) commitViewedBadges();
+        return;
+      }
+      const token = feedBadgeStateToken(layer);
+      if (!resolvedFeedId || !token || layer.lifecycle !== "oneshot") return;
+      viewedBadgesRef.current.set(layer.key, token);
+    },
+    [multi, resolvedFeedId, commitViewedBadges],
+  );
 
   const clearHoverHide = useCallback(() => {
     if (hoverHideTimer.current !== null) {
@@ -457,16 +535,16 @@ function FeedIconBadgesView({
   const resolvedSrc = imageSrc ?? (resolvedFeed.iconPath ? apiUrl(`/icons/${resolvedFeed.iconPath}`) : null);
   const showImage = Boolean(resolvedSrc) && !iconFailed;
   const isCircle = rounded === "circle";
-  const label = visibleLayers.length
+  const label = displayLayers.length
     ? t("feeds.feed_badge_stack_label", {
-        items: visibleLayers
+        items: displayLayers
           .map((layer) => feedBadgeTooltip(layer, t))
           .join("、"),
       })
     : undefined;
   const singleBadgeLabel =
-    !multi && visibleLayers.length === 1
-      ? feedBadgeTooltip(visibleLayers[0]!, t)
+    !multi && displayLayers.length === 1
+      ? feedBadgeTooltip(displayLayers[0]!, t)
       : undefined;
   const badgeDescriptions = visibleLayers
     .map((layer) =>
@@ -477,7 +555,7 @@ function FeedIconBadgesView({
   const cssVars = {
     "--fb-avsize": `${size}px`,
     "--fb-step": `${step}px`,
-    "--fb-maxi": Math.max(0, visibleLayers.length - 1),
+    "--fb-maxi": Math.max(0, displayLayers.length - 1),
     ...style,
   } as CSSProperties;
 
@@ -526,13 +604,18 @@ function FeedIconBadgesView({
       role={isPortal ? undefined : "group"}
       aria-label={isPortal ? undefined : label}
     >
-      {visibleLayers.map((layer, index) => {
+      {displayLayers.map((layer, index) => {
         const tooltip = feedBadgeTooltip(layer, t);
         const isImageLayer =
           (layer.source === "icon" || layer.source === "plugin") &&
           Boolean(layer.iconUrl);
         return (
-          <Tooltip key={layer.key}>
+          <Tooltip
+            key={layer.key}
+            onOpenChange={(nextOpen) =>
+              handleBadgeTooltipOpenChange(layer, isPortal, nextOpen)
+            }
+          >
             <TooltipTrigger asChild>
               <span
                 data-badge-key={layer.key}
@@ -575,7 +658,7 @@ function FeedIconBadgesView({
         data-placement={placement}
         data-open={open ? "true" : undefined}
         data-portal-active={expanded ? "true" : undefined}
-        data-badge-count={visibleLayers.length}
+        data-badge-count={displayLayers.length}
         className={cn(
           "krss-fb-avatar",
           placement === "sidebar" && "krss-fb-avatar--sidebar",
@@ -587,10 +670,10 @@ function FeedIconBadgesView({
         role={multi ? "button" : undefined}
         tabIndex={multi ? 0 : undefined}
         aria-label={multi ? label : (singleBadgeLabel ?? avatarTitle)}
-        aria-description={visibleLayers.length ? badgeDescriptions : undefined}
+        aria-description={displayLayers.length ? badgeDescriptions : undefined}
         aria-expanded={multi ? expanded : undefined}
         aria-controls={multi ? `${uid}-badges` : undefined}
-        title={!multi && visibleLayers.length === 0 ? avatarTitle : undefined}
+        title={!multi && displayLayers.length === 0 ? avatarTitle : undefined}
         onClick={multi || onAvatarClick ? handleClick : undefined}
         onKeyDown={multi ? handleKeyDown : undefined}
         onMouseEnter={multi ? handlePointerEnter : undefined}
@@ -599,7 +682,7 @@ function FeedIconBadgesView({
         onBlur={multi ? handleBlur : undefined}
       >
         {avatarVisual}
-        {visibleLayers.length > 0 && badgeStack(false)}
+        {displayLayers.length > 0 && badgeStack(false)}
       </span>
       {expanded &&
         portalRect &&
@@ -609,7 +692,7 @@ function FeedIconBadgesView({
             ref={overlayRef}
             data-slot="feed-icon-badges-overlay"
             data-placement={placement}
-            data-badge-count={visibleLayers.length}
+            data-badge-count={displayLayers.length}
             data-focus-visible={focusVisible ? "true" : undefined}
             aria-hidden="true"
             className={cn(
@@ -625,7 +708,7 @@ function FeedIconBadgesView({
                 "--fb-avsize": `${size}px`,
                 "--fb-chip": "10px",
                 "--fb-step": `${step}px`,
-                "--fb-maxi": Math.max(0, visibleLayers.length - 1),
+                "--fb-maxi": Math.max(0, displayLayers.length - 1),
               } as CSSProperties
             }
             onMouseEnter={handlePointerEnter}

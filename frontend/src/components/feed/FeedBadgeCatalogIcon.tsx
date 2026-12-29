@@ -54,6 +54,7 @@ export function catalogEntryToLayer(entry: FeedBadgeCatalogEntry, index: number)
     pluginIcon: entry.pluginIcon,
     pluginId: entry.pluginId,
     badgeId: entry.badgeId,
+    lifecycle: entry.lifecycle,
     contentType:
       entry.source === "view"
         ? (["article", "social", "video", "podcast", "picture", "notification"] as const)[

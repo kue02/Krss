@@ -38,6 +38,7 @@ export interface ResolvedMatchedFeed {
   iconPath?: string;
   iconBadgePath?: string;
   pluginBadges?: string[];
+  badgeStates?: Feed["badgeStates"];
   iconBadgeOverrides?: Feed["iconBadgeOverrides"];
   folderId?: string;
   contentType?: ContentType;
@@ -62,6 +63,7 @@ export function resolveMatchedFeeds(
       iconPath: feed?.iconPath,
       iconBadgePath: feed?.iconBadgePath,
       pluginBadges: feed?.pluginBadges,
+      badgeStates: feed?.badgeStates,
       iconBadgeOverrides: feed?.iconBadgeOverrides,
       folderId: feed?.folderId,
       contentType: feed?.type,
@@ -253,6 +255,7 @@ export function SmartViewFolder({
                       iconPath={match.iconPath}
                       iconBadgePath={match.iconBadgePath}
                       pluginBadges={match.pluginBadges}
+                      badgeStates={match.badgeStates}
                       iconBadgeOverrides={match.iconBadgeOverrides}
                       // 这里复用的是「视图内该订阅的命中条数」，不是未读数；仅为视觉对齐沿用 unreadCount 位置
                       unreadCount={match.count}
@@ -278,6 +281,7 @@ export function SmartViewFolder({
                     iconPath={match.iconPath}
                     iconBadgePath={match.iconBadgePath}
                       pluginBadges={match.pluginBadges}
+                      badgeStates={match.badgeStates}
                       iconBadgeOverrides={match.iconBadgeOverrides}
                     // 这里复用的是「视图内该订阅的命中条数」，不是未读数；仅为视觉对齐沿用 unreadCount 位置
                     unreadCount={match.count}
