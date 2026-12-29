@@ -426,6 +426,36 @@ type SearchProvider interface {
 - 单个插件失败 / 超时只跳过并记日志，不影响本地搜索；命中在搜索响应 `providerHits` 字段返回。
 - 权限：`search.provider`。类型见 SDK `sdk/plugin/search.go`。
 
+## 评论区来源 CommentProvider
+
+插件实现可选接口 `plugin.CommentProvider`，为宿主内置评论区提供评论数据；宿主负责渲染（排序 / 分页 / 楼中楼 / 作者链接），插件只返回数据。
+
+```go
+type CommentProvider interface {
+    CommentProviders() []CommentProviderInfo
+    ListComments(ctx context.Context, req CommentListRequest) (CommentPage, error)
+    ListCommentReplies(ctx context.Context, req CommentRepliesRequest) (CommentPage, error)
+}
+```
+
+- `CommentProviders()` 声明来源（`ID` / `Label` / `Hosts` / `Sorts`）；`Hosts` 为条目原文 URL 主机后缀，子域自动命中、大小写不敏感；`Sorts` 缺省 `["hot","new"]`。
+- **匹配**：宿主枚举已启用且已授权 `comments.provider` 的插件，按条目原文 URL 主机后缀匹配，按 pluginID 顺序取第一个命中；未命中回 `available:false`。
+- **分页**：`ListComments` 拉顶层评论，`ListCommentReplies` 拉楼中楼回复（`RootID` 不能为空）。`Cursor` 不透明，空 = 第一页；`NextCursor` 空 + `HasMore=false` 表示到末尾。
+- **排序**：空 / 非法回落来源首个排序，来源未声明回落 `hot`。
+- **错误归类**：实现方返回 `*CommentError{Kind, Message, Retryable}`；`Kind` 取值 `unknown` / `network` / `auth` / `risk` / `unavailable` / `unsupported`。普通 error 由宿主归一成 `unknown`。宿主调用 14s 超时 + panic 恢复；失败仍回 200，`error` 字段带归类，`available:true`。
+- **宿主清洗**：最多保留 50 条；正文截 5000 rune；`AvatarURL` / `ProfileURL` 仅放行 http/https，其余清空；`Items` 恒 `[]`；负 `Total` 归零。
+- 类型见 SDK `sdk/plugin/comments.go`。
+
+### 宿主 HTTP API
+
+| 方法 | 路径 | 请求体 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/entries/:id/comments` | `{sort?, cursor?}` | 顶层评论 |
+| POST | `/api/entries/:id/comments/replies` | `{rootId, sort?, cursor?}` | 楼中楼回复 |
+
+- 长度校验：`cursor` ≤4096、`rootId` ≤256、`sort` ≤32；条目不存在 404，参数非法 400。
+- 响应 `CommentsResult`：`{available, providerId?, label?, items, total?, nextCursor?, hasMore, sort?, error?}`；`available:false` 时 `items` 为空数组。
+
 ## 宿主主题库 Host 方法
 
 插件凭自身 token 经 SDK `Host` 访问宿主导入主题库（复用既有 `ui.theme_library` 设置，不另起存储）：

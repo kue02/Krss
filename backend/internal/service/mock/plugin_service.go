@@ -130,6 +130,36 @@ func (mr *MockPluginServiceMockRecorder) DeleteOrphanPluginData(ctx any) *gomock
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteOrphanPluginData", reflect.TypeOf((*MockPluginService)(nil).DeleteOrphanPluginData), ctx)
 }
 
+// EntryCommentReplies mocks base method.
+func (m *MockPluginService) EntryCommentReplies(ctx context.Context, entryID int64, req service.CommentReplyQuery) (*service.CommentsResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "EntryCommentReplies", ctx, entryID, req)
+	ret0, _ := ret[0].(*service.CommentsResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// EntryCommentReplies indicates an expected call of EntryCommentReplies.
+func (mr *MockPluginServiceMockRecorder) EntryCommentReplies(ctx, entryID, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EntryCommentReplies", reflect.TypeOf((*MockPluginService)(nil).EntryCommentReplies), ctx, entryID, req)
+}
+
+// EntryComments mocks base method.
+func (m *MockPluginService) EntryComments(ctx context.Context, entryID int64, req service.CommentQuery) (*service.CommentsResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "EntryComments", ctx, entryID, req)
+	ret0, _ := ret[0].(*service.CommentsResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// EntryComments indicates an expected call of EntryComments.
+func (mr *MockPluginServiceMockRecorder) EntryComments(ctx, entryID, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EntryComments", reflect.TypeOf((*MockPluginService)(nil).EntryComments), ctx, entryID, req)
+}
+
 // GetData mocks base method.
 func (m *MockPluginService) GetData(ctx context.Context, pluginID, collection, key string, entryID int64) (string, error) {
 	m.ctrl.T.Helper()

@@ -85,6 +85,7 @@
 | `favorites.write` | 取消其收藏来源下的收藏；按 `favorites.write` 能力派发。 |
 | `mcp.tool` | 提供 MCP 出站工具：声明工具并响应 `call`；按 `mcp.tool` 能力派发。 |
 | `search.provider` | 提供条目搜索之外的补充结果 / 建议；按 `search.provider` 能力派发。 |
+| `comments.provider` | 提供评论数据（声明评论来源并响应顶层评论 / 楼中楼回复拉取）；按 `comments.provider` 能力派发，契约见 [go-api.md](go-api.md)「评论区来源」。 |
 | `ui:custom` | 自绘界面面板：允许注册 `kind: "custom"` 视图、声明 `feed.edit` 等 `page` 富面板并访问 `/api/plugins/<id>/ui/*` 沙箱资源（`host:init` 会携带当前 `entry` / `feed` 上下文）。 |
 | `settings` | **宿主内部词**，不是可向用户授予的能力：不出现在授权面板 / 安装确认清单里。它是 bridge `settings.get/set` 的读写门（凭证读写改由 `credentials` 门禁）；写进 manifest 时上传校验与契约自检都放行。 |
 

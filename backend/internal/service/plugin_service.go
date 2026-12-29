@@ -82,6 +82,11 @@ type PluginService interface {
 	DeleteOrphanPluginData(ctx context.Context) (int64, error)
 	// RemoteAccessList 聚合全部声明 remote.access 的插件及其隧道状态（按 pluginId 排序）。
 	RemoteAccessList(ctx context.Context) (RemoteAccessListResult, error)
+	// EntryComments 拉取某条目顶层评论（comments.provider）。未命中可用来源回 available:false；
+	// 命中后插件失败 / 超时 / panic 归一成 CommentError 写进 result.Error（HTTP 仍 200，available:true）。
+	EntryComments(ctx context.Context, entryID int64, req CommentQuery) (*CommentsResult, error)
+	// EntryCommentReplies 拉取某顶层评论的楼中楼回复；rootID 为空回 ErrInvalid。
+	EntryCommentReplies(ctx context.Context, entryID int64, req CommentReplyQuery) (*CommentsResult, error)
 }
 
 type pluginService struct {

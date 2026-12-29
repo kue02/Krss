@@ -64,6 +64,9 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins", h.List)
 	// 远程访问（Cloudflare 隧道 / Tailscale）插件清单（与 /plugins 同一鉴权作用域）。
 	g.GET("/remote-access", h.RemoteAccess)
+	// 评论区（comments.provider）：条目顶层评论 + 楼中楼回复。
+	g.POST("/entries/:id/comments", h.EntryComments)
+	g.POST("/entries/:id/comments/replies", h.EntryCommentReplies)
 	// 清单里的固定段：必须在 /plugins/:id 之前注册
 	g.GET("/plugins/contributions", h.ListContributions)
 	g.GET("/plugins/views", h.ListViews)

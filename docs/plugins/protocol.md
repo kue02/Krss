@@ -61,11 +61,12 @@ SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实�
   "favoriteSources": [{"id": "self", "label": "书签"}],
   "mcpTools": [{"id": "search", "label": "站内检索"}],
   "searchProviders": [{"id": "web", "label": "网页"}],
+  "commentProviders": [{"id": "bilibili", "label": "B 站评论", "hosts": ["bilibili.com", "b23.tv"], "sorts": ["hot", "new"]}],
   "capabilities": ["decorator", "feed-icon", "readability", "original-site", "ui"]
 }
 ```
 
-`capabilities` 由 SDK 按插件实际实现的接口自动推导，取值有 `ui`（`UIAssets`）、`decorator`（`RenderDecorator`）、`feed-icon`（`FeedIconProvider`）、`readability`（`ReadabilityExtractor`）、`original-site`（`OriginalSiteRenderer`）、`remote-access`（`RemoteAccessProvider`）、`public-http`（`PublicHTTPProvider`）等，插件不用手写。
+`capabilities` 由 SDK 按插件实际实现的接口自动推导，取值有 `ui`（`UIAssets`）、`decorator`（`RenderDecorator`）、`feed-icon`（`FeedIconProvider`）、`readability`（`ReadabilityExtractor`）、`original-site`（`OriginalSiteRenderer`）、`remote-access`（`RemoteAccessProvider`）、`public-http`（`PublicHTTPProvider`）、`comments-provider`（`CommentProvider`）等，插件不用手写。
 
 ### 收藏来源 / MCP 工具 / 搜索扩展（能力派发）
 
@@ -77,8 +78,12 @@ SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实�
 | `favorites.write` | `favorites.write` | `remove` | `{op:"remove", sourceId, ref:{itemId,url}}` | `{error}`（空 = 成功） |
 | `mcp.tool` | `mcp.tool` | `call` | `{op:"call", toolId, args}` | `{content:[...], error}` |
 | `search.provider` | `search.provider` | `search` | `{op:"search", query}` | `{hits:[{id,title,url,summary,author,sourceLabel}]}` |
+| `comments.provider` | `comments.provider` | `list` | `{op:"list", list:{providerId,target:{entryId,url,title,feedId,contentType},sort,cursor,limit}}` | `{page:{items:[{id,rootId,author:{id,name,avatarUrl,profileUrl},content,createdAt,createdAtText,likeCount,likeText,replyCount,repliesCursor}],total,nextCursor,hasMore,sort}}` |
+| `comments.provider` | `comments.provider` | `replies` | `{op:"replies", replies:{providerId,target,rootId,sort,cursor,limit}}` | 同上 `{page:...}`；失败回 `{error:{kind,message,retryable}}` |
 
 宿主在调用前先校验插件已启用且已授权对应权限；停用 / 卸载插件后其清单条目不再下发。MCP 工具名在宿主侧加 `<pluginId>.<toolId>` 前缀；搜索命中在条目搜索响应 `providerHits` 字段返回，单个插件失败 / 超时只跳过。
+
+评论来源（`comments.provider`）的失败不另起 RPC 错误：能力 handler 一律回 `Go error=nil`，失败归类写进 `payload.error`（`kind` / `message` / `retryable`）；成功 `payload.page` 的 `items` 恒非 null。
 
 宿主校验 `apiVersion`；不匹配时拒绝启动该插件（不进入崩溃重启循环）。
 

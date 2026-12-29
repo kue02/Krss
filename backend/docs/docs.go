@@ -939,6 +939,105 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/entries/{id}/comments": {
+            "post": {
+                "description": "按条目原文 URL 匹配已启用、已授权的评论来源，分页拉取顶层评论；未命中可用来源回 available:false。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "comments"
+                ],
+                "summary": "条目顶层评论",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "条目 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "排序与分页游标",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.commentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.CommentsResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/entries/{id}/comments/replies": {
+            "post": {
+                "description": "按顶层评论 ID 分页拉取楼中楼回复；rootId 为空回 400。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "comments"
+                ],
+                "summary": "评论楼中楼回复",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "条目 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "顶层评论 ID、排序与分页游标",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.commentReplyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.CommentsResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/entries/{id}/decorations": {
             "get": {
                 "description": "区间偏移以「正文纯文本」为基准（rune 计数，HTML 已由宿主剥掉）；单个插件 300ms 超时，\n出错/超时/越界一律跳过，返回的永远只是能画的那些。",
@@ -8629,6 +8728,31 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.commentReplyRequest": {
+            "type": "object",
+            "properties": {
+                "cursor": {
+                    "type": "string"
+                },
+                "rootId": {
+                    "type": "string"
+                },
+                "sort": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.commentRequest": {
+            "type": "object",
+            "properties": {
+                "cursor": {
+                    "type": "string"
+                },
+                "sort": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.createFeedRequest": {
             "type": "object",
             "properties": {
@@ -11928,6 +12052,54 @@ const docTemplate = `{
                 }
             }
         },
+        "krss_backend_internal_service.CommentsResult": {
+            "type": "object",
+            "properties": {
+                "available": {
+                    "description": "Available 是否命中可用评论来源；false 时其余字段为空。",
+                    "type": "boolean"
+                },
+                "error": {
+                    "description": "Error 插件调用失败归类；成功为 nil。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.CommentError"
+                        }
+                    ]
+                },
+                "hasMore": {
+                    "description": "HasMore 是否还有下一页。",
+                    "type": "boolean"
+                },
+                "items": {
+                    "description": "Items 本页评论；恒非 null（空页也是 []）。",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.CommentItem"
+                    }
+                },
+                "label": {
+                    "description": "Label 来源展示名。",
+                    "type": "string"
+                },
+                "nextCursor": {
+                    "description": "NextCursor 下一页游标；空 + HasMore=false 表示到末尾。",
+                    "type": "string"
+                },
+                "providerId": {
+                    "description": "ProviderID 命中的来源标识（plugin 内 ID）。",
+                    "type": "string"
+                },
+                "sort": {
+                    "description": "Sort 实际生效的排序。",
+                    "type": "string"
+                },
+                "total": {
+                    "description": "Total 评论总数（负数归零）。",
+                    "type": "integer"
+                }
+            }
+        },
         "krss_backend_internal_service.CredentialLibraryAccount": {
             "type": "object",
             "properties": {
@@ -13904,6 +14076,109 @@ const docTemplate = `{
                 },
                 "position": {
                     "description": "top|left",
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.CommentAuthor": {
+            "type": "object",
+            "properties": {
+                "avatarUrl": {
+                    "description": "AvatarURL 头像地址（宿主只保留 http/https，其余清空）。",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID 作者在原平台的标识（可选；无主页时为空）。",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name 作者展示名。",
+                    "type": "string"
+                },
+                "profileUrl": {
+                    "description": "ProfileURL 原平台主页；空 = 不可点。",
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.CommentError": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "$ref": "#/definitions/plugin.CommentErrorKind"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "retryable": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "plugin.CommentErrorKind": {
+            "type": "string",
+            "enum": [
+                "unknown",
+                "network",
+                "auth",
+                "risk",
+                "unavailable",
+                "unsupported"
+            ],
+            "x-enum-varnames": [
+                "CommentErrorUnknown",
+                "CommentErrorNetwork",
+                "CommentErrorAuth",
+                "CommentErrorRisk",
+                "CommentErrorUnavailable",
+                "CommentErrorUnsupported"
+            ]
+        },
+        "plugin.CommentItem": {
+            "type": "object",
+            "properties": {
+                "author": {
+                    "description": "Author 作者。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.CommentAuthor"
+                        }
+                    ]
+                },
+                "content": {
+                    "description": "Content 评论正文（纯文本，换行保留）。",
+                    "type": "string"
+                },
+                "createdAt": {
+                    "description": "CreatedAt RFC3339 时间（可选；空 = 未知）。",
+                    "type": "string"
+                },
+                "createdAtText": {
+                    "description": "CreatedAtText 平台相对时间兜底（如 YouTube 的 \"2 days ago\"）；有 CreatedAt 时可省略。",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID 插件内评论标识；与来源组合后宿主据此去重 / 定位。",
+                    "type": "string"
+                },
+                "likeCount": {
+                    "description": "LikeCount 点赞数（可选）。",
+                    "type": "integer"
+                },
+                "likeText": {
+                    "description": "LikeText 点赞文案兜底（YouTube 可给 \"1.2K\" 之类）。",
+                    "type": "string"
+                },
+                "repliesCursor": {
+                    "description": "RepliesCursor 顶层：楼中楼第一页游标（不透明）。",
+                    "type": "string"
+                },
+                "replyCount": {
+                    "description": "ReplyCount 顶层楼中楼总数（仅顶层评论填）。",
+                    "type": "integer"
+                },
+                "rootId": {
+                    "description": "RootID 楼中楼回复所属的顶层评论 ID；顶层评论为空。",
                     "type": "string"
                 }
             }
