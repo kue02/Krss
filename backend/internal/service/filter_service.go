@@ -780,6 +780,7 @@ func (s *filterService) ApplyToHistory(ctx context.Context, filterID int64, limi
 			s.dispatchWebhook(ctx, filter, feed, entry, effective, now)
 			// 插件动作（55 批）：同样异步，没装/停用/失败写 last_error（推送就是 bark 插件的动作）
 			s.dispatchPluginActions(ctx, filter, feed, entry, effective, now)
+			s.dispatchNotifyProvider(ctx, feed, entry)
 			stats[filter.ID]++
 			applied++
 			break
@@ -905,6 +906,7 @@ func (s *filterService) ApplyToEntries(ctx context.Context, feed model.Feed, ent
 			})
 			s.dispatchWebhook(ctx, filter, feed, entry, effective, now)
 			s.dispatchPluginActions(ctx, filter, feed, entry, effective, now)
+			s.dispatchNotifyProvider(ctx, feed, entry)
 			stats[filter.ID]++
 			applied++
 			// 首个命中即停：一条条目只由顺序最靠前的那条规则处理
@@ -1048,6 +1050,7 @@ func (s *filterService) ReapplyQualityRules(ctx context.Context, entryIDs []int6
 			}
 			s.dispatchWebhook(ctx, filter, feed, entry, effective, now)
 			s.dispatchPluginActions(ctx, filter, feed, entry, effective, now)
+			s.dispatchNotifyProvider(ctx, feed, entry)
 			stats[filter.ID]++
 			applied++
 			if set := alreadyMatched[filter.ID]; set != nil {
@@ -1756,6 +1759,22 @@ func (s *filterService) dispatchPluginActions(ctx context.Context, filter model.
 			s.clearPluginFailure(runCtx, filter)
 		}(ref, action)
 	}
+}
+
+// dispatchNotifyProvider 把命中条目转发给选中的 notify Provider（异步、隔离）。
+// 未选中 / 失败只记日志，不影响既有 webhook 与插件动作路径（零回归）。
+func (s *filterService) dispatchNotifyProvider(ctx context.Context, feed model.Feed, entry model.Entry) {
+	title := ""
+	if entry.Title != nil {
+		title = strings.TrimSpace(*entry.Title)
+	}
+	body := feed.Title
+	if entry.URL != nil && strings.TrimSpace(*entry.URL) != "" {
+		body = strings.TrimSpace(body + " " + *entry.URL)
+	}
+	go func() {
+		notifyWithProvider(context.WithoutCancel(ctx), title, body, entry.ID)
+	}()
 }
 
 func (s *filterService) markPluginFailure(ctx context.Context, filter model.Filter, reason string, at time.Time) {

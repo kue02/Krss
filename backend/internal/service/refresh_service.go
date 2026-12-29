@@ -4,6 +4,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -467,7 +468,22 @@ func (s *refreshService) runIngestPipeline(ctx context.Context, feedID int64, en
 		feed = f
 	}
 	entry = s.pipeline.RunEntry(ctx, plugin.StageEntryEnrich, feed, entry)
-	entry = s.pipeline.RunEntry(ctx, plugin.StageEntryClassify, feed, entry)
+	req := s.pipeline.RunContext(ctx, plugin.StageEntryClassify, feed, entry)
+	entry = req.Entry
+
+	// 选中 classify Provider：补充标签 / 保留建议，写入流水线载荷供下游阶段与事件读取；
+	// 不落新库字段（宿主暂无条目标签列），失败 / 未选回落内置 classify 阶段结果。
+	if res, ok := classifyEntryWithProvider(ctx, feed, entry); ok {
+		if req.Payload == nil {
+			req.Payload = map[string]json.RawMessage{}
+		}
+		if tags, err := json.Marshal(res.Tags); err == nil {
+			req.Payload[classifyTagsPayloadKey] = tags
+		}
+		if keep, err := json.Marshal(res.Keep); err == nil {
+			req.Payload[classifyKeepPayloadKey] = keep
+		}
+	}
 	return entry
 }
 
