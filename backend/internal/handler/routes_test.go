@@ -38,6 +38,7 @@ func TestHandler_RegisterRoutes(t *testing.T) {
 	handler.NewFilterHandler(nil).RegisterRoutes(g)
 	handler.NewProxyHandler(nil).RegisterRoutes(g)
 	handler.NewOPMLHandler(nil, nil).RegisterRoutes(g)
+	handler.NewPluginHandler(nil).RegisterRoutes(g)
 	handler.NewSettingsHandler(nil, network.NewClientFactoryForTest(&http.Client{})).RegisterRoutes(g)
 
 	iconHandler := handler.NewIconHandler(nil)
@@ -114,6 +115,8 @@ func TestHandler_RegisterRoutes(t *testing.T) {
 	assertRoute(t, routes, http.MethodDelete, "/opml/import")
 	assertRoute(t, routes, http.MethodGet, "/opml/import/status")
 	assertRoute(t, routes, http.MethodGet, "/opml/export")
+
+	assertRoute(t, routes, http.MethodGet, "/remote-access")
 
 	assertRoute(t, routes, http.MethodGet, "/proxy/image/:encoded")
 

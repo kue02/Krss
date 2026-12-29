@@ -51,7 +51,10 @@ func Serve(ctx context.Context, p plugin.Plugin) error {
 	}
 
 	// 进程启动期自限资源（rlimit；平台差异见 limits_unix.go / limits_windows.go）。
-	applyProcessLimits()
+	// 远程访问插件（实现 RemoteAccessProvider，或宿主注入 KRSS_PLUGIN_REMOTE_ACCESS=1）是长驻隧道进程：
+	// 跳过累计 CPU 与地址空间两项自限，保留 NOFILE / FSIZE（Linux 另保留 NPROC）。
+	_, remoteAccess := p.(plugin.RemoteAccessProvider)
+	applyProcessLimits(remoteAccess || strings.TrimSpace(os.Getenv("KRSS_PLUGIN_REMOTE_ACCESS")) == "1")
 
 	srv := &server{plugin: p, token: token, store: newFileSettings(socketPath)}
 	// 外部插件若实现了 SettingsReceiver，注入基于 settings.json 的设置存储，
@@ -132,6 +135,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc(plugin.RouteUI, s.uiAsset)
 	mux.HandleFunc(plugin.RouteCapabilities, s.capability)
 	mux.HandleFunc(plugin.RouteTasks, s.task)
+	mux.HandleFunc(plugin.RouteRemoteAccess, s.remoteAccess)
 	return mux
 }
 
@@ -239,6 +243,8 @@ type metaResponse struct {
 	PipelineStages []stageOnly `json:"pipelineStages,omitempty"`
 	// I18n 插件自带字典（K0 · F1）；manifest 里有则以 manifest 为准（宿主信任边界在磁盘）。
 	I18n map[string]map[string]string `json:"i18n,omitempty"`
+	// RemoteAccess 插件实现了 RemoteAccessProvider（远程访问状态可查）。
+	RemoteAccess bool `json:"remoteAccess,omitempty"`
 }
 
 type actionMetaJSON struct {
@@ -274,6 +280,9 @@ func (s *server) meta(w http.ResponseWriter, _ *http.Request) {
 		Capabilities:   s.capabilities(),
 		CapabilityKeys: s.caps.Keys(),
 		I18n:           meta.I18n,
+	}
+	if _, ok := s.plugin.(plugin.RemoteAccessProvider); ok {
+		out.RemoteAccess = true
 	}
 	for _, action := range s.plugin.Actions() {
 		out.Actions = append(out.Actions, actionMetaJSON{ActionID: action.ID(), Label: action.Label(), Fields: action.Fields()})
@@ -607,7 +616,25 @@ func (s *server) capabilities() []string {
 	if _, ok := s.plugin.(plugin.OriginalSiteRenderer); ok {
 		caps = append(caps, "original-site")
 	}
+	if _, ok := s.plugin.(plugin.RemoteAccessProvider); ok {
+		caps = append(caps, "remote-access")
+	}
 	return caps
+}
+
+// remoteAccess GET /remote-access：插件实现 RemoteAccessProvider 时返回状态快照；
+// 没实现（或其它方法）分别回 404 / 405。宿主单次调用有 1–2s 超时，实现方只读内存快照。
+func (s *server) remoteAccess(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	provider, ok := s.plugin.(plugin.RemoteAccessProvider)
+	if !ok {
+		writeError(w, http.StatusNotFound, errors.New("远程访问未实现（插件没有实现 RemoteAccessProvider）"))
+		return
+	}
+	writeJSON(w, provider.RemoteAccess(r.Context()))
 }
 
 // parseURLOrNil 解析 URL 字符串；空串 / 解析失败返回 nil（插件侧 Match* 需容忍 nil）。

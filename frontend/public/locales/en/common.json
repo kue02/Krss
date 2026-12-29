@@ -2886,5 +2886,24 @@
     "theme": "Theme",
     "reading": "Reading",
     "views": "Views"
+  },
+  "remote_access": {
+    "title": "Remote access",
+    "state_running": "Running",
+    "state_starting": "Starting",
+    "state_needs_login": "Waiting for login",
+    "state_unconfigured": "Not configured",
+    "state_stopped": "Stopped",
+    "state_disabled": "Disabled",
+    "state_unauthorized": "Not authorized",
+    "state_error": "Error",
+    "state_unknown": "Unknown",
+    "login_link": "Go to login",
+    "copied": "Link copied",
+    "copy_failed": "Copy failed — copy the URL manually",
+    "copy": "Copy link",
+    "qr_title": "Scan to open",
+    "qr_hint": "Scan this code with a phone or another device to open the URL.",
+    "load_failed": "Failed to load the remote-access list"
   }
 }

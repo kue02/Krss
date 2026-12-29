@@ -30,6 +30,7 @@
 | POST | `/original-site/match` | 这个站点是否由本插件接管（`{url}` → `{match}`） |
 | POST | `/original-site/render` | 原文整页转可内嵌文档（`{url, body(base64)}` → `{html}` / `{error}`） |
 | GET | `/ui/<path>` | 插件自带界面资源 |
+| GET | `/remote-access` | 远程访问状态快照（`RemoteAccessProvider`；宿主只在插件声明并获授权 `remote.access` 时问） |
 
 `/feed-icon`、`/readability/*`、`/original-site/*` 这 5 个端点是**按能力门控**的：`/meta` 的 `capabilities` 没声明对应项，宿主根本不会发这几个 RPC（`remote.go` 里先查 `hasCapability` 再连 socket），所以没实现这些接口的插件不受影响。`/decorate` 与 `/ui/` 不走这套门控：前者未实现时回空数组，后者由 `ui:custom` 权限和 `UIAssets` 接口共同决定。
 
@@ -59,7 +60,7 @@ SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实�
 }
 ```
 
-`capabilities` 由 SDK 按插件实际实现的接口自动推导，取值只有 `ui`（`UIAssets`）、`decorator`（`RenderDecorator`）、`feed-icon`（`FeedIconProvider`）、`readability`（`ReadabilityExtractor`）、`original-site`（`OriginalSiteRenderer`）五种，插件不用手写。
+`capabilities` 由 SDK 按插件实际实现的接口自动推导，取值有 `ui`（`UIAssets`）、`decorator`（`RenderDecorator`）、`feed-icon`（`FeedIconProvider`）、`readability`（`ReadabilityExtractor`）、`original-site`（`OriginalSiteRenderer`）、`remote-access`（`RemoteAccessProvider`）六种，插件不用手写。
 
 宿主校验 `apiVersion`；不匹配时拒绝启动该插件（不进入崩溃重启循环）。
 
@@ -74,6 +75,25 @@ PUT /settings  →  {"values": {"token": "abc"}}
 `PUT` 是**整体覆盖**：请求体里没出现的键会被删掉，写完回一份新的全量 `values`。SDK 把设置写到插件目录下的 `settings.json`（0600，先写临时文件再 rename）。外部插件不直接写 Krss 数据库。
 
 `/settings` 这条 RPC 返回的是**原始值**；把敏感字段换成 `***` 是宿主（后端 service 层）在返回给前端时做的，不在这条协议里。
+
+## 远程访问（remote.access）
+
+插件在 manifest 声明 `permissions: ["remote.access"]` 并实现 `plugin.RemoteAccessProvider`（Go：`RemoteAccess(ctx) RemoteAccessStatus`）后，SDK 自动提供 `GET /remote-access` 并在 `/meta` 里自报 `capabilities: [..., "remote-access"]` 与 `remoteAccess: true`。宿主只在**已启用且已授权**时调用，单次超时 1.5s，失败只把该插件降级为 `error`。
+
+```json
+{
+  "state": "running",
+  "message": "隧道已运行",
+  "endpoints": [
+    { "label": "临时隧道", "url": "https://demo.trycloudflare.com", "kind": "public" }
+  ]
+}
+```
+
+- `state`：`unconfigured` | `starting` | `needs_login` | `running` | `error` | `stopped`（宿主另加 `disabled` / `unauthorized` 两态，不来自插件）。
+- `endpoints[].kind`：`public`（公网）| `tailnet`（Tailnet 内）| `login`（登录引导链接，不是 Krss 访问地址）。
+- 实现方必须**只读内存快照**、并发安全、不阻塞；**不许**把 token / authKey 等凭据写进 `message` 或 `endpoints`（这些字段会下发到前端）。
+- 实现该接口（或宿主注入 `KRSS_PLUGIN_REMOTE_ACCESS=1`）的长驻隧道插件，SDK 与宿主包装进程跳过累计 CPU / 地址空间两项 rlimit（保留 NOFILE / FSIZE / NPROC），macOS 沙箱额外放行回环出站 / 回环入站 / 本地地址绑定，fork 拒绝与文件隔离不变。
 
 ## 插件自有数据（回调宿主）
 

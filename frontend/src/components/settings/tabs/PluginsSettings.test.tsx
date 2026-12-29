@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   fetchSyncSourceStatus: vi.fn(),
   fetchSyncSourceManagedCounts: vi.fn(() => Promise.resolve({})),
   convertAllSyncSourceFeedsToLocal: vi.fn(),
+  fetchRemoteAccess: vi.fn(),
   // 贡献项按 surface 过滤：默认空，单条用例可改
   useContributions: vi.fn((_surface: string): unknown[] => []),
   // 插件字典（`GET /api/plugins/areas` 的 `i18n`）：pluginId → lang → key → 文案
@@ -86,6 +87,18 @@ vi.mock("@/plugins/api", () => ({
  * 设置区改为「由插件声明驱动」后，页面通过 useContributions("settings.section"/
  * "app.command") 拉贡献；这里直接 mock 掉，避免测试里搭 QueryClientProvider。
  */
+vi.mock("@/plugins/remote-access", () => ({
+  fetchRemoteAccess: mocks.fetchRemoteAccess,
+}));
+
+// 区块内部用 React Query 轮询清单；这里在插件页边界打桩，只验证「按 permissions 挂载」。
+vi.mock("@/plugins/PluginRemoteAccessSection", () => ({
+  REMOTE_ACCESS_PERMISSION: "remote.access",
+  PluginRemoteAccessSection: ({ plugin }: { plugin: PluginMeta }) => (
+    <div data-testid="plugin-remote-access-section" data-plugin-id={plugin.id} />
+  ),
+}));
+
 vi.mock("@/plugins/useContributions", () => ({
   PLUGIN_CONTRIBUTIONS_QUERY_KEY: ["pluginContributions"],
   useContributions: mocks.useContributions,
@@ -155,6 +168,7 @@ beforeEach(() => {
   mocks.savePluginGrants.mockResolvedValue({});
   mocks.useContributions.mockImplementation(() => []);
   mocks.fetchProviders.mockResolvedValue([]);
+  mocks.fetchRemoteAccess.mockResolvedValue([]);
   mocks.selectProvider.mockResolvedValue(undefined);
   mocks.fetchSyncSourceStatus.mockResolvedValue({
     configured: false,
@@ -1210,5 +1224,29 @@ describe("设置 → 插件（55-8）", () => {
     expect(await within(otherCard).findByText("plugins.sync_source_set_active")).toBeTruthy();
     expect(otherCard.querySelector('[data-slot="sync-status"]')).toBeNull();
     expect(within(otherCard).queryByText("plugins.sync_manage_hint")).toBeNull();
+  });
+
+  it("声明 remote.access 权限的插件：卡片内挂载远程访问区块；普通插件不挂载", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({
+        id: "cloudflare-tunnel",
+        name: "Cloudflare 隧道",
+        enabled: false,
+        permissions: ["remote.access"],
+      }),
+      plugin({ id: "plain", name: "普通插件", enabled: true }),
+    ]);
+
+    render(<PluginsSettings />);
+
+    const tunnelCard = await screen.findByTestId("plugin-item-cloudflare-tunnel");
+    expect(
+      tunnelCard.querySelector('[data-testid="plugin-remote-access-section"]'),
+    ).toBeTruthy();
+
+    const plainCard = screen.getByTestId("plugin-item-plain");
+    expect(
+      plainCard.querySelector('[data-testid="plugin-remote-access-section"]'),
+    ).toBeNull();
   });
 });
