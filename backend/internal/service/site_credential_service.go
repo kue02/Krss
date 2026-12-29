@@ -68,6 +68,18 @@ func WithSiteCredentialProfileResolver(resolver SiteProfileResolver) SiteCredent
 	return func(s *siteCredentialService) { s.profileResolver = resolver }
 }
 
+// WithSiteCredentialAccountsChanged 在站点账号增删改/切换默认账号后回调（main 用来把变化
+// 按插件当前选择反向同步回插件设置里的 secret 字段；不要在这里回写账号，避免递归）。
+func WithSiteCredentialAccountsChanged(fn func(ctx context.Context, site string)) SiteCredentialOption {
+	return func(s *siteCredentialService) { s.accountsChanged = fn }
+}
+
+// WithSiteCredentialBeforeLibraryList 打开凭证库前回调（main 用来把现有插件设置里的 secret
+// 字段补扫进账号池，用户无需先点一次插件设置）。
+func WithSiteCredentialBeforeLibraryList(fn func(ctx context.Context)) SiteCredentialOption {
+	return func(s *siteCredentialService) { s.beforeLibraryList = fn }
+}
+
 // SiteCredentialService 站点凭证库：site → 字段 map + 站点一对多账号。
 //
 // 账号列表（含昵称头像、来源标签、默认账号标记）与站点共享 cookie 统一存这里；
@@ -92,6 +104,11 @@ type SiteCredentialService interface {
 	ListCredentialLibrary(ctx context.Context) (CredentialLibraryView, error)
 	// SaveAccount 保存/更新一个站点账号（同值去重；保存的账号成为该站点默认账号并同步共享 cookie）。
 	SaveAccount(ctx context.Context, site, label, cookie, source string) (FavoriteCookieAccount, error)
+	// SaveAccountFields 按任意字段表保存/更新一个站点账号；makePrimary=false 时仅在该站点没有
+	// 默认账号时设为默认，避免插件保存自己的 API Key 时影响其它插件。
+	SaveAccountFields(ctx context.Context, site, label, source string, fields map[string]string, makePrimary bool) (FavoriteCookieAccount, error)
+	// UpdateAccountFields 修改账号字段（空值清除）；清空最后字段会删除该账号。
+	UpdateAccountFields(ctx context.Context, site, accountID string, values map[string]string) (FavoriteCookieAccount, error)
 	// DeleteAccount 删除站点账号；默认账号顺延，共享 cookie 跟随新默认账号（没有则清空）。
 	DeleteAccount(ctx context.Context, site, accountID string) error
 	// SetPrimaryAccount 切换站点默认账号，并同步共享 cookie。
@@ -101,10 +118,12 @@ type SiteCredentialService interface {
 }
 
 type siteCredentialService struct {
-	settings        repository.SettingsRepository
-	pluginHost      pluginSettingsHost
-	pluginWriter    pluginSettingsWriter
-	profileResolver SiteProfileResolver
+	settings          repository.SettingsRepository
+	pluginHost        pluginSettingsHost
+	pluginWriter      pluginSettingsWriter
+	profileResolver   SiteProfileResolver
+	accountsChanged   func(ctx context.Context, site string)
+	beforeLibraryList func(ctx context.Context)
 }
 
 // NewSiteCredentialService 构造统一站点凭证层。
@@ -142,6 +161,7 @@ func (s *siteCredentialService) readSetting(ctx context.Context, key string) str
 }
 
 func (s *siteCredentialService) readPluginCookie(ctx context.Context, site string) string {
+	site = canonicalCredentialSite(site)
 	if s.pluginHost == nil {
 		return ""
 	}
@@ -159,6 +179,7 @@ func (s *siteCredentialService) readPluginCookie(ctx context.Context, site strin
 // loadFields 读取站点字段：规范键优先；旧单值键 / 旧多账号数组 / 旧插件设置键 / 外部插件进程
 // 设置作为回退来源补齐缺失字段。回退来源里出现的非空 cookie 会最佳努力写回规范键缓存。
 func (s *siteCredentialService) loadFields(ctx context.Context, site string) map[string]string {
+	site = canonicalCredentialSite(site)
 	fields := map[string]string{}
 	if s.settings != nil {
 		if setting, err := s.settings.Get(ctx, siteCredentialsKey(site)); err == nil && setting != nil {
@@ -185,15 +206,12 @@ func (s *siteCredentialService) loadFields(ctx context.Context, site string) map
 			s.cacheLegacyCookie(ctx, site, legacyCookie)
 		}
 	}
-	// 凭证库账号是站点 cookie 的权威来源：只要该站点有账号，共享 cookie 始终跟随默认账号。
+	// 凭证库账号是站点字段的权威来源：只要该站点有账号，默认账号保存的全部字段
+	// （cookie / apiKey / token …）覆盖站点级同名字段；账号没有的字段保留站点级兼容值。
 	if accounts, err := s.loadAccounts(ctx); err == nil {
 		if siteAccounts := listSiteAccounts(accounts, site); len(siteAccounts) > 0 {
-			primaryCookie := normalizeCookie(siteAccounts[0].Cookie)
-			if primaryCookie != "" && normalizeCookie(fields["cookie"]) != primaryCookie {
-				fields["cookie"] = primaryCookie
-				canonical := s.loadCanonicalFields(ctx, site)
-				canonical["cookie"] = primaryCookie
-				_ = s.writeCanonicalFields(ctx, site, canonical)
+			for k, v := range accountFieldsMap(siteAccounts[0]) {
+				fields[k] = v
 			}
 		}
 	}
@@ -202,6 +220,7 @@ func (s *siteCredentialService) loadFields(ctx context.Context, site string) map
 
 // readLegacyCookiesArray 读旧 site.<site>.cookies JSON 数组的第一个非空 cookie。
 func (s *siteCredentialService) readLegacyCookiesArray(ctx context.Context, site string) string {
+	site = canonicalCredentialSite(site)
 	raw := s.readSetting(ctx, legacySiteCookiesKey(site))
 	if raw == "" {
 		return ""
@@ -234,6 +253,7 @@ func (s *siteCredentialService) cacheLegacyCookie(ctx context.Context, site, coo
 }
 
 func (s *siteCredentialService) loadCanonicalFields(ctx context.Context, site string) map[string]string {
+	site = canonicalCredentialSite(site)
 	fields := map[string]string{}
 	if s.settings == nil {
 		return fields
@@ -245,6 +265,7 @@ func (s *siteCredentialService) loadCanonicalFields(ctx context.Context, site st
 }
 
 func (s *siteCredentialService) writeCanonicalFields(ctx context.Context, site string, fields map[string]string) error {
+	site = canonicalCredentialSite(site)
 	if s.settings == nil {
 		return nil
 	}
@@ -254,10 +275,11 @@ func (s *siteCredentialService) writeCanonicalFields(ctx context.Context, site s
 		if key == "" {
 			continue
 		}
-		if normalizeCookie(value) == "" {
+		value = normalizeCredentialValue(key, value)
+		if value == "" {
 			continue
 		}
-		clean[key] = normalizeCookie(value)
+		clean[key] = value
 	}
 	if len(clean) == 0 {
 		return s.settings.Delete(ctx, siteCredentialsKey(site))
@@ -270,7 +292,8 @@ func (s *siteCredentialService) writeCanonicalFields(ctx context.Context, site s
 }
 
 func (s *siteCredentialService) GetFields(ctx context.Context, site string) map[string]string {
-	if strings.TrimSpace(site) == "" {
+	site = canonicalCredentialSite(site)
+	if site == "" {
 		return map[string]string{}
 	}
 	return s.loadFields(ctx, site)
@@ -282,11 +305,11 @@ func (s *siteCredentialService) GetField(ctx context.Context, site, field string
 
 func (s *siteCredentialService) SetField(ctx context.Context, site, field, value string) error {
 	field = strings.TrimSpace(field)
-	site = strings.TrimSpace(site)
+	site = canonicalCredentialSite(site)
 	if field == "" || site == "" {
 		return ErrUnsupportedCredentialSite
 	}
-	value = normalizeCookie(value)
+	value = normalizeCredentialValue(field, value)
 	if field == "cookie" {
 		if value == "" {
 			return s.ClearAccounts(ctx, site)
@@ -304,7 +327,7 @@ func (s *siteCredentialService) SetField(ctx context.Context, site, field, value
 }
 
 func (s *siteCredentialService) SetFields(ctx context.Context, site string, values map[string]string) error {
-	site = strings.TrimSpace(site)
+	site = canonicalCredentialSite(site)
 	if site == "" {
 		return ErrUnsupportedCredentialSite
 	}
@@ -316,7 +339,7 @@ func (s *siteCredentialService) SetFields(ctx context.Context, site string, valu
 		if field == "" {
 			continue
 		}
-		value = normalizeCookie(value)
+		value = normalizeCredentialValue(field, value)
 		if field == "cookie" {
 			hasCookie = true
 			cookieValue = value
@@ -352,6 +375,7 @@ func (s *siteCredentialService) mirrorCookieToPlugin(ctx context.Context, site, 
 	if s.pluginWriter == nil {
 		return
 	}
+	site = canonicalCredentialSite(site)
 	binding, ok := legacySitePluginBindings[site]
 	if !ok {
 		return

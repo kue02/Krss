@@ -2143,7 +2143,10 @@
     "credential_clear_confirm": "Clear",
     "schema_clear_credential_warning": "This also deletes all {{count}} saved account(s) for {{site}} in the credential library. Favorites sign-in, the player, and other plugins will lose that site login.",
     "schema_clear_credential_empty": "The credential library has no saved accounts for {{site}}; only the plugin selection will be cleared.",
-    "compat_incompatible": "Incompatible"
+    "compat_incompatible": "Incompatible",
+    "credential_accounts_only_label": "Credential accounts",
+    "credential_accounts_only_help": "Saving the key above stores it automatically in the shared site credential library. Pick which saved account this plugin uses here.",
+    "credential_accounts_only_empty": "No saved accounts yet. Saving the key above stores it in the credential library; manage accounts in Settings → Site accounts."
   },
   "automation": {
     "title": "Automation",
@@ -3012,7 +3015,10 @@
     "scope_error_not_found": "This folder no longer exists, or its account needs to be reconfigured.",
     "scope_error_login": "Your login has expired. Sign in or reconfigure the account and try again.",
     "scope_partial_warning": "Some collections could not be synced. Try again later.",
-    "scope_error_generic": "Failed to load more. Please try again later."
+    "scope_error_generic": "Failed to load more. Please try again later.",
+    "plugin_source_badge": "Plugin · {{id}}",
+    "plugin_source_connected": "Connected",
+    "plugin_source_hint": "This source is provided by plugin {{id}}. Its login state shares the same site credential library; manage the account and sign-in in the plugin settings."
   },
   "appearance_tabs": {
     "theme": "Theme",
@@ -3041,7 +3047,20 @@
     "retry": "Retry",
     "unnamed_account": "Unnamed account",
     "no_remark": "No note",
-    "footer_note": "Credentials are stored only in local settings and sent only to the site they belong to."
+    "footer_note": "Credentials are stored only in local settings and sent only to the site they belong to.",
+    "field_cookie": "Cookie",
+    "field_api_key": "API Key",
+    "replace": "Replace",
+    "replace_title": "Replace {{field}} for {{site}} account",
+    "replace_body": "Enter a new {{field}} to replace the saved value. The existing value is never shown in plain text.",
+    "replace_placeholder": "Paste a new {{field}}",
+    "replace_save": "Save replacement",
+    "replace_success": "Credential field updated",
+    "clear_field": "Clear",
+    "clear_confirm_title": "Clear this credential field?",
+    "clear_confirm_body": "This clears the {{field}} field from the {{site}} account “{{name}}”. If it is the last field on the account, the account is removed too.",
+    "clear_confirm": "Clear field",
+    "clear_field_success": "Credential field cleared"
   },
   "remote_access": {
     "title": "Remote access",

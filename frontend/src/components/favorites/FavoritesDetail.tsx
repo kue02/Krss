@@ -14,7 +14,7 @@ import {
   FAVORITE_KIND_ORDER,
   favoriteKindBadgeClass,
   favoriteKindIcons,
-  favoriteSourceMeta,
+  getFavoriteSourceMeta,
   formatFavoriteDate,
 } from "./favorites-meta";
 import {
@@ -131,7 +131,7 @@ export function FavoritesDetail({
     );
   }
 
-  const meta = favoriteSourceMeta[item.source];
+  const meta = getFavoriteSourceMeta(item.source);
   const savedLabel = formatFavoriteDate(item.savedAt);
   const publishedLabel = formatFavoriteDate(item.publishedAt);
   const kind: FavoriteKind = item.kind ?? "other";

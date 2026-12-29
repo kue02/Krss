@@ -49,7 +49,15 @@ func (s *pluginService) pluginCredentialSelection(ctx context.Context, pluginID 
 	if err := json.Unmarshal([]byte(setting.Value), &out); err != nil || out == nil {
 		return map[string]string{}
 	}
-	return out
+	normalized := make(map[string]string, len(out))
+	for site, accountID := range out {
+		site = canonicalCredentialSite(site)
+		accountID = strings.TrimSpace(accountID)
+		if site != "" && accountID != "" {
+			normalized[site] = accountID
+		}
+	}
+	return normalized
 }
 
 func (s *pluginService) savePluginCredentialSelection(ctx context.Context, pluginID string, selection map[string]string) error {
@@ -58,7 +66,7 @@ func (s *pluginService) savePluginCredentialSelection(ctx context.Context, plugi
 	}
 	clean := make(map[string]string, len(selection))
 	for site, accountID := range selection {
-		site = strings.TrimSpace(site)
+		site = canonicalCredentialSite(site)
 		accountID = strings.TrimSpace(accountID)
 		if site != "" && accountID != "" {
 			clean[site] = accountID
@@ -88,23 +96,15 @@ func (s *pluginService) PluginCredentialAccounts(ctx context.Context, pluginID s
 	accountsBySite := map[string][]CredentialLibraryAccount{}
 	selectionOut := map[string]string{}
 	selection := s.pluginCredentialSelection(ctx, pluginID)
-	for _, site := range meta.CredentialSites {
-		site = strings.TrimSpace(site)
+	for _, site := range s.pluginCredentialSites(ctx, meta) {
+		site = canonicalCredentialSite(site)
 		if site == "" {
 			continue
 		}
 		items := []CredentialLibraryAccount{}
 		if creds != nil {
 			for _, account := range creds.ListAccounts(ctx, site) {
-				items = append(items, CredentialLibraryAccount{
-					Site:    account.Site,
-					ID:      account.ID,
-					Label:   account.Label,
-					Name:    account.Name,
-					Avatar:  account.Avatar,
-					Source:  account.Source,
-					Primary: account.Primary,
-				})
+				items = append(items, credentialLibraryAccount(account))
 				if selection[site] == account.ID {
 					selectionOut[site] = account.ID
 				}
@@ -125,11 +125,11 @@ func (s *pluginService) SetPluginCredentialAccount(ctx context.Context, pluginID
 	if err := s.requireCredentialAccess(ctx, meta); err != nil {
 		return nil, err
 	}
-	site = strings.TrimSpace(site)
-	accountID = strings.TrimSpace(accountID)
-	if !credentialSiteDeclared(meta.CredentialSites, site) {
-		return nil, ErrPluginCredentialSiteUndeclared
+	site, err = s.pluginCredentialSite(ctx, meta, site)
+	if err != nil {
+		return nil, err
 	}
+	accountID = strings.TrimSpace(accountID)
 	creds := s.siteCredentials()
 	if creds == nil {
 		return nil, ErrPluginCredentialStoreUnavailable
@@ -153,6 +153,8 @@ func (s *pluginService) SetPluginCredentialAccount(ctx context.Context, pluginID
 	if err := s.savePluginCredentialSelection(ctx, pluginID, selection); err != nil {
 		return nil, err
 	}
+	// 切换选择后，把该插件设置里的敏感字段回写成所选账号的对应字段（只影响这个插件）。
+	s.SyncPluginSettingsFromSiteCredentials(ctx, site)
 	return s.siteCredentialValues(ctx, meta)
 }
 
@@ -167,7 +169,14 @@ func applyPluginSelection(ctx context.Context, fields map[string]string, site, a
 	}
 	for _, account := range creds.ListAccounts(ctx, site) {
 		if account.ID == accountID {
-			fields["cookie"] = account.Cookie
+			accountFields := accountFieldsMap(account)
+			for k, v := range accountFields {
+				fields[k] = v
+			}
+			// 所选账号没有 Cookie 时不能继续沿用默认账号的 Cookie。
+			if _, ok := accountFields["cookie"]; !ok {
+				delete(fields, "cookie")
+			}
 			return fields
 		}
 	}

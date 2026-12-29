@@ -132,6 +132,8 @@ type FavoriteService interface {
 	ListCredentialLibrary(ctx context.Context) (CredentialLibraryView, error)
 	// SetPrimaryCredentialAccount 切换某站点默认账号（共享 cookie 跟随切换）。
 	SetPrimaryCredentialAccount(ctx context.Context, site, accountID string) error
+	// UpdateSiteCredentialAccountFields 凭证库页替换/清除某账号的字段（空值清除；不发明文）。
+	UpdateSiteCredentialAccountFields(ctx context.Context, site, accountID string, values map[string]string) (FavoriteCookieAccount, error)
 }
 
 type favoriteSourceDef struct {

@@ -39,6 +39,8 @@ export interface CredentialFieldProps {
   onClear?: () => void;
   /** 正在清除凭证 */
   clearing?: boolean;
+  /** 只显示已保存账号与选择（同页已有 password/secret 字段负责输入，不重复放粘贴框）。 */
+  accountsOnly?: boolean;
 }
 
 export function CredentialField({
@@ -58,6 +60,7 @@ export function CredentialField({
   credentialError,
   onClear,
   clearing = false,
+  accountsOnly = false,
 }: CredentialFieldProps) {
   const { t } = useTranslation();
   const fieldId = useId();
@@ -82,7 +85,7 @@ export function CredentialField({
               </span>
             )}
           </label>
-          {onClear && (
+          {onClear && !accountsOnly && (
             <Button
               size="sm"
               variant="ghost"
@@ -130,6 +133,7 @@ export function CredentialField({
         </div>
       )}
 
+      {!accountsOnly && (
       <div>
         {multiline ? (
           <textarea
@@ -160,6 +164,12 @@ export function CredentialField({
           {t("plugins.credential_paste_hint")}
         </p>
       </div>
+      )}
+      {accountsOnly && accounts.length === 0 && !credentialError && (
+        <p className="text-[11px] leading-relaxed text-muted-foreground">
+          {t("plugins.credential_accounts_only_empty")}
+        </p>
+      )}
     </div>
   );
 }

@@ -551,4 +551,40 @@ describe("SettingsSchemaForm（§3.2 通用渲染）", () => {
     expect(await screen.findByText(/credential_clear_site_warning/)).toBeTruthy();
     expect(screen.getByText(/credential_clear_site_warning/).textContent).toContain('"count":1');
   });
+
+  it("声明 credentials 权限的单站点插件自动展示站点凭证组且不重复渲染密码输入框", async () => {
+    const plugin: PluginMeta = {
+      ...makePlugin({
+        groups: [{
+          id: "g", title: "基础",
+          fields: [{ type: "password", key: "api_key", label: "API Key" }],
+        }],
+      }),
+      id: "deepl", name: "DeepL",
+      permissions: ["translate.text", "credentials"],
+      credentialSites: ["deepl.com"],
+    };
+    render(<SettingsSchemaForm plugin={plugin} />);
+    await flushLoad();
+    expect(screen.getAllByText(/plugins.schema_credential_group_title/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/plugins.credential_accounts_only_label/)).toBeTruthy();
+    expect(screen.getAllByLabelText("API Key")).toHaveLength(1);
+  });
+
+  it("未声明 credentials 权限的插件不自动生成站点凭证组", async () => {
+    const plugin: PluginMeta = {
+      ...makePlugin({
+        groups: [{
+          id: "g", title: "基础",
+          fields: [{ type: "password", key: "api_key", label: "API Key" }],
+        }],
+      }),
+      id: "no-perm", name: "NoPerm",
+      permissions: ["translate.text"],
+      credentialSites: ["deepl.com"],
+    };
+    render(<SettingsSchemaForm plugin={plugin} />);
+    await flushLoad();
+    expect(screen.queryByText(/plugins.schema_credential_group_title/)).toBeNull();
+  });
 })

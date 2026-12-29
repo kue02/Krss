@@ -445,6 +445,23 @@ func main() {
 		service.WithSiteCredentialPluginHost(pluginHost),
 		service.WithSiteCredentialPluginWriter(pluginService),
 		service.WithSiteCredentialProfileResolver(service.NewHTTPSiteProfileResolver(clientFactory)),
+		// 账号库变更（凭证库页替换/清除、切换默认账号、插件保存凭证）后，按插件当前选择
+		// 回写插件设置里的 secret 字段；只影响映射到该站点、且没有单独选别的账号的插件。
+		service.WithSiteCredentialAccountsChanged(func(ctx context.Context, site string) {
+			if syncer, ok := pluginService.(interface {
+				SyncPluginSettingsFromSiteCredentials(context.Context, string)
+			}); ok {
+				syncer.SyncPluginSettingsFromSiteCredentials(ctx, site)
+			}
+		}),
+		// 打开凭证库前补扫现有插件设置：老用户升级后无需重新保存一次 API Key 就能在库里看到。
+		service.WithSiteCredentialBeforeLibraryList(func(ctx context.Context) {
+			if reconciler, ok := pluginService.(interface {
+				ReconcilePluginCredentials(context.Context)
+			}); ok {
+				reconciler.ReconcilePluginCredentials(ctx)
+			}
+		}),
 	)
 	bilibiliPlayService.SetSiteCredential(siteCredentialService)
 	favoriteService := service.FavoriteService(service.NewFavoriteService(favoriteRepo, settingsRepo, siteCredentialService, clientFactory).

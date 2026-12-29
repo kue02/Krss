@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   getCredentialLibrary: vi.fn(),
   setCredentialAccountPrimary: vi.fn(),
   deleteCredentialAccount: vi.fn(),
+  updateCredentialAccountFields: vi.fn(),
   showToast: vi.fn(),
 }));
 
@@ -25,6 +26,7 @@ vi.mock("@/api", () => ({
   getCredentialLibrary: mocks.getCredentialLibrary,
   setCredentialAccountPrimary: mocks.setCredentialAccountPrimary,
   deleteCredentialAccount: mocks.deleteCredentialAccount,
+  updateCredentialAccountFields: mocks.updateCredentialAccountFields,
 }));
 
 vi.mock("@/stores/toast-store", () => ({
@@ -60,6 +62,30 @@ vi.mock("@heroui/react", () => {
   return {
     AlertDialog,
     Avatar,
+    Input: ({
+      value,
+      onChange,
+      placeholder,
+      type,
+      autoComplete,
+      "aria-label": ariaLabel,
+    }: {
+      value?: string;
+      onChange?: (event: { target: { value: string } }) => void;
+      placeholder?: string;
+      type?: string;
+      autoComplete?: string;
+      "aria-label"?: string;
+    }) => (
+      <input
+        value={value}
+        onChange={(event) => onChange?.({ target: { value: event.target.value } })}
+        placeholder={placeholder}
+        type={type}
+        autoComplete={autoComplete}
+        aria-label={ariaLabel}
+      />
+    ),
     Button: ({
       children,
       onPress,
@@ -95,6 +121,7 @@ beforeEach(() => {
   mocks.getCredentialLibrary.mockResolvedValue(LIBRARY);
   mocks.setCredentialAccountPrimary.mockResolvedValue({ accounts: [] });
   mocks.deleteCredentialAccount.mockResolvedValue({ accounts: [] });
+  mocks.updateCredentialAccountFields.mockResolvedValue({ sites: [], accounts: [] });
 });
 
 afterEach(cleanup);
@@ -140,6 +167,34 @@ describe("CredentialsSettings（设置 → 凭证库）", () => {
       expect(mocks.showToast).toHaveBeenCalledWith("credentials.delete_success"),
     );
     expect(mocks.getCredentialLibrary).toHaveBeenCalledTimes(2);
+  });
+
+  it("账号字段 chip 展示掩码，可替换字段并刷新脱敏视图", async () => {
+    mocks.getCredentialLibrary.mockResolvedValue({
+      sites: [{
+        site: "deepl.com",
+        accounts: [{
+          site: "deepl.com", id: "fa_1", label: "DeepL", primary: true,
+          fields: { api_key: "••••••••" },
+        }],
+      }],
+    });
+    render(<CredentialsSettings />);
+    expect(await screen.findByTestId("credential-field-api_key")).toBeTruthy();
+    expect(screen.getByText("credentials.field_api_key")).toBeTruthy();
+    expect(screen.getByText("••••••••")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("credentials.replace"));
+    const input = await screen.findByPlaceholderText(/credentials.replace_placeholder/);
+    fireEvent.change(input, { target: { value: "sk-new-key" } });
+    fireEvent.click(screen.getByText("credentials.replace_save"));
+    await waitFor(() =>
+      expect(mocks.updateCredentialAccountFields).toHaveBeenCalledWith("deepl.com", "fa_1", { api_key: "sk-new-key" }),
+    );
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith("credentials.replace_success"),
+    );
+    expect(mocks.getCredentialLibrary).toHaveBeenCalledTimes(1);
   });
 
   it("读取失败显示错误与重试按钮", async () => {

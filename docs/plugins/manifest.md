@@ -39,6 +39,7 @@
 | `network` | 否 | 出网策略，见下文 [network](#network)。缺省等价于 `{"proxy":"inherit"}`。 |
 | `publicRoutes` | 否 | 匿名公开只读路由前缀列表 `[{"prefix":"/share"}]`，见下文 [publicRoutes](#publicroutes)。声明后仍需用户授予 `public:http` 才对外生效；宿主在 JWT 与静态兜底之前按最长前缀转发 GET/HEAD。 |
 | `credentialSites` | 否 | 本插件使用的站点共享凭证站点 key 列表（如 `["bilibili"]`，站点可任意自取）；凭证按站点存于统一凭证层（规范键 `site.<site>.credentials`，JSON 字段表 `{field: value}`，字段名不限 `cookie`），同站点跨插件共享；插件凭据接口只能读写这里声明过的站点，详见下文 [credentialSites](#credentials)。 |
+| `credentialSiteFrom` | 否 | 自托管插件填写站点地址的设置字段 key（如 Miniflux 的 `"serverUrl"`、RSSHub 的 `"base_url"`、Bark 的 `"url"`）。宿主从该字段的用户输入 URL 推导站点键 `主机[:非默认端口]`（如 `reader.example.org`、`127.0.0.1:8080`），保留子域名与端口以区分不同实例；仅 `network.hosts` 为 `*` 等无法推导固定站点时使用。 |
 | `contributions` | 否 | 界面贡献声明，见 [ui.md](ui.md)。其中 `feed.edit` 仅接受富面板（`page`，需要 `ui:custom`），宿主在 `host:init` 里附带当前订阅身份 `feed: {id, title?, url?, type?}`；非 `page` 的 `feed.edit` 贡献会被丢弃并留 warn。 |
 | `views` | 否 | 视图声明，见 [ui.md](ui.md)。 |
 | `sync` | 否 | 同步源通用订阅能力声明（写操作、额外字段、文件夹约束、新增订阅路由），见下文 [sync](#sync)。 |
@@ -175,19 +176,29 @@
 }
 ```
 
-## credentialSites
+## 站点凭证与 credentialSites
 
-`credentialSites` 声明本插件要读写的站点凭证（按站点跨插件共享）。站点 key 由插件自取，宿主不内置固定白名单，也不解释站点语义。
+插件要接入统一站点凭证库，必须在 manifest `permissions` 里声明 `credentials`（外部插件需用户在授权面板同意；未声明或未授权不参与自动入池、反向同步，凭证接口返回 403）。站点身份按以下顺序自动推导，**新插件不再手写 `credentialSites`**：
+
+1. **`network.hosts` 固定域名**：把主机归一为注册域（如 `api-free.deepl.com` / `api.deepl.com` → `deepl.com`），已知品牌别名 `bilibili.com` / `b23.tv` → `bilibili`、`zhihu.com` → `zhihu`、`x.com` / `twitter.com` → `x`。适合固定站点插件（DeepL 等）。
+2. **`credentialSiteFrom` 自托管地址字段**：`network.hosts` 为 `*` 或需要用户填地址时，从设置字段 URL 推导 `主机[:非默认端口]`，保留完整子域名与端口（`https://reader.example.org` → `reader.example.org`，`http://127.0.0.1:8080` → `127.0.0.1:8080`），不同实例不会合并。
+3. **旧 `credentialSites`**：仅作为兼容字段保留，旧插件可继续声明站点 key 列表（如 `["bilibili"]`）；新插件不写。
 
 ```json
 {
-  "credentialSites": ["bilibili", "my-site"]
+  "permissions": ["credentials"],
+  "network": { "hosts": ["api.deepl.com"] },
+  "settings": {
+    "schema": {
+      "groups": [{ "id": "general", "fields": [{ "key": "api_key", "type": "password", "secret": true }] }]
+    }
+  }
 }
 ```
 
-- **权限门**：声明 `credentialSites` 的插件还必须在 manifest `permissions` 里声明 `credentials`（外部插件需用户在授权面板同意）；未声明返回 403 `credential permission undeclared`，未授权返回 403 能力未授权。
-- **可见性校验**：插件只能读写自己 `credentialSites` 声明过的站点；未声明站点读取返回空、写入返回 403。
-- **字段通用**：凭证按规范键 `site.<site>.credentials` 存成 JSON 字段表 `{field: value}`；字段名不限定 `cookie`，`token` / `apiKey` / `username` 等任意字段都通用存、读回。同站点多字段并存；多个插件声明同一站点时共享同一份值。
+- **自动入池 / 反向同步**：`schema` 中 `secret: true` 或 `type: "password"` 的设置字段（非 `type: "credential"`）自动映射到插件推导出的站点。保存非空值即入凭证库账号池（字段名取 schema key），保存空值按当前账号清除对应字段；选择站点默认账号或插件未单独选账号时，凭证库修改会回写该设置字段。多站点插件可在字段上显式写 `"site": "站点 key"` 绑定。
+- **可见性校验**：插件只能读写自己推导/声明过的站点（可传站点键、完整主机或 URL，宿主解析后校验）；未声明站点读取返回空、写入返回 403。
+- **字段通用**：凭证按规范键 `site.<site>.credentials` 存成 JSON 字段表 `{field: value}`；字段名不限定 `cookie`，`token` / `apiKey` / `username` 等任意字段都通用存、读回。同站点多字段并存、多账号独立存储；多个插件服务同一站点时共享同一份账号池并各自选择账号。
 - **接口**：`GET /api/plugins/<id>/credentials` 返回 `{sites, accounts, selection}`（`sites` 为所选账号覆盖后的字段真值，`accounts` 为该站点凭证库账号列表，`selection` 为该插件已选账号）；`PUT /api/plugins/<id>/credentials` 写字段（新写入非空 cookie 自动入凭证库账号并切换插件选择）；`PUT /api/plugins/<id>/credential-account` 选账号；bridge `credentials.get(site)` / `credentials.set(site, values)`、settings schema `type:"credential"` 字段（`site` + `field`）都按站点 + 字段通用读写。凭证明文不回显在设置输入框。
 - **多账号选择**：同一站点在凭证库里有多个账号且该插件还没选过时，bridge `credentials.get` 由宿主弹层让用户选账号并持久化到插件选择（选择由宿主管理，不写插件 settings）；只有一个账号或已选过直接使用该账号。
 - **内嵌登录验证**：遇到风控时插件 `login.poll` 可返回 `verify` 描述（`actionId` / `resumeActionId` / `params` / `origin` / `entryPath` / `allowedPathPrefixes` / `successTexts`）；宿主签发 15 分钟一次性会话，用无 `allow-same-origin` 的 sandbox iframe 通过宿主代理加载（不新开标签页），页面出现成功文案后发 `postMessage({type:"krss-login-verified",token})`，宿主调 `resumeActionId` 续扫二维码。

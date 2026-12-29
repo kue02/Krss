@@ -1,4 +1,5 @@
-export type FavoriteSource = "bilibili" | "zhihu" | "x";
+/** 收藏来源：内置为 bilibili / zhihu / x，插件来源为 <pluginId>.<sourceId>（统称普通 string）。 */
+export type FavoriteSource = string;
 
 /** 收藏内容形态：取值对齐已有视图形态（视频/文章/图片/播客/通知/社交媒体），自动判断不出来留 other 兜底。 */
 export type FavoriteKind =

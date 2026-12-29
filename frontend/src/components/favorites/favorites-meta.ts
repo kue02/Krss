@@ -29,10 +29,13 @@ export const favoriteKindIcons: Record<
   other: BookmarkIcon,
 };
 
-export const favoriteSourceMeta: Record<
-  FavoriteSource,
-  { label: string; badgeClass: string; dotClass: string }
-> = {
+export interface FavoriteSourceMeta {
+  label: string;
+  badgeClass: string;
+  dotClass: string;
+}
+
+export const favoriteSourceMeta: Record<string, FavoriteSourceMeta> = {
   bilibili: {
     label: "B站",
     badgeClass:
@@ -53,8 +56,31 @@ export const favoriteSourceMeta: Record<
   },
 };
 
+const FALLBACK_SOURCE_META: FavoriteSourceMeta = {
+  label: "",
+  badgeClass:
+    "bg-neutral-500/12 text-neutral-600 dark:bg-neutral-400/15 dark:text-neutral-300",
+  dotClass: "bg-neutral-400",
+};
+
+/** 来源展示元信息：内置来源有品牌色，插件/未知来源用中性色兜底，绝不因来源是动态字符串而崩。 */
+export function getFavoriteSourceMeta(source: string, fallbackLabel?: string): FavoriteSourceMeta {
+  const known = favoriteSourceMeta[source];
+  if (known) return known;
+  return {
+    ...FALLBACK_SOURCE_META,
+    label: fallbackLabel?.trim() || source,
+  };
+}
+
+/** 是否为插件收藏来源（内置来源固定只有 bilibili / zhihu / x，其余均为 `<pluginId>.<sourceId>`）。 */
+export function isPluginFavoriteSource(source: string): boolean {
+  return !FAVORITE_SOURCE_ORDER.includes(source);
+}
+
+/** 来源键是否非空（内置来源与 `<pluginId>.<sourceId>` 插件来源都算）。 */
 export function isFavoriteSource(value: string): value is FavoriteSource {
-  return value === "bilibili" || value === "zhihu" || value === "x";
+  return typeof value === "string" && value.trim() !== "";
 }
 
 /** 收藏时间 / 发布时间：今天/昨天用相对词，其余用本地短日期。 */
@@ -92,6 +118,8 @@ export function favoriteSourceGradient(source: FavoriteSource): string {
       return "from-blue-500/30 via-sky-400/15 to-transparent";
     case "x":
       return "from-neutral-700/25 via-neutral-500/10 to-transparent";
+    default:
+      return "from-neutral-500/25 via-neutral-400/10 to-transparent";
   }
 }
 

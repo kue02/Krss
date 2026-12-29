@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertDialog, Button } from "@heroui/react";
+import { AlertDialog, Button, Input } from "@heroui/react";
 import { KeyRound, Plus } from "lucide-react";
 import {
   deleteCredentialAccount,
   getCredentialLibrary,
   setCredentialAccountPrimary,
+  updateCredentialAccountFields,
 } from "@/api";
 import type {
   CredentialLibraryAccount,
@@ -16,6 +17,7 @@ import { cn } from "@/lib/utils";
 import {
   credentialAccountMeta,
   credentialAccountName,
+  credentialFieldLabel,
   credentialSiteName,
 } from "@/plugins/credential-display";
 import { CredentialAccountAvatar } from "@/plugins/CredentialAccountAvatar";
@@ -51,6 +53,18 @@ export function CredentialsSettings() {
     site: string;
     account: CredentialLibraryAccount;
   } | null>(null);
+  const [pendingClear, setPendingClear] = useState<{
+    site: string;
+    account: CredentialLibraryAccount;
+    field: string;
+  } | null>(null);
+  const [editingField, setEditingField] = useState<{
+    site: string;
+    account: CredentialLibraryAccount;
+    field: string;
+  } | null>(null);
+  const [editValue, setEditValue] = useState("");
+  const [savingField, setSavingField] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -85,6 +99,51 @@ export function CredentialsSettings() {
     },
     [load, t],
   );
+
+  const replaceField = useCallback(async () => {
+    if (!editingField) return;
+    const value = editValue.trim();
+    if (!value) {
+      showToast(t("credentials.action_failed", { reason: t("credentials.replace_placeholder", { field: credentialFieldLabel(editingField.field, t) }) }));
+      return;
+    }
+    setSavingField(true);
+    try {
+      const next = await updateCredentialAccountFields(
+        editingField.site,
+        editingField.account.id,
+        { [editingField.field]: value },
+      );
+      setView(next);
+      setEditingField(null);
+      setEditValue("");
+      showToast(t("credentials.replace_success"));
+    } catch (err) {
+      showToast(t("credentials.action_failed", { reason: errorMessage(err) }));
+    } finally {
+      setSavingField(false);
+    }
+  }, [editValue, editingField, t]);
+
+  const confirmClearField = useCallback(async () => {
+    if (!pendingClear) return;
+    const target = pendingClear;
+    setPendingClear(null);
+    setSavingField(true);
+    try {
+      const next = await updateCredentialAccountFields(
+        target.site,
+        target.account.id,
+        { [target.field]: "" },
+      );
+      setView(next);
+      showToast(t("credentials.clear_field_success"));
+    } catch (err) {
+      showToast(t("credentials.action_failed", { reason: errorMessage(err) }));
+    } finally {
+      setSavingField(false);
+    }
+  }, [pendingClear, t]);
 
   const confirmDelete = useCallback(async () => {
     if (!pendingDelete) return;
@@ -179,14 +238,14 @@ export function CredentialsSettings() {
                         <div
                           key={account.id}
                           className={cn(
-                            "flex min-h-[56px] items-center gap-3 px-4 py-2.5",
+                            "flex min-h-[64px] items-start gap-3 px-4 py-3",
                             index > 0 && "border-t border-border/50",
                           )}
                         >
                           <CredentialAccountAvatar
                             account={account}
                             displayName={displayName}
-                            className="size-8"
+                            className="mt-0.5 size-8"
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
@@ -200,6 +259,46 @@ export function CredentialsSettings() {
                             <div className="mt-0.5 truncate text-[11.5px] text-muted-foreground">
                               {meta}
                             </div>
+                            {Object.entries(account.fields ?? {}).length > 0 && (
+                              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                {Object.entries(account.fields ?? {}).map(([field, masked]) => {
+                                  const fieldLabel = credentialFieldLabel(field, t);
+                                  return (
+                                    <span
+                                      key={field}
+                                      data-testid={`credential-field-${field}`}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-border/60 bg-background/50 py-0.5 pl-2 pr-0.5 text-[11px] text-muted-foreground"
+                                    >
+                                      <span className="font-medium text-foreground/80">{fieldLabel}</span>
+                                      <span className="tracking-[0.08em] text-muted-foreground/70">{masked}</span>
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        isDisabled={busyKey !== null || savingField}
+                                        onPress={() => {
+                                          setEditingField({ site: site.site, account, field });
+                                          setEditValue("");
+                                        }}
+                                        className="h-5 min-w-0 rounded-md px-1.5 text-[10.5px] text-muted-foreground"
+                                      >
+                                        {t("credentials.replace")}
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        isDisabled={busyKey !== null || savingField}
+                                        onPress={() =>
+                                          setPendingClear({ site: site.site, account, field })
+                                        }
+                                        className="h-5 min-w-0 rounded-md px-1.5 text-[10.5px] text-destructive data-[hovered=true]:bg-destructive/10"
+                                      >
+                                        {t("credentials.clear_field")}
+                                      </Button>
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
                             {!account.primary && (
@@ -248,6 +347,131 @@ export function CredentialsSettings() {
           </p>
         </div>
       )}
+
+      <AlertDialog>
+        <Button className="hidden" aria-hidden />
+        <AlertDialog.Backdrop
+          isOpen={editingField !== null}
+          onOpenChange={(open) => {
+            if (!open && !savingField) {
+              setEditingField(null);
+              setEditValue("");
+            }
+          }}
+        >
+          <AlertDialog.Container>
+            <AlertDialog.Dialog className="max-w-md">
+              <AlertDialog.Header>
+                <AlertDialog.Heading>
+                  {t("credentials.replace_title", {
+                    site: editingField ? credentialSiteName(editingField.site, t) : "",
+                    field: editingField ? credentialFieldLabel(editingField.field, t) : "",
+                  })}
+                </AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  {t("credentials.replace_body", {
+                    field: editingField ? credentialFieldLabel(editingField.field, t) : "",
+                    site: editingField ? credentialSiteName(editingField.site, t) : "",
+                  })}
+                </p>
+                <Input
+                  type="password"
+                  autoComplete="off"
+                  value={editValue}
+                  onChange={(event) => setEditValue(event.target.value)}
+                  aria-label={
+                    editingField
+                      ? t("credentials.replace_placeholder", {
+                          field: credentialFieldLabel(editingField.field, t),
+                        })
+                      : ""
+                  }
+                  placeholder={
+                    editingField
+                      ? t("credentials.replace_placeholder", {
+                          field: credentialFieldLabel(editingField.field, t),
+                        })
+                      : ""
+                  }
+                  className="mt-3 w-full"
+                />
+              </AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isDisabled={savingField}
+                  onPress={() => {
+                    setEditingField(null);
+                    setEditValue("");
+                  }}
+                >
+                  {t("actions.cancel")}
+                </Button>
+                <Button
+                  size="sm"
+                  isDisabled={!editValue.trim() || savingField}
+                  onPress={() => void replaceField()}
+                >
+                  {t("credentials.replace_save")}
+                </Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      </AlertDialog>
+
+      <AlertDialog>
+        <Button className="hidden" aria-hidden />
+        <AlertDialog.Backdrop
+          isOpen={pendingClear !== null}
+          onOpenChange={(open) => {
+            if (!open) setPendingClear(null);
+          }}
+        >
+          <AlertDialog.Container>
+            <AlertDialog.Dialog className="max-w-md">
+              <AlertDialog.Header>
+                <AlertDialog.Heading>
+                  {t("credentials.clear_confirm_title")}
+                </AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  {pendingClear
+                    ? t("credentials.clear_confirm_body", {
+                        site: credentialSiteName(pendingClear.site, t),
+                        name: credentialAccountName(
+                          pendingClear.account,
+                          t("credentials.unnamed_account"),
+                        ),
+                        field: credentialFieldLabel(pendingClear.field, t),
+                      })
+                    : ""}
+                </p>
+              </AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => setPendingClear(null)}
+                >
+                  {t("actions.cancel")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onPress={() => void confirmClearField()}
+                >
+                  {t("credentials.clear_confirm")}
+                </Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      </AlertDialog>
 
       <AlertDialog>
         <Button className="hidden" aria-hidden />

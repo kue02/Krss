@@ -2780,6 +2780,8 @@ export interface CredentialLibraryAccount {
   avatar?: string;
   source?: string;
   primary: boolean;
+  /** 已保存字段的掩码视图：key 是字段名（cookie / apiKey / token …），值统一是掩码占位。 */
+  fields?: Record<string, string>;
 }
 
 /** 凭证库按站点分组的一段。 */
@@ -2810,6 +2812,19 @@ export async function setCredentialAccountPrimary(
     `/api/site-credentials/${encodeURIComponent(site)}/accounts/${encodeURIComponent(accountId)}/primary`,
     { method: "PUT" },
   );
+}
+
+/** 替换或清除某个站点账号的字段：非空覆盖，空串清除；响应是刷新后的脱敏凭证库。 */
+export async function updateCredentialAccountFields(
+  site: string,
+  accountId: string,
+  values: Record<string, string>,
+): Promise<CredentialLibraryView> {
+  const data = await request<{ sites?: CredentialLibrarySite[] | null }>(
+    `/api/site-credentials/${encodeURIComponent(site)}/accounts/${encodeURIComponent(accountId)}/fields`,
+    { method: "PUT", body: JSON.stringify({ values }) },
+  );
+  return { sites: Array.isArray(data.sites) ? data.sites : [] };
 }
 
 /** 删除凭证库里的一个站点账号（删除默认账号会自动顺延同站点下一个）。 */

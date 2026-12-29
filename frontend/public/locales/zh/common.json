@@ -2143,7 +2143,10 @@
     "credential_clear_confirm": "确认清除",
     "schema_clear_credential_warning": "将同时删除凭证库中「{{site}}」的全部 {{count}} 个已保存账号，收藏登录、播放器和其他插件都会失去该站点登录态。",
     "schema_clear_credential_empty": "凭证库中「{{site}}」目前没有已保存账号，只会清除插件侧选择。",
-    "compat_incompatible": "不兼容"
+    "compat_incompatible": "不兼容",
+    "credential_accounts_only_label": "凭证账号",
+    "credential_accounts_only_help": "保存上方的密钥后会自动存入站点凭证库；这里可以选择这个插件使用哪个已保存账号。",
+    "credential_accounts_only_empty": "还没有已保存账号。保存上方密钥后会自动存入凭证库，也可以在「设置 → 站点登录账号」里管理。"
   },
   "automation": {
     "title": "自动化",
@@ -3012,7 +3015,10 @@
     "scope_error_not_found": "该收藏夹已不存在，或对应账号需要重新配置",
     "scope_error_login": "登录状态已失效，请重新登录 / 配置账号后再试",
     "scope_partial_warning": "部分合集同步失败，稍后可重试",
-    "scope_error_generic": "加载更多失败，请稍后重试"
+    "scope_error_generic": "加载更多失败，请稍后重试",
+    "plugin_source_badge": "插件 · {{id}}",
+    "plugin_source_connected": "已连接",
+    "plugin_source_hint": "这个来源由插件 {{id}} 提供，登录态与站点凭证复用同一个凭证库；账号与登录请在插件设置里管理。"
   },
   "appearance_tabs": {
     "theme": "主题",
@@ -3041,7 +3047,20 @@
     "retry": "重试",
     "unnamed_account": "未命名账号",
     "no_remark": "未填写备注",
-    "footer_note": "凭证只保存在本机设置，只随对应站点的请求发往该站点。"
+    "footer_note": "凭证只保存在本机设置，只随对应站点的请求发往该站点。",
+    "field_cookie": "Cookie",
+    "field_api_key": "API Key",
+    "replace": "替换",
+    "replace_title": "替换 {{site}} 账号的 {{field}}",
+    "replace_body": "输入新的 {{field}} 后会覆盖当前已保存的值；不会显示原有明文。",
+    "replace_placeholder": "粘贴新的 {{field}}",
+    "replace_save": "保存替换",
+    "replace_success": "已更新凭证字段",
+    "clear_field": "清除",
+    "clear_confirm_title": "清除这个凭证字段？",
+    "clear_confirm_body": "将从 {{site}} 账号「{{name}}」中清除 {{field}} 字段。若这是该账号的最后一个字段，账号会被一起删除。",
+    "clear_confirm": "清除字段",
+    "clear_field_success": "已清除凭证字段"
   },
   "remote_access": {
     "title": "远程访问",
