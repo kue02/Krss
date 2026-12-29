@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -120,6 +122,58 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	// 两条都走同一个 handler；`*` 拿到的是不带前导斜杠的相对路径（空串 = 目录根）。
 	g.GET("/plugins/:id/ui", h.GetUIAssets)
 	g.GET("/plugins/:id/ui/*", h.GetUIAssets)
+}
+
+// RegisterPublicRoutes 公开只读路由：插件包内图标给 <img> 用，不能带 Authorization 头。
+// 只暴露插件作者打包进插件目录的静态图片文件，不暴露插件数据 / 设置 / 动作。
+func (h *PluginHandler) RegisterPublicRoutes(g *echo.Group) {
+	g.GET("/plugin-icons/:id", h.GetPluginIcon)
+}
+
+type pluginIconFileProvider interface {
+	PluginIconFile(id string) (string, error)
+}
+
+var pluginIconTypes = map[string]string{
+	".svg":  "image/svg+xml",
+	".png":  "image/png",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".webp": "image/webp",
+	".gif":  "image/gif",
+	".ico":  "image/x-icon",
+	".avif": "image/avif",
+}
+
+func (h *PluginHandler) GetPluginIcon(c echo.Context) error {
+	provider, ok := h.service.(pluginIconFileProvider)
+	if !ok {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	path, err := provider.PluginIconFile(c.Param("id"))
+	if err != nil {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 2<<20 {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	contentType, ok := pluginIconTypes[strings.ToLower(filepath.Ext(path))]
+	if !ok {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
+	c.Response().Header().Set("Cache-Control", "no-cache")
+	if contentType == "image/svg+xml" {
+		// SVG 作为图片被 <img> 加载时不会执行脚本；但用户直接打开图标地址时是同源 SVG 文档，
+		// 用 CSP 禁掉脚本 / 外链，避免恶意插件借图标页偷宿主登录态。
+		c.Response().Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+	}
+	return c.Blob(http.StatusOK, contentType, data)
 }
 
 type pluginCatalogResponse struct {

@@ -732,7 +732,7 @@ export interface PluginProvider {
   pluginId: string;
   id: string;
   label: string;
-  /** 该 Provider 对应的图标名（manifest 声明，走 PLUGIN_ICONS 映射），可选 */
+  /** 该 Provider 对应的插件图标地址（来自插件 manifest 自带图标；缺失回落统一默认图标），可选 */
   icon?: string;
   fields?: unknown[];
   caps?: string[];

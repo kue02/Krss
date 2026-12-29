@@ -60,7 +60,7 @@ export interface FeedSyncSource {
   pluginId: string;
   /** 同步源显示名（优先于 pluginId 展示） */
   label?: string;
-  /** 插件图标名（走宿主 PLUGIN_ICONS 映射；缺失/未知回落占位图标） */
+  /** 同步源插件图标地址（/api/plugin-icons/<id>；缺失或加载失败回落统一默认图标） */
   icon?: string;
 }
 

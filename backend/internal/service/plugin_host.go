@@ -435,11 +435,12 @@ func (h *PluginHost) readManifestLocked(dirName string) (pluginManifest, error) 
 		return pluginManifest{}, fmt.Errorf("插件 %s 的 transport=%q 不支持（v1 只有 http）", manifest.ID, manifest.Transport)
 	}
 	manifest.Network = plugin.NormalizeNetworkConfig(manifest.Network)
-	if icon := strings.TrimSpace(manifest.Icon); icon != "" {
-		manifest.Icon = icon
-		if !plugin.IsIconName(icon) {
-			return pluginManifest{}, fmt.Errorf("插件 %s 的 icon=%q 不在宿主图标白名单内", manifest.ID, icon)
-		}
+	// 图标是插件作者自带资源：manifest.icon 写包内相对路径，解析成宿主公开图标地址；
+	// 没写 / 不是包内合法图片文件 ⇒ 空图标，前端统一渲染默认图标（绝不因图标跳过插件）。
+	rawIcon := strings.TrimSpace(manifest.Icon)
+	manifest.Icon = ""
+	if _, err := pluginIconAssetPath(filepath.Join(h.dir, dirName), rawIcon); err == nil {
+		manifest.Icon = pluginIconURL(dirName)
 	}
 	return manifest, nil
 }
@@ -1188,10 +1189,9 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	if manifest.Name == "" || manifest.Version == "" {
 		return "", fmt.Errorf("%w：plugin.json 的 name/version 不能为空", ErrPluginPackageInvalid)
 	}
+	// 图标不做白名单/路径校验拒收：icon 只是包内图标文件引用，安装后由 host 解析；
+	// 没提供或文件不存在时前端统一显示默认图标，不影响安装。
 	manifest.Icon = strings.TrimSpace(manifest.Icon)
-	if manifest.Icon != "" && !plugin.IsIconName(manifest.Icon) {
-		return "", fmt.Errorf("%w：未知图标名 %q", ErrPluginPackageInvalid, manifest.Icon)
-	}
 	if manifest.Transport == "" {
 		manifest.Transport = plugin.TransportHTTP
 	}
@@ -1202,17 +1202,8 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	if err := checkPluginCompat(manifest.SDKVersion, manifest.MinHostVersion); err != nil {
 		return "", err
 	}
-	// 权限词校验：内部词 settings 允许（插件读写自身设置用，不是可授予能力）；其余必须在 SDK 词表内，
-	// 未知词直接拒收。磁盘上已有的存量插件走 readManifestLocked，不在这里拦，保持存量不动。
-	for _, perm := range manifest.Permissions {
-		perm = strings.TrimSpace(perm)
-		if perm == "" || perm == plugin.PermissionSettings {
-			continue
-		}
-		if !plugin.IsValidPermission(perm) {
-			return "", fmt.Errorf("%w：未知权限词 %q", ErrPluginPackageInvalid, perm)
-		}
-	}
+	// 权限词不再作为安装门槛：未知词可能是新宿主的能力词，旧宿主放行安装后由授权链路
+	// （declaredPluginGrants）归类到 UnknownCapabilities 并禁止授权，不绕过任何能力门控。
 	if meta, ok := h.registry.Meta(manifest.ID); ok && meta.Builtin {
 		return "", fmt.Errorf("%w：id %s 是内置插件，不能覆盖", ErrPluginPackageExists, manifest.ID)
 	}
