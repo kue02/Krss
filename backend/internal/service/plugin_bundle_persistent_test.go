@@ -535,7 +535,7 @@ func TestAddAndRemoveInstalledBundle(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrPluginBundleNotFound)
 }
 
-func TestRemoveInstalledBundle_UninstallsMembersAndReportsFailure(t *testing.T) {
+func TestRemoveInstalledBundle_SkipsBuiltinMembers(t *testing.T) {
 	fx := newBundleMarketFixture(t)
 	fx.addPlugin(t, "foo", "1.0.0", nil, nil)
 	fx.setBundles([]map[string]any{{
@@ -551,7 +551,8 @@ func TestRemoveInstalledBundle_UninstallsMembersAndReportsFailure(t *testing.T) 
 	m := env.manager(t)
 	_, err := env.mkt.InstallFromMarket(ctx, "foo", "1.0.0")
 	require.NoError(t, err)
-	// 直接种一条含「不可卸载内置插件 + 可卸载外部成员」的记录，验证单个失败不阻断其余成员。
+	// 直接种一条含「不可卸载内置插件 + 可卸载外部成员」的记录：内置成员不计入可卸载数，
+	// 也不应作为失败项返回；外部成员照常卸载。
 	seed := []map[string]any{{
 		"id": "with-builtin", "name": "含内置成员", "tier": "official",
 		"members":     []map[string]any{{"id": "core"}, {"id": "foo"}},
@@ -563,9 +564,7 @@ func TestRemoveInstalledBundle_UninstallsMembersAndReportsFailure(t *testing.T) 
 
 	res, err := m.RemoveInstalledBundle(ctx, "with-builtin", true)
 	require.NoError(t, err)
-	require.Len(t, res.Failed, 1, "内置插件卸载失败应作为失败项返回")
-	require.Equal(t, "core", res.Failed[0].ID)
-	require.NotEmpty(t, res.Failed[0].Error)
+	require.Empty(t, res.Failed, "内置成员不应计入可卸载成员失败项")
 	var hasCore, hasFoo bool
 	for _, it := range res.Plugins {
 		if it.ID == "core" {
@@ -576,7 +575,7 @@ func TestRemoveInstalledBundle_UninstallsMembersAndReportsFailure(t *testing.T) 
 		}
 	}
 	require.True(t, hasCore)
-	require.False(t, hasFoo, "单个成员卸载失败不应阻断其它成员")
+	require.False(t, hasFoo, "外部成员应照常卸载")
 }
 
 func TestImportedBundleRecordSurvivesSourceRemovalAndFailure(t *testing.T) {
