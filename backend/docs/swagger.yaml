@@ -88,10 +88,13 @@ definitions:
         description: TranslateChannel：旧的单值通道（兼容用，缺失时后端会从 TranslateChannels 推导）
         type: string
       translateChannels:
-        description: TranslateChannels：免费翻译通道轮询列表（顺序即轮询顺序）；为空 = 翻译直接走模型
+        description: TranslateChannels：翻译通道轮询列表（内置免 key + 插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型
         items:
           type: string
         type: array
+      translationDisplayMode:
+        description: TranslationDisplayMode：译文展示方式 translated（仅译文，默认）| bilingual（双语对照）
+        type: string
       useProxy:
         description: UseProxy：AI 调用是否走代理（含智能代理），默认 false（默认直连）
         type: boolean
@@ -151,10 +154,13 @@ definitions:
         description: TranslateChannel：旧的单值通道（兼容用，缺失时后端会从 TranslateChannels 推导）
         type: string
       translateChannels:
-        description: TranslateChannels：免费翻译通道轮询列表（顺序即轮询顺序）；为空 = 翻译直接走模型
+        description: TranslateChannels：翻译通道轮询列表（内置免 key + 插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型
         items:
           type: string
         type: array
+      translationDisplayMode:
+        description: TranslationDisplayMode：译文展示方式 translated（仅译文，默认）| bilingual（双语对照）
+        type: string
       useProxy:
         description: UseProxy：AI 调用是否走代理（含智能代理），默认 false（默认直连）
         type: boolean
@@ -664,6 +670,8 @@ definitions:
     type: object
   internal_handler.feedResponse:
     properties:
+      articleMode:
+        type: string
       autoSummary:
         type: boolean
       autoTranslate:
@@ -2271,6 +2279,10 @@ definitions:
     type: object
   internal_handler.updateFeedAIRequest:
     properties:
+      articleMode:
+        items:
+          type: integer
+        type: array
       autoSummary:
         items:
           type: integer
@@ -5420,7 +5432,7 @@ paths:
     patch:
       consumes:
       - application/json
-      description: Per-feed override for auto translate / auto summary / reader mode
+      description: Per-feed override for auto translate / auto summary / article mode
         / quality score / R18 (omitted = keep, null = follow global)
       parameters:
       - description: Feed ID

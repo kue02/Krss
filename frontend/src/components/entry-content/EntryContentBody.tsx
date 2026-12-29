@@ -53,6 +53,8 @@ interface EntryContentBodyProps {
   editMode?: boolean;
   /** 是否渲染「回到顶部」按钮（移动端 pager 邻页传 false，避免 fixed 按钮叠露在屏幕角） */
   showBackToTop?: boolean;
+  /** issue #31：正文为空时正文空态里的「查看原文网站」直达按钮 */
+  onOpenOriginalSite?: () => void;
 }
 
 export function EntryContentBody({
@@ -72,6 +74,7 @@ export function EntryContentBody({
   notice,
   editMode: editModeProp,
   showBackToTop = true,
+  onOpenOriginalSite,
 }: EntryContentBodyProps) {
   const { t } = useTranslation();
   const { publishedLong, readingTime } = useEntryMeta(entry, displayContent);
@@ -377,6 +380,7 @@ export function EntryContentBody({
           highlightContent={highlightContent}
           fitImages={isSocial}
           bodyRef={setBodyNode}
+          onOpenOriginalSite={onOpenOriginalSite}
         />
       </article>
       {/**

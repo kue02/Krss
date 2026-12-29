@@ -1062,7 +1062,7 @@ const docTemplate = `{
         },
         "/api/feeds/{id}/ai": {
             "patch": {
-                "description": "Per-feed override for auto translate / auto summary / reader mode / quality score / R18 (omitted = keep, null = follow global)",
+                "description": "Per-feed override for auto translate / auto summary / article mode / quality score / R18 (omitted = keep, null = follow global)",
                 "consumes": [
                     "application/json"
                 ],
@@ -8063,11 +8063,15 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "translateChannels": {
-                    "description": "TranslateChannels：免费翻译通道轮询列表（顺序即轮询顺序）；为空 = 翻译直接走模型",
+                    "description": "TranslateChannels：翻译通道轮询列表（内置免 key + 插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
+                },
+                "translationDisplayMode": {
+                    "description": "TranslationDisplayMode：译文展示方式 translated（仅译文，默认）| bilingual（双语对照）",
+                    "type": "string"
                 },
                 "useProxy": {
                     "description": "UseProxy：AI 调用是否走代理（含智能代理），默认 false（默认直连）",
@@ -8153,11 +8157,15 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "translateChannels": {
-                    "description": "TranslateChannels：免费翻译通道轮询列表（顺序即轮询顺序）；为空 = 翻译直接走模型",
+                    "description": "TranslateChannels：翻译通道轮询列表（内置免 key + 插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
+                },
+                "translationDisplayMode": {
+                    "description": "TranslationDisplayMode：译文展示方式 translated（仅译文，默认）| bilingual（双语对照）",
+                    "type": "string"
                 },
                 "useProxy": {
                     "description": "UseProxy：AI 调用是否走代理（含智能代理），默认 false（默认直连）",
@@ -8930,6 +8938,9 @@ const docTemplate = `{
         "internal_handler.feedResponse": {
             "type": "object",
             "properties": {
+                "articleMode": {
+                    "type": "string"
+                },
                 "autoSummary": {
                     "type": "boolean"
                 },
@@ -11340,6 +11351,12 @@ const docTemplate = `{
         "internal_handler.updateFeedAIRequest": {
             "type": "object",
             "properties": {
+                "articleMode": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
                 "autoSummary": {
                     "type": "array",
                     "items": {

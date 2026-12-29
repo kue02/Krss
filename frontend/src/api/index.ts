@@ -29,6 +29,7 @@ ProxyDomainMemoryItem,
   ProxyRuleInput,
   FeedStats,
   SyncSourceAddPolicy,
+  FeedArticleMode,
 } from "@/types/api";
 import {
   LS_KEYS,
@@ -619,13 +620,14 @@ export async function deleteFeed(id: string): Promise<void> {
   });
 }
 
-/** 订阅级覆盖自动翻译/自动摘要/质量打分（传 null 表示跟随全局） */
+/** 订阅级覆盖自动翻译/自动摘要/质量打分/正文打开方式（传 null 表示跟随全局） */
 export async function updateFeedAI(
   id: string,
   payload: {
     autoTranslate?: boolean | null;
     autoSummary?: boolean | null;
     qualityAutoScore?: boolean | null;
+    articleMode?: FeedArticleMode | null;
     readerMode?: boolean | null;
     isR18?: boolean | null;
   },

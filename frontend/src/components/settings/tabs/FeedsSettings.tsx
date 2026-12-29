@@ -78,10 +78,11 @@ export function FeedsSettings() {
     return <span className={className}>{icon}</span>;
   };
 
-  // 只看「有/没有自定义设置」的订阅：自动翻译、自动摘要、阅读模式、摘要提示词、质量打分、代理、R18 任一被单独设过就算有
+  // 只看「有/没有自定义设置」的订阅：自动翻译、自动摘要、正文打开方式、摘要提示词、质量打分、代理、R18 任一被单独设过就算有
   const isCustomFeed = (feed: Feed) =>
     feed.autoTranslate != null ||
     feed.autoSummary != null ||
+    feed.articleMode != null ||
     feed.readerMode != null ||
     feed.qualityAutoScore != null ||
     (feed.proxyMode != null && feed.proxyMode !== "inherit") ||

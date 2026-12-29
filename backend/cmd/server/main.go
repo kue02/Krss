@@ -281,6 +281,12 @@ func main() {
 		service.WithPluginNetOutboundClient(clientFactory),
 		// 站点共享凭证（契约 v2）：/plugins/:id/credentials 按 manifest.credentialSites 出参。
 		service.WithSiteCredentialsProvider(func() service.SiteCredentialService { return siteCredentialService }))
+	// 插件翻译通道（translate.text）：AI 设置里的插件翻译 Provider（如 DeepL）经通用能力派发调用。
+	if invoker, ok := pluginService.(interface {
+		InvokeCapability(ctx context.Context, pluginID, key string, payload json.RawMessage) (plugin.CapabilityResult, error)
+	}); ok {
+		service.SetPluginTextTranslator(service.NewPluginCapabilityTextTranslator(invoker.InvokeCapability))
+	}
 	// P4-1 级联：条目批量删除 / 合并订阅删掉重复条目后，清掉残留的条目级插件数据。
 	entryService.WithPluginDataCleaner(pluginService)
 	feedService.WithPluginDataCleaner(pluginService)

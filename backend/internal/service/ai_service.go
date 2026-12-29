@@ -17,8 +17,8 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"krss/backend/internal/localsummary"
 	"github.com/kue02/krss/sdk/model"
+	"krss/backend/internal/localsummary"
 	"krss/backend/internal/repository"
 	"krss/backend/internal/service/ai"
 	"krss/backend/pkg/logger"
@@ -368,8 +368,8 @@ const (
 // translateFreeTextChannelsWithChannel 抽成变量：生产走 ai 包的免费通道调度器，
 // service 层单测可替换成桩，验证成功/失败/分块拼接与不回落模型；读写由 freeTranslateStubMu 保护。
 var (
-	translateFreeTextChannelsWithChannel  = ai.TranslateFreeTextChannelsWithChannel
-	translateFreeTextsChannelsWithChannel = ai.TranslateFreeTextsChannelsWithChannel
+	translateFreeTextChannelsWithChannel  = translateFreeTextChannelsMixed
+	translateFreeTextsChannelsWithChannel = translateFreeTextsChannelsMixed
 	freeTranslateStubMu                   sync.RWMutex
 	freeTranslateSlots                    = make(chan struct{}, freeTranslateGlobalConcurrency)
 )
@@ -1231,7 +1231,7 @@ func (s *aiService) getFreeTranslateChannels(ctx context.Context) []string {
 		hasLegacyKey = true
 		legacy = setting.Value
 	}
-	channels := ai.EffectiveFreeTranslateChannels(configured, legacy)
+	channels := ai.EffectiveTranslateChannels(configured, legacy)
 	if channels == nil && !hasChannelsKey && !hasLegacyKey {
 		// 全新安装：从未保存过通道设置 → 默认启用全部免费通道
 		channels = ai.DefaultFreeTranslateChannels()

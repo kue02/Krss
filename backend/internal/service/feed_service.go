@@ -64,8 +64,8 @@ type FeedService interface {
 	// feed 不存在返回 ErrNotFound。
 	GetStats(ctx context.Context, id int64) (FeedStats, error)
 	// UpdateAIOverrides 单独设置某个订阅的自动翻译/自动摘要/正文打开方式/质量打分/R18。
-	// 每个字段都是 TriStateBool：不修改（保持原值）/ 清空覆盖（跟随全局）/ 写入具体值。
-	UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore TriStateBool) (model.Feed, error)
+	// 布尔字段是 TriStateBool，正文打开方式是 TriStateString：不修改 / 清空覆盖（跟随全局）/ 写入具体值。
+	UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary TriStateBool, articleMode TriStateString, isR18, qualityAutoScore TriStateBool) (model.Feed, error)
 	// UpdateProxyOverride 单独设置某个订阅的代理覆盖（迁移 26）：跟随上级 / 走代理 / 直连
 	UpdateProxyOverride(ctx context.Context, id int64, update ProxyOverrideUpdate) (model.Feed, error)
 	// UpdateMCPConfig 改 MCP 订阅的取数配置（16-14 编辑模式）：连接/工具-资源/参数/映射/分页/标题/文件夹。
@@ -118,6 +118,21 @@ func SetTriState(v bool) TriStateBool { return TriStateBool{Set: true, Value: &v
 
 // ClearTriState 表示「清空覆盖 = 跟随全局」。
 func ClearTriState() TriStateBool { return TriStateBool{Set: true, Value: nil} }
+
+// TriStateString 是字符串枚举版三态：不修改 / 清空覆盖（跟随全局）/ 写入具体值。
+type TriStateString struct {
+	Set   bool
+	Value *string
+}
+
+// KeepTriStateString 表示「不修改」。
+func KeepTriStateString() TriStateString { return TriStateString{} }
+
+// SetTriStateString 表示「写入具体值」。
+func SetTriStateString(v string) TriStateString { return TriStateString{Set: true, Value: &v} }
+
+// ClearTriStateString 表示「清空覆盖 = 跟随全局」。
+func ClearTriStateString() TriStateString { return TriStateString{Set: true, Value: nil} }
 
 // MCPFeedAddInput 新建 MCP 订阅的入参（建源向导最后一步传进来的那份配置）。
 // UpdateMCPConfig 复用它（忽略 FeedType）：编辑模式回填的连接/工具-资源/参数/映射/分页/标题/文件夹。
@@ -1239,9 +1254,9 @@ func (s *feedService) UpdateMCPConfig(ctx context.Context, id int64, input MCPFe
 }
 
 // UpdateAIOverrides 覆盖单个订阅的自动翻译/自动摘要/正文打开方式/质量打分/R18 标记。
-// 每个字段都是 TriStateBool：不修改（保持原值）/ 清空覆盖（跟随全局）/ 写入具体值。
-// readerMode: true=阅读模式，false=原文。
-func (s *feedService) UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore TriStateBool) (model.Feed, error) {
+// 每个字段都是三态：不修改（保持原值）/ 清空覆盖（跟随全局）/ 写入具体值。
+// articleMode: reader=阅读模式，rss=显示原文，site=原文网站；同时同步旧 reader_mode 列。
+func (s *feedService) UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary TriStateBool, articleMode TriStateString, isR18, qualityAutoScore TriStateBool) (model.Feed, error) {
 	feed, err := s.feeds.GetByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1256,8 +1271,19 @@ func (s *feedService) UpdateAIOverrides(ctx context.Context, id int64, autoTrans
 	if autoSummary.Set {
 		feed.AutoSummary = autoSummary.Value
 	}
-	if readerMode.Set {
-		feed.ReaderMode = readerMode.Value
+	if articleMode.Set {
+		if articleMode.Value == nil {
+			feed.ArticleMode = nil
+			feed.ReaderMode = nil
+		} else {
+			mode := strings.TrimSpace(*articleMode.Value)
+			if !model.IsValidArticleMode(mode) {
+				return model.Feed{}, ErrInvalid
+			}
+			feed.ArticleMode = &mode
+			legacy := mode == model.ArticleModeReader
+			feed.ReaderMode = &legacy
+		}
 	}
 	if isR18.Set && isR18.Value != nil {
 		feed.IsR18 = *isR18.Value
@@ -1710,6 +1736,25 @@ func hasDynamicTime(items []*gofeed.Item) bool {
 	return firstTime != nil
 }
 
+// sanitizeEntryLink 只保留带 host 的 http/https 链接：订阅源可能塞入 javascript:/data: 等危险 scheme，
+// 而条目链接会被「原文网站」直接挂进 iframe、也会被外链按钮/新窗口打开。
+func sanitizeEntryLink(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" {
+		return ""
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+		return trimmed
+	default:
+		return ""
+	}
+}
+
 func itemToEntry(feedID int64, item *gofeed.Item, ignoreDynamicTime bool) model.Entry {
 	entry := model.Entry{
 		FeedID: feedID,
@@ -1721,9 +1766,7 @@ func itemToEntry(feedID int64, item *gofeed.Item, ignoreDynamicTime bool) model.
 		entry.Title = &title
 	}
 
-	var link string
-	if item.Link != "" {
-		link = strings.TrimSpace(item.Link)
+	if link := sanitizeEntryLink(item.Link); link != "" {
 		entry.URL = &link
 	}
 
@@ -1734,7 +1777,9 @@ func itemToEntry(feedID int64, item *gofeed.Item, ignoreDynamicTime bool) model.
 		entry.EnclosureURL = audioURL
 		entry.EnclosureType = audioType
 		if entry.URL == nil || *entry.URL == "" {
-			entry.URL = audioURL
+			if safeAudioURL := sanitizeEntryLink(*audioURL); safeAudioURL != "" {
+				entry.URL = &safeAudioURL
+			}
 		}
 	}
 	entry.DurationSeconds = extractDurationSeconds(item)
