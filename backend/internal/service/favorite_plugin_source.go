@@ -33,10 +33,10 @@ func (s *favoriteService) pluginExtStatus(ctx context.Context, counts map[string
 	for _, entry := range entries {
 		sourceKey := pluginFavoriteSourceKey(entry.PluginID, entry.Desc.ID)
 		out = append(out, FavoriteSourceStatus{
-			Source:     sourceKey,
-			Name:       entry.Desc.Label,
-			Configured: true,
-			Count:      counts[sourceKey],
+			Source:      sourceKey,
+			Name:        entry.Desc.Label,
+			Configured:  true,
+			Count:       counts[sourceKey],
 			CookieCount: 0,
 		})
 	}
