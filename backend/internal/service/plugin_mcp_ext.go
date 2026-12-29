@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/kue02/krss/sdk/plugin"
 )
@@ -59,5 +60,16 @@ func (s *pluginService) MCPCall(ctx context.Context, qualifiedName string, args 
 	if _, _, err := s.hostPermission(ctx, pluginID, plugin.PermissionMCPTool); err != nil {
 		return plugin.MCPToolResult{}, err
 	}
-	return provider.CallMCPTool(ctx, desc.ID, args)
+	return callMCPToolSafe(ctx, provider, desc.ID, args)
+}
+
+// callMCPToolSafe 调插件 MCP 工具并隔离 panic（内置插件 panic 不能拖垮 MCP 出站服务）。
+func callMCPToolSafe(ctx context.Context, provider plugin.MCPToolProvider, toolID string, args map[string]any) (res plugin.MCPToolResult, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = plugin.MCPToolResult{}
+			err = fmt.Errorf("plugin mcp tool panic: %v", r)
+		}
+	}()
+	return provider.CallMCPTool(ctx, toolID, args)
 }

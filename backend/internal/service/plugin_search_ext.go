@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/kue02/krss/sdk/plugin"
@@ -11,7 +12,7 @@ import (
 // 搜索扩展点宿主侧（search.provider）。
 //
 // 宿主 FTS5 本地搜索之外，插件可以补充结果 / 建议。这里聚合各已启用且已授权插件来源的命中；
-// 单个插件失败 / 超时只跳过它并 warn，不影响本地搜索（降级不报错）。
+// 单个插件失败 / 超时 / panic 只跳过它并 warn，不影响本地搜索（降级不报错）。
 
 // pluginSearchProviderTimeout 单个插件搜索调用预算（与正文装饰的 300ms 不同：搜索可能要出网）。
 const pluginSearchProviderTimeout = 3 * time.Second
@@ -35,7 +36,7 @@ func (s *pluginService) SearchProviders(ctx context.Context) []plugin.SearchProv
 	return out
 }
 
-// SearchQuery 聚合各插件来源的补充命中；失败 / 超时的插件只跳过。
+// SearchQuery 聚合各插件来源的补充命中；失败 / 超时 / panic 的插件只跳过。
 func (s *pluginService) SearchQuery(ctx context.Context, query string) ([]plugin.SearchHit, error) {
 	entries := s.SearchProviders(ctx)
 	out := make([]plugin.SearchHit, 0)
@@ -45,7 +46,7 @@ func (s *pluginService) SearchQuery(ctx context.Context, query string) ([]plugin
 			continue
 		}
 		providerCtx, cancel := context.WithTimeout(ctx, pluginSearchProviderTimeout)
-		hits, err := provider.Search(providerCtx, query)
+		hits, err := callSearchProviderSafe(providerCtx, provider, query)
 		cancel()
 		if err != nil {
 			logger.Warn("plugin search provider failed",
@@ -61,4 +62,15 @@ func (s *pluginService) SearchQuery(ctx context.Context, query string) ([]plugin
 		}
 	}
 	return out, nil
+}
+
+// callSearchProviderSafe 调插件搜索来源并隔离 panic（内置插件 panic 不能拖垮本地搜索）。
+func callSearchProviderSafe(ctx context.Context, provider plugin.SearchProvider, query string) (hits []plugin.SearchHit, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			hits = nil
+			err = fmt.Errorf("plugin search provider panic: %v", r)
+		}
+	}()
+	return provider.Search(ctx, query)
 }

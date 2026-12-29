@@ -114,10 +114,31 @@ func (h *PluginHandler) PluginHostEntries(c echo.Context) error {
 	}
 	query := c.QueryParams()
 	q := plugin.HostEntriesQuery{
-		View:     strings.TrimSpace(query.Get("view")),
-		FolderID: strings.TrimSpace(query.Get("folderId")),
-		FilterID: strings.TrimSpace(query.Get("filterId")),
-		FeedIDs:  parseHostFeedIDsQuery(query["feedIds"]),
+		View:        strings.TrimSpace(query.Get("view")),
+		FolderID:    strings.TrimSpace(query.Get("folderId")),
+		FilterID:    strings.TrimSpace(query.Get("filterId")),
+		FeedIDs:     parseHostFeedIDsQuery(query["feedIds"]),
+		StarredOnly: strings.TrimSpace(query.Get("starred")) == "true",
+		Keyword:     strings.TrimSpace(query.Get("q")),
+		Before:      strings.TrimSpace(query.Get("before")),
+		After:       strings.TrimSpace(query.Get("after")),
+	}
+	if rawUnread := strings.TrimSpace(query.Get("unread")); rawUnread != "" {
+		unread, err := strconv.ParseBool(rawUnread)
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "unread 非法"})
+		}
+		q.UnreadOnly = &unread
+	}
+	if rawStarred := strings.TrimSpace(query.Get("starred")); rawStarred != "" && rawStarred != "true" && rawStarred != "false" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "starred 非法"})
+	}
+	if rawOffset := strings.TrimSpace(query.Get("offset")); rawOffset != "" {
+		offset, err := strconv.Atoi(rawOffset)
+		if err != nil || offset < 0 {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "offset 非法"})
+		}
+		q.Offset = offset
 	}
 	if rawLimit := strings.TrimSpace(query.Get("limit")); rawLimit != "" {
 		limit, err := strconv.Atoi(rawLimit)

@@ -114,6 +114,37 @@ func TestPluginHostDataHandler_EntriesQueryParsing(t *testing.T) {
 	require.Empty(t, fake.gotQuery.FeedIDs)
 	require.Equal(t, 0, fake.gotQuery.Limit, "未传 limit 由 service 取默认值")
 
+	// 追加查询维度（未读状态三态 / 星标 / 关键词 / 时间区间 / 分页偏移）必须传进 HostEntriesQuery。
+	fake.gotQuery = plugin.HostEntriesQuery{}
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/plugins/share-links/host/entries?view=article&unread=true&starred=true&q=hello&before=2026-01-02T03:04:05Z&after=2025-01-02T03:04:05Z&offset=20&limit=10", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, fake.gotQuery.UnreadOnly)
+	require.True(t, *fake.gotQuery.UnreadOnly)
+	require.True(t, fake.gotQuery.StarredOnly)
+	require.Equal(t, "hello", fake.gotQuery.Keyword)
+	require.Equal(t, "2026-01-02T03:04:05Z", fake.gotQuery.Before)
+	require.Equal(t, "2025-01-02T03:04:05Z", fake.gotQuery.After)
+	require.Equal(t, 20, fake.gotQuery.Offset)
+	require.Equal(t, 10, fake.gotQuery.Limit)
+
+	// unread=false 是显式「只看已读」，不是未设置。
+	fake.gotQuery = plugin.HostEntriesQuery{}
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/plugins/share-links/host/entries?view=article&unread=false", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NotNil(t, fake.gotQuery.UnreadOnly)
+	require.False(t, *fake.gotQuery.UnreadOnly)
+
+	// 非法追加维度：400 且不调 service。
+	for _, bad := range []string{"unread=maybe", "starred=yes", "offset=-1", "offset=abc"} {
+		fake.entriesCalled = false
+		rec = httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/plugins/share-links/host/entries?view=article&"+bad, nil))
+		require.Equal(t, http.StatusBadRequest, rec.Code, bad)
+		require.False(t, fake.entriesCalled, bad)
+	}
+
 	// 非法 limit：400 且不调 service。
 	fake.entriesCalled = false
 	for _, q := range []string{"limit=abc", "limit=0", "limit=-1"} {

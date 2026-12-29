@@ -92,6 +92,19 @@ func (s *pluginService) fetchRemotePluginIcon(ctx context.Context, rawURL string
 	}
 	client := s.marketHTTPClient(ctx, pluginIconRemoteTimeout)
 	guarded := *client
+	if !injected {
+		// 拨号阶段也走 SSRF 守卫：固定用已校验的 IP 直连，堵住「预检查解析一次、真正拨号再解析一次」
+		// 之间的 DNS rebinding 窗口（与出网客户端工厂同一套 GuardedDialContext）。
+		if base, ok := client.Transport.(*http.Transport); ok && base != nil {
+			tr := base.Clone()
+			tr.DialContext = network.GuardedDialContext
+			guarded.Transport = tr
+		} else {
+			tr := http.DefaultTransport.(*http.Transport).Clone()
+			tr.DialContext = network.GuardedDialContext
+			guarded.Transport = tr
+		}
+	}
 	guarded.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
 			return errors.New("stopped after 10 redirects")

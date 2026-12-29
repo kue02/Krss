@@ -107,8 +107,7 @@
 - 中间件只在以下三条路径放行插件 token，且 token 换回的插件 id **必须等于路径里的 id**（一枚 token 只能碰自己）：
   - `GET/PUT/DELETE /api/plugins/<自己>/data/...`（插件专属 KV）
   - `POST /api/plugins/<自己>/net`（宿主代抓出网）
-  - `/api/plugins/<自己>/host/{feeds,folders,filters,entries,credentials}...`（宿主数据 / 凭证 / 写 API；首段为这五类及其子路径，且按插件启用状态 + 用户已授予的对应权限逐项门禁：只读 `feeds:read` / `filters:read` / `entries:read` / `entries:full`，写 `entries:write` / `feeds:write` / `folders:write` / `filters:write`，凭证 `credentials`；不返回凭证 / 代理配置）
-  - `GET /api/plugins/<自己>/host/themes`、`GET /api/plugins/<自己>/host/themes/:id`（`theme:read`）、`DELETE .../themes/:id`（`theme.write`；内置主题不可删）
+  - `/api/plugins/<自己>/host/{feeds,folders,filters,entries,credentials,themes}...`（宿主数据 / 凭证 / 写 API / 主题库；首段为这六类及其子路径，且按插件启用状态 + 用户已授予的对应权限逐项门禁：只读 `feeds:read` / `filters:read` / `entries:read` / `entries:full` / `theme:read`，写 `entries:write` / `feeds:write` / `folders:write` / `filters:write`，凭证 `credentials`，主题删除 `theme.write`（内置主题不可删）；不返回凭证 / 代理配置）
 - 其余路由（`/settings`、`/net/audit`、`/net/hosts`、`/entries`、市场 / 授权 / 前端登录态凭证接口 `/api/plugins/:id/credentials` 等）一律要登录态 JWT，插件 token 不认。
 - 宿主写 API（条目状态、订阅 / 文件夹 / 规则增删改移）与插件 token 凭证读写走同一套启用 + 权限门禁：未声明或未授予对应权限返回 403，目标实体不存在返回 404；插件进程不会改动未授权的宿主数据。
 - 用户显式放行主机的读写接口 `GET/POST/DELETE /api/plugins/:id/net/hosts` 挂在 JWT 登录态组里，只能由本机用户在插件页操作；插件进程自己不能调。
@@ -155,7 +154,7 @@
 插件 manifest 的外部 `https://` 图标与发现页 registry 的 `iconUrl`，都由宿主代理拉取并按 URL 内存缓存，**不 302 跳转**——避免把用户 IP / 网络环境暴露给第三方站点。
 
 - **Scheme / 形态**：仅 `https://`；拒绝 `http` / `data` / `file` / `javascript` / `ftp` 等 scheme，拒绝含 userinfo（`user:pass@`）、空白、超长与非法 host 的地址。
-- **SSRF 防护**：出网前用主机守卫校验目标地址，解析后拒绝回环 / 私网 / ULA / 链路本地 / 保留段；每条重定向逐跳复核，跳到非 https 或私网地址即拒绝（防 DNS rebinding）。
+- **SSRF 防护**：出网前用主机守卫校验目标地址，解析后拒绝回环 / 私网 / ULA / 链路本地 / 保留段；每条重定向逐跳复核，跳到非 https 或私网地址即拒绝；拨号阶段复用出网客户端的 `GuardedDialContext`（校验后 IP 直连），堵住预检查与真正拨号两次解析之间的 DNS rebinding 窗口。
 - **资源上限**：单次超时 10 秒；响应体上限 2MB；仅接受 `image/*` 图片类型，缺省 / octet-stream 时按内容嗅探 SVG，其它类型（`text/plain`、HTML 等）拒绝。
 - **缓存**：成功结果缓存 10 分钟，失败结果短缓存 30 秒（避免刷新即回源打第三方）；插件被卸载 / 停用后对应本机图标直接 404，外部缓存条目随 TTL 自然过期。
 - **响应头**：与包内图标一致——`X-Content-Type-Options: nosniff`、`Cache-Control: no-cache`；SVG 额外挂 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`，防止直接打开 SVG 文档时跑脚本 / 偷登录态。

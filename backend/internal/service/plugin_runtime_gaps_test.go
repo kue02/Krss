@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,24 +38,34 @@ type gapPipelinePlugin struct {
 	stages   []plugin.PipelineStage
 	events   []string
 	handler  func(ctx context.Context, ev plugin.Event) error
+	mu       sync.Mutex // 事件总线在独立 goroutine 投递，测试读取 received 必须走锁
 	received []plugin.Event
+}
+
+// receivedEvents 返回已收到事件的快照（并发安全）。
+func (p *gapPipelinePlugin) receivedEvents() []plugin.Event {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]plugin.Event(nil), p.received...)
 }
 
 func (p *gapPipelinePlugin) Meta() plugin.Meta { return p.meta }
 
-func (gapPipelinePlugin) Actions() []plugin.Action                   { return nil }
-func (gapPipelinePlugin) SettingsSections() []plugin.SettingsSection { return nil }
-func (gapPipelinePlugin) EntryProcessors() []plugin.EntryProcessor    { return nil }
-func (gapPipelinePlugin) FetchClassifiers() []plugin.FetchClassifier { return nil }
+func (*gapPipelinePlugin) Actions() []plugin.Action                   { return nil }
+func (*gapPipelinePlugin) SettingsSections() []plugin.SettingsSection { return nil }
+func (*gapPipelinePlugin) EntryProcessors() []plugin.EntryProcessor   { return nil }
+func (*gapPipelinePlugin) FetchClassifiers() []plugin.FetchClassifier { return nil }
 
 func (p *gapPipelinePlugin) PipelineStages() []plugin.PipelineStage { return p.stages }
 
 func (p *gapPipelinePlugin) SubscribedEvents() []string { return p.events }
 
 func (p *gapPipelinePlugin) HandleEvent(_ context.Context, ev plugin.Event) error {
+	p.mu.Lock()
 	if p.received != nil {
 		p.received = append(p.received, ev)
 	}
+	p.mu.Unlock()
 	if p.handler != nil {
 		return p.handler(context.Background(), ev)
 	}
@@ -219,10 +230,11 @@ func TestEventBus_订阅收到未订阅不收(t *testing.T) {
 		Entry: model.Entry{ID: 42},
 	})
 
-	require.Eventually(t, func() bool { return len(sub.received) == 1 }, time.Second, 10*time.Millisecond)
-	require.Empty(t, other.received, "未订阅 entry.created 的插件不应收到")
-	require.Equal(t, plugin.EventEntryCreated, sub.received[0].Name)
-	require.Equal(t, "fake-sub", sub.received[0].PluginID)
+	require.Eventually(t, func() bool { return len(sub.receivedEvents()) == 1 }, time.Second, 10*time.Millisecond)
+	got := sub.receivedEvents()
+	require.Empty(t, other.receivedEvents(), "未订阅 entry.created 的插件不应收到")
+	require.Equal(t, plugin.EventEntryCreated, got[0].Name)
+	require.Equal(t, "fake-sub", got[0].PluginID)
 }
 
 func TestEventBus_Panic隔离不影响其他插件(t *testing.T) {
@@ -245,7 +257,7 @@ func TestEventBus_Panic隔离不影响其他插件(t *testing.T) {
 
 	bus.Publish(plugin.EventFilterMatched, plugin.EventFilterMatchedPayload{Entry: model.Entry{ID: 1}})
 
-	require.Eventually(t, func() bool { return len(ok.received) == 1 }, time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return len(ok.receivedEvents()) == 1 }, time.Second, 10*time.Millisecond)
 }
 
 func TestEventBus_队列满丢弃不阻塞(t *testing.T) {
@@ -271,7 +283,7 @@ func TestEventBus_队列满丢弃不阻塞(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		bus.Publish(plugin.EventRefreshDone, plugin.EventRefreshDonePayload{OK: true})
 	}
-	require.Eventually(t, func() bool { return len(p.received) > 0 }, time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return len(p.receivedEvents()) > 0 }, time.Second, 10*time.Millisecond)
 }
 
 // ---- Provider 派发器 ----

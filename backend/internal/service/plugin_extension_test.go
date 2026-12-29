@@ -27,8 +27,12 @@ type extProbePlugin struct {
 
 	pullCalls   int
 	removeCalls int
-	mcpCalls    int
-	searchCalls int
+	// 最近一次调用插件时收到的来源 ID（应等于描述符 ID，不含宿主合成前缀）。
+	lastPullSourceID   string
+	lastRemoveSourceID string
+	lastRemoveRef      plugin.FavoriteRef
+	mcpCalls           int
+	searchCalls        int
 
 	failSearch bool
 	failMCP    bool
@@ -36,15 +40,18 @@ type extProbePlugin struct {
 }
 
 func (p *extProbePlugin) FavoriteSources() []plugin.FavoriteSourceDescriptor { return p.favorites }
-func (p *extProbePlugin) PullFavorites(_ context.Context, _, _ string) (plugin.FavoriteList, error) {
+func (p *extProbePlugin) PullFavorites(_ context.Context, sourceID, _ string) (plugin.FavoriteList, error) {
 	p.pullCalls++
+	p.lastPullSourceID = sourceID
 	return plugin.FavoriteList{
 		Items: []plugin.FavoriteItem{{ID: "fav-1", Title: "标题", URL: "https://example.com/1"}},
 		Done:  true,
 	}, nil
 }
-func (p *extProbePlugin) RemoveFavorite(_ context.Context, _ string, ref plugin.FavoriteRef) error {
+func (p *extProbePlugin) RemoveFavorite(_ context.Context, sourceID string, ref plugin.FavoriteRef) error {
 	p.removeCalls++
+	p.lastRemoveSourceID = sourceID
+	p.lastRemoveRef = ref
 	return p.removeErr
 }
 
@@ -140,6 +147,7 @@ func TestExt_FavoriteSources_GatingAndLifecycle(t *testing.T) {
 	list, err := f.svc.FavoritePull(ctx, extPluginID+".self", "")
 	require.NoError(t, err)
 	require.Len(t, list.Items, 1)
+	require.Equal(t, "self", f.probe.lastPullSourceID, "插件收到的是描述符 ID，不是宿主合成的带前缀 key")
 
 	err = f.svc.FavoriteRemove(ctx, extPluginID+".self", plugin.FavoriteRef{ItemID: "fav-1"})
 	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
@@ -148,6 +156,9 @@ func TestExt_FavoriteSources_GatingAndLifecycle(t *testing.T) {
 	grantTestPermissions(t, f.grants, extPluginID, plugin.PermissionFavoritesWrite)
 	err = f.svc.FavoriteRemove(ctx, extPluginID+".self", plugin.FavoriteRef{ItemID: "fav-1"})
 	require.NoError(t, err)
+	require.Equal(t, "self", f.probe.lastRemoveSourceID, "取消收藏传给插件的 sourceID 是描述符 ID")
+	require.Equal(t, "self", f.probe.lastRemoveRef.SourceID, "ref.SourceID 是描述符 ID")
+	require.Equal(t, "fav-1", f.probe.lastRemoveRef.ItemID)
 
 	// 停用插件：来源从枚举消失（停用即消失，零残留）。
 	f.reg.SetEnabled(extPluginID, false)

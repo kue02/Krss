@@ -1245,14 +1245,24 @@ func (s *refreshService) refreshFeedWithCookie(ctx context.Context, feed model.F
 		return nil
 	} else if override.URL != "" || len(override.Headers) > 0 {
 		if override.URL != "" {
-			if u, err := url.Parse(override.URL); err == nil {
+			// 只接受 http/https 且带主机名的改写地址（真正拨号还有出网客户端的 SSRF 守卫兜底）。
+			if u, err := url.Parse(strings.TrimSpace(override.URL)); err == nil &&
+				(u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
 				req.URL = u
+				// 改写目标后不能继续带原订阅主机的 Host 头。
+				req.Host = ""
 			}
 		}
 		for name, value := range override.Headers {
-			if name != "" {
-				req.Header.Set(name, value)
+			name = strings.TrimSpace(name)
+			if name == "" || strings.ContainsAny(name, "\r\n") || strings.ContainsAny(value, "\r\n") {
+				continue
 			}
+			// Host 由 URL 决定，插件不能借请求头改 Host（避免绕过同源/虚拟主机边界）。
+			if strings.EqualFold(name, "Host") {
+				continue
+			}
+			req.Header.Set(name, value)
 		}
 	}
 

@@ -53,15 +53,18 @@ func (s *pluginService) FavoriteSources(ctx context.Context) []plugin.FavoriteSo
 }
 
 // FavoritePull 分页拉取某插件来源收藏（门禁 favorites.sync）。
+//
+// 注意：仓储 source 列值是宿主合成的 `<pluginId>.<sourceId>`，而 SDK 契约里的
+// sourceID 是插件自己声明的描述符 ID —— 调插件时只在边界处把合成 key 还原成 desc.ID。
 func (s *pluginService) FavoritePull(ctx context.Context, sourceKey, cursor string) (plugin.FavoriteList, error) {
-	provider, _, _, ok := s.lookupFavoriteSourceByKey(sourceKey)
+	provider, desc, pluginID, ok := s.lookupFavoriteSourceByKey(sourceKey)
 	if !ok {
 		return plugin.FavoriteList{}, ErrFavoriteSourceUnknown
 	}
-	if _, _, err := s.hostPermission(ctx, strings.SplitN(sourceKey, ".", 2)[0], plugin.PermissionFavoritesSync); err != nil {
+	if _, _, err := s.hostPermission(ctx, pluginID, plugin.PermissionFavoritesSync); err != nil {
 		return plugin.FavoriteList{}, err
 	}
-	list, err := provider.PullFavorites(ctx, sourceKey, cursor)
+	list, err := provider.PullFavorites(ctx, desc.ID, cursor)
 	if err != nil {
 		return plugin.FavoriteList{}, err
 	}
@@ -73,14 +76,16 @@ func (s *pluginService) FavoritePull(ctx context.Context, sourceKey, cursor stri
 
 // FavoriteRemove 取消某插件来源下一条收藏（门禁 favorites.write）。
 func (s *pluginService) FavoriteRemove(ctx context.Context, sourceKey string, ref plugin.FavoriteRef) error {
-	provider, _, pluginID, ok := s.lookupFavoriteSourceByKey(sourceKey)
+	provider, desc, pluginID, ok := s.lookupFavoriteSourceByKey(sourceKey)
 	if !ok {
 		return ErrFavoriteSourceUnknown
 	}
 	if _, _, err := s.hostPermission(ctx, pluginID, plugin.PermissionFavoritesWrite); err != nil {
 		return err
 	}
-	return provider.RemoveFavorite(ctx, sourceKey, ref)
+	// 插件收到的 sourceID / ref.SourceID 都是它自己声明的描述符 ID，不带宿主前缀。
+	ref.SourceID = desc.ID
+	return provider.RemoveFavorite(ctx, desc.ID, ref)
 }
 
 // isPluginFavoriteSource 判断一个仓储 source 列值是否归属某插件来源（供旧收藏链路分流）。
