@@ -579,10 +579,21 @@ export function exportPluginFiles(
   });
 }
 
-/** 插件包里的成员引用：只含插件 id 与可选最低版本；安装按 id 解析到市场插件条目。 */
+/**
+ * 插件包里的成员引用：链接指向某个来源 registry 里的插件条目。
+ *
+ * `url` 形如 `https://.../registry.json#<plugin-id>`；后端解析后把命中的市场条目
+ * 附在 `plugin` 上；来源拉取失败 / 未找到时 `plugin` 为 null 并在 `error` 给出原因。
+ */
 export type MarketBundleMember = {
-  id: string;
+  /** 成员链接：base registry URL + `#<plugin-id>` 片段 */
+  url: string;
+  /** 要求的最低插件版本（可选） */
   minVersion?: string;
+  /** 后端解析出的市场插件条目；来源不可用 / 未找到时为 null */
+  plugin?: MarketPlugin | null;
+  /** 该成员来源拉取失败 / 未找到插件的原因（保留占位行） */
+  error?: string;
 };
 
 /** 市场里的一个条目：插件或插件包（对应后端 GET /api/plugins/market 的 items）。 */
@@ -598,14 +609,10 @@ export type MarketPlugin = {
   imported?: boolean;
   /** 导入的插件包本次拉取失败的原因（保留占位卡片） */
   error?: string;
-  /** 内置默认插件包（固定排最前，新实例自动安装并自动启用） */
-  default?: boolean;
   /** 本地已有该插件包的安装记录（与来源解耦，来源失效仍保留） */
   bundleInstalled?: boolean;
-  /** 后台/批量安装进行中（显示安装中 x/y 并禁止重复触发） */
-  installing?: boolean;
-  /** 仅导入来源仍可「移除来源」 */
-  sourceRemovable?: boolean;
+  /** 成员插件所属插件包的 id（后端回填；仅展示上下文用） */
+  bundleId?: string;
   name: string;
   description: string;
   /** 插件版本；插件包为空 */
@@ -652,14 +659,16 @@ function normalizeMarketItem(it: MarketPlugin): MarketPlugin {
   return {
     ...it,
     kind: it.kind === "bundle" ? "bundle" : "plugin",
-    plugins: Array.isArray(it.plugins) ? it.plugins : [],
+    plugins: Array.isArray(it.plugins)
+      ? it.plugins.map((member) => ({
+          ...member,
+          plugin: member.plugin ? normalizeMarketItem(member.plugin) : null,
+        }))
+      : [],
     installed: it.installed ?? false,
     updateAvailable: it.updateAvailable ?? false,
     platforms: it.platforms ?? {},
-    default: it.default ?? false,
     bundleInstalled: it.bundleInstalled ?? false,
-    installing: it.installing ?? false,
-    sourceRemovable: it.sourceRemovable ?? false,
   };
 }
 
@@ -725,18 +734,6 @@ export function removeInstalledPluginBundle(
   }));
 }
 
-/** 安装/更新官方内置默认包成员：后端按默认包口径自动授权并启用。 */
-export function installDefaultBundleMember(
-  bundleId: string,
-  id: string,
-  version?: string,
-): Promise<PluginMeta[]> {
-  return request<{ plugins: PluginMeta[] }>("/api/plugins/market/bundles/install", {
-    method: "POST",
-    body: JSON.stringify({ bundleId, id, version: version ?? "" }),
-  }).then(normalizeList);
-}
-
 /** 按插件 README 地址按需拉取（后端转 HTML，只允许 raw.githubusercontent.com）。 */
 export function fetchPluginReadme(rawUrl: string): Promise<string> {
   const u = encodeURIComponent(rawUrl);
@@ -773,13 +770,22 @@ export function searchPluginMarket(query: string): Promise<MarketPlugin[]> {
 }
 
 /**
- * 从官方市场安装（或更新）一个插件：后端下载当前平台包 → 校验 sha256 → 安装。
+ * 从市场安装（或更新）一个插件：后端下载当前平台包 → 校验 sha256 → 安装。
  * 与上传一样回整份插件清单，页面直接 setState。
+ *
+ * `source` 为条目所属 registry 地址（链接化成员 / 第三方来源）：非空时后端只拉取该
+ * registry 定位条目；缺省保持旧的按 id 安装行为（兼容旧调用 / 测试）。
  */
-export function installFromMarket(id: string, version?: string): Promise<PluginMeta[]> {
+export function installFromMarket(
+  id: string,
+  version?: string,
+  source?: string,
+): Promise<PluginMeta[]> {
+  const body: Record<string, string> = { id, version: version ?? "" };
+  if (source) body.source = source;
   return request<{ plugins: PluginMeta[] }>("/api/plugins/market/install", {
     method: "POST",
-    body: JSON.stringify({ id, version: version ?? "" }),
+    body: JSON.stringify(body),
   }).then(normalizeList);
 }
 
