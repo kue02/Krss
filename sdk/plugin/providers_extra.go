@@ -1,6 +1,10 @@
 package plugin
 
-import "github.com/kue02/krss/sdk/model"
+import (
+	"encoding/json"
+
+	"github.com/kue02/krss/sdk/model"
+)
 
 // 扩展 Provider 类别契约（summary / quality / classify / asr / theme / notify）。
 //
@@ -153,4 +157,33 @@ type NotifyRequest struct {
 type NotifyResponse struct {
 	Delivered bool   `json:"delivered"`
 	Error     string `json:"error,omitempty"`
+}
+
+// ---- 主题 theme.write ----
+
+// ThemeRequest 一次主题供给 / 应用请求。
+//
+// 既有 theme.write 走插件动作返回 hostEffects、由前端宿主效果执行器落库；本契约是
+// Provider 通道形态：宿主把要应用的主题描述交给选中的主题 Provider，由其返回可用主题。
+type ThemeRequest struct {
+	ProviderID string `json:"providerId,omitempty"`
+	// ExtensionID 主题所属扩展 / 来源标识（可选）。
+	ExtensionID string `json:"extensionId,omitempty"`
+	// Name 主题名称（可选）。
+	Name string `json:"name,omitempty"`
+	// Mode 明暗模式（light / dark；可选）。
+	Mode string `json:"mode,omitempty"`
+	// Colors 配色原文（VS Code 主题 JSON 字符串；可选，由 Provider 自行解释）。
+	Colors string `json:"colors,omitempty"`
+}
+
+// ThemeResponse 主题供给结果。
+type ThemeResponse struct {
+	// ThemeID 宿主主题库内的主题 id（Provider 生成或沿用）。
+	ThemeID string `json:"themeId,omitempty"`
+	// Applied 是否成功供给 / 应用。
+	Applied bool `json:"applied"`
+	// Error 可选结构化失败说明（正常通过 error 返回）。
+	Error   string `json:"error,omitempty"`
+	Theme   json.RawMessage `json:"theme,omitempty"`
 }
