@@ -264,6 +264,20 @@ func (mr *MockFeedRepositoryMockRecorder) Update(ctx, feed any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Update", reflect.TypeOf((*MockFeedRepository)(nil).Update), ctx, feed)
 }
 
+// UpdateBadgeStates mocks base method.
+func (m *MockFeedRepository) UpdateBadgeStates(ctx context.Context, id int64, states map[string]model.FeedBadgeState) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateBadgeStates", ctx, id, states)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpdateBadgeStates indicates an expected call of UpdateBadgeStates.
+func (mr *MockFeedRepositoryMockRecorder) UpdateBadgeStates(ctx, id, states any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateBadgeStates", reflect.TypeOf((*MockFeedRepository)(nil).UpdateBadgeStates), ctx, id, states)
+}
+
 // UpdateErrorMessage mocks base method.
 func (m *MockFeedRepository) UpdateErrorMessage(ctx context.Context, id int64, errorMessage *string) error {
 	m.ctrl.T.Helper()

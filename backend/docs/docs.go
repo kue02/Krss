@@ -9212,6 +9212,13 @@ const docTemplate = `{
                 "autoTranslate": {
                     "type": "boolean"
                 },
+                "badgeStates": {
+                    "description": "BadgeStates 动态徽标状态（迁移 92）：动态文案 / 版本 / 最近变化时间；前端按 changedAt 排序与判断消费。",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/model.FeedBadgeState"
+                    }
+                },
                 "createdAt": {
                     "type": "string"
                 },
@@ -13842,6 +13849,23 @@ const docTemplate = `{
                 }
             }
         },
+        "model.FeedBadgeState": {
+            "type": "object",
+            "properties": {
+                "changedAt": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "revision": {
+                    "type": "string"
+                }
+            }
+        },
         "model.FeedIconBadgeOverrides": {
             "type": "object",
             "properties": {
@@ -14516,6 +14540,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "label": {
+                    "type": "string"
+                },
+                "lifecycle": {
                     "type": "string"
                 }
             }

@@ -715,7 +715,7 @@ func (s *server) feedIcon(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"icon": icon})
 }
 
-// feedBadges POST /feed-badges {feed} -> {badgeIds}
+// feedBadges POST /feed-badges {feed} -> {badges:[{id,label?,description?,revision?}]}
 func (s *server) feedBadges(w http.ResponseWriter, r *http.Request) {
 	provider, ok := s.plugin.(plugin.FeedBadgeProvider)
 	if !ok {
@@ -729,15 +729,15 @@ func (s *server) feedBadges(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	ids, err := provider.FeedBadges(r.Context(), body.Feed)
+	hits, err := provider.FeedBadges(r.Context(), body.Feed)
 	if err != nil {
 		writeJSON(w, map[string]string{"error": err.Error()})
 		return
 	}
-	if ids == nil {
-		ids = []string{}
+	if hits == nil {
+		hits = []plugin.FeedBadgeHit{}
 	}
-	writeJSON(w, map[string]any{"badgeIds": ids})
+	writeJSON(w, map[string]any{"badges": hits})
 }
 
 // readabilityMatch POST /readability/match {url} -> {match}

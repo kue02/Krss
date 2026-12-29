@@ -706,13 +706,15 @@ func (p *remotePlugin) FeedIconWithBadge(ctx context.Context, feed model.Feed) (
 	return FeedIconResult{Icon: out.Icon, BadgeIcon: out.BadgeIcon}, nil
 }
 
-// FeedBadges 实现 FeedBadgeProvider：把「这条订阅命中哪些 manifest.badges 徽标」转给插件进程。
+// FeedBadges 实现 FeedBadgeProvider：把「这条订阅命中哪些 manifest.badges 徽标及其动态内容」转给插件进程。
 // 旧版插件没有 feed-badges 能力时直接返回空列表，不发 RPC。
-func (p *remotePlugin) FeedBadges(ctx context.Context, feed model.FeedBadgeContext) ([]string, error) {
+func (p *remotePlugin) FeedBadges(ctx context.Context, feed model.FeedBadgeContext) ([]FeedBadgeHit, error) {
 	if !p.hasCapability("feed-badges") {
 		return nil, nil
 	}
 	var out struct {
+		Badges []FeedBadgeHit `json:"badges"`
+		// 兼容旧 SDK 返回的 badgeIds：只有新版返回 badges 为空时才回落，防止混装老插件进程时丢徽标。
 		BadgeIDs []string `json:"badgeIds"`
 		Error    string   `json:"error"`
 	}
@@ -722,7 +724,14 @@ func (p *remotePlugin) FeedBadges(ctx context.Context, feed model.FeedBadgeConte
 	if out.Error != "" {
 		return nil, errors.New(out.Error)
 	}
-	return out.BadgeIDs, nil
+	if len(out.Badges) == 0 && len(out.BadgeIDs) > 0 {
+		hits := make([]FeedBadgeHit, 0, len(out.BadgeIDs))
+		for _, id := range out.BadgeIDs {
+			hits = append(hits, FeedBadgeHit{ID: id})
+		}
+		return hits, nil
+	}
+	return out.Badges, nil
 }
 
 // MatchReadability 实现 ReadabilityExtractor：命中判定走插件进程（未声明能力直接 false，不发 RPC）。

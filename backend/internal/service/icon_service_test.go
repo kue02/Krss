@@ -41,6 +41,7 @@ type feedRepoStub struct {
 	updateIconPathFn     func(context.Context, int64, string) error
 	updateBadgePathFn    func(context.Context, int64, string) error
 	updatePluginBadgesFn func(context.Context, int64, []string) error
+	updateBadgeStatesFn  func(context.Context, int64, map[string]model.FeedBadgeState) error
 	getByIDFn            func(context.Context, int64) (model.Feed, error)
 	clearAllIconPathsFn  func(context.Context) (int64, error)
 	clearAllCondGetFn    func(context.Context) (int64, error)
@@ -106,6 +107,13 @@ func (f *feedRepoStub) UpdatePluginBadges(ctx context.Context, id int64, keys []
 		return nil
 	}
 	return f.updatePluginBadgesFn(ctx, id, keys)
+}
+
+func (f *feedRepoStub) UpdateBadgeStates(ctx context.Context, id int64, states map[string]model.FeedBadgeState) error {
+	if f.updateBadgeStatesFn == nil {
+		return nil
+	}
+	return f.updateBadgeStatesFn(ctx, id, states)
 }
 
 func (f *feedRepoStub) UpdateErrorMessage(context.Context, int64, *string) error {

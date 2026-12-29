@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/kue02/krss/sdk/model"
 	"github.com/kue02/krss/sdk/plugin"
 )
 
@@ -17,7 +18,7 @@ func TestNormalizePluginBadges(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "badge.svg"), []byte("<svg/>"), 0o600))
 
 	badges, err := normalizePluginBadges("gh", dir, []plugin.FeedBadgeSpec{
-		{ID: " repo ", Label: " 仓库 ", Description: " 仓库徽标说明 ", Icon: "badge.svg"},
+		{ID: " repo ", Label: " 仓库 ", Description: " 仓库徽标说明 ", Icon: "badge.svg", Lifecycle: " oneshot "},
 		{ID: "icon-missing", Label: "图标", Description: "图标缺省的徽标说明", Icon: "nope.svg"},
 	})
 	require.NoError(t, err)
@@ -26,8 +27,10 @@ func TestNormalizePluginBadges(t *testing.T) {
 	require.Equal(t, "仓库", badges[0].Label)
 	require.Equal(t, "仓库徽标说明", badges[0].Description)
 	require.Equal(t, "/api/plugin-icons/gh/badges/repo", badges[0].Icon)
+	require.Equal(t, plugin.FeedBadgeLifecycleOneshot, badges[0].Lifecycle)
 	require.Equal(t, "icon-missing", badges[1].ID)
 	require.Empty(t, badges[1].Icon, "图标文件缺失时回落插件自身图标")
+	require.Equal(t, plugin.FeedBadgeLifecyclePersistent, badges[1].Lifecycle, "省略 lifecycle 等价 persistent")
 
 	// 非法 id / 重复 id / 缺 label / 缺 description 直接拒绝
 	_, err = normalizePluginBadges("gh", dir, []plugin.FeedBadgeSpec{{ID: "bad id", Label: "仓库", Description: "说明"}})
@@ -56,4 +59,17 @@ func TestNormalizePluginBadges(t *testing.T) {
 		require.NoError(t, err)
 		return out
 	}())
+}
+
+func TestWithSyncBadgeChanged(t *testing.T) {
+	src := map[string]model.FeedBadgeState{
+		"sync:miniflux": {ChangedAt: "2026-12-29T10:00:00Z"},
+		"gh:repo":       {Label: "仓库更新", ChangedAt: "2026-12-29T11:00:00Z"},
+	}
+	out := withSyncBadgeChanged(src, "miniflux", "2026-12-29T12:00:00Z")
+	require.Equal(t, "2026-12-29T12:00:00Z", out["sync:miniflux"].ChangedAt)
+	require.Equal(t, src["gh:repo"], out["gh:repo"])
+	require.Equal(t, "2026-12-29T10:00:00Z", src["sync:miniflux"].ChangedAt, "不修改传入的旧 map")
+	added := withSyncBadgeChanged(nil, "miniflux", "2026-12-29T12:00:00Z")
+	require.Equal(t, "2026-12-29T12:00:00Z", added["sync:miniflux"].ChangedAt)
 }

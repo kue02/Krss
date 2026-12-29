@@ -1564,6 +1564,12 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("add feeds.plugin_badges column: %w", err)
 	}
 
+	// Migration 92: feeds.badge_states 动态徽标状态 JSON（徽标键 → {label?,description?,revision?,changedAt?}）。
+	// 插件返回的动态文案 / 版本与宿主观测到的最近变化时间；同时容纳同步源新条目触发的 sync:<pluginId> 变化时间。
+	if err := addColumnIfMissing(db, "feeds", "badge_states", `ALTER TABLE feeds ADD COLUMN badge_states TEXT`); err != nil {
+		return fmt.Errorf("add feeds.badge_states column: %w", err)
+	}
+
 	return nil
 }
 

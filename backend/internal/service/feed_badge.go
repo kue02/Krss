@@ -3,15 +3,27 @@ package service
 import (
 	"context"
 	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/kue02/krss/sdk/model"
 	"krss/backend/pkg/logger"
 )
 
-// resolveFeedBadges 询问已启用的通用 FeedBadgeProvider 插件，返回这条订阅命中的 manifest.badges 徽标键
-// （"<pluginId>:<badgeId>"）。只接受插件在 manifest.badges 里声明过的 id；返回顺序按插件 id、徽标 id 稳定排序。
+// resolvedFeedBadge 是一枚由通用 FeedBadgeProvider 返回并校验通过的生效徽标。
+type resolvedFeedBadge struct {
+	Key         string
+	Label       string
+	Description string
+	Revision    string
+}
+
+// resolveFeedBadges 询问已启用的通用 FeedBadgeProvider 插件，返回这条订阅命中的徽标（"<pluginId>:<badgeId>"）。
+// 只接受插件在 manifest.badges 里声明过的 id；动态 label/description 可选，非空时覆盖 manifest 文案并限长；
+// revision 是插件给的内容版本（限长）。返回顺序按插件 id、徽标 id 稳定排序。
 // 单个插件出错只记日志并跳过，不影响主流程。
-func (s *iconService) resolveFeedBadges(ctx context.Context, feed model.Feed) []string {
+func (s *iconService) resolveFeedBadges(ctx context.Context, feed model.Feed) []resolvedFeedBadge {
 	if s.plugins == nil || feed.ID == 0 {
 		return nil
 	}
@@ -19,7 +31,7 @@ func (s *iconService) resolveFeedBadges(ctx context.Context, feed model.Feed) []
 	if len(providers) == 0 {
 		return nil
 	}
-	keys := make([]string, 0)
+	hitsOut := make([]resolvedFeedBadge, 0)
 	seen := make(map[string]struct{})
 	for _, np := range providers {
 		meta, ok := s.plugins.Meta(np.PluginID)
@@ -31,13 +43,14 @@ func (s *iconService) resolveFeedBadges(ctx context.Context, feed model.Feed) []
 			declared[spec.ID] = struct{}{}
 		}
 		pctx, cancel := context.WithTimeout(ctx, providerIconTimeout)
-		ids, err := np.Provider.FeedBadges(pctx, feed.BadgeContext())
+		hits, err := np.Provider.FeedBadges(pctx, feed.BadgeContext())
 		cancel()
 		if err != nil {
 			logger.Debug("feed badge provider failed", "module", "service", "action", "fetch", "resource", "feed_badge", "plugin", np.PluginID, "feed_id", feed.ID, "error", err)
 			continue
 		}
-		for _, id := range ids {
+		for _, hit := range hits {
+			id := strings.TrimSpace(hit.ID)
 			if _, ok := declared[id]; !ok {
 				continue
 			}
@@ -45,20 +58,27 @@ func (s *iconService) resolveFeedBadges(ctx context.Context, feed model.Feed) []
 			if _, dup := seen[key]; dup {
 				continue
 			}
+			label := strings.TrimSpace(hit.Label)
+			description := strings.TrimSpace(hit.Description)
+			revision := strings.TrimSpace(hit.Revision)
+			if utf8.RuneCountInString(label) > maxPluginBadgeLabelRunes || utf8.RuneCountInString(description) > maxPluginBadgeDescriptionRunes || utf8.RuneCountInString(revision) > maxPluginBadgeRevisionRunes {
+				logger.Debug("feed badge hit over limit; skipped", "module", "service", "action", "fetch", "resource", "feed_badge", "plugin", np.PluginID, "feed_id", feed.ID, "badge", key)
+				continue
+			}
 			seen[key] = struct{}{}
-			keys = append(keys, key)
+			hitsOut = append(hitsOut, resolvedFeedBadge{Key: key, Label: label, Description: description, Revision: revision})
 		}
 	}
-	sort.Strings(keys)
-	return keys
+	sort.Slice(hitsOut, func(i, j int) bool { return hitsOut[i].Key < hitsOut[j].Key })
+	return hitsOut
 }
 
-// updateFeedBadges 解析并持久化这条订阅的通用插件徽标键；只在结果变化时写库。
+// updateFeedBadges 解析并持久化这条订阅的通用插件徽标键与动态徽标状态；只在结果变化时写库。
+// 动态状态同时保留宿主同步源自己维护的 "sync:<pluginId>" 记录（由新条目同步写入），不被插件重算覆盖。
 func (s *iconService) updateFeedBadges(ctx context.Context, feed model.Feed) {
 	if s.plugins == nil || s.feeds == nil || feed.ID == 0 {
 		return
 	}
-	// 没有任何声明了 badges 的启用插件时，也把旧的残留键清掉（插件停用/卸载后的清理）。
 	hasDeclared := false
 	for _, np := range s.plugins.FeedBadgeProviders() {
 		if meta, ok := s.plugins.Meta(np.PluginID); ok && len(meta.Badges) > 0 {
@@ -66,20 +86,47 @@ func (s *iconService) updateFeedBadges(ctx context.Context, feed model.Feed) {
 			break
 		}
 	}
-	if !hasDeclared {
-		if len(feed.PluginBadges) > 0 {
-			if err := s.feeds.UpdatePluginBadges(ctx, feed.ID, nil); err != nil {
-				logger.Warn("clear feed plugin badges failed", "module", "service", "action", "update", "resource", "feed_badge", "feed_id", feed.ID, "error", err)
-			}
+	var hits []resolvedFeedBadge
+	if hasDeclared {
+		hits = s.resolveFeedBadges(ctx, feed)
+	}
+	keys := make([]string, 0, len(hits))
+	for _, hit := range hits {
+		keys = append(keys, hit.Key)
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	states := make(map[string]model.FeedBadgeState, len(hits)+1)
+	// 保留同步源宿主维护的状态（sync:<pluginId>），其余非本次命中的旧插件状态全部清掉。
+	for key, state := range feed.BadgeStates {
+		if strings.HasPrefix(key, "sync:") {
+			states[key] = state
 		}
-		return
 	}
-	keys := s.resolveFeedBadges(ctx, feed)
-	if equalStringSlices(keys, feed.PluginBadges) {
-		return
+	for _, hit := range hits {
+		prev, existed := feed.BadgeStates[hit.Key]
+		state := model.FeedBadgeState{
+			Label:       hit.Label,
+			Description: hit.Description,
+			Revision:    hit.Revision,
+		}
+		if existed && prev.ChangedAt != "" && prev.Label == hit.Label && prev.Description == hit.Description && prev.Revision == hit.Revision {
+			state.ChangedAt = prev.ChangedAt
+		} else {
+			state.ChangedAt = now
+		}
+		states[hit.Key] = state
 	}
-	if err := s.feeds.UpdatePluginBadges(ctx, feed.ID, keys); err != nil {
-		logger.Warn("update feed plugin badges failed", "module", "service", "action", "update", "resource", "feed_badge", "feed_id", feed.ID, "error", err)
+
+	if !equalStringSlices(keys, feed.PluginBadges) {
+		if err := s.feeds.UpdatePluginBadges(ctx, feed.ID, keys); err != nil {
+			logger.Warn("update feed plugin badges failed", "module", "service", "action", "update", "resource", "feed_badge", "feed_id", feed.ID, "error", err)
+		}
+	}
+	if !equalFeedBadgeStates(states, feed.BadgeStates) {
+		if err := s.feeds.UpdateBadgeStates(ctx, feed.ID, states); err != nil {
+			logger.Warn("update feed badge states failed", "module", "service", "action", "update", "resource", "feed_badge", "feed_id", feed.ID, "error", err)
+		}
 	}
 }
 
@@ -89,6 +136,20 @@ func equalStringSlices(a, b []string) bool {
 	}
 	for i := range a {
 		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// equalFeedBadgeStates 比较两份动态徽标状态；nil 与空 map 等价。
+func equalFeedBadgeStates(a, b map[string]model.FeedBadgeState) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for key, av := range a {
+		bv, ok := b[key]
+		if !ok || av != bv {
 			return false
 		}
 	}

@@ -21,11 +21,11 @@ func TestRemotePlugin_FeedBadgesSendsLeanContext(t *testing.T) {
 	})
 	mux.HandleFunc(RouteFeedBadges, func(w http.ResponseWriter, r *http.Request) {
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-		testWriteJSON(w, map[string]any{"badgeIds": []string{"repo"}})
+		testWriteJSON(w, map[string]any{"badges": []map[string]any{{"id": "repo", "label": "仓库有更新", "description": "刚刚推送了代码", "revision": "abc123"}}})
 	})
 	env := startExtPlugin(t, mux)
 
-	ids, err := env.p.FeedBadges(context.Background(), model.FeedBadgeContext{
+	hits, err := env.p.FeedBadges(context.Background(), model.FeedBadgeContext{
 		ID:         7,
 		Title:      "GitHub",
 		URL:        "https://github.com/kue02/krss",
@@ -34,7 +34,7 @@ func TestRemotePlugin_FeedBadgesSendsLeanContext(t *testing.T) {
 		SourceType: "rss",
 	})
 	require.NoError(t, err)
-	require.Equal(t, []string{"repo"}, ids)
+	require.Equal(t, []FeedBadgeHit{{ID: "repo", Label: "仓库有更新", Description: "刚刚推送了代码", Revision: "abc123"}}, hits)
 
 	require.Equal(t, float64(7), body.Feed["id"])
 	require.Equal(t, "GitHub", body.Feed["title"])

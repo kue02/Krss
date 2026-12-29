@@ -34,7 +34,10 @@ type Feed struct {
 	// PluginBadges 由通用插件徽标能力（FeedBadgeProvider + manifest.badges）挂到这条订阅上的徽标键
 	// （"<pluginId>:<badgeId>"，迁移 91）；宿主只存键，标签和图标从插件清单解析。
 	PluginBadges []string
-	Type         string // article, picture, video, notification, social
+	// BadgeStates 每枚动态徽标的宿主侧状态（迁移 92）：键同徽标键（"<pluginId>:<badgeId>" / "sync:<pluginId>"），
+	// 存插件返回的动态标题 / 解释 / 内容版本 / 最近一次变化时间（UTC RFC3339Nano）。
+	BadgeStates map[string]FeedBadgeState
+	Type        string // article, picture, video, notification, social
 	// IsR18 R18 内容标记（迁移 43）：true = 该订阅为 R18 内容，默认 false。
 	IsR18 bool
 	// SourceType：这条订阅「怎么取数」——rss（默认）/ mcp（16 批：MCP 取到的内容当 Feed 处理）。
@@ -82,6 +85,17 @@ func (f Feed) BadgeContext() FeedBadgeContext {
 		Type:       f.Type,
 		SourceType: f.SourceType,
 	}
+}
+
+// FeedBadgeState 一枚动态徽标的宿主侧状态（feeds.badge_states，迁移 92）。
+// Label / Description 非空时覆盖插件清单里的静态文案（显示内容由插件控制）；
+// Revision 是插件给的内容版本（省略时宿主按文案变化 / 新出现判定）；
+// ChangedAt 是宿主观测到「最近一次变化」的时间（UTC RFC3339Nano），前端按它排最前并判断一次性徽标是否已被消费。
+type FeedBadgeState struct {
+	Label       string `json:"label,omitempty"`
+	Description string `json:"description,omitempty"`
+	Revision    string `json:"revision,omitempty"`
+	ChangedAt   string `json:"changedAt,omitempty"`
 }
 
 // FeedIconBadgeOverrides 订阅级「订阅图标角标」覆盖（feeds.icon_badge_overrides，迁移 91）。

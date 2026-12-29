@@ -42,7 +42,7 @@ func TestFeedHandler_UpdateIconBadgeOverrides(t *testing.T) {
 			require.NotNil(t, ov.Scope)
 			require.Equal(t, "entries", *ov.Scope)
 			require.Equal(t, map[string]string{"sync:miniflux": "hide"}, ov.Visibility)
-			return model.Feed{ID: 1, IconBadgeOverrides: ov, PluginBadges: []string{"gh:repo"}}, nil
+			return model.Feed{ID: 1, IconBadgeOverrides: ov, PluginBadges: []string{"gh:repo"}, BadgeStates: map[string]model.FeedBadgeState{"gh:repo": {Label: "仓库有更新", Revision: "r1", ChangedAt: "2026-12-29T12:00:00Z"}}}, nil
 		})
 
 	require.NoError(t, h.UpdateIconBadgeOverrides(c))
@@ -54,6 +54,13 @@ func TestFeedHandler_UpdateIconBadgeOverrides(t *testing.T) {
 	require.Equal(t, false, ov["enabled"])
 	require.Equal(t, "entries", ov["scope"])
 	require.Equal(t, []any{"gh:repo"}, resp["pluginBadges"])
+	states, ok := resp["badgeStates"].(map[string]any)
+	require.True(t, ok, "响应必须带出 badgeStates")
+	repoState, ok := states["gh:repo"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "仓库有更新", repoState["label"])
+	require.Equal(t, "r1", repoState["revision"])
+	require.Equal(t, "2026-12-29T12:00:00Z", repoState["changedAt"])
 }
 
 func TestFeedHandler_UpdateIconBadgeOverrides_ClearWithNull(t *testing.T) {

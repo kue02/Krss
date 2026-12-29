@@ -676,6 +676,11 @@ definitions:
         type: boolean
       autoTranslate:
         type: boolean
+      badgeStates:
+        additionalProperties:
+          $ref: '#/definitions/model.FeedBadgeState'
+        description: BadgeStates 动态徽标状态（迁移 92）：动态文案 / 版本 / 最近变化时间；前端按 changedAt 排序与判断消费。
+        type: object
       createdAt:
         type: string
       description:
@@ -3809,6 +3814,17 @@ definitions:
         description: Signature base64url（无填充）的 ed25519 签名，64 字节。
         type: string
     type: object
+  model.FeedBadgeState:
+    properties:
+      changedAt:
+        type: string
+      description:
+        type: string
+      label:
+        type: string
+      revision:
+        type: string
+    type: object
   model.FeedIconBadgeOverrides:
     properties:
       enabled:
@@ -4285,6 +4301,8 @@ definitions:
       id:
         type: string
       label:
+        type: string
+      lifecycle:
         type: string
     type: object
   plugin.Field:

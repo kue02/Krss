@@ -45,6 +45,7 @@ const (
 	maxPluginBadges                = 32
 	maxPluginBadgeLabelRunes       = 64
 	maxPluginBadgeDescriptionRunes = 280
+	maxPluginBadgeRevisionRunes    = 128
 )
 
 // validatePluginBadges 校验 manifest.badges：id 必须合法且在插件内唯一；
@@ -76,6 +77,10 @@ func validatePluginBadges(badges []plugin.FeedBadgeSpec) error {
 		if utf8.RuneCountInString(description) > maxPluginBadgeDescriptionRunes {
 			return fmt.Errorf("badges[%d] (id=%q) description 超过 %d 字", i, id, maxPluginBadgeDescriptionRunes)
 		}
+		lifecycle := strings.TrimSpace(badges[i].Lifecycle)
+		if lifecycle != "" && lifecycle != plugin.FeedBadgeLifecyclePersistent && lifecycle != plugin.FeedBadgeLifecycleOneshot {
+			return fmt.Errorf("badges[%d] (id=%q) lifecycle=%q 不合法（只允许 persistent / oneshot）", i, id, badges[i].Lifecycle)
+		}
 		seen[id] = struct{}{}
 	}
 	return nil
@@ -93,10 +98,15 @@ func normalizePluginBadges(pluginID, pluginDir string, badges []plugin.FeedBadge
 	out := make([]plugin.FeedBadgeSpec, 0, len(badges))
 	for _, badge := range badges {
 		id := strings.TrimSpace(badge.ID)
+		lifecycle := strings.TrimSpace(badge.Lifecycle)
+		if lifecycle == "" {
+			lifecycle = plugin.FeedBadgeLifecyclePersistent
+		}
 		item := plugin.FeedBadgeSpec{
 			ID:          id,
 			Label:       strings.TrimSpace(badge.Label),
 			Description: strings.TrimSpace(badge.Description),
+			Lifecycle:   lifecycle,
 		}
 		rawIcon := strings.TrimSpace(badge.Icon)
 		if _, err := pluginIconAssetPath(pluginDir, rawIcon); err == nil {

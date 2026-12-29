@@ -217,6 +217,8 @@ type feedResponse struct {
 	IconBadgeOverrides *model.FeedIconBadgeOverrides `json:"iconBadgeOverrides,omitempty"`
 	// PluginBadges 通用 FeedBadgeProvider 插件给这条订阅命中的徽标键（"<pluginId>:<badgeId>"，迁移 91）。
 	PluginBadges []string `json:"pluginBadges,omitempty"`
+	// BadgeStates 动态徽标状态（迁移 92）：动态文案 / 版本 / 最近变化时间；前端按 changedAt 排序与判断消费。
+	BadgeStates map[string]model.FeedBadgeState `json:"badgeStates,omitempty"`
 }
 
 // updateFeedIconBadgeOverridesRequest PATCH /feeds/:id/icon-badge-overrides：
@@ -1153,6 +1155,7 @@ func toFeedResponse(feed model.Feed) feedResponse {
 		SyncFields:            feed.SyncFields,
 		IconBadgeOverrides:    feed.IconBadgeOverrides,
 		PluginBadges:          feed.PluginBadges,
+		BadgeStates:           feed.BadgeStates,
 	}
 }
 
