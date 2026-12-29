@@ -1076,7 +1076,7 @@
     "mcp_token_revoke_failed": "撤销 Token 失败",
     "mcp_client_config": "MCP 客户端配置示例",
     "mcp_base_url": "对外访问地址",
-    "mcp_base_url_hint": "agent 从哪儿能连到这台 Krss，就填那个地址（如 http://192.0.2.1:8082）。上面的客户端配置示例用它拼 /mcp 地址；不填就用当前浏览器地址（单机部署时两者一样）。",
+    "mcp_base_url_hint": "客户端配置示例会用这个地址拼 /mcp 地址；不填就用当前浏览器地址（单机部署时两者一样）。",
     "mcp_client_config_http": "HTTP 写法",
     "mcp_client_config_sse": "SSE 写法",
     "mcp_client_config_hint": "复制即用，Token 已填好，直接贴进客户端的 MCP 配置里。",
@@ -1129,7 +1129,11 @@
     "offline_clear_confirm_title": "清空离线缓存？",
     "offline_clear_confirm_body": "将删除已缓存的文章正文与图片；待同步的离线操作会保留，联网后仍会自动回放。",
     "offline_clear_confirm": "清空",
-    "offline_clear_failed": "清空失败"
+    "offline_clear_failed": "清空失败",
+    "mcp_group_service": "服务状态",
+    "mcp_group_access": "接入与令牌",
+    "mcp_group_client": "客户端配置",
+    "mcp_client_config_copy": "复制配置"
   },
   "user": {
     "profile": "个人资料",
