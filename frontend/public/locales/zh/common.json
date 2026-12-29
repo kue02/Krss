@@ -2053,7 +2053,6 @@
     "bundle_uninstall_keep": "仅移除插件包",
     "bundle_uninstall_keep_desc": "已装插件保留在已安装列表中，可继续单独使用和管理。",
     "bundle_uninstall_members": "同时卸载包内已装插件（{{count}} 个）",
-    "bundle_uninstall_members_desc": "{{names}}",
     "bundle_uninstall_confirm_keep": "移除插件包",
     "bundle_uninstall_confirm_members": "卸载插件包及成员",
     "bundle_uninstall_failed": "部分成员卸载失败：{{details}}",

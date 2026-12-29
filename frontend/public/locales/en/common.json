@@ -2053,7 +2053,6 @@
     "bundle_uninstall_keep": "Remove the pack only",
     "bundle_uninstall_keep_desc": "Installed plugins stay in the Installed list and can still be used and managed individually.",
     "bundle_uninstall_members": "Also uninstall installed plugins in the pack ({{count}})",
-    "bundle_uninstall_members_desc": "{{names}}",
     "bundle_uninstall_confirm_keep": "Remove plugin pack",
     "bundle_uninstall_confirm_members": "Uninstall plugin pack and plugins",
     "bundle_uninstall_failed": "Some plugins could not be uninstalled: {{details}}",
