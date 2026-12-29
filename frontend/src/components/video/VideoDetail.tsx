@@ -45,6 +45,7 @@ import {
   type VideoSourceKind,
 } from "@/stores/video-player-store";
 import { PluginPanel } from "@/plugins/PluginPanel";
+import { PluginSidebar } from "@/plugins/PluginSidebar";
 import {
   resolveOriginalSiteFrame,
   useOriginalSiteMatch,
@@ -658,6 +659,18 @@ export function VideoDetail({
               ) : null}
             </div>
 
+            {/* 详情页侧栏挂点：动作入口 / 沙箱面板，位于评论面板之上；无贡献时整块不占位 */}
+            <PluginSidebar
+              surface="entry.detail.sidebar"
+              entry={{
+                id: entry.id,
+                title: entry.title,
+                url: entry.url,
+                feedId: entry.feedId,
+                contentType: entry.contentType ?? undefined,
+              }}
+              selection={{ entryIds: [entry.id] }}
+            />
             {/* 评论面板完全由插件贡献（自带卡片与标题）；没有启用的评论插件时整块不渲染。 */}
             <PluginPanel
               surface="entry.detail.footer"

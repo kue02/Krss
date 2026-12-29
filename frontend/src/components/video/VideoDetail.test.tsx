@@ -225,6 +225,10 @@ vi.mock("@/plugins/PluginPanel", () => ({
   PluginPanel: () => null,
 }));
 
+vi.mock("@/plugins/PluginSidebar", () => ({
+  PluginSidebar: () => null,
+}));
+
 import { VideoDetail } from "./VideoDetail";
 
 const feed = {

@@ -151,6 +151,10 @@ vi.mock("@/plugins/PluginPanel", () => ({
   PluginPanel: () => null,
 }));
 
+vi.mock("@/plugins/PluginSidebar", () => ({
+  PluginSidebar: () => null,
+}));
+
 vi.mock("./PodcastPlayerPanel", () => ({
   PodcastPlayerPanel: () => <div data-testid="podcast-player-panel" />,
 }));

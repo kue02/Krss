@@ -19,6 +19,7 @@ import { PodcastPlayerPanel } from "@/components/podcast/PodcastPlayerPanel";
 import { HeadphonesIcon } from "@/components/ui/icons";
 import { WideIcon } from "@/components/ui/video-control-extras";
 import { PluginPanel } from "@/plugins/PluginPanel";
+import { PluginSidebar } from "@/plugins/PluginSidebar";
 import type { Entry } from "@/types/api";
 import type { FavoriteItem } from "@/types/favorites";
 import { favoriteSourceMeta, formatFavoriteDate } from "./favorites-meta";
@@ -284,6 +285,11 @@ export function FavoriteVideoView({ item }: FavoriteViewProps) {
         </div>
       ) : null}
 
+      <PluginSidebar
+        surface="entry.detail.sidebar"
+        entry={favoritePluginEntry(item)}
+        selection={{ entryIds: [`favorite:${item.id}`] }}
+      />
       <PluginPanel surface="entry.detail.footer" entry={favoritePluginEntry(item)} />
     </div>
   );
@@ -396,6 +402,11 @@ export function FavoritePodcastView({ item }: FavoriteViewProps) {
         )}
       </section>
 
+      <PluginSidebar
+        surface="entry.detail.sidebar"
+        entry={favoritePluginEntry(item)}
+        selection={{ entryIds: [`favorite:${item.id}`] }}
+      />
       <PluginPanel surface="entry.detail.footer" entry={favoritePluginEntry(item)} />
     </div>
   );
@@ -459,6 +470,11 @@ export function FavoriteArticleView({ item }: FavoriteViewProps) {
       )}
 
       <div className="mt-8">
+        <PluginSidebar
+          surface="entry.detail.sidebar"
+          entry={favoritePluginEntry(item)}
+          selection={{ entryIds: [`favorite:${item.id}`] }}
+        />
         <PluginPanel surface="entry.detail.footer" entry={favoritePluginEntry(item)} />
       </div>
     </div>
@@ -494,6 +510,11 @@ export function FavoriteOtherView({ item }: FavoriteViewProps) {
         </p>
       )}
       <div className="mt-8">
+        <PluginSidebar
+          surface="entry.detail.sidebar"
+          entry={favoritePluginEntry(item)}
+          selection={{ entryIds: [`favorite:${item.id}`] }}
+        />
         <PluginPanel surface="entry.detail.footer" entry={favoritePluginEntry(item)} />
       </div>
     </div>
