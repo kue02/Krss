@@ -34,8 +34,8 @@ import { OriginalSiteView } from "@/components/entry-content/OriginalSiteView";
 import { FeedIcon } from "@/components/ui/feed-icon";
 import { CalendarIcon, ClockIcon, HeadphonesIcon } from "@/components/ui/icons";
 import { formatDuration } from "@/components/video/video-duration";
-import { PluginPanel } from "@/plugins/PluginPanel";
 import { PluginSidebar } from "@/plugins/PluginSidebar";
+import { EntryCommentSlot } from "@/components/comments/EntryComments";
 import {
   resolveOriginalSiteFrame,
   useOriginalSiteMatch,
@@ -446,14 +446,14 @@ export function PodcastDetail({
                 }}
                 selection={{ entryIds: [entry.id] }}
               />
-              <PluginPanel
-                surface="entry.detail.footer"
+              <EntryCommentSlot
                 entry={{
                   id: entry.id,
                   title: entry.title,
                   url: entry.url,
                   feedId: entry.feedId,
                 }}
+                scrollNode={scrollNode}
               />
             </div>
           </div>
