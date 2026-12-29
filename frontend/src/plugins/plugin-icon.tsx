@@ -1,0 +1,46 @@
+import { useEffect, useState } from "react";
+import { Puzzle } from "lucide-react";
+import { apiUrl } from "@/lib/server-url";
+
+/** 插件自带图标的地址前缀（由宿主从插件包内图标文件解析并公开服务）。 */
+export function isPluginIconURL(icon?: string): icon is string {
+  return Boolean(icon && icon.startsWith("/api/plugin-icons/"));
+}
+
+/**
+ * 插件图标：有作者自带图标就显示它，没有、地址非法或加载失败统一回退 Puzzle 默认图标。
+ * 不做「内置图标名」映射；旧 manifest 里遗留的 icon 名字符串（如 "youtube"）一律按默认图标处理。
+ */
+export function PluginLogo({
+  icon,
+  className,
+  strokeWidth,
+}: {
+  icon?: string;
+  className?: string;
+  strokeWidth?: number;
+}) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [icon]);
+
+  if (isPluginIconURL(icon) && !failed) {
+    return (
+      <img
+        src={apiUrl(icon)}
+        alt=""
+        className={className}
+        onError={() => setFailed(true)}
+        aria-hidden="true"
+      />
+    );
+  }
+  return (
+    <Puzzle
+      className={className}
+      strokeWidth={strokeWidth}
+      aria-hidden="true"
+    />
+  );
+}

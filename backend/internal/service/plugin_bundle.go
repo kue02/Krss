@@ -26,8 +26,6 @@ import (
 // 包里的任何字段都不会被当成安装来源或授权依据。
 
 const (
-	// defaultBundleRawBase 社区插件包 bundle.json 的默认 raw 基地址（GitHub）。
-	defaultBundleRawBase = "https://raw.githubusercontent.com"
 	// bundleManifestMaxBytes 单份插件包清单大小上限（bundle.json / 导入链接）。
 	bundleManifestMaxBytes = 256 << 10
 	// maxBundleMembers 单个插件包最多包含的成员数（防止巨型清单拖慢页面/安装）。

@@ -458,6 +458,8 @@ export function AppearanceSettings() {
   const viewSwitcherOverflow = useUISettingKey("viewSwitcherOverflow");
   // 第三栏（正文栏）白色卡片底：默认开 = 现状；关掉透明、透出页面底色
   const contentPanelBackground = useUISettingKey("contentPanelBackground");
+  // 文章顶部阅读进度条：默认开
+  const readingProgressBar = useUISettingKey("readingProgressBar");
   // 头部「已读」按钮左键执行哪个动作：all=全部标记已读（默认）/ above=可视区域以上标为已读
   const markReadAction = useUISettingKey("markReadAction");
   // 按视图「已读判定」：每个视图单独选择，通用开关与「跟随通用」已移除
@@ -1097,6 +1099,26 @@ export function AppearanceSettings() {
                   value: "card",
                   label: t("appearance_reading.quote_style_card"),
                 },
+              ]}
+            />
+          </SettingRow>
+        </div>
+
+        <GroupLabel>{t("appearance_reading.group_article")}</GroupLabel>
+        <div className="divide-y divide-border/50">
+          <SettingRow
+            label={t("appearance_reading.reading_progress_bar")}
+            hint={t("appearance_reading.reading_progress_bar_hint")}
+          >
+            <SegmentedControl
+              className="shrink-0"
+              value={readingProgressBar ? "on" : "off"}
+              onValueChange={(value) =>
+                setUISetting("readingProgressBar", value === "on")
+              }
+              options={[
+                { value: "on", label: t("appearance_view.on") },
+                { value: "off", label: t("appearance_view.off") },
               ]}
             />
           </SettingRow>

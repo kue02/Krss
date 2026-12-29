@@ -57,6 +57,8 @@ func NewRouter(
 	// Public API routes (no auth required)
 	publicAPI := e.Group("/api")
 	authHandler.RegisterPublicRoutes(publicAPI)
+	// 插件自带图标：<img> 请求带不了 JWT，走只读公开路由，只发插件包内静态图标文件。
+	pluginHandler.RegisterPublicRoutes(publicAPI)
 
 	// Protected API routes (auth required)
 	api := e.Group("/api")
@@ -85,6 +87,8 @@ func NewRouter(
 
 	// 插件模块（55 批）：清单 / 启停 / 设置 / 测试动作
 	pluginHandler.RegisterRoutes(api)
+	// 内嵌登录安全验证公开代理：不走 JWT，靠会话签发的随机 token 授权。
+	pluginHandler.RegisterVerifyPublicRoutes(e)
 	exportHandler.RegisterRoutes(api)
 	backupHandler.RegisterRoutes(api)
 	updateHandler.RegisterRoutes(api)
@@ -112,7 +116,9 @@ func NewRouter(
 	// 自托管字体：公开只读静态资源（@font-face 不带 Authorization），须在 registerStatic 兜底之前注册
 	fontHandler.RegisterRoutes(e)
 
-	registerStatic(e, staticDir)
+	// 匿名公开只读路由（插件 public:http 通用能力）：匹配 manifest.publicRoutes 的请求在静态兜底之前
+	// 动态转发给启用的授权插件；未命中则继续走静态资源 / SPA。限流与安全头由 PluginHandler 统一处理。
+	registerStaticWithPublic(e, staticDir, pluginHandler.ServePublicHTTP)
 
 	return e
 }

@@ -16,6 +16,7 @@
   "permissions": ["entries:read", "data", "ui:custom"],
   "replaces": ["core.readability"],
   "network": { "proxy": "inherit" },
+  "publicRoutes": [{ "prefix": "/share" }],
   "contributions": [],
   "views": []
 }
@@ -35,6 +36,7 @@
 | `permissions` | 否 | 向宿主申请的数据能力，见下表。 |
 | `replaces` | 否 | 声明本插件要接管（替换）的宿主核心设施，见下文 [replaces](#replaces)。 |
 | `network` | 否 | 出网策略，见下文 [network](#network)。缺省等价于 `{"proxy":"inherit"}`。 |
+| `publicRoutes` | 否 | 匿名公开只读路由前缀列表 `[{"prefix":"/share"}]`，见下文 [publicRoutes](#publicroutes)。声明后仍需用户授予 `public:http` 才对外生效；宿主在 JWT 与静态兜底之前按最长前缀转发 GET/HEAD。 |
 | `credentialSites` | 否 | 本插件使用的站点共享凭证站点 key 列表（如 `["bilibili"]`，站点可任意自取）；凭证按站点存于统一凭证层（规范键 `site.<site>.credentials`，JSON 字段表 `{field: value}`，字段名不限 `cookie`），同站点跨插件共享；插件凭据接口只能读写这里声明过的站点，详见下文 [credentialSites](#credentials)。 |
 | `contributions` | 否 | 界面贡献声明，见 [ui.md](ui.md)。其中 `feed.edit` 仅接受富面板（`page`，需要 `ui:custom`），宿主在 `host:init` 里附带当前订阅身份 `feed: {id, title?, url?, type?}`；非 `page` 的 `feed.edit` 贡献会被丢弃并留 warn。 |
 | `views` | 否 | 视图声明，见 [ui.md](ui.md)。 |
@@ -47,6 +49,7 @@
 | 值 | 含义 |
 | --- | --- |
 | `data` | 读写插件自己的数据（bridge `data.*` 与插件专属 KV 存储 `plugin_data`）。 |
+| `credentials` | 使用宿主站点凭证库：插件凭证接口（`credentialSites`）与 bridge `credentials.get/set`、`loginVerify.createSession/resume`（内嵌登录安全验证）的能力门；跨插件共享按站点一对多的账号。 |
 | `entries:read` | 读取条目（标题与摘要）；界面直调可拿到标题、链接、摘要，不含正文。 |
 | `entries:full` | 读取条目全文；在 `entries:read` 基础上包含正文，蕴含 `entries:read`。 |
 | `feeds:read` | 读取订阅列表。 |
@@ -55,9 +58,10 @@
 | `export` | 可通过 `InvokeResult.Files` 产出导出文件。 |
 | `network` | 访问网络（由宿主代抓，只限 `network.hosts` 声明的域名）；bridge `net.get` 与后端 `/api/plugins/:id/net` 都以此为门。 |
 | `sync.source` | 充当同步源（如自托管 Miniflux）：注册并处理 `sync.source` 能力，供宿主拉取（`op=pull`）与回写（`op=push`）订阅和条目状态；用户需在授权面板显式授权后宿主才会调用，详见 [sync-source.md](sync-source.md)。 |
+| `public:http` | 提供匿名公开只读路由：允许宿主把 `publicRoutes` 匹配的匿名请求（仅 GET/HEAD）转给插件 `PublicHTTPProvider`（协议 `POST /public`）。宿主统一做限流、安全头、超时与响应体上限；未授权 / 停用插件时公开路由返回 403 / 404，不落进 SPA。 |
 | `theme.write` | 写入主题（应用 VS Code 配色，按能力 key 派发）。 |
 | `ui:custom` | 自绘界面面板：允许注册 `kind: "custom"` 视图、声明 `feed.edit` 等 `page` 富面板并访问 `/api/plugins/<id>/ui/*` 沙箱资源（`host:init` 会携带当前 `entry` / `feed` 上下文）。 |
-| `settings` | **宿主内部词**，不是可向用户授予的能力：不出现在授权面板 / 安装确认清单里。它是 bridge `settings.get/set` 与 `credentials.get/set` 的读写门；写进 manifest 时上传校验与契约自检都放行。 |
+| `settings` | **宿主内部词**，不是可向用户授予的能力：不出现在授权面板 / 安装确认清单里。它是 bridge `settings.get/set` 的读写门（凭证读写改由 `credentials` 门禁）；写进 manifest 时上传校验与契约自检都放行。 |
 
 两级权限的区别：
 
@@ -82,6 +86,21 @@
 - **门禁覆盖范围**：`core.readability` 门禁同时接正文抽取链路与「查看原文」（original-site / `OriginalSiteRenderer`）链路：声明了该目标但未获授权的插件在两条链路都不被询问、也不会命中。宿主侧的接管发现已通用化：前端不再按微信域名硬编码，而是经 `GET /api/plugins/original-site?url=` 询问已启用插件的 `MatchOriginalSite`，命中即交该插件同源渲染；第三方插件对任意站点 1:1 走同一入口。
 - 未知词（不在上表内）不会被剔除，只在授权面板标为「未知」、开关禁用，不可授权。
 - 多个插件声明同一目标时，后端在授权对照里下发冲突列表（`replacesConflicts`），面板标注；当前宿主按注册表顺序询问，命中即交该插件，冲突由用户在授权层取舍。
+
+## publicRoutes
+
+`publicRoutes` 声明插件希望宿主匿名转发的只读路由前缀。宿主**只信磁盘 manifest**（不信 `/meta`），并在安装、扫描与注册时校验：
+
+```json
+"permissions": ["data", "entries:full", "public:http"],
+"publicRoutes": [{ "prefix": "/share" }]
+```
+
+- 每个 `prefix` 必须以 `/` 开头、不能是根 `/`、不能带尾斜杠、不能含 `//`、`.` / `..`、空白或 `?#` 等非法字符；前后空白会裁剪后再校验。
+- 保留顶层段禁止用作公开前缀：`api`、`swagger`、`mcp`、`health`、`ws`、`pprof`、`icons`、`fonts`、`static`、`assets`（如 `/api`、`/api/anything` 均拒绝；`/share/api` 合法）。
+- 前缀按**路径段边界**匹配：`/share` 匹配 `/share`、`/share/` 与 `/share/t/abc`，不匹配 `/shares`。多个插件前缀相等或互为嵌套时直接拒绝（安装校验 + 注册表校验），错误信息带冲突插件 id。
+- 声明 `publicRoutes` 必须同时声明 `public:http` 权限；是否真的对外开放还要看插件**已启用**且用户在授权面板**已授予** `public:http`。插件停用 / 崩溃时宿主仍保留一个壳 manifest 参与前缀匹配，公开路径会返回 404 而不是回落到 SPA 200。
+- 插件需实现 SDK 可选接口 `plugin.PublicHTTPProvider`（`ServePublic(ctx, PublicHTTPRequest) (PublicHTTPResponse, error)`），`/meta.capabilities` 会自报 `"public-http"`；宿主先看自报能力再调用。协议细节与宿主限额见 [protocol.md](protocol.md) 的「公开只读路由」与 [security.md](security.md)。
 
 ## network
 
@@ -128,10 +147,12 @@
 }
 ```
 
+- **权限门**：声明 `credentialSites` 的插件还必须在 manifest `permissions` 里声明 `credentials`（外部插件需用户在授权面板同意）；未声明返回 403 `credential permission undeclared`，未授权返回 403 能力未授权。
 - **可见性校验**：插件只能读写自己 `credentialSites` 声明过的站点；未声明站点读取返回空、写入返回 403。
 - **字段通用**：凭证按规范键 `site.<site>.credentials` 存成 JSON 字段表 `{field: value}`；字段名不限定 `cookie`，`token` / `apiKey` / `username` 等任意字段都通用存、读回。同站点多字段并存；多个插件声明同一站点时共享同一份值。
-- **接口**：`GET/PUT /api/plugins/<id>/credentials`、bridge `credentials.get(site)` / `credentials.set(site, values)`、settings schema `type:"credential"` 字段（`site` + `field`）都按站点 + 字段通用读写，不硬编码字段名。
-- **边界**：统一凭证层只存 `site → 字段值`，不存账号列表、主账号标记、昵称头像、来源标签、同步状态等账号元数据；这类收藏视图模型归宿主收藏模块自有存储。
+- **接口**：`GET /api/plugins/<id>/credentials` 返回 `{sites, accounts, selection}`（`sites` 为所选账号覆盖后的字段真值，`accounts` 为该站点凭证库账号列表，`selection` 为该插件已选账号）；`PUT /api/plugins/<id>/credentials` 写字段（新写入非空 cookie 自动入凭证库账号并切换插件选择）；`PUT /api/plugins/<id>/credential-account` 选账号；bridge `credentials.get(site)` / `credentials.set(site, values)`、settings schema `type:"credential"` 字段（`site` + `field`）都按站点 + 字段通用读写。凭证明文不回显在设置输入框。
+- **多账号选择**：同一站点在凭证库里有多个账号且该插件还没选过时，bridge `credentials.get` 由宿主弹层让用户选账号并持久化到插件选择（选择由宿主管理，不写插件 settings）；只有一个账号或已选过直接使用该账号。
+- **内嵌登录验证**：遇到风控时插件 `login.poll` 可返回 `verify` 描述（`actionId` / `resumeActionId` / `params` / `origin` / `entryPath` / `allowedPathPrefixes` / `successTexts`）；宿主签发 15 分钟一次性会话，用无 `allow-same-origin` 的 sandbox iframe 通过宿主代理加载（不新开标签页），页面出现成功文案后发 `postMessage({type:"krss-login-verified",token})`，宿主调 `resumeActionId` 续扫二维码。
 - 旧站点键（`site.<site>.cookie` / `site.<site>.cookies` / legacy 评论插件设置键）仅作升级兼容回退读取，新插件按上面的字段表口径使用即可。
 
 ## sync

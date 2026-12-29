@@ -72,6 +72,11 @@
 | 地址空间 `RLIMIT_AS`（内存） | 2 GiB | ❌ 见下「Darwin 实测」，由 RSS 看门狗兜底 | ✅ |
 | 可派生进程数 `RLIMIT_NPROC` | 4096 | ❌ 见下「Darwin 实测」，跳过 | ⚠️ 4096 粗上限，见下「Linux 实测」 |
 
+> **远程访问插件例外**：manifest 声明 `remote.access` 且已获授权的隧道插件（Cloudflare 隧道 /
+> Tailscale），宿主包装进程跳过 `RLIMIT_CPU` 与 `RLIMIT_AS`（长驻隧道进程累计 CPU 300s 会被误杀、
+> 2 GiB 地址空间也不够用）；`NOFILE` / `FSIZE` / `NPROC` 与 RSS 看门狗保留。放宽档与沙箱放宽走
+> 同一份门禁判断（声明 + 授权），未授权 / 未启用的 `remote.access` 插件仍按普通插件受限启动。
+
 #### Linux rlimit 实测结论（2026-12-27，GitHub Actions `ubuntu-latest` / Go 1.25）
 
 - `RLIMIT_AS = 2 GiB` + `RLIMIT_NOFILE / FSIZE / CPU` 可设且 Go 插件能正常启动（Go 1.25 空程序在 2 GiB 地址空间内正常跑）。
@@ -99,12 +104,23 @@
 ### 2.5 令牌 / 路由权限边界
 
 - 插件进程没有登录态，凭 spawn 时新生成的随机 token（16 字节 hex）访问宿主。
-- 中间件只在以下两条路径放行插件 token，且 token 换回的插件 id **必须等于路径里的 id**（一枚 token 只能碰自己）：
+- 中间件只在以下三条路径放行插件 token，且 token 换回的插件 id **必须等于路径里的 id**（一枚 token 只能碰自己）：
   - `GET/PUT/DELETE /api/plugins/<自己>/data/...`（插件专属 KV）
   - `POST /api/plugins/<自己>/net`（宿主代抓出网）
+  - `GET /api/plugins/<自己>/host/{feeds,folders,filters,entries}`（宿主通用只读数据 API；只放行这四个固定端点、不开放子路径，且按插件启用状态 + 用户已授予的 `feeds:read` / `filters:read` / `entries:read` / `entries:full` 逐项门禁，不返回凭证 / 代理配置）
 - 其余路由（`/settings`、`/net/audit`、`/net/hosts`、`/entries`、市场 / 授权 / 凭证接口等）一律要登录态 JWT，插件 token 不认。
 - 用户显式放行主机的读写接口 `GET/POST/DELETE /api/plugins/:id/net/hosts` 挂在 JWT 登录态组里，只能由本机用户在插件页操作；插件进程自己不能调。
 - socket 上每个请求都校验 `X-Krss-Plugin-Token`；token 每次 spawn 重新生成，停用 / 崩溃后旧 token 失效。
+
+### 2.5.1 匿名公开只读路由（`public:http`）
+
+- **声明 ≠ 授权**：manifest `publicRoutes` 只是申请；必须插件已启用且用户已授予 `public:http`，宿主才把匹配的匿名请求转给插件。未授权 403、插件停用 404；停用/崩溃后仍保留壳 manifest 参与前缀匹配，公开路径不会跌进 SPA 返回 200。
+- **只读面**：仅放行 `GET` / `HEAD`（其它方法 405）；不携带登录态，也不向插件转发 Cookie / Authorization / X-Forwarded-*，只透传 `Accept` / `Accept-Language` / `User-Agent` / `If-None-Match` / `If-Modified-Since`。
+- **宿主统一收口**：最长前缀匹配（按路径段边界，`/shares` 不命中 `/share`）；拒绝 `//`、`.`、`..`、NUL、反斜杠路径；固定覆盖 CSP（`default-src 'none'; style-src 'unsafe-inline'; img-src data:; ...`）、`nosniff`、`no-referrer`、`X-Robots-Tag: noindex, nofollow`、`Cache-Control: no-store`；不透传插件 Set-Cookie 等白名单外响应头。
+- **资源上限**：单请求超时 10s；响应体上限 4 MiB；令牌桶按「插件 id + RemoteAddr」60 次/分钟、突发 20（不信任 X-Forwarded-For），超限 429 + `Retry-After`；经反向代理部署时所有匿名访客共享按代理地址计的一个桶。
+- **公开链接基地址**：`baseUrl` 由宿主按 `X-Forwarded-Proto` / `X-Forwarded-Host`（仅语法校验）回退 `Host` 拼出，用于 Atom 自链接等；直连部署不要信任客户端传入的转发头，反向代理必须回写并剥离客户端伪造值。单个尾斜杠（`<prefix>/<path>/`）允许透传，双斜杠仍拒绝。
+- **前缀冲突**：保留顶层段（`api` / `swagger` / `mcp` / `health` / `ws` / `pprof` / `icons` / `fonts` / `static` / `assets`）禁止声明；多插件前缀相等或互为嵌套时在安装校验与注册表注册两处直接拒绝，避免路由劫持 / 归属歧义。
+- **插件侧责任**：公开 HTML 必须自行转义所有用户/订阅数据、不把 token 或设置写进页面；建议按 `Cache-Control: no-store` 语义处理撤销 / 过期（过期 410、撤销 / 目标缺失 404）。
 
 ### 2.6 包签名与本地上传确认
 
@@ -113,6 +129,8 @@
 - `off`：不要求签名，有无签名都放行；
 - `warn`：未签名放行并记一条 warn；签名存在但不可信 / 不通过一律拒绝；
 - `enforce`：未签名也拒绝；签名不可信 / 不通过同样拒绝。
+- 非官方市场包（`tier=community`：多源配置的非官方源 / GitHub topic `krss-plugin` 社区仓；`local` / `builtin` 同口径）不要求官方内置公钥签名：未签名或作者自带未信任 `keyId` 按未签名放行，仍校验 `sha256`；若签名命中宿主信任的公钥但验不过仍拒绝。
+- **审核徽章 ≠ 信任边界**：`reviewed`（已审核）标记来自官方仓 `reviewed.json` 清单，仅作展示，不影响签名门禁、权限授权或沙箱放行；宿主也不读取插件 / registry 自报的审核状态。清单地址默认由第一个官方 registry 源同目录推导，部署者可用环境变量 `KRSS_PLUGIN_REVIEWED_URL` 显式覆盖（与 `KRSS_PLUGIN_MARKET_URL` 同级信任：只有本机环境变量 / 部署配置能改，远端插件 / registry 无法自报）。
 - **缺省推导**：未显式配置策略时，配了任一可信公钥（内置 / 设置 / 环境变量）自动收紧到 `enforce`；没有任何可信公钥维持 `warn` 并记告警。显式配置的 `off` / `warn` / `enforce` 一律优先，不被缺省推导覆盖。
 
 **可信公钥**三源合并，优先级：内置 < 设置项 < 环境变量，同名 `keyId` 后者覆盖前者：
@@ -128,7 +146,7 @@
 
 | 方案 | 现状 | 本批决定 |
 | --- | --- | --- |
-| macOS `sandbox-exec`（seatbelt） | 本机 `/usr/bin/sandbox-exec` 存在且可执行。宿主在 spawn 时外层套受限 profile：`allow default` 打底（保证 Go / Node 运行库、动态链接器、证书读取不被误伤），再 deny 宿主数据目录（数据库 / 配置 / 其它插件目录）与**整个用户家目录**（`~/Library`、`~/Documents`、`~/Downloads`、`~/Desktop`、`~/Pictures` 等全部内容读写），最后 re-allow 插件自身目录；同时 `(deny network-outbound (remote ip "localhost:*"))` 封回环出站，但**精确放行宿主自身 HTTP API 的回环端口**（由 `KRSS_PLUGIN_API` 推导，例如 `http://127.0.0.1:<port>`，仅当端口为 1–65535 数字时生成 `(allow network-outbound (remote ip "localhost:<port>"))`；插件经该端口回调 `/api/plugins/<自己>/{data,net}`，由 token 中间件限制只能访问自己），其它回环端口仍拒绝；`(deny network-inbound)` 封 TCP 入站（只对插件自身 `plugin.sock` 一条 Unix socket 放行入站/出站）、`(deny process-fork)` 封子进程派生。公网直连保留：官方 bark 推送、B 站/知乎扫码登录直接用 `net/http`，不走宿主 `/net`；非回环私网地址的出站无法用 seatbelt 按网段过滤，是已承认的残留（见 §4）。路径经 `EvalSymlinks` 解析真实路径（`/tmp`→`/private/tmp`，否则 deny 不命中）；对数据目录与家目录放行 `file-read-metadata`（stat / 遍历），仅拒绝内容读写，避免 `getcwd` 解析父链 EPERM 导致脚本起不来 | **已启用（best-effort）**：`sandbox-exec` 不存在 / profile 生成失败时退回 §2.3 环境隔离 + 无 OS 文件沙箱直启，记 warn，不阻断启动 |
+| macOS `sandbox-exec`（seatbelt） | 本机 `/usr/bin/sandbox-exec` 存在且可执行。宿主在 spawn 时外层套受限 profile：`allow default` 打底（保证 Go / Node 运行库、动态链接器、证书读取不被误伤），再 deny 宿主数据目录（数据库 / 配置 / 其它插件目录）与**整个用户家目录**（`~/Library`、`~/Documents`、`~/Downloads`、`~/Desktop`、`~/Pictures` 等全部内容读写），最后 re-allow 插件自身目录；同时 `(deny network-outbound (remote ip "localhost:*"))` 封回环出站，但**普通插件精确放行宿主自身 HTTP API 的回环端口**（由 `KRSS_PLUGIN_API` 推导，仅 1–65535 数字端口，用于插件回调宿主 `/data`、`/net`，token 限制只能访问自己）；`(deny network-inbound)` 封 TCP 入站（只对插件自身 `plugin.sock` 一条 Unix socket 放行入站/出站）、`(deny process-fork)` 封子进程派生。公网直连保留：官方 bark 推送、B 站/知乎扫码登录直接用 `net/http`，不走宿主 `/net`；非回环私网地址的出站无法用 seatbelt 按网段过滤，是已承认的残留（见 §4）。路径经 `EvalSymlinks` 解析真实路径（`/tmp`→`/private/tmp`，否则 deny 不命中）；对数据目录与家目录放行 `file-read-metadata`（stat / 遍历），仅拒绝内容读写，避免 `getcwd` 解析父链 EPERM 导致脚本起不来。**远程访问插件例外**：声明 `remote.access` 且已授权的隧道插件，在文件隔离与 `(deny process-fork)` 全部保留的前提下，额外放行回环出站（连 `KRSS_PLUGIN_API` 与本地 metrics 监听）、回环网络入站与本地地址绑定（`network-inbound` / `network-bind`，`localhost:*`）；公网出站仍走 `allow default`，不额外放开。未授权 / 未启用的 `remote.access` 插件仍按普通插件严格 profile 启动 | **已启用（best-effort）**：`sandbox-exec` 不存在 / profile 生成失败时退回 §2.3 环境隔离 + 无 OS 文件沙箱直启，记 warn，不阻断启动 |
 | Windows Job Object | `CreateJobObject` + `SetInformationJobObject`（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` \| `JOB_OBJECT_LIMIT_PROCESS_MEMORY`，单进程内存上限 2 GiB）+ `OpenProcess` 后 `AssignProcessToJobObject`；句柄存在 `externalPluginProcess.jobHandle`，`cleanupPluginProc` 关闭句柄触发残留进程回收 | **已落地**（仅 `GOOS=windows` 交叉编译验证；本机无法跑 Windows 测试，见 §5） |
 | Linux Landlock / namespaces / bwrap | 需要内核 5.13+ 与 syscall / 挂载命名空间接线；隔离文件系统需部署模型配合 | **未做**；Linux 目前仅有 §2.3 环境变量隔离 + rlimit（`RLIMIT_AS` / `NPROC=4096` 粗上限） |
 | Linux cgroup v2 | `SysProcAttr.CgroupFD` 可把进程放进 cgroup 做内存 / CPU 强限；需宿主创建 cgroup 并传 fd | 本轮不做；是 Linux 侧资源强限的后续方向 |
@@ -145,9 +163,10 @@
 3. **macOS 资源上限缺口**：`RLIMIT_AS` / `DATA` 不可设、`RLIMIT_RSS` 不强制、`RLIMIT_NPROC`
    按系统 UID 计费不宜收紧；内存由采样式 RSS 看门狗兜底（有采样间隔与口径局限）。进程派生由 seatbelt
    `(deny process-fork)` 直接阻断（插件不能 fork / exec 子进程）；回环出站与 TCP 入站由 seatbelt 阻断，
-   只留自身 `plugin.sock` 与宿主自身 HTTP API 的精确回环端口（用于插件回调宿主 `/data`、`/net`，token 限制只能访问自己），
-   其它回环端口仍拒绝。公网直连保留（官方插件直接用 net/http）；**非回环私网地址的出站 seatbelt 无法按网段过滤**
-   （只支持 `*` 或 `localhost`），需要走 `/net` 的插件不能用沙箱强行封网，此残留见 §4 第 5 条。
+   只留自身 `plugin.sock` 与宿主自身 HTTP API 的精确回环端口（普通插件：由 `KRSS_PLUGIN_API` 推导，
+   用于插件回调宿主 `/data`、`/net`，token 限制只能访问自己），其它回环端口仍拒绝。
+   唯一例外是声明 `remote.access` 且已授权的隧道插件（见 §3 表格）：回环出站 / 入站 / 本地绑定按 `localhost:*` 放行，
+   但 fork 拒绝与文件隔离不变。公网直连保留（官方插件直接用 net/http）；**非回环私网地址的出站 seatbelt 无法按网段过滤**   （只支持 `*` 或 `localhost`），需要走 `/net` 的插件不能用沙箱强行封网，此残留见 §4 第 5 条。
    非 macOS 平台没有对应 OS 级网络 / 进程限制（见本节第 1 条）。
 4. **Windows 测试覆盖**：Job Object 代码仅经 `GOOS=windows GOARCH=amd64 go build` / vet 编译验证，
    本机无法运行 Windows 单测；未做进程树回收 / 内存上限的实机行为断言。
@@ -194,6 +213,11 @@
 - `TestPluginHost_SocketFileMode0600`：socket 文件权限 `0600`。
 - `TestPluginChildEnv_OnlyWhitelistedAndInjected`：宿主敏感变量不外泄；`HOME` / `TMPDIR` / `XDG_*`
   指到插件专属目录；代理 URL 内嵌口令被剥离。
+- `TestPluginWrapper_RemoteAccessSkipsCPUAndAS`：`KRSS_PLUGIN_REMOTE_ACCESS=1` 的包装进程读回
+  `NOFILE` / `FSIZE` 仍收紧，`CPU`（Linux 另验 `AS`）跳过自限。
+- `TestSandboxProfile_StrictNetworkLocked`：普通插件 profile 封回环出站 / TCP 入站、无 `network-bind`
+  放宽规则；`TestSandboxProfile_RemoteAccessRelaxedNetworkKeepsForkAndFileDeny`：远程访问插件 profile
+  放行回环出站 / 入站 / 本地绑定，仍保留 `(deny process-fork)` 与数据目录 / 家目录读写拒绝。
 - `TestResolvePluginEntry_RejectsEscape`：entrypoint 逃逸目录被拒收。
 - `TestJWTAuthMiddleware_PluginDataToken`：跨插件 `/data`、跨插件 `/net`、`/net/audit`、非插件路由一律 401。
 - `TestInstallPackage_UnsignedUploadNeedsAck` / `TestInstallPackage_EnforceRejectsUnsignedUpload`：未确认未签名本地上传被拒、enforce 策略下确认也不放行。

@@ -1,6 +1,7 @@
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ComponentProps, ComponentType, ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import {
   AlertDialog,
   Button,
@@ -11,9 +12,13 @@ import {
   Radio,
   RadioGroup,
   Tabs,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from "@heroui/react";
 import type { Components } from "hast-util-to-jsx-runtime";
 import {
+  BadgeCheck,
   Check,
   ChevronDown,
   ChevronUp,
@@ -22,16 +27,17 @@ import {
   ExternalLink,
   FolderOpen,
   FolderPlus,
-  MonitorPlay,
   MoreHorizontal,
   Package,
-  Puzzle,
-  Rss,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   Trash2,
   Unlink,
   Upload,
+  Users,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import {
   fetchPluginGrants,
   fetchPluginMarket,
@@ -67,17 +73,23 @@ import {
   emptyGrants,
   type PluginGrants,
 } from "@/plugins/grants";
-import type { PluginMeta, PluginSection } from "@/plugins/types";
-import { PLUGIN_ICONS, isPluginIconName } from "@/plugins/icon-names";
+import type { PluginCompatIssue, PluginCompatibility, PluginMeta, PluginSection } from "@/plugins/types";
 import { PluginFieldControl } from "@/plugins/fields";
 import { SettingsSchemaForm } from "@/plugins/SettingsSchemaForm";
 import { PluginTasksPanel } from "@/plugins/PluginTasksPanel";
+import { PluginDeclarativePanel } from "@/plugins/DeclarativePanel";
 import {
   SyncSourcePluginSection,
   SYNC_SOURCE_KIND,
 } from "@/plugins/SyncSourcePluginSection";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { PluginGrantsPanel } from "@/plugins/PluginGrantsPanel";
+import {
+  PluginRemoteAccessSection,
+  REMOTE_ACCESS_PERMISSION,
+} from "@/plugins/PluginRemoteAccessSection";
+import { PluginLogo } from "@/plugins/plugin-icon";
+import { PluginConsentDialog } from "@/plugins/PluginConsentDialog";
 import { refreshPluginAreas, usePluginAreas } from "@/plugins/useAreas";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
 import { isSafeHref, pluginLang, resolveText } from "@/plugins/areas";
@@ -92,37 +104,105 @@ import { queryClient } from "@/lib/queryClient";
 import { parseHtml } from "@/lib/parse-html";
 import { HeroSwitch } from "@/components/ui/hero-switch";
 import { ApiError } from "@/api";
+import { cn } from "@/lib/utils";
 
 /**
- * 插件图标按 manifest 声明的 icon **名字**映射（不再按插件 id 硬编码）：
- * 名字命中宿主白名单 `PLUGIN_ICONS` 就用对应图标；认不出的（含社区/第三方插件）
- * 统一回落 Puzzle。`rss-icon` / `youtube` 是老清单写过的历史别名，单独兼容。
+ * 来源徽章（契约 v2 §3）：official → 官方、community → 社区（再加「已审核 / 未审核」），
+ * local / builtin 只显示来源、不带审核徽章。
+ *
+ * 来源是**宿主按下载来源赋值**的 `tier`（安装时持久化），不是插件自报，也与 `transport`
+ * （打包方式）无关。旧口径 `thirdparty` 在前端归一为 `community`。
  */
-const LEGACY_ICON_ALIASES: Record<string, ComponentType<{ className?: string }>> = {
-  "rss-icon": Rss,
-  youtube: MonitorPlay,
+const TIER_META: Record<string, { labelKey: string; icon?: LucideIcon }> = {
+  official: { labelKey: "plugins.tier_official", icon: BadgeCheck },
+  community: { labelKey: "plugins.tier_community", icon: Users },
+  local: { labelKey: "plugins.tier_local" },
+  builtin: { labelKey: "plugins.builtin" },
 };
 
-function pluginIcon(icon?: string): ComponentType<{ className?: string }> {
-  if (icon) {
-    if (isPluginIconName(icon)) return PLUGIN_ICONS[icon];
-    const alias = LEGACY_ICON_ALIASES[icon];
-    if (alias) return alias;
+/** 旧口径 thirdparty 归一为 community；空值 / 未知来源返回 undefined（不显示徽章）。 */
+function normalizeTierValue(tier?: string): string | undefined {
+  const v = tier?.trim().toLowerCase();
+  if (!v) return undefined;
+  if (v === "thirdparty") return "community";
+  return v;
+}
+
+function PluginTierBadges({ tier, reviewed }: { tier?: string; reviewed?: boolean }) {
+  const { t } = useTranslation();
+  const normalized = normalizeTierValue(tier);
+  const meta = normalized ? TIER_META[normalized] : undefined;
+  if (!meta) return null;
+  const TierIcon = meta.icon;
+  return (
+    <span data-testid="plugin-tier-badges" className="inline-flex flex-wrap items-center gap-1">
+      <Chip
+        size="sm"
+        variant="tertiary"
+        className="border border-border text-muted-foreground"
+      >
+        {TierIcon ? <TierIcon aria-hidden className="h-3.5 w-3.5" /> : null}
+        {t(meta.labelKey)}
+      </Chip>
+      {normalized === "community" && (
+        <Chip
+          size="sm"
+          variant="tertiary"
+          className="border border-border text-muted-foreground"
+        >
+          {reviewed ? (
+            <ShieldCheck aria-hidden className="h-3.5 w-3.5" />
+          ) : (
+            <ShieldAlert aria-hidden className="h-3.5 w-3.5" />
+          )}
+          {t(reviewed ? "plugins.tier_reviewed" : "plugins.tier_unreviewed")}
+        </Chip>
+      )}
+    </span>
+  );
+}
+
+type Translate = TFunction<"translation", undefined>;
+
+/** 字节数 → 人读大小（B / KB 一位小数 / MB 一位小数）；0 或非法值返回 null。 */
+function formatPluginSize(bytes?: number): string | null {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) {
+    return null;
   }
-  return Puzzle;
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+/** 版本不满足的结构化原因 → 当前界面语言文案；未知代码给通用兜底。 */
+function compatIssueText(issue: PluginCompatIssue, t: Translate): string {
+  const vars = {
+    required: issue.requiredVersion,
+    current: issue.currentVersion,
+  };
+  switch (issue.code) {
+    case "sdk_major":
+      return t("plugins.compat_sdk_major", vars);
+    case "sdk_minor":
+      return t("plugins.compat_sdk_minor", vars);
+    case "sdk_too_old":
+      return t("plugins.compat_sdk_too_old", vars);
+    case "host_too_old":
+      return t("plugins.compat_host_too_old", vars);
+    default:
+      return t("plugins.compat_issue_generic");
+  }
 }
 
 /**
- * 来源徽章（契约 v2 §3）：official → 官方、community → 社区、thirdparty → 第三方。
- *
- * 来源是**宿主按下载来源赋值**的 `tier`（安装时持久化），不是插件自报，也与 `transport`
- * （打包方式）无关。后端缺省时按 official 兜底（当前只有官方市场在发插件，上传包由后端标
- * thirdparty）。旧的「transport=http 显示外部」逻辑已删除。
+ * 插件规格行：大小 · SDK 要求 · Krss 要求（已安装 / 发现 / 详情共用同一套口径）。
+ * 不满足的那一项标红；未声明写「不限」，内置插件大小写「随宿主」。
  */
 const TIER_LABEL_KEY: Record<string, string> = {
   official: "plugins.tier_official",
   community: "plugins.tier_community",
-  thirdparty: "plugins.tier_thirdparty",
+  thirdparty: "plugins.tier_community",
   local: "plugins.tier_local",
   imported: "plugins.tier_imported",
 };
@@ -140,6 +220,238 @@ function PluginTierChip({ tier }: { tier?: string }) {
     >
       {t(key)}
     </Chip>
+  );
+}
+
+function PluginSpecs({
+  size,
+  builtin,
+  sdkVersion,
+  minHostVersion,
+  compatibility,
+  className,
+}: {
+  size?: number;
+  builtin?: boolean;
+  sdkVersion?: string;
+  minHostVersion?: string;
+  compatibility?: PluginCompatibility;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  const sizeText = formatPluginSize(size) ?? (builtin ? t("plugins.size_bundled") : null);
+  const incompatible = compatibility?.compatible === false;
+  const sdkIssue = compatibility?.issues?.some((issue) => issue.code.startsWith("sdk_"));
+  const hostIssue = compatibility?.issues?.some((issue) => issue.code === "host_too_old");
+  const parts: { key: string; text: string; destructive?: boolean }[] = [];
+  if (sizeText) parts.push({ key: "size", text: sizeText });
+  parts.push({
+    key: "sdk",
+    text: sdkVersion
+      ? t("plugins.spec_sdk", { version: sdkVersion })
+      : t("plugins.spec_sdk_any"),
+    destructive: sdkIssue,
+  });
+  parts.push({
+    key: "host",
+    text: minHostVersion
+      ? t("plugins.spec_host", { version: minHostVersion })
+      : t("plugins.spec_host_any"),
+    destructive: hostIssue,
+  });
+  return (
+    <span
+      data-slot="plugin-specs"
+      className={cn(
+        "inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-4 tabular-nums text-muted-foreground",
+        className,
+      )}
+    >
+      {incompatible && (
+        <span className="sr-only">{t("plugins.compat_incompatible")}</span>
+      )}
+      {parts.map((part, index) => (
+        <span key={part.key} className="inline-flex items-center gap-1.5">
+          {index > 0 && (
+            <span aria-hidden className="text-muted-foreground/40">
+              ·
+            </span>
+          )}
+          <span
+            data-slot={`plugin-spec-${part.key}`}
+            className={cn(part.destructive && "font-medium text-destructive")}
+          >
+            {part.text}
+          </span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * 版本不兼容时的置灰安装/更新按钮：保留按钮语义（aria-disabled），
+ * 悬停、点击（含触屏点按 / 键盘 Enter·空格）都弹出同一条原因浮层；
+ * 点击不会冒泡去开安装确认，也不触发安装请求。
+ */
+// 与 HeroUI Tooltip 的 delay / closeDelay 保持一致；悬停走定时器，点击/聚焦立即展示。
+const COMPAT_HOVER_OPEN_DELAY_MS = 100;
+const COMPAT_HOVER_CLOSE_DELAY_MS = 80;
+
+function CompatBlockedInstallButton({
+  itemId,
+  label,
+  issues,
+}: {
+  itemId: string;
+  label: string;
+  issues?: PluginCompatIssue[];
+}) {
+  const { t } = useTranslation();
+  const [hoverOpen, setHoverOpen] = useState(false);
+  // 触屏没有 hover：点按后「钉住」原因浮层，点别处 / Esc / 再点一次收起。
+  // 否则移动端点按会先 focus 打开、随后被触摸合成的 hover end 立刻关掉。
+  const [pinned, setPinned] = useState(false);
+  const openTimerRef = useRef<number | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const reasons =
+    issues && issues.length > 0
+      ? issues.map((issue) => compatIssueText(issue, t))
+      : [t("plugins.compat_issue_generic")];
+  const isTouchPointer = () =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(hover: none)").matches;
+
+  const clearOpenTimer = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+  }, []);
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+  const openImmediately = useCallback(() => {
+    clearOpenTimer();
+    clearCloseTimer();
+    setHoverOpen(true);
+  }, [clearOpenTimer, clearCloseTimer]);
+  const closeImmediately = useCallback(() => {
+    clearOpenTimer();
+    clearCloseTimer();
+    setHoverOpen(false);
+  }, [clearOpenTimer, clearCloseTimer]);
+  const scheduleHoverOpen = () => {
+    clearCloseTimer();
+    if (openTimerRef.current !== null) return;
+    openTimerRef.current = window.setTimeout(() => {
+      openTimerRef.current = null;
+      setHoverOpen(true);
+    }, COMPAT_HOVER_OPEN_DELAY_MS);
+  };
+  const scheduleHoverClose = () => {
+    clearOpenTimer();
+    if (closeTimerRef.current !== null) return;
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      setHoverOpen(false);
+    }, COMPAT_HOVER_CLOSE_DELAY_MS);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (openTimerRef.current !== null) window.clearTimeout(openTimerRef.current);
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!pinned) return;
+    const triggerSelector = `[data-testid="plugin-market-blocked-${itemId}"]`;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest(triggerSelector)) return;
+      if (target.closest(`[data-compat-tooltip="${itemId}"]`)) return;
+      setPinned(false);
+      closeImmediately();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPinned(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [pinned, itemId, closeImmediately]);
+
+  return (
+    <Tooltip
+      delay={COMPAT_HOVER_OPEN_DELAY_MS}
+      closeDelay={COMPAT_HOVER_CLOSE_DELAY_MS}
+      isOpen={hoverOpen || pinned}
+      onOpenChange={setHoverOpen}
+    >
+      <TooltipTrigger
+        tabIndex={0}
+        aria-disabled="true"
+        aria-label={t("plugins.compat_blocked_label", {
+          action: label,
+          reason: reasons.join("; "),
+        })}
+        data-testid={`plugin-market-blocked-${itemId}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (isTouchPointer()) {
+            // 先丢掉触摸/聚焦可能留下的 hover 状态，只由 pinned 决定开合，保证再点一次能收起。
+            closeImmediately();
+            setPinned((value) => !value);
+          } else {
+            openImmediately();
+          }
+        }}
+        onFocus={openImmediately}
+        onBlur={closeImmediately}
+        onMouseEnter={scheduleHoverOpen}
+        onMouseLeave={scheduleHoverClose}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            openImmediately();
+          }
+        }}
+        className="inline-flex h-8 shrink-0 cursor-not-allowed select-none items-center justify-center gap-1.5 rounded-full border border-border bg-secondary px-3 text-xs font-medium text-muted-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40"
+      >
+        <Download className="size-4" aria-hidden />
+        {label}
+      </TooltipTrigger>
+      <TooltipContent
+        offset={8}
+        className="max-w-[min(20rem,calc(100vw-2rem))] rounded-lg border border-border/60 bg-popover/95 px-3 py-2 text-left text-xs leading-relaxed text-popover-foreground backdrop-blur-xl shadow-nf-md"
+      >
+        <div data-compat-tooltip={itemId}>
+          <div className="font-medium text-foreground">
+            {t("plugins.compat_blocked_title")}
+          </div>
+          <ul className="mt-1 space-y-1 text-muted-foreground">
+            {reasons.map((reason, index) => (
+              <li key={index} className="flex gap-1.5">
+                <span aria-hidden className="text-destructive">
+                  •
+                </span>
+                <span>{reason}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -166,10 +478,7 @@ function BundleMemberStack({
 }: {
   resolutions: BundleMemberResolution[];
 }) {
-  const icons = resolutions
-    .filter((r) => r.plugin)
-    .slice(0, 4)
-    .map((r) => pluginIcon(r.plugin?.icon));
+  const icons = resolutions.filter((r) => r.plugin).slice(0, 4);
   if (icons.length === 0) {
     return (
       <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -187,9 +496,10 @@ function BundleMemberStack({
           icons.length === 1 ? "flex" : "grid grid-cols-2 place-items-center gap-0.5"
         }
       >
-        {icons.map((Icon, index) => (
-          <Icon
-            key={index}
+        {icons.map((res) => (
+          <PluginLogo
+            key={res.member.id}
+            icon={res.plugin?.icon}
             className={icons.length === 1 ? "size-4" : "size-3"}
           />
         ))}
@@ -324,7 +634,7 @@ function PluginSectionForm({ plugin }: { plugin: PluginMeta }) {
  * 这里按站点渲染一个 Cookie 输入框，值存在后端 `site.<site>.cookie`。
  *
  * 为什么不再按插件 id 挂组件：B 站/知乎的「贴 Cookie」原本是写死的设置组件，
- * 现在所有插件（含第三方）只要声明 credentialSites 就有同样输入框；
+ * 现在所有插件（含社区插件）只要声明 credentialSites 就有同样输入框；
  * 同一站点登录一次，声明了同站点的其它插件直接复用。
  */
 function CredentialSitesForm({ plugin }: { plugin: PluginMeta }) {
@@ -551,7 +861,14 @@ function MirrorSettingsBar() {
  * 渲染成指向 `/api/plugins/:id/ui/<page>` 的沙箱 iframe，按 `order` 排序。
  * 不带 page 的贡献由动作机制处理（此处不渲染），不再按插件 id 硬编码任何组件。
  */
-function PluginSettingsPages({ plugin }: { plugin: PluginMeta }) {
+function PluginSettingsPages({
+  plugin,
+  divided = false,
+}: {
+  plugin: PluginMeta;
+  /** 上方还有 schema/旧 sections/凭证时，用一条细线与页面内容分隔；页面独占时由面板顶线分隔即可 */
+  divided?: boolean;
+}) {
   const { t } = useTranslation();
   const contributions = useContributions("settings.section");
   const pages = useMemo(
@@ -566,26 +883,68 @@ function PluginSettingsPages({ plugin }: { plugin: PluginMeta }) {
   if (pages.length === 0) return null;
 
   return (
-    <div className="space-y-3">
-      {pages.map((item) => (
-        <div key={item.id} className="space-y-2">
-          {item.label && (
-            <div className="text-sm font-medium">{item.label}</div>
-          )}
-          <div className="h-[420px] w-full overflow-hidden rounded-lg border border-border/60">
-            <SandboxFrame
-              pluginId={plugin.id}
-              page={item.page}
-              title={item.label || plugin.name}
-              permissions={item.permissions}
-              className="h-full w-full"
-            />
+    <div className={cn("space-y-3", divided && "border-t border-border/50 pt-3")}>
+      {pages.map((item) => {
+        // 富页面高度：优先用贡献声明的 height（px），缺省回落 420；夹到 240–720 区间防异常值
+        const pageHeight = Math.min(720, Math.max(240, item.height ?? 420));
+        return (
+          <div key={item.id} className={item.label ? "space-y-2" : undefined}>
+            {item.label && (
+              <div className="text-sm font-medium">{item.label}</div>
+            )}
+            {/* 页面与插件卡融合：不再套圆角边框/底色，由页面自身内容直接承接 */}
+            <div className="w-full overflow-hidden" style={{ height: pageHeight }}>
+              <SandboxFrame
+                pluginId={plugin.id}
+                page={item.page}
+                title={item.label || plugin.name}
+                permissions={item.permissions}
+                className="h-full w-full"
+              />
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
       <p className="text-[11px] text-muted-foreground/70">
         {t("plugins.settings_page_hint")}
       </p>
+    </div>
+  );
+}
+
+/**
+ * settings.section 里带 `panel: true` 的宿主渲染声明式面板（ResultKindPanel）：
+ * 由插件 `action` 返回 PanelSpec，宿主用原生控件/列表直接画，没有 iframe/独立滚动容器。
+ * 与带 `page` 的沙箱富页面互斥；同样不按插件 id 硬编码。
+ */
+function PluginDeclarativePanels({
+  plugin,
+  divided = false,
+}: {
+  plugin: PluginMeta;
+  divided?: boolean;
+}) {
+  const contributions = useContributions("settings.section");
+  const panels = useMemo(
+    () =>
+      contributions
+        .filter((item) => item.plugin === plugin.id && item.panel && item.action && !item.op)
+        .slice()
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
+    [contributions, plugin.id],
+  );
+  if (panels.length === 0) return null;
+  return (
+    <div className={cn("space-y-4", divided && "border-t border-border/50 pt-3")} data-slot="plugin-declarative-panels">
+      {panels.map((item) => (
+        <PluginDeclarativePanel
+          key={item.id}
+          plugin={plugin.id}
+          loadAction={item.action ?? ""}
+          surface={item.surface ?? "settings.section"}
+          label={item.label || undefined}
+        />
+      ))}
     </div>
   );
 }
@@ -618,14 +977,24 @@ function PluginSettingsPanel({ plugin }: { plugin: PluginMeta }) {
   const hasPages = contributions.some(
     (item) => item.plugin === plugin.id && item.page && !item.op,
   );
+  const hasPanels = contributions.some(
+    (item) => item.plugin === plugin.id && item.panel && item.action && !item.op,
+  );
   const hasCredentialSites = (plugin.credentialSites ?? []).length > 0;
-  if (!hasManifestSections && !hasPages && !hasCredentialSites) return null;
+  if (!hasManifestSections && !hasPages && !hasPanels && !hasCredentialSites) return null;
 
   return (
     <div className="space-y-4 border-t border-border/50 px-3.5 py-3">
       {hasManifestSections && <PluginSectionForm plugin={plugin} />}
       {hasCredentialSites && <CredentialSitesForm plugin={plugin} />}
-      <PluginSettingsPages plugin={plugin} />
+      <PluginSettingsPages
+        plugin={plugin}
+        divided={hasManifestSections || hasCredentialSites}
+      />
+      <PluginDeclarativePanels
+        plugin={plugin}
+        divided={hasManifestSections || hasCredentialSites || hasPages}
+      />
     </div>
   );
 }
@@ -719,6 +1088,7 @@ function PluginRowMenu({
             textValue={t("plugins.uninstall")}
             variant="danger"
           >
+            <Trash2 className="size-4" aria-hidden />
             <Label>{t("plugins.uninstall")}</Label>
           </Dropdown.Item>
         </Dropdown.Menu>
@@ -739,7 +1109,7 @@ function PluginRowMenu({
  * 停用后设置区与自动化动作一并消失 —— 这里只管界面，动作失效由后端 dispatch 保证。
  *
  * 来源徽章（契约 v2 §3）：已安装与发现两处都按后端 `tier`（安装时持久化）显示
- * 官方 / 社区 / 第三方；`transport`（打包方式）不再被当成来源。
+ * 官方 / 社区；社区插件再带「已审核 / 未审核」；`transport`（打包方式）不再被当成来源。
  *
  * 视觉上沿用设置页那张分区卡：整页一张卡，卡头左侧是页签、右侧是当前页签的操作，
  * 卡内每个插件是一个**细边框分组**（图标/名称/版本/说明 + 右侧开关与卸载）；启用且有
@@ -832,6 +1202,10 @@ export function PluginsSettings() {
   const [importUrl, setImportUrl] = useState("");
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  // 已安装分组展开状态（按插件 id 记，默认全部折叠）：卡头只保留图标、折叠箭头、名称/来源/版本/规格与右侧开关/菜单。
+  const [expandedPlugins, setExpandedPlugins] = useState<Record<string, boolean>>({});
+  const togglePluginCollapsed = (id: string) =>
+    setExpandedPlugins((prev) => ({ ...prev, [id]: !prev[id] }));
 
   // 权限词人话说明：优先用后端下发的中英说明，缺省回落 i18n 文案，再回落原始词。
   const describePermission = (
@@ -1739,7 +2113,6 @@ export function PluginsSettings() {
             ) : (
               <ul className="divide-y divide-border/40">
                 {resolutions.map((res) => {
-                  const Icon = pluginIcon(res.plugin?.icon);
                   const name = res.plugin?.name || res.member.id;
                   const memberInstalling =
                     busyHere && bundleBusy[item.id]?.memberId === res.member.id;
@@ -1762,7 +2135,10 @@ export function PluginsSettings() {
                           className="flex min-w-0 flex-1 items-start gap-2.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
                         >
                           <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                            <Icon className="size-3.5" aria-hidden />
+                            <PluginLogo
+                              icon={res.plugin?.icon}
+                              className="size-3.5"
+                            />
                           </span>
                           <span className="block min-w-0 flex-1">
                             <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -1798,7 +2174,10 @@ export function PluginsSettings() {
                       ) : (
                         <div className="flex min-w-0 flex-1 items-start gap-2.5">
                           <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                            <Icon className="size-3.5" aria-hidden />
+                            <PluginLogo
+                              icon={res.plugin?.icon}
+                              className="size-3.5"
+                            />
                           </span>
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -2125,7 +2504,6 @@ export function PluginsSettings() {
                       )}
                       <div className="space-y-3">
                   {plugins.map((plugin) => {
-                    const Icon = pluginIcon(plugin.icon);
                     // 卡片标题走插件字典（manifest 的可选 title：`{"$t":"key"}` 或字符串），缺省回落 name。
                     const cardTitle =
                       resolveText(plugin.title, {
@@ -2133,48 +2511,70 @@ export function PluginsSettings() {
                         plugin: plugin.id,
                         lang: pluginLang(i18n?.language),
                       }) || plugin.name;
+                    const collapsed = !expandedPlugins[plugin.id];
+                    const panelId = `plugin-panel-${plugin.id}`;
                     return (
-                      <div
+                      <section
                         key={plugin.id}
                         data-testid={`plugin-item-${plugin.id}`}
-                        className="rounded-lg border border-border/60"
+                        data-plugin-collapsed={collapsed ? "true" : "false"}
+                        className="overflow-hidden rounded-lg border border-border/60"
                       >
-                        {/* 卡头：图标 + 名称/版本/说明/错误 + 右侧开关与卸载 */}
-                        <div className="flex flex-wrap items-start justify-between gap-3 p-3.5">
-                          <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                            <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                              <Icon className="size-4" aria-hidden />
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                                <h3 className="text-sm font-medium text-foreground">
-                                  {cardTitle}
-                                </h3>
-                                <PluginTierChip tier={plugin.tier ?? plugin.source} />
-                                {plugin.version && (
-                                  <span className="text-[11px] tabular-nums text-muted-foreground/70">
-                                    v{plugin.version}
-                                  </span>
+                        {/* 分组卡头：图标盒 + 紧邻其右的折叠箭头 + 名称/来源/版本/规格；开关与卸载独立在右侧 */}
+                        <div className="flex flex-col transition-colors hover:bg-secondary/40 md:flex-row md:items-center md:gap-2 md:pr-4">
+                          <button
+                            type="button"
+                            aria-expanded={!collapsed}
+                            aria-controls={panelId}
+                            data-testid={`plugin-group-toggle-${plugin.id}`}
+                            onClick={() => togglePluginCollapsed(plugin.id)}
+                            className="flex w-full min-w-0 items-center justify-between gap-2 px-3.5 pb-2 pt-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 md:flex-1 md:px-4 md:py-3"
+                          >
+                            <span className="flex min-w-0 flex-1 items-center gap-2">
+                              <span
+                                data-slot="plugin-group-icon"
+                                className="flex size-7 shrink-0 items-center justify-center rounded-[8px] border border-border/60 bg-secondary/50 text-muted-foreground"
+                              >
+                                <PluginLogo
+                                  icon={plugin.icon}
+                                  className="size-4 object-contain"
+                                />
+                              </span>
+                              <ChevronDown
+                                data-slot="plugin-group-chevron"
+                                className={cn(
+                                  "size-4 shrink-0 text-muted-foreground transition-transform",
+                                  collapsed && "-rotate-90",
                                 )}
-                              </div>
+                                aria-hidden
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <span className="min-w-0 truncate text-[13px] font-semibold text-foreground">
+                                    {cardTitle}
+                                  </span>
+                                  <PluginTierBadges tier={plugin.tier} reviewed={plugin.reviewed} />
+                                  {plugin.version && (
+                                    <span className="shrink-0 rounded-full bg-secondary/70 px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums leading-4 text-muted-foreground">
+                                      v{plugin.version}
+                                    </span>
+                                  )}
+                                </span>
+                                <PluginSpecs
+                                  size={plugin.size}
+                                  builtin={plugin.builtin}
+                                  sdkVersion={plugin.sdkVersion}
+                                  minHostVersion={plugin.minHostVersion}
+                                  compatibility={plugin.compatibility}
+                                  className="mt-1"
+                                />
+                              </span>
+                            </span>
+                          </button>
 
-                              {plugin.description && (
-                                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                                  {plugin.description}
-                                </p>
-                              )}
-
-                              {/* 崩溃 / 起不来：宿主把原因写在 lastError 里，用户得一眼看见为什么点了没反应 */}
-                              {plugin.lastError && (
-                                <p className="mt-1 text-xs text-destructive">
-                                  {plugin.lastError}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* 开关常驻；卸载是破坏性操作，收进行尾「⋯」菜单，卡片上不再占一行按钮 */}
-                          <div className="flex shrink-0 items-start gap-1">
+                          {/* 开关常驻；卸载是破坏性操作，收进行尾「⋯」菜单。
+                              窄屏时操作区另起一行右对齐，避免把标题和规格挤成竖排 */}
+                          <div className="flex shrink-0 items-center justify-end gap-1 px-3.5 pb-2.5 md:px-0 md:pb-0">
                             <HeroSwitch
                               aria-label={plugin.name}
                               isSelected={plugin.enabled}
@@ -2201,21 +2601,45 @@ export function PluginsSettings() {
                           </div>
                         </div>
 
-                        {/* 授权开关（K0 · F3）：声明 ≠ 授权，逐条开/关；没声明任何能力就整块不出现 */}
-                        {/* key=plugin.id:epoch：换插件时整块重挂；权限确认允许后 epoch+1 重挂，摘要立刻变全开 */}
-                        <PluginGrantsPanel key={`${plugin.id}:${grantsEpoch}`} pluginId={plugin.id} />
+                        {/* 折叠只隐藏、不卸载：保留插件设置草稿、授权勾选与全局未保存提示注册。 */}
+                        <div id={panelId} hidden={collapsed} data-slot="plugin-group-body">
+                            {(plugin.description || plugin.lastError) && (
+                              <div className="space-y-1 border-t border-border/50 px-3.5 py-3 md:px-4">
+                                {plugin.description && (
+                                  <p className="text-xs leading-relaxed text-muted-foreground">
+                                    {plugin.description}
+                                  </p>
+                                )}
+                                {/* 崩溃 / 起不来：宿主把原因写在 lastError 里，用户得一眼看见为什么点了没反应 */}
+                                {plugin.lastError && (
+                                  <p className="text-xs text-destructive">
+                                    {plugin.lastError}
+                                  </p>
+                                )}
+                              </div>
+                            )}
 
-                        {/* 选项：启用且有设置段时直接接在分组内，用一条分隔线与卡头分开；
-                            段自身的标题/说明就是这组选项的标签，不再另加小标题或底色面板 */}
-                        {plugin.enabled && (
-                          <PluginSettingsPanel plugin={plugin} />
-                        )}
-                        <PluginTasksPanel pluginId={plugin.id} />
-                        {/* 同步源区块收进插件卡片内部：停用插件也按 permissions 渲染并给原因引导 */}
-                        {plugin.permissions?.includes(SYNC_SOURCE_KIND) && (
-                          <SyncSourcePluginSection plugin={plugin} />
-                        )}
-                      </div>
+{/* 授权开关（K0 · F3）：声明 ≠ 授权，逐条开/关；没声明任何能力就整块不出现 */}
+                            {/* key=plugin.id:epoch：换插件时整块重挂；权限确认允许后 epoch+1 重挂，摘要立刻变全开 */}
+                            <PluginGrantsPanel key={`${plugin.id}:${grantsEpoch}`} pluginId={plugin.id} />
+
+                            {/* 远程访问区块：停用插件也渲染，以便看到 disabled / unauthorized 状态；
+                                启停、授权、schema 表单仍由卡片既有区块负责，这里不重复 */}
+                            {plugin.permissions?.includes(REMOTE_ACCESS_PERMISSION) && (
+                              <PluginRemoteAccessSection plugin={plugin} />
+                            )}
+
+                            {/* 选项：启用且有设置段时直接接在分组内；段自身的标题/说明就是这组选项的标签 */}
+                            {plugin.enabled && (
+                              <PluginSettingsPanel plugin={plugin} />
+                            )}
+                            <PluginTasksPanel pluginId={plugin.id} />
+                            {/* 同步源区块收进插件分组内部：停用插件也按 permissions 渲染并给原因引导 */}
+                            {plugin.permissions?.includes(SYNC_SOURCE_KIND) && (
+                              <SyncSourcePluginSection plugin={plugin} />
+                            )}
+                        </div>
+                      </section>
                     );
                   })}
                       </div>
@@ -2266,7 +2690,11 @@ export function PluginsSettings() {
                         const local = installed.get(item.id);
                         const isInstalled = local !== undefined || item.installed;
                         const localVersion = local?.version ?? item.installedVersion;
-                        const Icon = pluginIcon(item.icon);
+                        const icon = local?.icon || item.icon;
+                        const incompatIssues = item.compatibility?.compatible === false
+                          ? item.compatibility.issues
+                          : undefined;
+                        const blocked = item.compatibility?.compatible === false;
                         return (
                           <div
                             key={item.id}
@@ -2284,14 +2712,17 @@ export function PluginsSettings() {
                           >
                             <div className="flex min-w-0 flex-1 items-start gap-2.5">
                               <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                                <Icon className="size-4" aria-hidden />
+                                <PluginLogo
+                                  icon={icon}
+                                  className="size-4 object-contain"
+                                />
                               </span>
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                                   <h3 className="text-sm font-medium text-foreground">
                                     {item.name}
                                   </h3>
-                                  <PluginTierChip tier={item.tier} />
+                                  <PluginTierBadges tier={item.tier} reviewed={item.reviewed} />
                                   {item.version && (
                                     <span className="text-[11px] tabular-nums text-muted-foreground/70">
                                       v{item.version}
@@ -2312,8 +2743,15 @@ export function PluginsSettings() {
                                     </span>
                                   )}
                                 </div>
+                                <PluginSpecs
+                                  size={item.size}
+                                  sdkVersion={item.sdkVersion}
+                                  minHostVersion={item.minHostVersion}
+                                  compatibility={item.compatibility}
+                                  className="mt-1"
+                                />
                                 {item.description && (
-                                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                                  <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
                                     {item.description}
                                   </p>
                                 )}
@@ -2332,6 +2770,16 @@ export function PluginsSettings() {
                                 <Button size="sm" variant="ghost" isDisabled>
                                   {t("plugins.market_installed")}
                                 </Button>
+                              ) : blocked ? (
+                                <CompatBlockedInstallButton
+                                  itemId={item.id}
+                                  label={
+                                    item.updateAvailable
+                                      ? t("plugins.market_update")
+                                      : t("plugins.market_install")
+                                  }
+                                  issues={incompatIssues}
+                                />
                               ) : (
                                 <Button
                                   size="sm"
@@ -2564,130 +3012,12 @@ export function PluginsSettings() {
         </AlertDialog.Backdrop>
       </AlertDialog>
 
-      {/* 启用前权限确认：首次启用 / 更新新增声明权限时弹出；允许后按声明全量授权并启用。 */}
-      <AlertDialog>
-        <Button className="hidden" aria-hidden />
-        <AlertDialog.Backdrop
-          isOpen={pendingConsent !== null}
-          onOpenChange={(open) => {
-            if (!open) setPendingConsent(null);
-          }}
-        >
-          <AlertDialog.Container>
-            <AlertDialog.Dialog className="max-w-lg">
-              <AlertDialog.Header>
-                <AlertDialog.Heading>
-                  {t("plugins.consent_title")}
-                </AlertDialog.Heading>
-              </AlertDialog.Header>
-              <AlertDialog.Body>
-                {pendingConsent && (
-                  <div className="space-y-3 text-sm text-muted-foreground">
-                    <p>
-                      {t("plugins.consent_name", { name: pendingConsent.name })}
-                    </p>
-                    {pendingConsent.grants.capabilityEntries.length > 0 && (
-                      <div>
-                        <div className="mb-1.5 text-xs font-medium text-foreground">
-                          {t("plugins.install_permissions")}
-                        </div>
-                        <ul className="space-y-1">
-                          {pendingConsent.grants.capabilityEntries.map((entry) => (
-                            <li
-                              key={entry.value}
-                              className="flex items-baseline justify-between gap-2"
-                            >
-                              <span className="text-foreground">
-                                {entry.unknown
-                                  ? t("plugin_grants.unknown")
-                                  : describePermission(
-                                      entry.value,
-                                      pendingConsent.grants.descriptions,
-                                    )}
-                              </span>
-                              <code className="text-[11px] text-muted-foreground">
-                                {entry.value}
-                              </code>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {pendingConsent.grants.hostEntries.length > 0 && (
-                      <div>
-                        <div className="mb-1.5 text-xs font-medium text-foreground">
-                          {t("plugins.install_hosts")}
-                        </div>
-                        <ul className="space-y-1">
-                          {pendingConsent.grants.hostEntries.map((entry) => (
-                            <li
-                              key={entry.value}
-                              className="flex items-baseline justify-between gap-2"
-                            >
-                              <span className="text-foreground">
-                                {entry.value === "*"
-                                  ? t("plugin_grants.wildcard_host")
-                                  : entry.value}
-                              </span>
-                              {entry.value === "*" && (
-                                <code className="text-[11px] text-muted-foreground">
-                                  {entry.value}
-                                </code>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {(pendingConsent.grants.replaceEntries ?? []).length > 0 && (
-                      <div>
-                        <div className="mb-1.5 text-xs font-medium text-foreground">
-                          {t("plugin_grants.replaces")}
-                        </div>
-                        <ul className="space-y-1">
-                          {(pendingConsent.grants.replaceEntries ?? []).map((entry) => (
-                            <li
-                              key={entry.value}
-                              className="flex items-baseline justify-between gap-2"
-                            >
-                              <span className="text-foreground">
-                                {entry.unknown
-                                  ? t("plugin_grants.unknown")
-                                  : t(`plugin_grants.replace_${entry.value}`)}
-                              </span>
-                              <code className="text-[11px] text-muted-foreground">
-                                {entry.value}
-                              </code>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    <p className="text-xs leading-relaxed">{t("plugins.consent_body")}</p>
-                  </div>
-                )}
-              </AlertDialog.Body>
-              <AlertDialog.Footer>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onPress={() => setPendingConsent(null)}
-                >
-                  {t("plugins.consent_cancel")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  isDisabled={busyId !== null}
-                  onPress={() => void confirmConsent()}
-                >
-                  {t("plugins.consent_confirm")}
-                </Button>
-              </AlertDialog.Footer>
-            </AlertDialog.Dialog>
-          </AlertDialog.Container>
-        </AlertDialog.Backdrop>
-      </AlertDialog>
+      <PluginConsentDialog
+        pending={pendingConsent}
+        busy={busyId !== null}
+        onConfirm={() => void confirmConsent()}
+        onClose={() => setPendingConsent(null)}
+      />
       {/* 插件详情：装之前先看 README。清单只给 readmeUrl，点开时按需拉取 */}
       <Modal>
         <Button className="hidden" aria-hidden />
@@ -2705,14 +3035,8 @@ export function PluginsSettings() {
                   {detailItem?.version && (
                     <span className="tabular-nums">v{detailItem.version}</span>
                   )}
+                  <PluginTierBadges tier={detailItem?.tier} reviewed={detailItem?.reviewed} />
                   {detailItem?.author && <span>{detailItem.author}</span>}
-                  {detailItem?.minHostVersion && (
-                    <span className="tabular-nums">
-                      {t("plugins.detail_requires_host", {
-                        version: detailItem.minHostVersion,
-                      })}
-                    </span>
-                  )}
                   {isSafeHref(detailItem?.homepage) && (
                     <a
                       href={detailItem.homepage}
@@ -2725,6 +3049,15 @@ export function PluginsSettings() {
                     </a>
                   )}
                 </div>
+                {detailItem && (
+                  <PluginSpecs
+                    size={detailItem.size}
+                    sdkVersion={detailItem.sdkVersion}
+                    minHostVersion={detailItem.minHostVersion}
+                    compatibility={detailItem.compatibility}
+                    className="mt-1"
+                  />
+                )}
               </Modal.Header>
               <Modal.Body>
                 <div className="max-h-[52vh] overflow-y-auto rounded-xl border border-border/50 bg-card/40 px-3.5 py-3">

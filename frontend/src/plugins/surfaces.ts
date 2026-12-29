@@ -11,6 +11,8 @@ export const SURFACES = [
   "entry.reader.toolbar",
   "entry.reader.body",
   "feed.contextmenu",
+  "folder.contextmenu",
+  "filter.contextmenu",
   "filter.editor.footer",
   "settings.section",
   "app.command",

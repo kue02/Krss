@@ -34,6 +34,17 @@ func (f *fakeCredentialService) LogoutSiteCookieAccounts(_ context.Context, _ st
 	return nil
 }
 
+func (f *fakeCredentialService) ListCredentialLibrary(_ context.Context) (service.CredentialLibraryView, error) {
+	return service.CredentialLibraryView{Sites: []service.CredentialLibrarySite{
+		{Site: "bilibili", Accounts: []service.CredentialLibraryAccount{{Site: "bilibili", ID: "ck_1", Label: "主号", Primary: true}}},
+		{Site: "zhihu", Accounts: []service.CredentialLibraryAccount{}},
+	}}, nil
+}
+
+func (f *fakeCredentialService) SetPrimaryCredentialAccount(_ context.Context, _, _ string) error {
+	return nil
+}
+
 // TestSiteCredentialHandler_GetReturnsFields GET /site-credentials/:site 响应同时带顶层 cookie 与完整 fields 字段表。
 func TestSiteCredentialHandler_GetReturnsFields(t *testing.T) {
 	e := newTestEcho()

@@ -74,7 +74,8 @@ import {
   type SidebarTarget,
 } from "@/hooks/useSidebarHotkeys";
 import { isRefreshInProgress, refreshFeeds, updateFeed as updateFeedApi, updateFolder as updateFolderApi } from "@/api";
-import { showToast } from "@/stores/toast-store";
+import { showToast, showKeyedToast } from "@/stores/toast-store";
+import { REFRESH_TOAST_KEY } from "@/stores/refresh-report-store";
 import { queryClient } from "@/lib/queryClient";
 import { requestEntriesHeadSync } from "@/lib/entries-head-sync";
 import type { AppearanceSettings } from "@/types/settings";
@@ -1024,7 +1025,8 @@ function SidebarImpl({
         queryClient.invalidateQueries({ queryKey: ["unreadCounts"] });
         queryClient.invalidateQueries({ queryKey: ["feeds"] });
         queryClient.invalidateQueries({ queryKey: ["refreshStatus"] });
-        showToast(
+        showKeyedToast(
+          REFRESH_TOAST_KEY,
           ids.length > 0
             ? t("entry.refreshing_n_feeds", { count: ids.length })
             : t("entry.refreshing_all"),
@@ -1401,6 +1403,7 @@ function SidebarImpl({
                               siteUrl={feed.siteUrl}
                       onRefresh={handleRefreshFeed}
                       iconPath={feed.iconPath}
+              iconBadgePath={feed.iconBadgePath}
                       unreadCount={displayCounts.get(feed.id) || 0}
                       isActive={isFeedSelected(feed.id)}
                       errorMessage={feed.errorMessage}
@@ -1429,6 +1432,7 @@ function SidebarImpl({
                             siteUrl={feed.siteUrl}
                     onRefresh={handleRefreshFeed}
                     iconPath={feed.iconPath}
+              iconBadgePath={feed.iconBadgePath}
                     unreadCount={displayCounts.get(feed.id) || 0}
                     isActive={isFeedSelected(feed.id)}
                     errorMessage={feed.errorMessage}
@@ -1697,6 +1701,7 @@ function FolderNode({
               siteUrl={feed.siteUrl}
               onRefresh={handleRefreshFeed}
               iconPath={feed.iconPath}
+              iconBadgePath={feed.iconBadgePath}
               unreadCount={unreadCounts.get(feed.id) || 0}
               isActive={isFeedSelected(feed.id)}
               errorMessage={feed.errorMessage}
@@ -1725,6 +1730,7 @@ function FolderNode({
             siteUrl={feed.siteUrl}
             onRefresh={handleRefreshFeed}
             iconPath={feed.iconPath}
+              iconBadgePath={feed.iconBadgePath}
             unreadCount={unreadCounts.get(feed.id) || 0}
             isActive={isFeedSelected(feed.id)}
             errorMessage={feed.errorMessage}

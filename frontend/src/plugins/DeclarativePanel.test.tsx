@@ -1,0 +1,373 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { PanelSpec } from "./declarative";
+import { PluginDeclarativePanel } from "./DeclarativePanel";
+import { resetPluginAreas } from "./useAreas";
+
+const mocks = vi.hoisted(() => ({
+  invokePluginAction: vi.fn(),
+  fetchPluginAreas: vi.fn(),
+  showToast: vi.fn(),
+  copyToClipboard: vi.fn(),
+}));
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: Record<string, unknown>) =>
+      options && "kind" in options ? `${key}:${String(options.kind)}` : key,
+    i18n: { language: "zh" },
+  }),
+}));
+
+vi.mock("@/stores/toast-store", () => ({
+  showToast: mocks.showToast,
+  copyToClipboard: mocks.copyToClipboard,
+}));
+
+vi.mock("./api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./api")>()),
+  invokePluginAction: mocks.invokePluginAction,
+  fetchPluginAreas: mocks.fetchPluginAreas,
+}));
+
+type Row = NonNullable<Extract<PanelSpec["sections"][number], { type: "linkList" }>["rows"]>[number];
+
+function panelSpec(rows: Row[]): Record<string, unknown> {
+  return {
+    sections: [
+      {
+        type: "form",
+        title: "新建分享",
+        description: "选择分享目标或订阅，生成只读链接。",
+        fields: [
+          {
+            key: "target",
+            type: "select",
+            label: "分享目标",
+            exclusiveGroup: "target",
+            default: "folder:7",
+            sections: [
+              { id: "views", label: "内容视图", options: [{ value: "view:article", label: "文章视图" }] },
+              {
+                id: "folders",
+                label: "订阅文件夹",
+                options: [{ value: "folder:7", label: "技术", depth: 0 }],
+              },
+            ],
+          },
+          {
+            key: "feeds",
+            type: "multiSelect",
+            label: "或按订阅分享",
+            exclusiveGroup: "target",
+            searchable: true,
+            default: [],
+            options: [
+              { value: "1", label: "少数派" },
+              { value: "2", label: "V2EX" },
+            ],
+          },
+          {
+            key: "expiryDays",
+            type: "select",
+            label: "有效期",
+            required: true,
+            default: "7",
+            options: [
+              { value: "7", label: "7 天" },
+              { value: "0", label: "永久" },
+            ],
+          },
+          { key: "webEnabled", type: "switch", label: "开放网页版", default: true },
+        ],
+        submit: {
+          action: "createLink",
+          label: "生成链接",
+          style: "primary",
+          surface: "settings.section",
+          params: { targetType: "folder", targetId: "7" },
+        },
+      },
+      {
+        type: "linkList",
+        title: "已有链接",
+        count: `${rows.length} 条`,
+        emptyTitle: "还没有分享链接",
+        emptyDescription: "用上面的表单生成第一条。",
+        rows,
+      },
+    ],
+    refresh: { action: "settingsPanel", label: "刷新", surface: "settings.section" },
+  };
+}
+
+function row(id: string, title: string, url: string): Row {
+  return {
+    key: id,
+    title,
+    badges: [
+      { label: "文件夹", tone: "neutral" },
+      { label: "有效", tone: "success" },
+    ],
+    meta: ["创建于 2026-12-29 10:00", "7 天后过期"],
+    links: [
+      { label: "网页", url: `${url}/web`, open: true },
+      { label: "JSON", url: `${url}/json` },
+    ],
+    actions: [
+      {
+        id: "revoke",
+        action: "revokeLink",
+        label: "撤销",
+        style: "danger",
+        surface: "settings.section",
+        params: { id },
+        confirm: "撤销后该公开链接立即失效，且不可恢复。",
+        confirmLabel: "确认撤销",
+        cancelLabel: "取消",
+      },
+    ],
+  };
+}
+
+function press(element: Element) {
+  fireEvent.mouseDown(element);
+  fireEvent.mouseUp(element);
+  fireEvent.click(element);
+}
+
+beforeEach(() => {
+  mocks.invokePluginAction.mockReset();
+  mocks.fetchPluginAreas.mockReset().mockResolvedValue({ areas: [], dictionaries: {}, capabilities: [] });
+  mocks.showToast.mockReset();
+  mocks.copyToClipboard.mockReset().mockResolvedValue(true);
+  resetPluginAreas();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("PluginDeclarativePanel · 设置卡片内嵌宿主面板", () => {
+  it("先骨架、拉 PanelSpec 后渲染表单+空态；无 iframe、无原生 select、无独立滚动容器", async () => {
+    let resolveSpec: (value: unknown) => void = () => {};
+    mocks.invokePluginAction.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSpec = resolve;
+      }),
+    );
+    const { container } = render(
+      <PluginDeclarativePanel plugin="demo" loadAction="settingsPanel" surface="settings.section" />,
+    );
+    expect(container.querySelector('[data-slot="plugin-panel-skeleton"]')).not.toBeNull();
+
+    await act(async () => {
+      resolveSpec({ kind: "panel", payload: panelSpec([]) });
+    });
+
+    expect(await screen.findByText("新建分享")).toBeTruthy();
+    expect(screen.getByText("已有链接")).toBeTruthy();
+    expect(screen.getByText("还没有分享链接")).toBeTruthy();
+    expect(screen.getByText("用上面的表单生成第一条。")).toBeTruthy();
+    // 全部宿主控件：0 个 iframe、0 个原生 select
+    expect(container.querySelectorAll("iframe")).toHaveLength(0);
+    expect(container.querySelectorAll("select")).toHaveLength(0);
+    // 面板自身不创建滚动容器，整页滚动交给设置抽屉
+    expect(container.querySelector(".overflow-y-auto,.overflow-auto")).toBeNull();
+    expect(container.querySelector('[data-slot="plugin-declarative-panel"]')?.className).not.toContain("overflow");
+  });
+
+  it("初始加载失败 → 行内错误 + 重试；重试成功后渲染面板", async () => {
+    mocks.invokePluginAction
+      .mockRejectedValueOnce(new Error("插件暂时不可用"))
+      .mockResolvedValueOnce({ kind: "panel", payload: panelSpec([]) });
+
+    const { container } = render(
+      <PluginDeclarativePanel plugin="demo" loadAction="settingsPanel" surface="settings.section" />,
+    );
+    expect(await screen.findByText("插件暂时不可用")).toBeTruthy();
+    const retry = screen.getByRole("button", { name: /plugin_area\.retry/i });
+    press(retry);
+
+    expect(await screen.findByText("新建分享")).toBeTruthy();
+    expect(mocks.invokePluginAction).toHaveBeenCalledTimes(2);
+    expect(container.querySelectorAll("select")).toHaveLength(0);
+  });
+
+  it("表单提交：校验通过后带隐藏 params/字段值调 createLink，成功后重置表单并重拉面板", async () => {
+    let rows: Row[] = [];
+    mocks.invokePluginAction.mockImplementation(async (_plugin: string, action: string) => {
+      if (action === "createLink") {
+        rows = [row("new-id", "技术", "https://krss.example/share/new-id")];
+        return {
+          kind: "linkResult",
+          payload: {
+            title: "分享链接已生成",
+            items: [{ label: "网页", url: "https://krss.example/share/new-id", open: true }],
+          },
+          message: "已生成分享链接",
+        };
+      }
+      return { kind: "panel", payload: panelSpec(rows) };
+    });
+
+    render(<PluginDeclarativePanel plugin="demo" loadAction="settingsPanel" surface="settings.section" />);
+    expect(await screen.findByText("还没有分享链接")).toBeTruthy();
+
+    press(screen.getByRole("button", { name: "生成链接" }));
+
+    await waitFor(() => expect(document.querySelector('[data-slot="plugin-panel-row"]')).not.toBeNull());
+    expect(mocks.invokePluginAction).toHaveBeenCalledWith(
+      "demo",
+      "createLink",
+      expect.objectContaining({
+        surface: "settings.section",
+        selection: {},
+        params: expect.objectContaining({
+          targetType: "folder",
+          targetId: "7",
+          target: "folder:7",
+          feeds: [],
+          expiryDays: "7",
+          webEnabled: true,
+        }),
+        lang: "zh",
+      }),
+    );
+    expect(mocks.showToast).toHaveBeenCalledWith("已生成分享链接");
+    // 提交后刷列表：settingsPanel 至少被调了 2 次（首载 + 提交后）
+    expect(
+      mocks.invokePluginAction.mock.calls.filter((call) => call[1] === "settingsPanel").length,
+    ).toBeGreaterThanOrEqual(2);
+    // 结果由宿主展示（此面板只负责刷新列表，不渲染插件 HTML）
+    expect(document.body.querySelector("iframe")).toBeNull();
+  });
+
+  it("表单提交失败：保留输入并显示行内错误 + 重试；重试成功", async () => {
+    let failOnce = true;
+    let rows: Row[] = [];
+    mocks.invokePluginAction.mockImplementation(async (_plugin: string, action: string) => {
+      if (action === "createLink") {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error("创建链接失败");
+        }
+        rows = [row("new-id", "技术", "https://krss.example/share/new-id")];
+        return { kind: "linkResult", payload: { title: "ok", items: [{ label: "JSON", url: "/share/new-id/json" }] } };
+      }
+      return { kind: "panel", payload: panelSpec(rows) };
+    });
+
+    render(<PluginDeclarativePanel plugin="demo" loadAction="settingsPanel" surface="settings.section" />);
+    await screen.findByText("还没有分享链接");
+
+    press(screen.getByRole("button", { name: "生成链接" }));
+    expect(await screen.findByText("创建链接失败")).toBeTruthy();
+
+    press(screen.getByRole("button", { name: /plugin_area\.retry/i }));
+    await waitFor(() => expect(document.querySelector('[data-slot="plugin-panel-row"]')).not.toBeNull());
+    expect(mocks.invokePluginAction.mock.calls.filter((call) => call[1] === "createLink")).toHaveLength(2);
+  });
+
+  it("列表：复制/打开、两段撤销确认（取消→确认）、刷新重拉、错误重试", async () => {
+    let rows: Row[] = [row("abc", "技术", "https://krss.example/share/abc")];
+    mocks.invokePluginAction.mockImplementation(async (_plugin: string, action: string) => {
+      if (action === "revokeLink") {
+        rows = [];
+        return { kind: "data", payload: {}, message: "已撤销分享链接" };
+      }
+      return { kind: "panel", payload: panelSpec(rows) };
+    });
+
+    const { container } = render(
+      <PluginDeclarativePanel plugin="demo" loadAction="settingsPanel" surface="settings.section" />,
+    );
+    expect(await screen.findByText("1 条")).toBeTruthy();
+    const rowEl = container.querySelector('[data-slot="plugin-panel-row"]');
+    expect(rowEl?.textContent).toContain("技术");
+    expect(screen.getByText("文件夹")).toBeTruthy();
+    expect(screen.getByText("有效")).toBeTruthy();
+
+    // 复制 JSON 链接
+    const copyButtons = screen.getAllByRole("button", { name: /plugin_area\.links\.copy/i });
+    press(copyButtons[1] as Element);
+    await waitFor(() =>
+      expect(mocks.copyToClipboard).toHaveBeenCalledWith(
+        "https://krss.example/share/abc/json",
+        "plugin_area.links.copied",
+        "actions.copy_failed",
+      ),
+    );
+    await screen.findByText("plugin_area.links.copied_short");
+
+    // 只有 open=true 的网页链接显示打开按钮
+    const openButtons = screen.getAllByRole("button", { name: /plugin_area\.links\.open_aria/i });
+    expect(openButtons).toHaveLength(1);
+
+    // 两段确认：先点「撤销」出确认条；取消不调接口
+    const revoke = screen.getByRole("button", { name: "撤销" });
+    press(revoke);
+    const confirmBox = container.querySelector('[data-slot="plugin-panel-confirm"]');
+    expect(confirmBox).not.toBeNull();
+    expect(confirmBox?.textContent).toContain("撤销后该公开链接立即失效，且不可恢复。");
+    press(screen.getByRole("button", { name: "取消" }));
+    expect(container.querySelector('[data-slot="plugin-panel-confirm"]')).toBeNull();
+    expect(mocks.invokePluginAction.mock.calls.some((call) => call[1] === "revokeLink")).toBe(false);
+
+    // 再点撤销 → 确认撤销
+    press(screen.getByRole("button", { name: "撤销" }));
+    press(screen.getByRole("button", { name: "确认撤销" }));
+    await waitFor(() => expect(screen.getByText("还没有分享链接")).toBeTruthy());
+    expect(mocks.invokePluginAction).toHaveBeenCalledWith(
+      "demo",
+      "revokeLink",
+      expect.objectContaining({ surface: "settings.section", params: { id: "abc" }, lang: "zh" }),
+    );
+    expect(mocks.showToast).toHaveBeenCalledWith("已撤销分享链接");
+
+    // 刷新按钮重拉 settingsPanel
+    const before = mocks.invokePluginAction.mock.calls.filter((call) => call[1] === "settingsPanel").length;
+    press(screen.getByRole("button", { name: /plugin_area\.panel\.refresh/i }));
+    await waitFor(() =>
+      expect(mocks.invokePluginAction.mock.calls.filter((call) => call[1] === "settingsPanel").length).toBe(
+        before + 1,
+      ),
+    );
+  });
+
+  it("刷新失败：保留旧列表并显示刷新错误 + 重试", async () => {
+    let failRefresh = false;
+    const rows: Row[] = [row("abc", "技术", "https://krss.example/share/abc")];
+    mocks.invokePluginAction.mockImplementation(async (_plugin: string, action: string) => {
+      if (action === "revokeLink") {
+        throw new Error("撤销失败");
+      }
+      if (failRefresh) {
+        failRefresh = false;
+        throw new Error("刷新失败");
+      }
+      return { kind: "panel", payload: panelSpec(rows) };
+    });
+
+    const { container } = render(
+      <PluginDeclarativePanel plugin="demo" loadAction="settingsPanel" surface="settings.section" />,
+    );
+    await waitFor(() => expect(container.querySelector('[data-slot="plugin-panel-row"]')).not.toBeNull());
+
+    // 撤销行内错误（不弹窗、不丢列表）
+    press(screen.getByRole("button", { name: "撤销" }));
+    press(screen.getByRole("button", { name: "确认撤销" }));
+    expect(await screen.findByText("撤销失败")).toBeTruthy();
+    expect(container.querySelector('[data-slot="plugin-panel-row"]')).not.toBeNull();
+
+    failRefresh = true;
+    press(screen.getByRole("button", { name: /plugin_area\.panel\.refresh/i }));
+    expect(await screen.findByText("刷新失败")).toBeTruthy();
+    // 旧列表仍在
+    expect(container.querySelector('[data-slot="plugin-panel-row"]')).not.toBeNull();
+
+    press(screen.getByRole("button", { name: /plugin_area\.retry/i }));
+    await waitFor(() => expect(screen.queryByText("刷新失败")).toBeNull());
+    expect(container.querySelector('[data-slot="plugin-panel-row"]')).not.toBeNull();
+  });
+});

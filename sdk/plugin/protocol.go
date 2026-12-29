@@ -29,6 +29,10 @@ const (
 	RouteCapabilities = "/capabilities/"
 	// RouteTasks 异步任务处理器入口（P4-3）：POST /tasks/<handler>，宿主 worker 后台调用。
 	RouteTasks = "/tasks/"
+	// RouteRemoteAccess 远程访问状态快照（remote.access）：GET /remote-access，插件返回 RemoteAccessStatus。
+	RouteRemoteAccess = "/remote-access"
+	// RoutePublic 匿名公开只读请求入口：POST /public（PublicHTTPRequest → PublicHTTPResponse）。
+	RoutePublic = "/public"
 )
 
 // 动作路由的第三段（/actions/<actionId>/<mode>）。
@@ -74,4 +78,6 @@ var ProtocolRoutes = []string{
 	RouteUI,
 	RouteCapabilities,
 	RouteTasks,
+	RouteRemoteAccess,
+	RoutePublic,
 }

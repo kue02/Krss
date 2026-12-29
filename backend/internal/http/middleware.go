@@ -11,6 +11,19 @@ import (
 	"krss/backend/pkg/logger"
 )
 
+// redactLogPath 对带一次性 token 的插件验证代理路径脱敏，避免日志泄露可复用会话 token。
+func redactLogPath(path string) string {
+	const prefix = "/api/plugin-login-verify/"
+	if strings.HasPrefix(path, prefix) {
+		rest := strings.TrimPrefix(path, prefix)
+		if rest == "" {
+			return path
+		}
+		return prefix + "***"
+	}
+	return path
+}
+
 // AuthCookieName is the name of the authentication cookie.
 const AuthCookieName = "krss_auth"
 
@@ -45,7 +58,7 @@ func RequestLoggerMiddleware() echo.MiddlewareFunc {
 					"resource", resource,
 					"result", result,
 					"method", req.Method,
-					"path", req.URL.Path,
+					"path", redactLogPath(req.URL.Path),
 					"status_code", status,
 					"duration_ms", latency.Milliseconds(),
 					"remote_ip", remoteIP,
@@ -58,7 +71,7 @@ func RequestLoggerMiddleware() echo.MiddlewareFunc {
 					"resource", resource,
 					"result", result,
 					"method", req.Method,
-					"path", req.URL.Path,
+					"path", redactLogPath(req.URL.Path),
 					"status_code", status,
 					"duration_ms", latency.Milliseconds(),
 					"remote_ip", remoteIP,
@@ -71,7 +84,7 @@ func RequestLoggerMiddleware() echo.MiddlewareFunc {
 					"resource", resource,
 					"result", result,
 					"method", req.Method,
-					"path", req.URL.Path,
+					"path", redactLogPath(req.URL.Path),
 					"status_code", status,
 					"duration_ms", latency.Milliseconds(),
 					"remote_ip", remoteIP,
@@ -242,8 +255,12 @@ func IsPluginUIAssetPath(path string) bool {
 	return tail == "" || strings.HasPrefix(tail, "/")
 }
 
-// pluginTokenPathID 从 /api/plugins/<id>/data[/...] 或 /api/plugins/<id>/net 里取出插件 id。
-// 这两条是插件进程凭自己的 token 能走的全部门（数据通道 + 宿主代抓），别的插件接口照旧要登录。
+// pluginTokenPathID 从插件进程凭自身 token 可访问的路径里取出插件 id：
+//   - /api/plugins/<id>/data[/...]（插件专属数据）
+//   - /api/plugins/<id>/net（宿主代抓）
+//   - /api/plugins/<id>/host/feeds|folders|filters|entries（通用宿主只读数据 API）
+//
+// 其它插件接口照旧必须登录态 JWT；这里只白名单上述路径，具体权限门由 handler/service 校验。
 func pluginTokenPathID(path string) (string, bool) {
 	rest, ok := strings.CutPrefix(path, "/api/plugins/")
 	if !ok {
@@ -252,6 +269,13 @@ func pluginTokenPathID(path string) (string, bool) {
 	// 宿主代抓：整条路径就是 /api/plugins/<id>/net（没有子路径）。
 	if id, ok := strings.CutSuffix(rest, "/net"); ok && id != "" && !strings.Contains(id, "/") {
 		return id, true
+	}
+	if id, tail, ok := strings.Cut(rest, "/host/"); ok && id != "" && !strings.Contains(id, "/") {
+		switch tail {
+		case "feeds", "folders", "filters", "entries":
+			return id, true
+		}
+		return "", false
 	}
 	id, tail, ok := strings.Cut(rest, "/data")
 	if !ok || id == "" || strings.Contains(id, "/") {

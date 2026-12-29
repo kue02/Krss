@@ -13,6 +13,7 @@
 //	POST /fetch-classifiers/:id     失败归类（{feed, statusCode, bodyHead, error} → {message}）
 //	POST /decorate                  正文装饰区间（DecorateRequest → {decorations}）
 //	POST /capabilities/:key         能力注册表派发（CapabilityRequest → CapabilityResult）
+//	POST /public                    匿名公开只读路由（PublicHTTPRequest → PublicHTTPResponse）
 //	GET  /ui/<rest>                 插件自带界面资源（56-26：实现 plugin.UIAssets 即可；
 //	                                bridge.js 由 SDK 自己发，插件不必带）
 //
@@ -51,7 +52,10 @@ func Serve(ctx context.Context, p plugin.Plugin) error {
 	}
 
 	// 进程启动期自限资源（rlimit；平台差异见 limits_unix.go / limits_windows.go）。
-	applyProcessLimits()
+	// 远程访问插件（实现 RemoteAccessProvider，或宿主注入 KRSS_PLUGIN_REMOTE_ACCESS=1）是长驻隧道进程：
+	// 跳过累计 CPU 与地址空间两项自限，保留 NOFILE / FSIZE（Linux 另保留 NPROC）。
+	_, remoteAccess := p.(plugin.RemoteAccessProvider)
+	applyProcessLimits(remoteAccess || strings.TrimSpace(os.Getenv("KRSS_PLUGIN_REMOTE_ACCESS")) == "1")
 
 	srv := &server{plugin: p, token: token, store: newFileSettings(socketPath)}
 	// 外部插件若实现了 SettingsReceiver，注入基于 settings.json 的设置存储，
@@ -132,6 +136,8 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc(plugin.RouteUI, s.uiAsset)
 	mux.HandleFunc(plugin.RouteCapabilities, s.capability)
 	mux.HandleFunc(plugin.RouteTasks, s.task)
+	mux.HandleFunc(plugin.RouteRemoteAccess, s.remoteAccess)
+	mux.HandleFunc(plugin.RoutePublic, s.publicHTTP)
 	return mux
 }
 
@@ -239,6 +245,8 @@ type metaResponse struct {
 	PipelineStages []stageOnly `json:"pipelineStages,omitempty"`
 	// I18n 插件自带字典（K0 · F1）；manifest 里有则以 manifest 为准（宿主信任边界在磁盘）。
 	I18n map[string]map[string]string `json:"i18n,omitempty"`
+	// RemoteAccess 插件实现了 RemoteAccessProvider（远程访问状态可查）。
+	RemoteAccess bool `json:"remoteAccess,omitempty"`
 }
 
 type actionMetaJSON struct {
@@ -274,6 +282,9 @@ func (s *server) meta(w http.ResponseWriter, _ *http.Request) {
 		Capabilities:   s.capabilities(),
 		CapabilityKeys: s.caps.Keys(),
 		I18n:           meta.I18n,
+	}
+	if _, ok := s.plugin.(plugin.RemoteAccessProvider); ok {
+		out.RemoteAccess = true
 	}
 	for _, action := range s.plugin.Actions() {
 		out.Actions = append(out.Actions, actionMetaJSON{ActionID: action.ID(), Label: action.Label(), Fields: action.Fields()})
@@ -607,7 +618,53 @@ func (s *server) capabilities() []string {
 	if _, ok := s.plugin.(plugin.OriginalSiteRenderer); ok {
 		caps = append(caps, "original-site")
 	}
+	if _, ok := s.plugin.(plugin.RemoteAccessProvider); ok {
+		caps = append(caps, "remote-access")
+	}
+	if _, ok := s.plugin.(plugin.PublicHTTPProvider); ok {
+		caps = append(caps, plugin.CapabilityPublicHTTP)
+	}
 	return caps
+}
+
+// remoteAccess GET /remote-access：插件实现 RemoteAccessProvider 时返回状态快照；
+// 没实现（或其它方法）分别回 404 / 405。宿主单次调用有 1–2s 超时，实现方只读内存快照。
+func (s *server) remoteAccess(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	provider, ok := s.plugin.(plugin.RemoteAccessProvider)
+	if !ok {
+		writeError(w, http.StatusNotFound, errors.New("远程访问未实现（插件没有实现 RemoteAccessProvider）"))
+		return
+	}
+	writeJSON(w, provider.RemoteAccess(r.Context()))
+}
+
+// publicHTTP POST /public：匿名公开只读请求（宿主按 manifest.publicRoutes 匹配并完成限流/安全头后转发）。
+// 插件实现 PublicHTTPProvider 才会注册可用；未实现 / 非 POST 分别回 404 / 405。
+func (s *server) publicHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	provider, ok := s.plugin.(plugin.PublicHTTPProvider)
+	if !ok {
+		writeError(w, http.StatusNotFound, errors.New("公开路由未实现（插件没有实现 PublicHTTPProvider）"))
+		return
+	}
+	var req plugin.PublicHTTPRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	resp, err := provider.ServePublic(r.Context(), req)
+	if err != nil {
+		writeJSON(w, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, resp)
 }
 
 // parseURLOrNil 解析 URL 字符串；空串 / 解析失败返回 nil（插件侧 Match* 需容忍 nil）。
@@ -635,6 +692,15 @@ func (s *server) feedIcon(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if rich, ok := s.plugin.(plugin.FeedIconWithBadgeProvider); ok {
+		res, err := rich.FeedIconWithBadge(r.Context(), body.Feed)
+		if err != nil {
+			writeJSON(w, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]string{"icon": res.Icon, "badgeIcon": res.BadgeIcon})
 		return
 	}
 	icon, err := provider.FeedIcon(r.Context(), body.Feed)

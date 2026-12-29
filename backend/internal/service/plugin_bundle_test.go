@@ -449,7 +449,7 @@ func TestFetchPluginMarkets_NamespacesThirdPartyBundleIDs(t *testing.T) {
 	require.Len(t, bundles, 2, "不同市场源的同 id 插件包都应保留")
 	require.Equal(t, "official", bundles[0].Tier)
 	require.Equal(t, "combo", bundles[0].ID)
-	require.Equal(t, "thirdparty", bundles[1].Tier)
+	require.Equal(t, "community", bundles[1].Tier, "非官方源统一归 community")
 	require.True(t, strings.HasPrefix(bundles[1].ID, "thirdparty:"), bundles[1].ID)
 	require.True(t, strings.HasSuffix(bundles[1].ID, ":combo"), bundles[1].ID)
 }

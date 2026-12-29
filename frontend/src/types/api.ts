@@ -60,9 +60,12 @@ export interface FeedSyncSource {
   pluginId: string;
   /** 同步源显示名（优先于 pluginId 展示） */
   label?: string;
-  /** 插件图标名（走宿主 PLUGIN_ICONS 映射；缺失/未知回落占位图标） */
+  /** 同步源插件图标地址（/api/plugin-icons/<id>；缺失或加载失败回落统一默认图标） */
   icon?: string;
 }
+
+/** 订阅级正文打开方式（三态枚举，null 表示跟随全局） */
+export type FeedArticleMode = "reader" | "rss" | "site";
 
 export interface Feed {
   id: string;
@@ -79,7 +82,9 @@ export interface Feed {
   autoSummary?: boolean | null;
   /** 订阅级质量打分覆盖（issue #12）：null/undefined = 跟随全局类型范围 */
   qualityAutoScore?: boolean | null;
-  /** 正文打开方式：true=阅读模式 false=原文 空=跟随全局（订阅级覆盖） */
+  /** 正文打开方式：reader=阅读模式 rss=显示RSS原文 site=原文网站 空=跟随全局（订阅级覆盖） */
+  articleMode?: FeedArticleMode | null;
+  /** 旧布尔字段（兼容旧备份/旧客户端）：readerMode=true 等价 articleMode=reader；读新字段优先 */
   readerMode?: boolean | null;
   /** R18 内容标记：该订阅的条目在列表/预览里会被整卡模糊（详情仍清晰） */
   isR18?: boolean;
@@ -88,6 +93,8 @@ export interface Feed {
   /** 订阅单独指定的一套代理（密码是掩码）；缺省 = 用全局那套 */
   proxyConfig?: ProxyOverrideConfig | null;
   iconPath?: string;
+  /** 订阅图标右下角小徽标（FeedIconWithBadgeProvider 插件提供，如 GitHub 头像的作者/项目头像徽标） */
+  iconBadgePath?: string;
   type: ContentType;
   etag?: string;
   lastModified?: string;

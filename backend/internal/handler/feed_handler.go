@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -127,6 +128,7 @@ type updateFeedURLRequest struct {
 type updateFeedAIRequest struct {
 	AutoTranslate    json.RawMessage `json:"autoTranslate"`
 	AutoSummary      json.RawMessage `json:"autoSummary"`
+	ArticleMode      json.RawMessage `json:"articleMode"`
 	ReaderMode       json.RawMessage `json:"readerMode"`
 	IsR18            json.RawMessage `json:"isR18"`
 	QualityAutoScore json.RawMessage `json:"qualityAutoScore"`
@@ -150,6 +152,27 @@ func parseTriStateBool(raw json.RawMessage) (service.TriStateBool, error) {
 	return service.SetTriState(v), nil
 }
 
+// parseTriStateString 把三态字符串枚举解析成 service.TriStateString：
+//   - 缺省（len==0）：Keep（保持原值）
+//   - 显式 null：Clear（清空覆盖 = 跟随全局）
+//   - "reader" / "rss" / "site"：Set（写入具体值）
+func parseTriStateString(raw json.RawMessage, valid func(string) bool) (service.TriStateString, error) {
+	if len(raw) == 0 {
+		return service.KeepTriStateString(), nil
+	}
+	if string(raw) == "null" {
+		return service.ClearTriStateString(), nil
+	}
+	var v string
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return service.KeepTriStateString(), err
+	}
+	if !valid(v) {
+		return service.KeepTriStateString(), fmt.Errorf("invalid value %q", v)
+	}
+	return service.SetTriStateString(v), nil
+}
+
 type deleteFeedsRequest struct {
 	IDs []string `json:"ids"`
 }
@@ -164,6 +187,7 @@ type feedResponse struct {
 	Description           *string `json:"description,omitempty"`
 	SummaryPromptReminder *string `json:"summaryPromptReminder,omitempty"`
 	IconPath              *string `json:"iconPath,omitempty"`
+	IconBadgePath         *string `json:"iconBadgePath,omitempty"`
 	Type                  string  `json:"type"`
 	ETag                  *string `json:"etag,omitempty"`
 	LastModified          *string `json:"lastModified,omitempty"`
@@ -172,6 +196,7 @@ type feedResponse struct {
 	UpdatedAt             string  `json:"updatedAt"`
 	AutoTranslate         *bool   `json:"autoTranslate,omitempty"`
 	AutoSummary           *bool   `json:"autoSummary,omitempty"`
+	ArticleMode           *string `json:"articleMode,omitempty"`
 	ReaderMode            *bool   `json:"readerMode,omitempty"`
 	// 代理覆盖（14 批）：inherit = 跟随文件夹链 → 全局；proxy / direct 是本条自己选的
 	ProxyMode string `json:"proxyMode"`
@@ -344,7 +369,7 @@ func (h *FeedHandler) Create(c echo.Context) error {
 		logger.Info("mcp feed created", "module", "handler", "action", "create", "resource", "feed", "result", "ok", "feed_id", created.ID, "mcp_server_id", serverID)
 		// MCP 建源落库后再按需补写 R18 标记（AddMCP 本身不接收 isR18）。
 		if req.IsR18 != nil && *req.IsR18 != created.IsR18 {
-			updated, err := h.service.UpdateAIOverrides(c.Request().Context(), created.ID, service.KeepTriState(), service.KeepTriState(), service.KeepTriState(), service.SetTriState(*req.IsR18), service.KeepTriState())
+			updated, err := h.service.UpdateAIOverrides(c.Request().Context(), created.ID, service.KeepTriState(), service.KeepTriState(), service.KeepTriStateString(), service.SetTriState(*req.IsR18), service.KeepTriState())
 			if err != nil {
 				logger.Error("mcp feed r18 update failed", "module", "handler", "action", "create", "resource", "feed", "result", "failed", "feed_id", created.ID, "error", err)
 				return writeServiceError(c, err)
@@ -688,7 +713,7 @@ func (h *FeedHandler) MergeInto(c echo.Context) error {
 // 每个字段三态：缺省=保持原值（不修改）；显式 null=清空覆盖（跟随全局）；true/false=写入。
 //
 // @Summary Update feed AI overrides
-// @Description Per-feed override for auto translate / auto summary / reader mode / quality score / R18 (omitted = keep, null = follow global)
+// @Description Per-feed override for auto translate / auto summary / article mode / quality score / R18 (omitted = keep, null = follow global)
 // @Tags feeds
 // @Accept json
 // @Param id path int true "Feed ID"
@@ -712,9 +737,25 @@ func (h *FeedHandler) UpdateAIOverrides(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid autoSummary"})
 	}
-	readerMode, err := parseTriStateBool(req.ReaderMode)
+	articleMode, err := parseTriStateString(req.ArticleMode, model.IsValidArticleMode)
 	if err != nil {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid readerMode"})
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid articleMode"})
+	}
+	// 兼容旧客户端：只传 legacy readerMode 时换算成 articleMode；两者同时存在以 articleMode 为准。
+	if !articleMode.Set && len(req.ReaderMode) > 0 {
+		legacy, err := parseTriStateBool(req.ReaderMode)
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid readerMode"})
+		}
+		switch {
+		case !legacy.Set:
+		case legacy.Value == nil:
+			articleMode = service.ClearTriStateString()
+		case *legacy.Value:
+			articleMode = service.SetTriStateString(model.ArticleModeReader)
+		default:
+			articleMode = service.SetTriStateString(model.ArticleModeRSS)
+		}
 	}
 	isR18, err := parseTriStateBool(req.IsR18)
 	if err != nil {
@@ -724,7 +765,7 @@ func (h *FeedHandler) UpdateAIOverrides(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid qualityAutoScore"})
 	}
-	feed, err := h.service.UpdateAIOverrides(c.Request().Context(), id, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore)
+	feed, err := h.service.UpdateAIOverrides(c.Request().Context(), id, autoTranslate, autoSummary, articleMode, isR18, qualityAutoScore)
 	if err != nil {
 		logger.Error("feed ai overrides update failed", "module", "handler", "action", "update", "resource", "feed", "result", "failed", "feed_id", id, "error", err)
 		return writeServiceError(c, err)
@@ -1035,6 +1076,7 @@ func toFeedResponse(feed model.Feed) feedResponse {
 		Description:           feed.Description,
 		SummaryPromptReminder: feed.SummaryPromptReminder,
 		IconPath:              feed.IconPath,
+		IconBadgePath:         feed.IconBadgePath,
 		Type:                  feed.Type,
 		ETag:                  feed.ETag,
 		LastModified:          feed.LastModified,
@@ -1042,6 +1084,7 @@ func toFeedResponse(feed model.Feed) feedResponse {
 		CreatedAt:             feed.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt:             feed.UpdatedAt.UTC().Format(time.RFC3339),
 		AutoTranslate:         feed.AutoTranslate,
+		ArticleMode:           feed.ArticleMode,
 		ReaderMode:            feed.ReaderMode,
 		AutoSummary:           feed.AutoSummary,
 		ProxyMode:             service.ProxyModeToString(feed.ProxyMode),

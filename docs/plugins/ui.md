@@ -1,10 +1,10 @@
 # 界面贡献、视图与沙箱 bridge v2
 
-插件可以往 11 个固定挂点插入界面项，也可以注册整个视图页面。外部插件在 `plugin.json` 的 `contributions` / `views` 里声明；编译进二进制的插件实现 `ContributionsProvider` / `ViewProvider` 后由宿主聚合，两者走同一套结构。
+插件可以往 13 个固定挂点插入界面项，也可以注册整个视图页面。外部插件在 `plugin.json` 的 `contributions` / `views` 里声明；编译进二进制的插件实现 `ContributionsProvider` / `ViewProvider` 后由宿主聚合，两者走同一套结构。
 
 沙箱页面与宿主之间的 postMessage 协议当前为 **bridge v2**：`krss.version === 2`，与宿主 `BRIDGE_VERSION = 2`（`frontend/src/plugins/bridge.ts`）对齐。SDK 脚本在 `sdk/ui/bridge.js`，不引依赖、不给插件塞构建链，`<script src="./bridge.js">` 之后直接用 `window.krss`。
 
-## 11 个挂点（surface）
+## 13 个挂点（surface）
 
 | Surface | 位置 |
 | --- | --- |
@@ -13,6 +13,8 @@
 | `entry.reader.toolbar` | 阅读器工具栏 |
 | `entry.reader.body` | 阅读器正文浮动条 |
 | `feed.contextmenu` | 订阅源右键菜单 |
+| `folder.contextmenu` | 文件夹右键菜单（`selection.folderId`；渲染在宿主删除组之上） |
+| `filter.contextmenu` | 智能文件夹右键菜单（`selection.filterId`；渲染在宿主删除组之上） |
 | `filter.editor.footer` | 过滤规则编辑器底部 |
 | `settings.section` | 设置弹窗插件页 |
 | `app.command` | 设置 → 插件（已安装）页顶部「插件命令」区 |
@@ -20,12 +22,12 @@
 | `entry.detail.footer` | 条目详情页底部富面板（沙箱 iframe，不是按钮） |
 | `feed.edit` | 订阅编辑弹窗富面板（沙箱 iframe，不是按钮） |
 
-前 9 个是「按钮 / 菜单项」，点下去走 `action` → `Invoke`；其中 `settings.section` 也可声明为**富面板**（见下）。`entry.detail.footer` / `feed.edit` 固定是**富面板**：贡献带 `page` 指向插件自带的 HTML，宿主渲染成 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` 的 iframe，不带 `action`。`page` 只允许出现在 `entry.detail.footer`、`settings.section` 与 `feed.edit` 三个挂点，塞进别的挂点（或 `feed.edit` 上不带 `page` 的动作类贡献）会被宿主丢弃并留一条 warn。富面板还要求插件声明 `ui:custom` 权限。
+以上 12 个普通挂点是「按钮 / 菜单项」，点下去走 `action` → `Invoke`；其中 `settings.section` 也可声明为**富面板**或**宿主声明式面板**（见下）。`entry.detail.footer` / `feed.edit` 固定是**富面板**：贡献带 `page` 指向插件自带的 HTML，宿主渲染成 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` 的 iframe，不带 `action`。`page` 只允许出现在 `entry.detail.footer`、`settings.section` 与 `feed.edit` 三个挂点，塞进别的挂点（或 `feed.edit` 上不带 `page` 的动作类贡献）会被宿主丢弃并留一条 warn。`page` 富面板还要求插件声明 `ui:custom` 权限；`settings.section` 的宿主声明式面板（`"panel": true` + `action`）不需要 `ui:custom`，不加载 iframe，由宿主用 HeroUI 原生控件直接渲染。
 
 十一个挂点前端都已接上渲染：
 
-- `entry.contextmenu` / `feed.contextmenu` / `entry.reader.toolbar` / `entry.reader.body` / `entry.list.toolbar` / `filter.editor.footer` → 右键菜单项 / 工具栏按钮（`PluginSlot`）。
-- `settings.section` → 「设置 → 插件」里该插件的设置区：带 `page` 的渲染成沙箱面板（按 `order` 排序），不带 `page` 的交给动作机制。
+- `entry.contextmenu` / `feed.contextmenu` / `folder.contextmenu` / `filter.contextmenu` / `entry.reader.toolbar` / `entry.reader.body` / `entry.list.toolbar` / `filter.editor.footer` → 右键菜单项 / 工具栏按钮（`PluginSlot`）。
+- `settings.section` → 「设置 → 插件」里该插件的设置区：带 `panel: true` + `action` 的渲染成宿主声明式内嵌面板（按 `order` 排序，位于该插件授权区下方，无 iframe/独立滚动容器）；带 `page` 的渲染成沙箱面板；其余交给动作机制。
 - `app.command` → 「设置 → 插件 · 已安装」页顶部的「插件命令」区（应用级命令，无需选中对象）。
 - `view.toolbar` → 条目列表工具栏，接在宿主按钮之后（应用级动作，`selection` 传空）。
 - `entry.detail.footer` → 条目详情页底部富面板。
@@ -56,7 +58,7 @@
 | `surface` | 上表之一；不支持的值会被宿主丢弃 |
 | `op` | 可选操作标记；UI 用来区分同 surface 的不同行为 |
 | `target` | 可选目标 |
-| `action` | 交给插件 `Invoke` 的动作 id；富面板（带 `page`）不用填 |
+| `action` | 交给插件 `Invoke` 的动作 id；富面板（带 `page`）不用填；宿主声明式面板（`panel: true`）必填，作为首次拉取 `PanelSpec` 的加载动作 |
 | `label` | 显示文字 |
 | `icon` | 图标名（宿主图标白名单） |
 | `group` | 分组 |
@@ -65,11 +67,17 @@
 | `selection` | `none` / `single` / `multi`，缺省 `none` |
 | `refresh` | 调用成功后前端失效哪些缓存 |
 | `page` | 富面板的 HTML 入口（相对 `/api/plugins/<id>/ui/`），只能配 `entry.detail.footer`、`settings.section` 与 `feed.edit` |
+| `panel` | 布尔值，仅 `settings.section`：声明为宿主声明式内嵌面板（配合 `action`，与 `page` 互斥、且不能带 `op`）；宿主调 `action` 取 `kind: "panel"` 的 `PanelSpec` 渲染表单/链接列表，不用 `ui:custom`、不渲染 iframe |
 | `order` | 可选排序；同一挂点内按升序排列（`settings.section` 的富面板用它定先后） |
+| `height` | 可选，仅 `settings.section` 富面板：建议 iframe 高度（px）；宿主收敛到 240–720，缺省 420 |
 | `match` | 主机后缀匹配（如 `bilibili.com`，可用逗号写多个 `youtube.com,youtu.be`）；前端取当前条目 URL 的 hostname，等于后缀或以 `.`+后缀结尾才命中（`evil-bilibili.com` 不算）；空 = 不限制。只对富面板有意义 |
 | `matchSpec` | 对象匹配谓词 `{types?, feedIds?, hosts?}`（与 `match` 二选一；`matchSpec` 优先）。三个维度同时满足才命中，空维度不限：`types` 内容类型白名单（article/picture/notification/social/video），`feedIds` 订阅源白名单，`hosts` 主机后缀白名单。旧字符串 `match` 仍被归一为 `{hosts: […]}` |
 
-`plugin` 与 `permissions` 两个字段由宿主注入，插件不要填。宿主丢弃贡献项时会打一条 warn 日志（`reason` 说明是未知 surface、空 id、富面板塞进按钮挂点、没声明 `ui:custom`、普通挂点缺 `action`，还是同 surface 内 id 重复）。
+`plugin` 与 `permissions` 两个字段由宿主注入，插件不要填。宿主丢弃贡献项时会打一条 warn 日志（`reason` 说明是未知 surface、空 id、富面板塞进按钮挂点、没声明 `ui:custom`、`panel` 挂到非 `settings.section` 或同时带 `page`/`op`/缺 `action`、普通挂点缺 `action`，还是同 surface 内 id 重复）。
+
+### 宿主声明式 UI（不写 HTML 的首选路径）
+
+动作返回 `kind: "formModal"` / `"linkResult"` / `"panel"` 时，宿主用原生 HeroUI 控件渲染动态表单模态框、链接结果模态框和设置卡片内嵌面板；插件只交纯 JSON 声明（字段/选项/链接/动作），不传 HTML/JS/CSS。协议与字段见 [protocol.md](protocol.md) 的「声明式宿主 UI」一节。宿主声明式表单下拉使用 HeroUI 同款弹层/分组/多选控件，界面内不出现原生 `<select>`；可搜索多选把搜索框放在弹层顶部并随关闭重置，弹层按视口固定定位（移动端自动贴合视口），打开时 Esc 只关闭当前下拉、不关设置抽屉或插件弹框；`settings.section` 的 `panel: true` 贡献在设置卡片授权区下方内嵌渲染，整页只有设置抽屉一层滚动。
 
 ## View
 
@@ -119,7 +127,7 @@
 <script>
   krss.ready();
   krss.onInit(function (init) {
-    // init = {version, pluginId, permissions, locale, theme, entry?, feed?, view?}
+    // init = {version, pluginId, permissions, locale, theme, baseUrl, entry?, feed?, view?, context?}
     const theme = krss.theme();
   });
   krss.onTheme(function (theme) {
@@ -150,6 +158,7 @@
 | `krss.onEvent(fn)` | `fn(payload)` | — | 收宿主主动事件（`host:event`）；当前宿主只推主题/语言变化，预留 selection 等事件 |
 | `krss.onTheme(fn)` | `fn(themeVars)` | — | 订阅主题变化；`host:init` 与 `host:theme` 到达时都会回调一次；已 init 再注册也立刻拿到当前主题 |
 | `krss.theme()` | — | `{变量名: 值}` | 当前主题 CSS 变量；未 init 时给空对象，调用方 `??` 兜底 |
+| `krss.close()` | — | — | 请求宿主关闭承载当前页面的模态框（动作返回 `pageModal` 时有效；设置页等无模态框场景忽略） |
 
 ### 插件数据（`data`）
 
@@ -166,12 +175,15 @@
 | --- | --- | --- | --- |
 | `krss.settings.get()` | — | `Promise<{key: value}>`（本插件全部设置，值为字符串） | `settings` |
 | `krss.settings.set(key, value)` | `key` 非空；`value` 字符串原样存，对象由 bridge JSON 序列化 | `Promise<{key: value}>` | `settings` |
-| `krss.credentials.get(site)` | `site` 非空字符串 | `Promise<{field: value}>`（没填过/站点未声明给空对象） | `settings` |
-| `krss.credentials.set(site, values)` | `site` 非空字符串；`values` 为 `{field: 值}`，空串 = 删该字段 | `Promise<{field: value}>` | `settings` |
+| `krss.credentials.get(site)` | `site` 非空字符串 | `Promise<{field: value}>`（没填过/站点未声明给空对象；多账号未选择时宿主先弹选账号弹层） | `credentials` |
+| `krss.credentials.set(site, values)` | `site` 非空字符串；`values` 为 `{field: 值}`，空串 = 删该字段 | `Promise<{field: value}>` | `credentials` |
+| `krss.loginVerify.createSession(descriptor)` | `descriptor` 结构见 manifest `credentialSites`（`actionId` / `origin` / `entryPath` / `allowedPathPrefixes` / `successTexts` / `resumeActionId` / `params`） | `Promise<{token, url, expiresAt}>`（短期代理会话，iframe 加载 `url`） | `credentials` |
+| `krss.loginVerify.resume(token)` | `token` 非空（`createSession` 返回的会话 token） | `Promise<InvokeResult>`（验证完成后续扫，返回新二维码 `qr` 首屏） | `credentials` |
 
 - `settings.*` 与「设置 → 插件」里那张卡片共用同一份值（键 `plugin.<id>.<key>`）。
-- 凭证按站点存、跨插件共享；插件只能读写 `manifest.credentialSites` 声明过的站点，未声明站点宿主拒绝。凭证读写与设置共用 `settings` 门。
-- 统一凭证层只存 `site → 字段值`（规范键 `site.<site>.credentials`，JSON 字段表，空串 = 删该字段）；多个插件声明同一站点时共享同一份字段值。账号列表、主账号标记、昵称头像等账号元数据属于宿主收藏模块自有模型，不在凭证层，插件凭据接口也不暴露、不依赖它们。
+- 凭证按站点存、跨插件共享；插件只能读写 `manifest.credentialSites` 声明过的站点，未声明站点宿主拒绝。凭证读写与内嵌登录验证都要 manifest 声明 `credentials` 权限并获授（旧 `settings` 权限不再放行）。
+- 统一凭证库按站点一对多保存账号（同一站点可保存多个登录账号，带一个默认账号）；收藏登录、评论插件、播放器与设置页共用同一份。多个插件声明同一站点时共享字段真值；插件自己可以选使用哪个账号（选过则用所选账号 cookie，未选用站点默认账号；多账号且未选时宿主弹层选一次并持久化）。
+- 内嵌登录安全验证（`krss.loginVerify.*`）只在扫码弹窗内用 sandbox iframe 加载宿主代理页（`sandbox="allow-scripts allow-forms allow-popups"`，不给 `allow-same-origin`），绝不打开新标签页；验证页检测成功文案后 `postMessage({type:"krss-login-verified", token})`，宿主只认当前 iframe 且 token 匹配后自动续扫。
 
 ### 条目 / 订阅源 / 面板（`entries` / `feeds` / `panels`）
 
@@ -224,14 +236,15 @@ bridge 每条消息对应的权限门（宿主 `frontend/src/plugins/bridge.ts`�
 | --- | --- | --- | --- |
 | `data.get/set/list/remove` | `plugin:data.*` | `data` | `permission denied: data` |
 | `settings.get/set` | `plugin:settings.*` | `settings` | `permission denied: settings` |
-| `credentials.get/set` | `plugin:credentials.*` | `settings` | `permission denied: settings` |
+| `credentials.get/set` | `plugin:credentials.*` | `credentials` | `permission denied: credentials` |
+| `loginVerify.createSession/resume` | `plugin:loginVerify.*` | `credentials` | `permission denied: credentials` |
 | `entries.get` | `plugin:entries.get` | `entries:read` 或 `entries:full` | `permission denied: entries:read` |
 | `entries.query` | `plugin:entries.query` | `entries:read` 或 `entries:full` | `permission denied: entries:read` |
 | `panels.list` | `plugin:panels.list` | `entries:read` 或 `entries:full` | `permission denied: entries:read` |
 | `feeds.list` | `plugin:feeds.list` | `feeds:read` 或 `feeds:write` | `permission denied` |
 | `net.get` | `plugin:net.get` | `network` | `permission denied: network` |
 | `actions.invoke` | `plugin:actions.invoke` | 无（限本插件声明动作） | 非本插件动作回 `unknown action` |
-| `ui.toast` / `ui.confirm` / `navigate` | `plugin:ui.toast` / `plugin:ui.confirm` / `plugin:navigate` | 无 | — |
+| `ui.toast` / `ui.confirm` / `ui.close` / `navigate` | `plugin:ui.toast` / `plugin:ui.confirm` / `plugin:ui.close` / `plugin:navigate` | 无 | — |
 
 `ui:custom` 不对应某条 bridge 消息：它是「能不能访问 `/api/plugins/<id>/ui/*` 沙箱资源、能不能注册 custom 视图」的入口门。
 
@@ -246,6 +259,8 @@ plugin:settings.get                  {id}
 plugin:settings.set                  {id, key, value}
 plugin:credentials.get               {id, site}
 plugin:credentials.set                {id, site, values}
+plugin:loginVerify.createSession      {id, descriptor}
+plugin:loginVerify.resume             {id, token}
 plugin:entries.get                   {id, entryId}
 plugin:entries.query                 {id, filter?, limit?, offset?}
 plugin:feeds.list                    {id}
@@ -254,6 +269,7 @@ plugin:actions.invoke                {id, actionId, params?}
 plugin:net.get                       {id, url, method?, headers?, body?}
 plugin:ui.toast                      {message}
 plugin:ui.confirm                    {id, title, body}
+plugin:ui.close                      {}（请求宿主关闭承载页面模态框）
 plugin:navigate                      {viewId? | entryId?}
 plugin:export                        {id}（保留桩：当前一律回 error，导出仍由宿主接管）
 ```
@@ -263,7 +279,7 @@ plugin:export                        {id}（保留桩：当前一律回 error，
 ### 宿主 → 插件
 
 ```text
-host:init                            {version, pluginId, permissions, locale, theme, entry?, feed?, view?}
+host:init                            {version, pluginId, permissions, locale, theme, baseUrl, entry?, feed?, view?, context?}
 host:theme                           {theme}
 host:event                           {type: "theme", theme, locale}（主题/语言变化；后续可带 selection 等事件）
 host:data.result                     {id, value?, error?}
@@ -276,6 +292,7 @@ host:confirm.result                  {id, confirmed, error?}
 host:settings.result                 {id, values?, error?}
 host:net.result                      {id, status?, headers?, body?, error?}
 host:credentials.result               {id, values?, error?}
+host:loginVerify.result               {id, session?, result?, error?}
 host:export.result                    {id, error?}
 ```
 
@@ -284,11 +301,13 @@ host:export.result                    {id, error?}
 - `version`：宿主协议版本（2）；
 - `pluginId`：宿主给这个插件的 id；
 - `permissions`：宿主下发的权限词数组（缺省空数组）；
+- `baseUrl`：宿主当前对外 origin（`window.location.origin`，无尾斜杠），供插件拼完整分享 URL；取不到为空串；
 - `locale`：界面语言（缺省 `zh`）；
 - `theme`：`{变量名: 值}` 主题 CSS 变量；
 - `entry?`：当前条目身份 `{id, title?, url?, feedId?}`（正文不在这里）；
 - `feed?`：当前订阅身份 `{id, title?, url?, type?}`（`feed.edit` 弹窗面板上下文；订阅细节不在 init 里，需要时按权限走 bridge 拉取）；未传时该字段不出现；
-- `view?`：当前自定义视图 `{id, title?}`。
+- `view?`：当前自定义视图 `{id, title?}`；
+- `context?`：页面模态框（动作返回 `kind: "pageModal"`）交给页面的通用上下文对象，原样注入；其他场景不出现。
 
 ## 初始化时序与事件
 

@@ -219,6 +219,11 @@ interface UISettings {
    * 对所有桌面视图生效：经典三栏、两栏（hideList）、覆盖（coverList）与内联（inlineContent）。
    */
   contentPanelBackground: boolean;
+  /**
+   * 文章阅读进度条（issue #31，默认开 = 现状）：
+   * 关掉后正文工具栏下方不再渲染进度条。
+   */
+  readingProgressBar: boolean;
   /** 视图切换器样式（见 ViewSwitcherStyle）：桌面侧栏与移动端底栏共用。 */
   viewSwitcherStyle: ViewSwitcherStyle;
   /** 视图切换放不下时的排布方式（见 ViewSwitcherOverflow）：横滑、挤压或换行（仅桌面经典样式）。 */
@@ -1028,6 +1033,8 @@ export const defaultUISettings: UISettings = {
   sidebarVisible: true,
   // 内容区白色卡片底：默认开 = 现状；关掉只把背景改透明，阴影保留
   contentPanelBackground: true,
+  // 阅读进度条：默认开 = 现状
+  readingProgressBar: true,
   // 视图切换器：默认经典（分段胶囊 / 贴底通栏）
   viewSwitcherStyle: "classic",
   // 视图切换放不下：默认换行（自动换行多行，全部可见）

@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -80,6 +81,8 @@ type PluginService interface {
 	DeleteDataCollection(ctx context.Context, pluginID, collection string, entryID int64) error
 	// DeleteOrphanPluginData 清理已删条目残留的条目级插件数据（P4-1 级联，内部口径）。
 	DeleteOrphanPluginData(ctx context.Context) (int64, error)
+	// RemoteAccessList 聚合全部声明 remote.access 的插件及其隧道状态（按 pluginId 排序）。
+	RemoteAccessList(ctx context.Context) (RemoteAccessListResult, error)
 }
 
 type pluginService struct {
@@ -103,15 +106,21 @@ type pluginService struct {
 	net *PluginNetService
 	// netClientFactory 代抓的出网客户端工厂（与 RSS 抓取同一套代理配置，含智能档）。
 	netClientFactory *network.ClientFactory
+	// sizeCache 已安装插件目录静态占用缓存（key=插件目录，value=pluginSizeCacheEntry，按目录 mtime 失效）。
+	sizeCache sync.Map
 	// 插件市场（P3）：registry.json 地址与 HTTP 客户端，nil 用默认/环境变量。
 	marketURL    string
 	marketClient *http.Client
 	market       marketCache
-	// topicURL GitHub topic 发现（P5，社区插件）。空=默认接口；"off"=关闭。
+	// reviewed 审核清单实例级缓存（按实例隔离；互斥锁保证并发安全，见 plugin_review.go）。
+	reviewedMu    sync.Mutex
+	reviewedCache *reviewedList
+	// topicURL GitHub topic 发现（社区插件仓）。空=默认接口；"off"=关闭。
 	topicURL string
-	// bundleRawBase 社区插件包（krss-plugin topic 仓库根 bundle.json）的 raw 基地址。
-	// 空 = 默认 GitHub raw；测试可覆盖。仅用于发现，不用于信任下载。
-	bundleRawBase string
+	// marketRawBase 社区 topic 仓原始文件根地址（显式配置；缺省再回退环境变量 KRSS_PLUGIN_RAW_BASE，
+	// 最后回退 raw.githubusercontent.com；测试 / 自建 GitHub 镜像可覆盖）。
+	// 社区仓 registry.json 与仓库根 bundle.json 探测共用这套基地址。
+	marketRawBase string
 	// importedMu 保护 importedCache：按 URL 缓存导入插件包的解析结果（成功/失败都缓存短暂）。
 	importedMu    sync.Mutex
 	importedCache map[string]importedBundleCacheEntry
@@ -142,6 +151,14 @@ type pluginService struct {
 	providers ProviderService
 	// pipeline 流水线编排器（P4-5）。nil = 不跑流水线阶段。
 	pipeline *PipelineRunner
+	// hostData 通用宿主只读数据 API 依赖（feeds/folders/filters/entries）。nil = 未装配。
+	hostData *PluginHostDataDeps
+	// verifySessions 内嵌登录安全验证的短期会话（token → 插件 + 验证描述）。
+	verifyMu       sync.Mutex
+	verifySessions map[string]*pluginLoginVerifySession
+	// onSettingsChanged 插件设置保存成功后回调（宿主通用钩子）：如 FeedIconProvider
+	// 的「主头像」设置变化后立即重算订阅主图标 / 小徽标。nil = 不挂钩子。
+	onSettingsChanged func(ctx context.Context, pluginID string)
 }
 
 // InvokeEntryReader / InvokeFeedReader / InvokeFilterReader 是界面直调需要的只读能力。
@@ -222,6 +239,11 @@ func (s *pluginService) siteCredentials() SiteCredentialService {
 	return s.sites
 }
 
+// WithPluginSettingsChanged 插件设置保存成功后回调（宿主通用钩子，不针对具体插件）。
+func WithPluginSettingsChanged(fn func(ctx context.Context, pluginID string)) PluginServiceOption {
+	return func(s *pluginService) { s.onSettingsChanged = fn }
+}
+
 // WithPluginNetOutboundClient 让评论插件的代抓走统一出网客户端（复用 Feed/全局代理与智能档）。
 func WithPluginNetOutboundClient(f *network.ClientFactory) PluginServiceOption {
 	return func(s *pluginService) { s.netClientFactory = f }
@@ -243,8 +265,15 @@ func WithPluginTopic(url string) PluginServiceOption {
 }
 
 // WithPluginBundleRawBase 覆盖社区插件包 bundle.json 的 raw 基地址（测试用）。
+// 社区仓 registry.json 与 bundle.json 共用同一 raw 基地址，等同 WithPluginRawBase。
 func WithPluginBundleRawBase(base string) PluginServiceOption {
-	return func(s *pluginService) { s.bundleRawBase = base }
+	return func(s *pluginService) { s.marketRawBase = base }
+}
+
+// WithPluginRawBase 覆盖社区 topic 仓原始文件根地址（测试 / 自建 GitHub 原始文件镜像用；
+// 显式配置优先于环境变量 KRSS_PLUGIN_RAW_BASE）。
+func WithPluginRawBase(base string) PluginServiceOption {
+	return func(s *pluginService) { s.marketRawBase = base }
 }
 
 func NewPluginService(registry *plugin.Registry, plugins repository.PluginRepository, settings repository.SettingsRepository, opts ...PluginServiceOption) PluginService {
@@ -294,6 +323,9 @@ func (s *pluginService) newPluginNetService() *PluginNetService {
 func (s *pluginService) PluginCredentials(ctx context.Context, pluginID string) (map[string]map[string]string, error) {
 	meta, err := s.pluginMeta(ctx, pluginID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireCredentialAccess(ctx, meta); err != nil {
 		return nil, err
 	}
 	return s.siteCredentialValues(ctx, meta)
@@ -390,6 +422,9 @@ func (s *pluginService) PutPluginCredentials(ctx context.Context, pluginID, site
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireCredentialAccess(ctx, meta); err != nil {
+		return nil, err
+	}
 	site = strings.TrimSpace(site)
 	if !credentialSiteDeclared(meta.CredentialSites, site) {
 		return nil, ErrPluginCredentialSiteUndeclared
@@ -415,6 +450,25 @@ func (s *pluginService) PutPluginCredentials(ctx context.Context, pluginID, site
 			return nil, ErrPluginCredentialSiteUndeclared
 		}
 		return nil, err
+	}
+	// 写入的 cookie 非空时，自动把该插件在该站点使用的账号切到刚保存的这个账号；
+	// cookie 被清空时一并清掉该插件的选择。其它字段不动选择。
+	if rawCookie, ok := clean["cookie"]; ok && !IsMaskedPluginValue(rawCookie) {
+		selection := s.pluginCredentialSelection(ctx, pluginID)
+		cookie := normalizeCookie(rawCookie)
+		if cookie == "" {
+			delete(selection, site)
+		} else {
+			for _, account := range creds.ListAccounts(ctx, site) {
+				if account.Cookie == cookie {
+					selection[site] = account.ID
+					break
+				}
+			}
+		}
+		if err := s.savePluginCredentialSelection(ctx, pluginID, selection); err != nil {
+			return nil, err
+		}
 	}
 	return s.siteCredentialValues(ctx, meta)
 }
@@ -444,9 +498,12 @@ func (s *pluginService) siteCredentialValues(ctx context.Context, meta plugin.Me
 	if len(meta.CredentialSites) == 0 || creds == nil {
 		return out, nil
 	}
+	selection := s.pluginCredentialSelection(ctx, meta.ID)
 	for _, site := range meta.CredentialSites {
-		// 统一凭证层按 site + 字段存；插件看到的就是该站点的完整字段 map（无主账号语义）。
-		out[site] = creds.GetFields(ctx, site)
+		// 统一凭证库按站点一对多存账号，共享 cookie 跟随该站点默认账号；
+		// 插件若挑过账号，则用所选账号的 cookie 覆盖（其余字段仍来自站点共享凭证）。
+		fields := creds.GetFields(ctx, site)
+		out[site] = applyPluginSelection(ctx, fields, site, selection[site], creds)
 	}
 	return out, nil
 }
@@ -620,21 +677,45 @@ func (s *pluginService) Catalog(ctx context.Context) ([]plugin.CatalogItem, erro
 	if s.host != nil {
 		s.host.Decorate(items)
 	}
-	// 来源（契约 v2）：已安装清单也带 tier/source，界面就能显示「官方 / 第三方 / 本地」。
+	// 来源（契约 v2）：已安装清单也带 tier/source/repo/reviewed，界面就能显示
+	// 「官方 / 社区 / 本地」徽章与审核标记。tier 由来源反推，插件自报无效。
 	for i := range items {
 		if items[i].Builtin {
-			items[i].Tier = "builtin"
+			items[i].Tier = tierBuiltin
 			items[i].Source = "builtin"
 			continue
 		}
 		source := ""
+		repo := ""
 		if s.settings != nil {
 			if st, err := s.settings.Get(ctx, "plugin."+items[i].ID+".source"); err == nil && st != nil {
 				source = strings.TrimSpace(st.Value)
 			}
+			// 新装持久化了 plugin.<id>.repo；旧安装没有该键时回退从 source URL 解析 owner/repo。
+			if st, err := s.settings.Get(ctx, "plugin."+items[i].ID+".repo"); err == nil && st != nil {
+				repo = strings.TrimSpace(st.Value)
+			}
+			if repo == "" {
+				repo = repoFromSource(source)
+			}
 		}
 		items[i].Source = source
 		items[i].Tier = s.tierForSource(source)
+		items[i].Repo = repo
+	}
+	// reviewed 标记只对社区（community）条目展示；仅当确实存在需要判定的已安装社区插件时
+	// 才拉取审核清单。迁移 / 启停 / 卸载等通用 Catalog 路径在冷缓存、无社区插件时不出网，
+	// 避免冷启动一次网络请求；其余条目 reviewed 保持零值（未审核）。
+	if reviewedNeeded := slices.ContainsFunc(items, func(it plugin.CatalogItem) bool {
+		return it.Tier == tierCommunity
+	}); reviewedNeeded {
+		reviewedList := s.loadReviewed(ctx)
+		for i := range items {
+			if items[i].Tier != tierCommunity {
+				continue
+			}
+			items[i].Reviewed = reviewedMatches(reviewedList.entries, items[i].Repo, items[i].ID, items[i].Version)
+		}
 	}
 	return items, nil
 }
@@ -959,6 +1040,9 @@ func (s *pluginService) PutSettings(ctx context.Context, id string, values map[s
 		}
 		// 插件里扫码/保存 Cookie → 同步到系统级站点凭证（收藏视图/播放器共用）。
 		syncSiteCredentialFromPluginValues(ctx, s.settings, id, values)
+		if s.onSettingsChanged != nil {
+			s.onSettingsChanged(ctx, id)
+		}
 		return s.GetSettings(ctx, id)
 	}
 	secrets := s.secretFieldKeys(id)
@@ -976,6 +1060,9 @@ func (s *pluginService) PutSettings(ctx context.Context, id string, values map[s
 		}
 		// 内置插件的 Cookie 也同步到系统级站点凭证（空值 = 清掉）。
 		syncSiteCredentialFromPluginValues(ctx, s.settings, id, map[string]string{key: value})
+	}
+	if s.onSettingsChanged != nil {
+		s.onSettingsChanged(ctx, id)
 	}
 	return s.GetSettings(ctx, id)
 }
@@ -1159,6 +1246,42 @@ func (s *pluginService) Invoke(ctx context.Context, pluginID, actionID string, r
 		return result, nil
 	}
 	// 分类（56-34）：联系不上插件 → 502；插件答话但报错 → 4xx + 插件原话。
+	if errors.Is(err, plugin.ErrTransport) {
+		return result, fmt.Errorf("%w: %s", ErrPluginUnreachable, err.Error())
+	}
+	reason := strings.TrimPrefix(err.Error(), plugin.ErrPluginError.Error()+": ")
+	if reason == "" {
+		reason = err.Error()
+	}
+	return result, PluginActionError{Reason: reason}
+}
+
+// InvokeHostAction 宿主内部直调插件动作（不走 surface contribution 校验）。
+// 用于插件只对宿主暴露的内部动作，例如内嵌登录安全验证代理（login.verify / login.resume）。
+// 调用方必须已完成自己的权限校验（如登录验证会话 token / 插件 credentials 能力门禁）。
+func (s *pluginService) InvokeHostAction(ctx context.Context, pluginID, actionID string, req plugin.InvokeRequest) (plugin.InvokeResult, error) {
+	meta, ok := s.registry.Meta(pluginID)
+	if !ok {
+		return plugin.InvokeResult{}, ErrPluginNotFound
+	}
+	if !s.registry.Enabled(pluginID) {
+		return plugin.InvokeResult{}, ErrPluginDisabled
+	}
+	action, ok := s.registry.LookupAction(pluginID, actionID)
+	if !ok {
+		return plugin.InvokeResult{}, ErrPluginActionNotFound
+	}
+	invoker, ok := action.(plugin.Invoker)
+	if !ok {
+		return plugin.InvokeResult{}, ErrPluginActionNotInvokable
+	}
+	req.Plugin = pluginID
+	req.Action = actionID
+	req = s.enrichInvoke(ctx, meta, req)
+	result, err := invoker.Invoke(ctx, req)
+	if err == nil {
+		return result, nil
+	}
 	if errors.Is(err, plugin.ErrTransport) {
 		return result, fmt.Errorf("%w: %s", ErrPluginUnreachable, err.Error())
 	}

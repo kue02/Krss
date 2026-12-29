@@ -275,10 +275,7 @@ func (s *pluginService) installedBundleURLSet(ctx context.Context) map[string]bo
 func (s *pluginService) findCommunityBundle(ctx context.Context, id string) *MarketItem {
 	if topicURL := s.topicAPIURL(ctx); topicURL != "" {
 		client := s.marketHTTPClient(ctx, 20*time.Second)
-		base := s.bundleRawBase
-		if base == "" {
-			base = defaultBundleRawBase
-		}
+		base := strings.TrimRight(strings.TrimSpace(s.resolveRawBase()), "/")
 		items, err := s.loadCommunityPlugins(ctx, client, topicURL, s.githubToken(ctx), base)
 		if err != nil {
 			slog.Warn("plugin bundle: 社区包解析失败", "id", id, "err", err)
