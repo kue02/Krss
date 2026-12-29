@@ -447,6 +447,11 @@ function PluginBundleChip() {
   );
 }
 
+/** 同一包内跨来源可出现同 id 成员：key / busy / error 都必须带来源，避免串状态。 */
+function bundleMemberKey(res: BundleMemberResolution): string {
+  return `${res.source ?? res.plugin?.source ?? ""}#${res.id}`;
+}
+
 /**
  * 插件包卡片左侧：成员插件图标按 2×2 拼在一个 32px 图标位里（最多 4 个）—— 与插件行的图标位
  * 等宽对齐，像一叠插页而非溢出盖住标题；成员为空（例如加载失败）时回落 FolderOpen。
@@ -476,7 +481,7 @@ function BundleMemberStack({
       >
         {icons.map((res) => (
           <PluginLogo
-            key={res.id}
+            key={bundleMemberKey(res)}
             icon={res.plugin?.icon}
             className={icons.length === 1 ? "size-4" : "size-3"}
           />
@@ -1566,7 +1571,7 @@ export function PluginsSettings() {
         for (const res of members) {
           const plugin = res.plugin;
           if (!plugin) continue;
-          const memberKey = res.id || plugin.id;
+          const memberKey = bundleMemberKey(res) || plugin.id;
           setBundleBusy((prev) => ({
             ...prev,
             [bundleId]: { memberId: memberKey },
@@ -2013,9 +2018,10 @@ export function PluginsSettings() {
               <ul className="divide-y divide-border/40">
                 {resolutions.map((res) => {
                   const name = res.plugin?.name || res.id;
+                  const memberKey = bundleMemberKey(res);
                   const memberInstalling =
-                    busyHere && bundleBusy[item.id]?.memberId === res.id;
-                  const error = errors[res.id];
+                    busyHere && bundleBusy[item.id]?.memberId === memberKey;
+                  const error = errors[memberKey];
                   const clickable = Boolean(res.plugin);
                   const reasonDesc = (() => {
                     switch (res.unavailable) {
@@ -2056,7 +2062,7 @@ export function PluginsSettings() {
                       : null;
                   return (
                     <li
-                      key={res.id}
+                      key={bundleMemberKey(res)}
                       data-testid={`bundle-member-${res.id}`}
                       className={`group flex flex-wrap items-start justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-default/30${
                         res.unavailable ? " opacity-60" : ""
@@ -3109,7 +3115,7 @@ export function PluginsSettings() {
                           .join("、");
                         return (
                           <li
-                            key={res.id}
+                            key={bundleMemberKey(res)}
                             className="px-3.5 py-2.5"
                           >
                             <div className="text-xs font-medium text-foreground">

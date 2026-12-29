@@ -286,6 +286,30 @@ describe("resolveBundleMembers", () => {
     });
   });
 
+  it("已装版本满足 minVersion 时，即使来源最新版不兼容也按已完成处理", () => {
+    const resolutions = resolveBundleMembers(
+      bundle([
+        member("bili", {
+          minVersion: "1.0.0",
+          plugin: marketPlugin("bili", {
+            version: "2.0.0",
+            compatibility: { compatible: false, issues: [] },
+            installed: true,
+            installedVersion: "1.2.0",
+          }),
+        }),
+      ]),
+      new Map([["bili", pluginMeta("bili", "1.2.0")]]),
+    );
+    expect(resolutions[0]).toMatchObject({
+      installed: true,
+      installedVersion: "1.2.0",
+      needsUpdate: false,
+      installable: false,
+    });
+    expect(resolutions[0].unavailable).toBeUndefined();
+  });
+
   it("市场状态兜底：本地清单没有但市场标了 installed 也算已装；市场版本更旧不自动降级", () => {
     const resolutions = resolveBundleMembers(
       bundle([

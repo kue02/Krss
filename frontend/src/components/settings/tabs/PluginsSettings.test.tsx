@@ -2210,7 +2210,7 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       });
       mocks.fetchPlugins.mockResolvedValue([installedPlugin]);
       const bundle = marketBundle({
-        id: "builtin:starter",
+        id: "combo",
         bundleInstalled: false,
         plugins: [bundleMember("bili", { name: "B站评论" })],
       });
@@ -2237,20 +2237,20 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       render(<PluginsSettings />);
       fireEvent.click(screen.getByText("plugins.tab_discover"));
       fireEvent.click(
-        await screen.findByTestId("plugin-bundle-item-builtin:starter"),
+        await screen.findByTestId("plugin-bundle-item-combo"),
       );
       fireEvent.click(
         await screen.findByText("plugins.bundle_add_installed"),
       );
       await waitFor(() =>
         expect(mocks.addInstalledPluginBundle).toHaveBeenCalledWith(
-          "builtin:starter",
+          "combo",
         ),
       );
       await waitFor(() =>
         expect(
           within(
-            screen.getByTestId("plugin-bundle-item-builtin:starter"),
+            screen.getByTestId("plugin-bundle-item-combo"),
           ).getAllByText("plugins.bundle_all_installed").length,
         ).toBeGreaterThan(0),
       );
@@ -2269,7 +2269,7 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       ]);
       mocks.fetchPluginMarket.mockResolvedValue([
         marketBundle({
-          id: "builtin:starter",
+          id: "combo",
           name: "开箱即用",
           bundleInstalled: true,
           plugins: [bundleMember("bili", { name: "B站评论" })],
@@ -2292,7 +2292,7 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       ).toBeTruthy();
       expect(screen.getByText("plugins.bundle_plugins_section")).toBeTruthy();
       const card = await screen.findByTestId(
-        "plugin-bundle-item-builtin:starter",
+        "plugin-bundle-item-combo",
       );
       expect(
         within(card).getAllByText("plugins.bundle_all_installed"),
@@ -2321,7 +2321,7 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       );
       await waitFor(() =>
         expect(mocks.removeInstalledPluginBundle).toHaveBeenCalledWith(
-          "builtin:starter",
+          "combo",
           false,
         ),
       );
@@ -2340,7 +2340,7 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       ]);
       mocks.fetchPluginMarket.mockResolvedValue([
         marketBundle({
-          id: "builtin:starter",
+          id: "combo",
           name: "开箱即用",
           bundleInstalled: true,
           plugins: [bundleMember("bili", { name: "B站评论" })],
@@ -2353,7 +2353,7 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
 
       render(<PluginsSettings />);
       const card = await screen.findByTestId(
-        "plugin-bundle-item-builtin:starter",
+        "plugin-bundle-item-combo",
       );
       fireEvent.click(card);
       fireEvent.click(
@@ -2371,7 +2371,7 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       );
       await waitFor(() =>
         expect(mocks.removeInstalledPluginBundle).toHaveBeenCalledWith(
-          "builtin:starter",
+          "combo",
           true,
         ),
       );

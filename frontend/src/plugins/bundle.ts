@@ -191,6 +191,15 @@ export function resolveBundleMembers(
         installable: false,
       };
     }
+    if (isInstalled && isVersionAtLeast(installedVersion, member.minVersion)) {
+      return {
+        ...base,
+        installed: true,
+        installedVersion,
+        needsUpdate: false,
+        installable: false,
+      };
+    }
     if (incompatible) {
       return {
         ...base,
@@ -212,15 +221,6 @@ export function resolveBundleMembers(
       };
     }
     if (isInstalled) {
-      if (isVersionAtLeast(installedVersion, member.minVersion)) {
-        return {
-          ...base,
-          installed: true,
-          installedVersion,
-          needsUpdate: false,
-          installable: false,
-        };
-      }
       // 已装版本不满足要求：目标版本满足 minVersion 且比已装新时才给出更新动作。
       if (
         isVersionAtLeast(plugin.version, member.minVersion) &&

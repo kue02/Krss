@@ -129,7 +129,7 @@ type MarketItem struct {
 	Version     string `json:"version"` // 源里的最新版本
 	Author      string `json:"author,omitempty"`
 	Icon        string `json:"icon,omitempty"`
-	IconURL     string `json:"iconUrl,omitempty"`  // 市场图标原始 https 地址（未安装时由宿主代理拉取缓存）
+	IconURL     string `json:"iconUrl,omitempty"`    // 市场图标原始 https 地址（未安装时由宿主代理拉取缓存）
 	Homepage    string `json:"homepage,omitempty"`   // 插件主页（仓库里的插件目录）
 	ReadmeURL   string `json:"readmeUrl,omitempty"`  // 插件自身 README 的原始地址（详情弹窗按需拉取）
 	Readme      string `json:"readme,omitempty"`     // README 原文（旧字段，兼容内联清单）
@@ -180,10 +180,10 @@ type MarketItem struct {
 // url 必填，必须是 http(s) 地址且 # 后带非空插件 id。API 输出时附带解析结果：
 // Plugin 为该来源 registry 里匹配到的市场条目（未找到 / 拉取失败时为 nil），Error 记录原因。
 type BundleMember struct {
-	URL        string       `json:"url"`
-	MinVersion string       `json:"minVersion,omitempty"`
+	URL        string      `json:"url"`
+	MinVersion string      `json:"minVersion,omitempty"`
 	Plugin     *MarketItem `json:"plugin,omitempty"`
-	Error      string       `json:"error,omitempty"`
+	Error      string      `json:"error,omitempty"`
 }
 
 // memberFragmentID 从成员链接里拆出 registry 基地址与 fragment 插件 id。
@@ -464,11 +464,12 @@ func (s *pluginService) resolveBundleMembers(ctx context.Context, item *MarketIt
 		}
 		var target *MarketItem
 		for i := range items {
-			if items[i].ID == fragment {
-				cp := items[i]
-				target = &cp
-				break
+			if items[i].Kind != "" || items[i].ID != fragment {
+				continue
 			}
+			cp := items[i]
+			target = &cp
+			break
 		}
 		if target == nil {
 			out.Error = fmt.Sprintf("来源 registry 里找不到插件 %q", fragment)
@@ -1539,11 +1540,12 @@ func (s *pluginService) locateMarketTarget(ctx context.Context, id, version, sou
 	}
 	var target *MarketItem
 	for i := range items {
-		if items[i].ID == id {
-			cp := items[i]
-			target = &cp
-			break
+		if items[i].Kind != "" || items[i].ID != id {
+			continue
 		}
+		cp := items[i]
+		target = &cp
+		break
 	}
 	if target == nil {
 		return nil, ErrPluginMarketNotFound
@@ -1872,7 +1874,7 @@ func (s *pluginService) grantLegacyMigration(ctx context.Context, id string) (bo
 }
 
 // grantDeclaredPluginGrants 按插件当前声明的能力 / 域名 / 替换设施补齐授权行并写入同意快照，
-// 供旧内置插件迁移与默认插件包自动启用复用；保留已有授权行，不覆盖用户撤销，返回是否有被撤销而跳过的项。
+// 供旧内置插件迁移与普通外部插件安装复用；保留已有授权行，不覆盖用户撤销，返回是否有被撤销而跳过的项。
 func (s *pluginService) grantDeclaredPluginGrants(ctx context.Context, id, grantedBy string) (bool, error) {
 	if s.grants == nil {
 		return false, nil
