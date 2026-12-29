@@ -29,6 +29,10 @@ const mocks = vi.hoisted(() => ({
   listEntries: vi.fn(),
   listFeeds: vi.fn(),
   listFolders: vi.fn(),
+  fetchPluginTasks: vi.fn(),
+  submitPluginTask: vi.fn(),
+  fetchPluginTask: vi.fn(),
+  cancelPluginTask: vi.fn(),
 }));
 
 vi.mock("./api", () => ({
@@ -45,6 +49,10 @@ vi.mock("./api", () => ({
   resumePluginLoginVerify: mocks.resumePluginLoginVerify,
   fetchPluginContributions: mocks.fetchPluginContributions,
   invokePluginAction: mocks.invokePluginAction,
+  fetchPluginTasks: mocks.fetchPluginTasks,
+  submitPluginTask: mocks.submitPluginTask,
+  fetchPluginTask: mocks.fetchPluginTask,
+  cancelPluginTask: mocks.cancelPluginTask,
 }));
 
 vi.mock("@/api", () => ({
@@ -837,5 +845,83 @@ describe("createPluginBridge · bridge v2 新方法", () => {
       ),
     );
     expect(mocks.resumePluginLoginVerify).toHaveBeenCalledWith("annotate", "tok");
+  });
+
+  it("plugin:tasks.submit 提交后台任务，回 host:tasks.result 的 task", async () => {
+    mocks.submitPluginTask.mockResolvedValue({ id: "t1", status: "queued" });
+    const { bridge, frame } = setup();
+    bridge.handleMessage(
+      pluginMessage("plugin:tasks.submit", { id: "k1", handler: "render", input: { a: 1 } }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:tasks.result", payload: { id: "k1", task: { id: "t1", status: "queued" } } },
+        "*",
+      ),
+    );
+    expect(mocks.submitPluginTask).toHaveBeenCalledWith("annotate", "render", { a: 1 });
+  });
+
+  it("plugin:tasks.get 按任务 id 查询状态", async () => {
+    mocks.fetchPluginTask.mockResolvedValue({ id: "t2", status: "done" });
+    const { bridge, frame } = setup();
+    bridge.handleMessage(
+      pluginMessage("plugin:tasks.get", { id: "k2", taskId: "t2" }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:tasks.result", payload: { id: "k2", task: { id: "t2", status: "done" } } },
+        "*",
+      ),
+    );
+    expect(mocks.fetchPluginTask).toHaveBeenCalledWith("annotate", "t2");
+  });
+
+  it("plugin:tasks.cancel 取消任务", async () => {
+    mocks.cancelPluginTask.mockResolvedValue(undefined);
+    const { bridge, frame } = setup();
+    bridge.handleMessage(
+      pluginMessage("plugin:tasks.cancel", { id: "k3", taskId: "t3" }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:tasks.result", payload: { id: "k3", task: { id: "t3", status: "cancelled" } } },
+        "*",
+      ),
+    );
+    expect(mocks.cancelPluginTask).toHaveBeenCalledWith("annotate", "t3");
+  });
+
+  it("plugin:tasks.list 回任务数组", async () => {
+    mocks.fetchPluginTasks.mockResolvedValue([{ id: "t4", status: "queued" }]);
+    const { bridge, frame } = setup();
+    bridge.handleMessage(pluginMessage("plugin:tasks.list", { id: "k4" }, frame.win));
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:tasks.result", payload: { id: "k4", tasks: [{ id: "t4", status: "queued" }] } },
+        "*",
+      ),
+    );
+    expect(mocks.fetchPluginTasks).toHaveBeenCalledWith("annotate");
+  });
+
+  it("plugin:tasks.submit 缺 handler → error；get/cancel 缺 taskId → error，都不打接口", async () => {
+    const { bridge, frame } = setup();
+    bridge.handleMessage(pluginMessage("plugin:tasks.submit", { id: "k5" }, frame.win));
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:tasks.result", payload: { id: "k5", error: "handler is required" } },
+        "*",
+      ),
+    );
+    bridge.handleMessage(pluginMessage("plugin:tasks.get", { id: "k6" }, frame.win));
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:tasks.result", payload: { id: "k6", error: "taskId is required" } },
+        "*",
+      ),
+    );
+    expect(mocks.submitPluginTask).not.toHaveBeenCalled();
+    expect(mocks.fetchPluginTask).not.toHaveBeenCalled();
   });
 });
