@@ -852,6 +852,12 @@ describe("设置 → 插件（55-8）", () => {
     expect(panel.hidden).toBe(true);
     expect(panel.textContent).toContain("扩展说明");
     expect(screen.getByRole("switch")).toBeTruthy();
+
+    // 卡头右侧的「⋯」菜单独立于折叠：打开菜单不改变折叠状态
+    fireEvent.click(screen.getByLabelText("automation.more_actions"));
+    expect(screen.getByText("plugins.uninstall")).toBeTruthy();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(panel.hidden).toBe(true);
   });
 
   it("已安装分组：内置插件显示随宿主大小与未声明要求（不限）", async () => {
