@@ -454,7 +454,23 @@ type CommentProvider interface {
 | POST | `/api/entries/:id/comments/replies` | `{rootId, sort?, cursor?}` | 楼中楼回复 |
 
 - 长度校验：`cursor` ≤4096、`rootId` ≤256、`sort` ≤32；条目不存在 404，参数非法 400。
-- 响应 `CommentsResult`：`{available, providerId?, label?, items, total?, nextCursor?, hasMore, sort?, error?}`；`available:false` 时 `items` 为空数组。
+- 响应 `CommentsResult`：
+
+```json
+{
+  "available": true,
+  "provider": {"pluginId": "bilicomments", "id": "bilicomments", "label": "B 站评论"},
+  "sorts": ["hot", "new"],
+  "sort": "hot",
+  "total": 242569,
+  "items": [CommentItem...],
+  "nextCursor": "...",
+  "hasMore": true,
+  "error": null
+}
+```
+
+- `provider` 为 `{pluginId, id, label}`；`sorts` 为来源支持的排序（来源未声明回落 `["hot","new"]`）。成功与错误（`available:true` + `error`）都带 provider 与 sorts；`available:false` 时 `provider` / `sorts` 省略，`items` 为空数组。
 
 ## 宿主主题库 Host 方法
 

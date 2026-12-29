@@ -43,24 +43,34 @@ type CommentReplyQuery struct {
 	Cursor string
 }
 
+// CommentProviderSummary 命中评论来源的宿主侧摘要（provider 对象内联在 CommentsResult）。
+type CommentProviderSummary struct {
+	// PluginID 归属插件 id。
+	PluginID string `json:"pluginId"`
+	// ID 来源标识（plugin 内 ID）。
+	ID string `json:"id"`
+	// Label 来源展示名。
+	Label string `json:"label"`
+}
+
 // CommentsResult 评论拉取结果；前端按 available / error 渲染。
 type CommentsResult struct {
-	// Available 是否命中可用评论来源；false 时其余字段为空。
+	// Available 是否命中可用评论来源；false 时 provider / sorts 为空（omitempty）。
 	Available bool `json:"available"`
-	// ProviderID 命中的来源标识（plugin 内 ID）。
-	ProviderID string `json:"providerId,omitempty"`
-	// Label 来源展示名。
-	Label string `json:"label,omitempty"`
-	// Items 本页评论；恒非 null（空页也是 []）。
-	Items []plugin.CommentItem `json:"items"`
+	// Provider 命中的来源；available:false 时为 nil。
+	Provider *CommentProviderSummary `json:"provider,omitempty"`
+	// Sorts 来源支持的排序；为空时宿主回落 ["hot","new"]。
+	Sorts []string `json:"sorts,omitempty"`
+	// Sort 实际生效的排序。
+	Sort string `json:"sort,omitempty"`
 	// Total 评论总数（负数归零）。
 	Total int `json:"total,omitempty"`
+	// Items 本页评论；恒非 null（空页也是 []）。
+	Items []plugin.CommentItem `json:"items"`
 	// NextCursor 下一页游标；空 + HasMore=false 表示到末尾。
 	NextCursor string `json:"nextCursor,omitempty"`
 	// HasMore 是否还有下一页。
 	HasMore bool `json:"hasMore"`
-	// Sort 实际生效的排序。
-	Sort string `json:"sort,omitempty"`
 	// Error 插件调用失败归类；成功为 nil。
 	Error *plugin.CommentError `json:"error,omitempty"`
 }
@@ -169,13 +179,18 @@ func (s *pluginService) matchCommentProvider(ctx context.Context, target plugin.
 }
 
 // buildCommentsResult 归一化评论分页结果：成功清洗 items；失败把 err 归一成 CommentError。
+// 成功与错误（available:true + error）都带 provider 与 sorts。
 func (s *pluginService) buildCommentsResult(pluginID string, info plugin.CommentProviderInfo, page plugin.CommentPage, sort string, err error) *CommentsResult {
+	sorts := info.Sorts
+	if len(sorts) == 0 {
+		sorts = []string{plugin.CommentSortHot, plugin.CommentSortNew}
+	}
 	res := &CommentsResult{
-		Available:  true,
-		ProviderID: info.ID,
-		Label:      info.Label,
-		Items:      []plugin.CommentItem{},
-		Sort:       sort,
+		Available: true,
+		Provider:  &CommentProviderSummary{PluginID: pluginID, ID: info.ID, Label: info.Label},
+		Sorts:     sorts,
+		Items:     []plugin.CommentItem{},
+		Sort:      sort,
 	}
 	if err != nil {
 		logger.Warn("plugin comment provider failed",

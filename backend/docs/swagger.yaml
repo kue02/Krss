@@ -2584,10 +2584,22 @@ definitions:
       qn:
         type: integer
     type: object
+  krss_backend_internal_service.CommentProviderSummary:
+    properties:
+      id:
+        description: ID 来源标识（plugin 内 ID）。
+        type: string
+      label:
+        description: Label 来源展示名。
+        type: string
+      pluginId:
+        description: PluginID 归属插件 id。
+        type: string
+    type: object
   krss_backend_internal_service.CommentsResult:
     properties:
       available:
-        description: Available 是否命中可用评论来源；false 时其余字段为空。
+        description: Available 是否命中可用评论来源；false 时 provider / sorts 为空（omitempty）。
         type: boolean
       error:
         allOf:
@@ -2601,18 +2613,21 @@ definitions:
         items:
           $ref: '#/definitions/plugin.CommentItem'
         type: array
-      label:
-        description: Label 来源展示名。
-        type: string
       nextCursor:
         description: NextCursor 下一页游标；空 + HasMore=false 表示到末尾。
         type: string
-      providerId:
-        description: ProviderID 命中的来源标识（plugin 内 ID）。
-        type: string
+      provider:
+        allOf:
+        - $ref: '#/definitions/krss_backend_internal_service.CommentProviderSummary'
+        description: Provider 命中的来源；available:false 时为 nil。
       sort:
         description: Sort 实际生效的排序。
         type: string
+      sorts:
+        description: Sorts 来源支持的排序；为空时宿主回落 ["hot","new"]。
+        items:
+          type: string
+        type: array
       total:
         description: Total 评论总数（负数归零）。
         type: integer

@@ -55,19 +55,20 @@ func TestCommentHandler_Comments200(t *testing.T) {
 			require.Equal(t, int64(1), id)
 			require.Equal(t, "hot", req.Sort)
 			return &service.CommentsResult{
-				Available:  true,
-				ProviderID: "bilibili",
-				Label:      "B 站评论",
-				Items:      []plugin.CommentItem{},
-				HasMore:    false,
-				Sort:       "hot",
+				Available: true,
+				Provider:  &service.CommentProviderSummary{PluginID: "p", ID: "bilibili", Label: "B 站评论"},
+				Sorts:     []string{"hot", "new"},
+				Items:     []plugin.CommentItem{},
+				HasMore:   false,
+				Sort:      "hot",
 			}, nil
 		},
 	}
 	e := newCommentServer(svc)
 	rec := postComment(t, e, "/api/entries/1/comments", `{"sort":"hot","cursor":""}`)
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Contains(t, rec.Body.String(), `"providerId":"bilibili"`)
+	require.Contains(t, rec.Body.String(), `"provider":{"pluginId":"p","id":"bilibili","label":"B 站评论"}`)
+	require.Contains(t, rec.Body.String(), `"sorts":["hot","new"]`)
 	require.Contains(t, rec.Body.String(), `"available":true`)
 }
 

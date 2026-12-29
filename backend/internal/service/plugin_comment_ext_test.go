@@ -103,6 +103,8 @@ func TestEntryComments_未命中可用来源(t *testing.T) {
 	require.False(t, res.Available)
 	require.Empty(t, res.Items)
 	require.Nil(t, res.Error)
+	require.Nil(t, res.Provider)
+	require.Empty(t, res.Sorts)
 }
 
 func TestEntryComments_主机不匹配不可用(t *testing.T) {
@@ -129,8 +131,11 @@ func TestEntryComments_成功往返(t *testing.T) {
 	res, err := svc.EntryComments(context.Background(), 1, service.CommentQuery{Sort: "new", Cursor: "cur"})
 	require.NoError(t, err)
 	require.True(t, res.Available)
-	require.Equal(t, "bilibili", res.ProviderID)
-	require.Equal(t, "B 站评论", res.Label)
+	require.NotNil(t, res.Provider)
+	require.Equal(t, "p", res.Provider.PluginID)
+	require.Equal(t, "bilibili", res.Provider.ID)
+	require.Equal(t, "B 站评论", res.Provider.Label)
+	require.Equal(t, []string{"hot", "new"}, res.Sorts)
 	require.Len(t, res.Items, 1)
 	require.Equal(t, 12, res.Total)
 	require.Equal(t, "cur", res.NextCursor)
@@ -185,7 +190,7 @@ func TestEntryComments_分页透传与负总数归零(t *testing.T) {
 func TestEntryComments_插件错误归类(t *testing.T) {
 	// 插件回 *CommentError：kind / retryable 保留，available:true，Go error 为 nil。
 	p := &commentTestPlugin{
-		id: "p", builtin: true, hosts: []string{"bilibili.com"},
+		id: "p", builtin: true, provider: "bilibili", hosts: []string{"bilibili.com"},
 		err: plugin.NewCommentError(plugin.CommentErrorAuth, "未登录", false),
 	}
 	svc := newCommentService(t, &fakeEntryReader{entry: testEntry()}, p)
@@ -197,6 +202,11 @@ func TestEntryComments_插件错误归类(t *testing.T) {
 	require.Equal(t, "未登录", res.Error.Message)
 	require.False(t, res.Error.Retryable)
 	require.Empty(t, res.Items)
+	// 错误结果同样带 provider 与 sorts。
+	require.NotNil(t, res.Provider)
+	require.Equal(t, "p", res.Provider.PluginID)
+	require.Equal(t, "bilibili", res.Provider.ID)
+	require.Equal(t, []string{"hot", "new"}, res.Sorts)
 }
 
 func TestEntryComments_普通错误归unknown(t *testing.T) {
@@ -220,6 +230,8 @@ func TestEntryComments_panic隔离(t *testing.T) {
 	require.NotNil(t, res.Error)
 	require.Equal(t, plugin.CommentErrorUnknown, res.Error.Kind)
 	require.Contains(t, res.Error.Message, "boom")
+	// 来源未声明 sorts 时宿主回落 ["hot","new"]。
+	require.Equal(t, []string{"hot", "new"}, res.Sorts)
 }
 
 func TestEntryComments_清洗截断与URL白名单(t *testing.T) {
@@ -284,7 +296,9 @@ func TestEntryComments_多provider按pluginID首个命中(t *testing.T) {
 	res, err := svc.EntryComments(context.Background(), 1, service.CommentQuery{})
 	require.NoError(t, err)
 	require.True(t, res.Available)
-	require.Equal(t, "src-a", res.ProviderID)
+	require.NotNil(t, res.Provider)
+	require.Equal(t, "a", res.Provider.PluginID)
+	require.Equal(t, "src-a", res.Provider.ID)
 }
 
 func TestEntryCommentReplies_成功往返(t *testing.T) {
