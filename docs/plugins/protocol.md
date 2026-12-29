@@ -25,7 +25,7 @@
 | POST | `/fetch-classifiers/<id>` | 抓取失败归类 |
 | POST | `/decorate` | 正文装饰 |
 | POST | `/feed-icon` | 订阅源图标（`{feed}` → `{icon}` / `{error}`；插件声明 `feed-icon` 能力时宿主才问） |
-| POST | `/feed-badges` | 订阅图标角标（`{feed: FeedBadgeContext}` → `{badges: [{id,label?,description?,revision?}]}`；插件实现 `FeedBadgeProvider` / 自报 `feed-badges` 能力时宿主才问；id 必须已在 manifest `badges` 声明，label/description/revision 可随订阅动态返回，省略时回落到 manifest 文案） |
+| POST | `/feed-badges` | 订阅图标角标（`{feed: FeedBadgeContext}` → `{badges: [{id,label?,description?,revision?}]}`；插件实现 `FeedBadgeProvider` / 自报 `feed-badges` 能力时宿主才问；id 必须已在 manifest `badges` 声明，label/description/revision 可随订阅动态返回，省略时回落到 manifest 文案；宿主远程客户端兼容旧 SDK/插件返回的 `{badgeIds: [...]}`，等价于仅返回 id 的命中列表） |
 | POST | `/readability/match` | 这份原文 URL 是否由本插件抽正文（`{url}` → `{match}`） |
 | POST | `/readability/extract` | 抽正文（`{url, body(base64)}` → `{html}` / `{error}`） |
 | POST | `/original-site/match` | 这个站点是否由本插件接管（`{url}` → `{match}`） |

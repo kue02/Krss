@@ -207,6 +207,22 @@ func (mr *MockFeedRepositoryMockRecorder) ListWithoutIcon(ctx any) *gomock.Call 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListWithoutIcon", reflect.TypeOf((*MockFeedRepository)(nil).ListWithoutIcon), ctx)
 }
 
+// MergePluginBadgeStates mocks base method.
+func (m *MockFeedRepository) MergePluginBadgeStates(ctx context.Context, id int64, pluginStates map[string]model.FeedBadgeState, now string) (map[string]model.FeedBadgeState, bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MergePluginBadgeStates", ctx, id, pluginStates, now)
+	ret0, _ := ret[0].(map[string]model.FeedBadgeState)
+	ret1, _ := ret[1].(bool)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// MergePluginBadgeStates indicates an expected call of MergePluginBadgeStates.
+func (mr *MockFeedRepositoryMockRecorder) MergePluginBadgeStates(ctx, id, pluginStates, now any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MergePluginBadgeStates", reflect.TypeOf((*MockFeedRepository)(nil).MergePluginBadgeStates), ctx, id, pluginStates, now)
+}
+
 // RecordFeedFetched mocks base method.
 func (m *MockFeedRepository) RecordFeedFetched(ctx context.Context, id int64, fetchedAt time.Time, success, changed bool) error {
 	m.ctrl.T.Helper()
@@ -388,6 +404,20 @@ func (m *MockFeedRepository) UpdateSortOrder(ctx context.Context, id, sortOrder 
 func (mr *MockFeedRepositoryMockRecorder) UpdateSortOrder(ctx, id, sortOrder any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateSortOrder", reflect.TypeOf((*MockFeedRepository)(nil).UpdateSortOrder), ctx, id, sortOrder)
+}
+
+// UpdateSyncBadgeChangedAt mocks base method.
+func (m *MockFeedRepository) UpdateSyncBadgeChangedAt(ctx context.Context, id int64, key, changedAt string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateSyncBadgeChangedAt", ctx, id, key, changedAt)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpdateSyncBadgeChangedAt indicates an expected call of UpdateSyncBadgeChangedAt.
+func (mr *MockFeedRepositoryMockRecorder) UpdateSyncBadgeChangedAt(ctx, id, key, changedAt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateSyncBadgeChangedAt", reflect.TypeOf((*MockFeedRepository)(nil).UpdateSyncBadgeChangedAt), ctx, id, key, changedAt)
 }
 
 // UpdateType mocks base method.

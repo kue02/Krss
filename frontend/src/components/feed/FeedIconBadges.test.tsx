@@ -4,7 +4,10 @@ import type { CSSProperties } from "react";
 import { FeedIconBadges } from "./FeedIconBadges";
 import type { FeedBadgeLayer, FeedBadgeGlobalSettings } from "@/lib/feed-badges";
 import { setPluginCatalogSnapshot } from "@/plugins/plugin-catalog-store";
-import { resetFeedBadgeConsumedForTest } from "@/lib/feed-badge-consumption";
+import {
+  getFeedBadgeConsumedSnapshot,
+  resetFeedBadgeConsumedForTest,
+} from "@/lib/feed-badge-consumption";
 import type { PluginMeta } from "@/plugins/types";
 
 const pluginCatalog = (overrides: Partial<PluginMeta> = {}): PluginMeta[] => [
@@ -139,6 +142,9 @@ describe("FeedIconBadges（v7 右下角徽标摞）", () => {
     expect(overlay.className).toContain("krss-fb-portal--sidebar");
     expect(overlay.querySelectorAll("[data-badge-key]")).toHaveLength(5);
     expect(overlay.querySelector(".krss-fb-portal-card")).not.toBeNull();
+    // 常态头像 16px 不变；订阅栏白色浮层里的头像副本放大到 24px（避免白条里图标显得过小）
+    expect(root.style.getPropertyValue("--fb-avsize")).toBe("16px");
+    expect(overlay.style.getPropertyValue("--fb-avsize")).toBe("24px");
 
     // 指针移入浮层保持展开，移出后等待 160ms 才收起（留出跨过头像到浮层的缓冲）
     fireEvent.mouseLeave(root);
@@ -200,6 +206,8 @@ describe("FeedIconBadges（v7 右下角徽标摞）", () => {
     expect(overlay.querySelector(".krss-fb-portal-card")).toBeNull();
     expect(overlay.querySelector(".krss-fb-portal-avatar")).toBeNull();
     expect(overlay.style.getPropertyValue("--fb-ring")).toBe("rgb(1, 2, 3)");
+    // 条目栏浮层不画头像副本，沿用原头像尺寸（size=20）
+    expect(overlay.style.getPropertyValue("--fb-avsize")).toBe("20px");
     expect(root.getAttribute("aria-expanded")).toBe("true");
     fireEvent.pointerDown(document.body);
   });
@@ -425,5 +433,89 @@ describe("FeedIconBadges 最新变化 / 一次性消费 / 持续动态", () => {
       />,
     );
     await waitFor(() => expect(inlineKeys()).toEqual(["sync:miniflux", "gh:live"]));
+  });
+
+  it("feedId 变化时清空未提交的查看记录，不把消费记到新订阅头上", async () => {
+    const dynamicLayers: FeedBadgeLayer[] = [
+      {
+        key: "sync:miniflux",
+        source: "sync",
+        label: "Miniflux",
+        lifecycle: "oneshot",
+        changedAt: "2026-12-29T12:00:00Z",
+      },
+      {
+        key: "view",
+        source: "view",
+        label: "View",
+        lifecycle: "persistent",
+        contentType: "social",
+      },
+    ];
+    const { rerender } = render(
+      <FeedIconBadges
+        rawLayers={dynamicLayers}
+        feed={{ id: "feed-1" }}
+        placement="entry"
+        globalOverride={entryGlobal}
+      />,
+    );
+    const root = document.querySelector<HTMLElement>('[data-slot="feed-icon-badges"]')!;
+    fireEvent.mouseEnter(root);
+    const overlay = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>(
+        '[data-slot="feed-icon-badges-overlay"]',
+      );
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    const syncChip = overlay.querySelector<HTMLElement>('[data-badge-key="sync:miniflux"]')!;
+    await act(async () => {
+      fireEvent.pointerMove(syncChip, { pointerType: "mouse" });
+      await new Promise((resolve) => setTimeout(resolve, 380));
+    });
+    expect(document.querySelector("[role='tooltip']")).not.toBeNull();
+
+    // 未收起前同一实例换成另一条订阅：待提交的查看记录必须丢弃
+    rerender(
+      <FeedIconBadges
+        rawLayers={dynamicLayers}
+        feed={{ id: "feed-2" }}
+        placement="entry"
+        globalOverride={entryGlobal}
+      />,
+    );
+    const overlayAfter = document.querySelector<HTMLElement>(
+      '[data-slot="feed-icon-badges-overlay"]',
+    );
+    if (overlayAfter) fireEvent.mouseLeave(overlayAfter);
+    fireEvent.mouseLeave(root);
+    await waitFor(
+      () => expect(document.querySelector('[data-slot="feed-icon-badges-overlay"]')).toBeNull(),
+      { timeout: 800 },
+    );
+    expect(getFeedBadgeConsumedSnapshot()).toEqual({});
+  });
+
+  it("当前层 token 变化时清理该订阅已过期的消费记录", async () => {
+    resetFeedBadgeConsumedForTest({ "feed-1": { "sync:miniflux": "old-token" } });
+    const dynamicLayers: FeedBadgeLayer[] = [
+      {
+        key: "sync:miniflux",
+        source: "sync",
+        label: "Miniflux",
+        lifecycle: "oneshot",
+        changedAt: "2026-12-29T12:00:00Z",
+      },
+    ];
+    render(
+      <FeedIconBadges
+        rawLayers={dynamicLayers}
+        feed={{ id: "feed-1" }}
+        placement="entry"
+        globalOverride={entryGlobal}
+      />,
+    );
+    await waitFor(() => expect(getFeedBadgeConsumedSnapshot()).toEqual({}));
   });
 });

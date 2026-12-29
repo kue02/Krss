@@ -374,6 +374,26 @@ export function isFeedBadgeConsumed(
   return consumed?.[feedId]?.[layer.key] === token;
 }
 
+/**
+ * 解析动态徽标时间戳（UTC RFC3339 / RFC3339Nano）为毫秒；小数秒统一规范到 3 位（毫秒），
+ * 避免不同引擎对 6/9 位小数秒的 Date.parse 差异；空值或无法解析（NaN）显式回退 undefined。
+ */
+export function parseFeedBadgeChangedAt(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const normalized = trimmed.replace(
+    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(.*)$/,
+    (_match, base: string, fraction: string | undefined, rest: string) => {
+      if (fraction === undefined) return `${base}${rest}`;
+      const millis = `${fraction}000`.slice(0, 3);
+      return `${base}.${millis}${rest}`;
+    },
+  );
+  const parsed = Date.parse(normalized);
+  return Number.isNaN(parsed) ? undefined : parsed;
+}
+
 export interface FeedBadgeOrderOptions {
   feedId?: string;
   consumed?: Record<string, Record<string, string>>;
@@ -394,7 +414,7 @@ export function orderFeedBadgeLayers(
   const indexed = layers.map((layer, index) => ({
     layer,
     index,
-    at: layer.changedAt ? Date.parse(layer.changedAt) || 0 : undefined,
+    at: parseFeedBadgeChangedAt(layer.changedAt),
     consumed: isFeedBadgeConsumed(feedId, layer, consumed),
   }));
   const bucket = (item: (typeof indexed)[number]) => {

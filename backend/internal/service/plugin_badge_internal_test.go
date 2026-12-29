@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/kue02/krss/sdk/model"
 	"github.com/kue02/krss/sdk/plugin"
 )
 
@@ -59,17 +58,13 @@ func TestNormalizePluginBadges(t *testing.T) {
 		require.NoError(t, err)
 		return out
 	}())
-}
 
-func TestWithSyncBadgeChanged(t *testing.T) {
-	src := map[string]model.FeedBadgeState{
-		"sync:miniflux": {ChangedAt: "2026-12-29T10:00:00Z"},
-		"gh:repo":       {Label: "仓库更新", ChangedAt: "2026-12-29T11:00:00Z"},
+	// 非法 lifecycle（大小写/空白之外的取值）直接拒绝，错误需指向 lifecycle 字段。
+	for _, bad := range []string{"always", " once ", "persistent;DROP", "oneshot2"} {
+		_, err = normalizePluginBadges("gh", dir, []plugin.FeedBadgeSpec{
+			{ID: "repo", Label: "仓库", Description: "说明", Lifecycle: bad},
+		})
+		require.Error(t, err)
+		require.ErrorContains(t, err, "lifecycle")
 	}
-	out := withSyncBadgeChanged(src, "miniflux", "2026-12-29T12:00:00Z")
-	require.Equal(t, "2026-12-29T12:00:00Z", out["sync:miniflux"].ChangedAt)
-	require.Equal(t, src["gh:repo"], out["gh:repo"])
-	require.Equal(t, "2026-12-29T10:00:00Z", src["sync:miniflux"].ChangedAt, "不修改传入的旧 map")
-	added := withSyncBadgeChanged(nil, "miniflux", "2026-12-29T12:00:00Z")
-	require.Equal(t, "2026-12-29T12:00:00Z", added["sync:miniflux"].ChangedAt)
 }

@@ -34,7 +34,8 @@ import {
 import { FeedIcon } from "@/components/ui/feed-icon";
 import {
   consumeFeedBadges,
-  useFeedBadgeConsumed,
+  pruneFeedBadgeConsumedForFeed,
+  useFeedBadgeConsumedForFeed,
 } from "@/lib/feed-badge-consumption";
 import type {
   ContentType,
@@ -194,7 +195,6 @@ function FeedIconBadgesView({
   const unreadStyle = useUISettingKey("unreadStyle");
   const unreadBadge = useUISettingKey("unreadBadge");
   const [iconFailed, setIconFailed] = useState(false);
-  const consumedMap = useFeedBadgeConsumed();
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [focusVisible, setFocusVisible] = useState(false);
@@ -239,6 +239,12 @@ function FeedIconBadgesView({
     ],
   );
   const resolvedFeedId = resolvedFeed.id;
+  // 仅订阅当前这条 feed 的消费记录：其他 feed 写入时快照引用不变，不触发本实例重渲染。
+  const consumedForFeed = useFeedBadgeConsumedForFeed(resolvedFeedId);
+  const consumedMap = useMemo(() => {
+    if (!resolvedFeedId || !consumedForFeed) return undefined;
+    return { [resolvedFeedId]: consumedForFeed };
+  }, [resolvedFeedId, consumedForFeed]);
 
   const globalSettings: FeedBadgeGlobalSettings = useMemo(
     () =>
@@ -315,6 +321,18 @@ function FeedIconBadgesView({
     [rawLayers, visibleLayers, resolvedFeedId, consumedMap],
   );
 
+  // 清理这条订阅里已过期的消费 token（changedAt / revision 变化后的旧记录）。
+  useEffect(() => {
+    if (!resolvedFeedId || visibleLayers.length === 0) return;
+    pruneFeedBadgeConsumedForFeed(
+      resolvedFeedId,
+      visibleLayers.map((layer) => ({
+        key: layer.key,
+        token: feedBadgeStateToken(layer),
+      })),
+    );
+  }, [resolvedFeedId, visibleLayers]);
+
   const multi = displayLayers.length > 1;
   const step =
     displayLayers.length > 1
@@ -322,18 +340,31 @@ function FeedIconBadgesView({
       : 3;
 
   const expanded = multi && (open || hovered || focusVisible);
+  // 订阅栏展开态的白色浮层卡片把头像副本放大到 24px（常态仍是 16px），
+  // 避免 16px 图标在 24px 宽白条里被 10px 身份角标盖掉大半、显得很小；居中原头像位置。
+  const portalAvatarSize = placement === "sidebar" ? Math.max(24, size + 8) : size;
+  const portalOffset = (size - portalAvatarSize) / 2;
+
 
   // 一次性徽标在它的悬浮说明真正被打开（hover / 聚焦触发 tooltip）后记为已消费；
   // 多枚时等收起浮层再统一提交，避免鼠标还停在角标上时顺序突然变化。
-  const viewedBadgesRef = useRef<Map<string, string>>(new Map());
-  const feedIdRef = useRef(resolvedFeedId);
-  feedIdRef.current = resolvedFeedId;
+  const viewedBadgesRef = useRef<{
+    feedId: string | undefined;
+    entries: Map<string, string>;
+  }>({ feedId: resolvedFeedId, entries: new Map() });
+  // feedId 变化（列表复用同一实例）时清空未提交的查看记录，避免记到新订阅头上。
+  if (viewedBadgesRef.current.feedId !== resolvedFeedId) {
+    viewedBadgesRef.current = { feedId: resolvedFeedId, entries: new Map() };
+  }
   const commitViewedBadges = useCallback(() => {
-    const viewed = viewedBadgesRef.current;
-    if (viewed.size === 0) return;
-    const entries = Array.from(viewed, ([key, token]) => ({ key, token }));
-    viewed.clear();
-    consumeFeedBadges(feedIdRef.current, entries);
+    const batch = viewedBadgesRef.current;
+    if (!batch.feedId || batch.entries.size === 0) {
+      batch.entries.clear();
+      return;
+    }
+    const entries = Array.from(batch.entries, ([key, token]) => ({ key, token }));
+    batch.entries.clear();
+    consumeFeedBadges(batch.feedId, entries);
   }, []);
   const prevExpandedRef = useRef(false);
   useEffect(() => {
@@ -356,7 +387,8 @@ function FeedIconBadgesView({
       }
       const token = feedBadgeStateToken(layer);
       if (!resolvedFeedId || !token || layer.lifecycle !== "oneshot") return;
-      viewedBadgesRef.current.set(layer.key, token);
+      if (viewedBadgesRef.current.feedId !== resolvedFeedId) return;
+      viewedBadgesRef.current.entries.set(layer.key, token);
     },
     [multi, resolvedFeedId, commitViewedBadges],
   );
@@ -421,10 +453,12 @@ function FeedIconBadgesView({
       const node = rootRef.current;
       if (!node) return;
       const rect = node.getBoundingClientRect();
+      const left = rect.left + portalOffset;
+      const top = rect.top + portalOffset;
       setPortalRect((prev) =>
-        prev && prev.left === rect.left && prev.top === rect.top
+        prev && prev.left === left && prev.top === top
           ? prev
-          : { left: rect.left, top: rect.top },
+          : { left, top },
       );
     };
     updateRect();
@@ -434,7 +468,7 @@ function FeedIconBadgesView({
       window.removeEventListener("scroll", updateRect, true);
       window.removeEventListener("resize", updateRect);
     };
-  }, [expanded]);
+  }, [expanded, portalOffset]);
 
   useEffect(() => {
     if (!multi) {
@@ -705,7 +739,7 @@ function FeedIconBadgesView({
                 ...portalStyleVars,
                 left: portalRect.left,
                 top: portalRect.top,
-                "--fb-avsize": `${size}px`,
+                "--fb-avsize": `${portalAvatarSize}px`,
                 "--fb-chip": "10px",
                 "--fb-step": `${step}px`,
                 "--fb-maxi": Math.max(0, displayLayers.length - 1),

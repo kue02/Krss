@@ -30,7 +30,7 @@ func (p fakeFeedBadgePlugin) FeedBadges(_ context.Context, _ model.FeedBadgeCont
 }
 
 // 通用 FeedBadgeProvider：按订阅返回 manifest 声明过的徽标与动态文案/版本，宿主规范成 "<pluginId>:<badgeId>"
-// 并持久化徽标键与动态状态（changedAt 为首见时间）；未声明 id / 超限动态文案被丢弃。
+// 并把插件动态状态交给仓库层合并（首见 changedAt 由仓库写入）；未声明 id / 超限动态文案被丢弃。
 func TestIconService_RefreshProviderIcons_GenericFeedBadges(t *testing.T) {
 	reg := plugin.NewRegistry()
 	require.NoError(t, reg.Register(fakeFeedBadgePlugin{
@@ -49,17 +49,12 @@ func TestIconService_RefreshProviderIcons_GenericFeedBadges(t *testing.T) {
 
 	remoteIcon := "remote-0123456789abcdef.png"
 	var keyUpdates [][]string
-	var stateUpdates []map[string]model.FeedBadgeState
 	repo := &feedRepoStub{
 		listFn: func(context.Context, *int64) ([]model.Feed, error) {
 			return []model.Feed{{ID: 5, Title: "GitHub", IconPath: &remoteIcon, PluginBadges: []string{"old:badge"}}}, nil
 		},
 		updatePluginBadgesFn: func(_ context.Context, _ int64, keys []string) error {
 			keyUpdates = append(keyUpdates, append([]string(nil), keys...))
-			return nil
-		},
-		updateBadgeStatesFn: func(_ context.Context, _ int64, states map[string]model.FeedBadgeState) error {
-			stateUpdates = append(stateUpdates, states)
 			return nil
 		},
 	}
@@ -69,8 +64,15 @@ func TestIconService_RefreshProviderIcons_GenericFeedBadges(t *testing.T) {
 	before := time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano)
 	require.NoError(t, svc.RefreshProviderIcons(context.Background()))
 	require.Equal(t, [][]string{{"gh:repo"}}, keyUpdates)
-	require.Len(t, stateUpdates, 1)
-	st := stateUpdates[0]["gh:repo"]
+
+	// 合并入参只带插件文案/版本，ChangedAt 留给仓库层；内存态合并结果与仓库语义一致。
+	require.NotNil(t, repo.lastMergeStates)
+	hit := repo.lastMergeStates["gh:repo"]
+	require.Equal(t, "仓库有更新", hit.Label)
+	require.Equal(t, "刚刚推送了代码", hit.Description)
+	require.Equal(t, "abc123", hit.Revision)
+	require.Empty(t, hit.ChangedAt, "服务层不生成 ChangedAt")
+	st := repo.badgeStates["gh:repo"]
 	require.Equal(t, "仓库有更新", st.Label)
 	require.Equal(t, "刚刚推送了代码", st.Description)
 	require.Equal(t, "abc123", st.Revision)
@@ -78,7 +80,8 @@ func TestIconService_RefreshProviderIcons_GenericFeedBadges(t *testing.T) {
 	require.GreaterOrEqual(t, st.ChangedAt, before)
 }
 
-// 动态文案/版本不变时保留原 changedAt、不清库；变化时才刷新 changedAt，并保留宿主 sync:<pluginId> 状态、清掉旧插件状态。
+// 动态文案/版本不变时保留原 changedAt、不清库；变化时才刷新 changedAt；合并由仓库层完成，
+// 宿主 sync:<pluginId> 状态必须保留，不再生效的旧插件状态要清掉。
 func TestIconService_RefreshProviderIcons_BadgeStatesUnchangedAndChanged(t *testing.T) {
 	reg := plugin.NewRegistry()
 	require.NoError(t, reg.Register(fakeFeedBadgePlugin{
@@ -90,48 +93,37 @@ func TestIconService_RefreshProviderIcons_BadgeStatesUnchangedAndChanged(t *test
 	oldRepo := model.FeedBadgeState{Label: "仓库有更新", Description: "刚刚推送了代码", Revision: "r1", ChangedAt: "2026-01-01T00:00:00Z"}
 	oldSync := model.FeedBadgeState{ChangedAt: "2026-01-02T00:00:00Z"}
 
-	run := func(old model.FeedBadgeState, oldKeys []string) (keyUpdates [][]string, stateUpdates []map[string]model.FeedBadgeState) {
+	run := func(old model.FeedBadgeState, oldKeys []string) (keyUpdates [][]string, stored map[string]model.FeedBadgeState) {
 		repo := &feedRepoStub{
+			badgeStates: map[string]model.FeedBadgeState{
+				"gh:repo":       old,
+				"sync:miniflux": oldSync,
+				"old:gone":      {ChangedAt: "2025-12-01T00:00:00Z"},
+			},
 			listFn: func(context.Context, *int64) ([]model.Feed, error) {
-				return []model.Feed{{
-					ID:           5,
-					IconPath:     &remoteIcon,
-					PluginBadges: oldKeys,
-					BadgeStates: map[string]model.FeedBadgeState{
-						"gh:repo":       old,
-						"sync:miniflux": oldSync,
-						"old:gone":      {ChangedAt: "2025-12-01T00:00:00Z"},
-					},
-				}}, nil
+				return []model.Feed{{ID: 5, IconPath: &remoteIcon, PluginBadges: oldKeys}}, nil
 			},
 			updatePluginBadgesFn: func(_ context.Context, _ int64, keys []string) error {
 				keyUpdates = append(keyUpdates, append([]string(nil), keys...))
 				return nil
 			},
-			updateBadgeStatesFn: func(_ context.Context, _ int64, states map[string]model.FeedBadgeState) error {
-				stateUpdates = append(stateUpdates, states)
-				return nil
-			},
 		}
 		svc := service.NewIconService(t.TempDir(), repo, network.NewClientFactoryForTest(&http.Client{}), nil, service.WithPluginRegistry(reg))
 		require.NoError(t, svc.RefreshProviderIcons(context.Background()))
-		return keyUpdates, stateUpdates
+		return keyUpdates, repo.badgeStates
 	}
 
-	keyUpdates, stateUpdates := run(oldRepo, []string{"gh:repo", "old:gone"})
+	keyUpdates, stored := run(oldRepo, []string{"gh:repo", "old:gone"})
 	require.Equal(t, [][]string{{"gh:repo"}}, keyUpdates, "旧插件键被清掉")
-	require.Len(t, stateUpdates, 1)
-	got := stateUpdates[0]
-	require.Equal(t, oldRepo, got["gh:repo"], "内容与版本不变时保留原 changedAt")
-	require.Equal(t, oldSync, got["sync:miniflux"], "宿主同步源状态必须保留")
-	_, staleExists := got["old:gone"]
+	require.Equal(t, oldRepo, stored["gh:repo"], "内容与版本不变时保留原 changedAt")
+	require.Equal(t, oldSync, stored["sync:miniflux"], "宿主同步源状态必须保留")
+	_, staleExists := stored["old:gone"]
 	require.False(t, staleExists, "不再生效的旧插件状态要清掉")
 
-	keyUpdates, stateUpdates = run(model.FeedBadgeState{Label: "仓库有更新", Description: "刚刚推送了代码", Revision: "r0", ChangedAt: "2026-01-01T00:00:00Z"}, []string{"gh:repo"})
+	keyUpdates, stored = run(model.FeedBadgeState{Label: "仓库有更新", Description: "刚刚推送了代码", Revision: "r0", ChangedAt: "2026-01-01T00:00:00Z"}, []string{"gh:repo"})
 	require.Empty(t, keyUpdates, "键未变不重复写 plugin_badges")
-	require.Len(t, stateUpdates, 1)
-	require.Equal(t, "r1", stateUpdates[0]["gh:repo"].Revision)
-	require.NotEqual(t, "2026-01-01T00:00:00Z", stateUpdates[0]["gh:repo"].ChangedAt, "revision 变化要刷新 changedAt")
+	require.Equal(t, "r1", stored["gh:repo"].Revision)
+	require.NotEqual(t, "2026-01-01T00:00:00Z", stored["gh:repo"].ChangedAt, "revision 变化要刷新 changedAt")
 }
 
 // 没有任何声明 badges 的插件时，旧的残留徽标键会被清空。

@@ -8,11 +8,17 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kue02/krss/sdk/model"
 	"krss/backend/pkg/snowflake"
 )
+
+// feedBadgeStatesMu 串行化 feeds.badge_states 列的读改写：插件动态状态（"<pluginId>:<badgeId>"）
+// 与宿主同步源状态（"sync:<pluginId>"）必须在同一把锁内「重读当前列 → 合并/补丁 → 写回」，
+// 避免两条读改写路径互相覆盖。当前为单进程后端，进程内互斥锁足够；多副本部署时需换成数据库行锁 / 乐观并发。
+var feedBadgeStatesMu sync.Mutex
 
 type FeedRepository interface {
 	Create(ctx context.Context, feed model.Feed) (model.Feed, error)
@@ -32,7 +38,17 @@ type FeedRepository interface {
 	// UpdatePluginBadges 只更新通用 FeedBadgeProvider 命中到该订阅的徽标键列表（空切片 = 清除；迁移 91）。
 	UpdatePluginBadges(ctx context.Context, id int64, badgeKeys []string) error
 	// UpdateBadgeStates 只更新动态徽标状态 JSON（空 map = 清除；迁移 92）。
+	// 整列替换；与 MergePluginBadgeStates / UpdateSyncBadgeChangedAt 共用 feedBadgeStatesMu 串行保护。
 	UpdateBadgeStates(ctx context.Context, id int64, states map[string]model.FeedBadgeState) error
+	// MergePluginBadgeStates 在锁内重读当前 badge_states 后按 key 合并插件动态状态：保留全部
+	// "sync:*" 宿主记录；用 pluginStates（键即 "<pluginId>:<badgeId>"）替换其余非 sync 键，
+	// 不在本次集合内的旧插件键删除；Label/Description/Revision 三者全等且原 ChangedAt 非空时沿用旧
+	// ChangedAt，否则写入传入的 now（UTC RFC3339Nano，由调用方生成）。合并结果与当前完全一致时不写库，
+	// 返回 (nil, false, nil)；否则写库并返回合并后的新 map 与 changed=true。feed 不存在返回 (nil, false, nil)。
+	MergePluginBadgeStates(ctx context.Context, id int64, pluginStates map[string]model.FeedBadgeState, now string) (map[string]model.FeedBadgeState, bool, error)
+	// UpdateSyncBadgeChangedAt 在锁内只把 key（"sync:<pluginId>"）的 ChangedAt 补丁为 changedAt，
+	// 保留该键其它字段（Label/Description/Revision）与其它所有键；feed 不存在或 key 为空时静默返回 nil。
+	UpdateSyncBadgeChangedAt(ctx context.Context, id int64, key string, changedAt string) error
 	UpdateErrorMessage(ctx context.Context, id int64, errorMessage *string) error
 	// RecordRefreshFailure 连续失败计数 +1 并打上失败时间（22-4 退避用；SQL 里原子加，不怕并发轮）。
 	RecordRefreshFailure(ctx context.Context, id int64, failedAt time.Time) error
@@ -379,8 +395,35 @@ func (r *feedRepository) UpdatePluginBadges(ctx context.Context, id int64, badge
 }
 
 // UpdateBadgeStates 只写动态徽标状态列（迁移 92）；空 map 写 NULL 清除。
+// 整列替换，与按 key 合并/补丁的两条路径共用 feedBadgeStatesMu，避免读改写之间互相覆盖。
 func (r *feedRepository) UpdateBadgeStates(ctx context.Context, id int64, states map[string]model.FeedBadgeState) error {
-	var raw interface{}
+	feedBadgeStatesMu.Lock()
+	defer feedBadgeStatesMu.Unlock()
+	return r.writeBadgeStatesLocked(ctx, id, states)
+}
+
+// readBadgeStatesLocked 读取当前 badge_states 列。调用方必须已持有 feedBadgeStatesMu。
+// 返回值 exists=false 表示 feed 不存在（sql.ErrNoRows），调用方按无变化/静默处理。
+func (r *feedRepository) readBadgeStatesLocked(ctx context.Context, id int64) (states map[string]model.FeedBadgeState, exists bool, err error) {
+	var raw sql.NullString
+	if err := r.db.QueryRowContext(ctx, `SELECT badge_states FROM feeds WHERE id = ?`, id).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	if !raw.Valid || strings.TrimSpace(raw.String) == "" {
+		return map[string]model.FeedBadgeState{}, true, nil
+	}
+	states = make(map[string]model.FeedBadgeState)
+	if err := json.Unmarshal([]byte(raw.String), &states); err != nil {
+		return nil, true, fmt.Errorf("unmarshal badge states: %w", err)
+	}
+	return states, true, nil
+}
+
+// writeBadgeStatesLocked 清洗空 key、空 map 写 NULL 后整列写回。调用方必须已持有 feedBadgeStatesMu。
+func (r *feedRepository) writeBadgeStatesLocked(ctx context.Context, id int64, states map[string]model.FeedBadgeState) error {
 	clean := make(map[string]model.FeedBadgeState, len(states))
 	for key, state := range states {
 		if strings.TrimSpace(key) == "" {
@@ -388,6 +431,7 @@ func (r *feedRepository) UpdateBadgeStates(ctx context.Context, id int64, states
 		}
 		clean[key] = state
 	}
+	var raw interface{}
 	if len(clean) > 0 {
 		payload, err := json.Marshal(clean)
 		if err != nil {
@@ -406,6 +450,83 @@ func (r *feedRepository) UpdateBadgeStates(ctx context.Context, id int64, states
 		return fmt.Errorf("update badge states: %w", err)
 	}
 	return nil
+}
+
+// badgeStatesEqual 比较两份动态徽标状态；nil 与空 map 等价。
+func badgeStatesEqual(a, b map[string]model.FeedBadgeState) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for key, av := range a {
+		bv, ok := b[key]
+		if !ok || av != bv {
+			return false
+		}
+	}
+	return true
+}
+
+// MergePluginBadgeStates 按 key 合并插件动态状态（见接口注释）。
+func (r *feedRepository) MergePluginBadgeStates(ctx context.Context, id int64, pluginStates map[string]model.FeedBadgeState, now string) (map[string]model.FeedBadgeState, bool, error) {
+	feedBadgeStatesMu.Lock()
+	defer feedBadgeStatesMu.Unlock()
+	current, exists, err := r.readBadgeStatesLocked(ctx, id)
+	if err != nil || !exists {
+		return nil, false, err
+	}
+	merged := make(map[string]model.FeedBadgeState, len(current)+len(pluginStates))
+	// 保留宿主同步源维护的全部 "sync:*" 记录。
+	for key, state := range current {
+		if strings.HasPrefix(key, "sync:") {
+			merged[key] = state
+		}
+	}
+	for key, state := range pluginStates {
+		if strings.TrimSpace(key) == "" || strings.HasPrefix(key, "sync:") {
+			// 空 key 不落库；"sync:*" 由宿主同步源维护，插件结果不得覆盖。
+			continue
+		}
+		mergedState := model.FeedBadgeState{
+			Label:       state.Label,
+			Description: state.Description,
+			Revision:    state.Revision,
+			ChangedAt:   now,
+		}
+		// 内容/版本三者全等且原 ChangedAt 非空：沿用旧变化时间，不刷新置顶。
+		if prev, hadPrev := current[key]; hadPrev && prev.ChangedAt != "" &&
+			prev.Label == state.Label && prev.Description == state.Description && prev.Revision == state.Revision {
+			mergedState.ChangedAt = prev.ChangedAt
+		}
+		merged[key] = mergedState
+	}
+	if badgeStatesEqual(current, merged) {
+		return current, false, nil
+	}
+	if err := r.writeBadgeStatesLocked(ctx, id, merged); err != nil {
+		return nil, false, err
+	}
+	return merged, true, nil
+}
+
+// UpdateSyncBadgeChangedAt 补丁单个 "sync:<pluginId>" 键的 ChangedAt（见接口注释）。
+func (r *feedRepository) UpdateSyncBadgeChangedAt(ctx context.Context, id int64, key string, changedAt string) error {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return nil
+	}
+	feedBadgeStatesMu.Lock()
+	defer feedBadgeStatesMu.Unlock()
+	current, exists, err := r.readBadgeStatesLocked(ctx, id)
+	if err != nil || !exists {
+		return err
+	}
+	state, ok := current[key]
+	if ok && state.ChangedAt == changedAt {
+		return nil
+	}
+	state.ChangedAt = changedAt
+	current[key] = state
+	return r.writeBadgeStatesLocked(ctx, id, current)
 }
 
 func (r *feedRepository) UpdateSiteURL(ctx context.Context, id int64, siteURL string) error {

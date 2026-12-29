@@ -759,19 +759,6 @@ func nowRFC3339() string {
 	return time.Now().UTC().Format(time.RFC3339)
 }
 
-// withSyncBadgeChanged 返回一份克隆的状态表，并把 sync:<pluginID> 的 changedAt 更新为给定时间（保留它的其它字段）。
-func withSyncBadgeChanged(src map[string]model.FeedBadgeState, pluginID, changedAt string) map[string]model.FeedBadgeState {
-	out := make(map[string]model.FeedBadgeState, len(src)+1)
-	for k, v := range src {
-		out[k] = v
-	}
-	key := "sync:" + pluginID
-	state := out[key]
-	state.ChangedAt = changedAt
-	out[key] = state
-	return out
-}
-
 type syncFeedAccum struct {
 	newCount   int
 	updatedCnt int
@@ -1199,6 +1186,7 @@ func (s *syncSourceService) postProcessTouched(ctx context.Context, touched map[
 
 // markSyncBadgeChanged 在同步源拉到新条目/更新条目时刷新这条订阅的「同步源」徽标变化时间。
 // 前端按 changedAt 把最新变化的徽标排到最前；sync 徽标是一次性动态，被用户看过消费后沉底，下一次条目更新会再次置顶。
+// 补丁走仓库层按 key 更新，与插件动态状态的合并写回串行互斥，互不覆盖。
 func (s *syncSourceService) markSyncBadgeChanged(ctx context.Context, feed model.Feed) {
 	if s.deps.Sync == nil || s.deps.Feeds == nil || feed.ID == 0 {
 		return
@@ -1207,8 +1195,8 @@ func (s *syncSourceService) markSyncBadgeChanged(ctx context.Context, feed model
 	if err != nil || link == nil || strings.TrimSpace(link.PluginID) == "" {
 		return
 	}
-	states := withSyncBadgeChanged(feed.BadgeStates, link.PluginID, time.Now().UTC().Format(time.RFC3339Nano))
-	if err := s.deps.Feeds.UpdateBadgeStates(ctx, feed.ID, states); err != nil {
+	changedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := s.deps.Feeds.UpdateSyncBadgeChangedAt(ctx, feed.ID, "sync:"+link.PluginID, changedAt); err != nil {
 		logger.Warn("mark sync badge changed failed", "module", "service", "action", "update", "resource", "feed_badge", "feed_id", feed.ID, "plugin", link.PluginID, "error", err)
 	}
 }

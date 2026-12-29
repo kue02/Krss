@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   feedBadgeOverridesEqual,
   orderFeedBadgeLayers,
+  parseFeedBadgeChangedAt,
   resolveFeedBadgeLayers,
 } from "./feed-badges";
 import type { PluginMeta } from "@/plugins/types";
@@ -196,6 +197,36 @@ describe("orderFeedBadgeLayers 最新变化 / 一次性消费 / 持续", () => {
       "gh:live",
       "view",
     ]);
+  });
+
+  it("RFC3339Nano 6/9 位小数秒规范到毫秒后再排序；非法时间戳显式回退为静态垫底", () => {
+    // 6 位 / 9 位小数秒与 3 位毫秒等值
+    expect(parseFeedBadgeChangedAt("2026-12-29T14:42:46.487047Z")).toBe(
+      Date.parse("2026-12-29T14:42:46.487Z"),
+    );
+    expect(parseFeedBadgeChangedAt("2026-12-29T14:42:46.487123456Z")).toBe(
+      Date.parse("2026-12-29T14:42:46.487Z"),
+    );
+    expect(parseFeedBadgeChangedAt("not-a-date")).toBeUndefined();
+    expect(parseFeedBadgeChangedAt(undefined)).toBeUndefined();
+
+    // 毫秒位不同才能决定顺序：.500000000 晚于 .400999999
+    const fractional = orderFeedBadgeLayers(
+      [
+        sync("2026-12-29T12:00:00.400999999Z"),
+        live("2026-12-29T12:00:00.500000000Z"),
+        view,
+      ],
+      { feedId: "1", consumed: {} },
+    );
+    expect(fractional.map((l) => l.key)).toEqual(["gh:live", "sync:miniflux", "view"]);
+
+    // 非法 changedAt 不再当 0 参与活跃排序：显式回退到静态桶（保持原候选顺序垫底）
+    const invalid = orderFeedBadgeLayers(
+      [sync("not-a-date"), live("2026-12-29T11:00:00Z"), view],
+      { feedId: "1", consumed: {} },
+    );
+    expect(invalid.map((l) => l.key)).toEqual(["gh:live", "sync:miniflux", "view"]);
   });
 
   it("持续徽标不会被消费；不同 feed 的消费互不影响；同一时间戳保持原顺序", () => {

@@ -47,3 +47,38 @@ func TestRemotePlugin_FeedBadgesSendsLeanContext(t *testing.T) {
 		require.False(t, exists, "feed-badges RPC 不应携带 %s", key)
 	}
 }
+
+// 旧版插件兼容分支：只返回 badgeIds 时回落为只有 ID 的命中项。
+func TestRemotePlugin_FeedBadgesFallbackToBadgeIDs(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/meta", func(w http.ResponseWriter, _ *http.Request) {
+		testWriteJSON(w, metaResponse{ID: "gh", Capabilities: []string{"feed-badges"}})
+	})
+	mux.HandleFunc(RouteFeedBadges, func(w http.ResponseWriter, _ *http.Request) {
+		testWriteJSON(w, map[string]any{"badgeIds": []string{"repo", "star"}})
+	})
+	env := startExtPlugin(t, mux)
+
+	hits, err := env.p.FeedBadges(context.Background(), model.FeedBadgeContext{ID: 7, URL: "https://github.com/kue02/krss"})
+	require.NoError(t, err)
+	require.Equal(t, []FeedBadgeHit{{ID: "repo"}, {ID: "star"}}, hits)
+}
+
+// 同时返回 badges 与 badgeIds 时以新版 badges 为准，badgeIds 被忽略。
+func TestRemotePlugin_FeedBadgesPrefersBadgesOverBadgeIDs(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/meta", func(w http.ResponseWriter, _ *http.Request) {
+		testWriteJSON(w, metaResponse{ID: "gh", Capabilities: []string{"feed-badges"}})
+	})
+	mux.HandleFunc(RouteFeedBadges, func(w http.ResponseWriter, _ *http.Request) {
+		testWriteJSON(w, map[string]any{
+			"badges":   []map[string]any{{"id": "repo", "label": "仓库有更新", "description": "刚刚推送了代码", "revision": "abc123"}},
+			"badgeIds": []string{"star", "ignored"},
+		})
+	})
+	env := startExtPlugin(t, mux)
+
+	hits, err := env.p.FeedBadges(context.Background(), model.FeedBadgeContext{ID: 7, URL: "https://github.com/kue02/krss"})
+	require.NoError(t, err)
+	require.Equal(t, []FeedBadgeHit{{ID: "repo", Label: "仓库有更新", Description: "刚刚推送了代码", Revision: "abc123"}}, hits)
+}

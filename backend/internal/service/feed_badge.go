@@ -74,7 +74,8 @@ func (s *iconService) resolveFeedBadges(ctx context.Context, feed model.Feed) []
 }
 
 // updateFeedBadges 解析并持久化这条订阅的通用插件徽标键与动态徽标状态；只在结果变化时写库。
-// 动态状态同时保留宿主同步源自己维护的 "sync:<pluginId>" 记录（由新条目同步写入），不被插件重算覆盖。
+// 插件动态状态交给仓库层按 key 合并：宿主同步源维护的 "sync:<pluginId>" 记录在仓库内重读当前列后保留，
+// 不被本次插件重算覆盖；旧插件键的清理与 changedAt 沿用/刷新判定也在仓库合并时完成。
 func (s *iconService) updateFeedBadges(ctx context.Context, feed model.Feed) {
 	if s.plugins == nil || s.feeds == nil || feed.ID == 0 {
 		return
@@ -91,31 +92,18 @@ func (s *iconService) updateFeedBadges(ctx context.Context, feed model.Feed) {
 		hits = s.resolveFeedBadges(ctx, feed)
 	}
 	keys := make([]string, 0, len(hits))
+	pluginStates := make(map[string]model.FeedBadgeState, len(hits))
 	for _, hit := range hits {
-		keys = append(keys, hit.Key)
-	}
-
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	states := make(map[string]model.FeedBadgeState, len(hits)+1)
-	// 保留同步源宿主维护的状态（sync:<pluginId>），其余非本次命中的旧插件状态全部清掉。
-	for key, state := range feed.BadgeStates {
-		if strings.HasPrefix(key, "sync:") {
-			states[key] = state
+		// 防御性过滤：宿主同步源状态键由仓库/同步服务维护，插件结果不应写回。
+		if strings.HasPrefix(hit.Key, "sync:") {
+			continue
 		}
-	}
-	for _, hit := range hits {
-		prev, existed := feed.BadgeStates[hit.Key]
-		state := model.FeedBadgeState{
+		keys = append(keys, hit.Key)
+		pluginStates[hit.Key] = model.FeedBadgeState{
 			Label:       hit.Label,
 			Description: hit.Description,
 			Revision:    hit.Revision,
 		}
-		if existed && prev.ChangedAt != "" && prev.Label == hit.Label && prev.Description == hit.Description && prev.Revision == hit.Revision {
-			state.ChangedAt = prev.ChangedAt
-		} else {
-			state.ChangedAt = now
-		}
-		states[hit.Key] = state
 	}
 
 	if !equalStringSlices(keys, feed.PluginBadges) {
@@ -123,10 +111,10 @@ func (s *iconService) updateFeedBadges(ctx context.Context, feed model.Feed) {
 			logger.Warn("update feed plugin badges failed", "module", "service", "action", "update", "resource", "feed_badge", "feed_id", feed.ID, "error", err)
 		}
 	}
-	if !equalFeedBadgeStates(states, feed.BadgeStates) {
-		if err := s.feeds.UpdateBadgeStates(ctx, feed.ID, states); err != nil {
-			logger.Warn("update feed badge states failed", "module", "service", "action", "update", "resource", "feed_badge", "feed_id", feed.ID, "error", err)
-		}
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, _, err := s.feeds.MergePluginBadgeStates(ctx, feed.ID, pluginStates, now); err != nil {
+		logger.Warn("merge feed badge states failed", "module", "service", "action", "update", "resource", "feed_badge", "feed_id", feed.ID, "error", err)
 	}
 }
 
@@ -136,20 +124,6 @@ func equalStringSlices(a, b []string) bool {
 	}
 	for i := range a {
 		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-// equalFeedBadgeStates 比较两份动态徽标状态；nil 与空 map 等价。
-func equalFeedBadgeStates(a, b map[string]model.FeedBadgeState) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for key, av := range a {
-		bv, ok := b[key]
-		if !ok || av != bv {
 			return false
 		}
 	}
