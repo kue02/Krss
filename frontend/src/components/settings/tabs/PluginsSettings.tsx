@@ -5,6 +5,7 @@ import type { TFunction } from "i18next";
 import { AlertDialog, Button, Chip, Dropdown, Label, Modal, Tabs, Tooltip, TooltipContent, TooltipTrigger } from "@heroui/react";
 import type { Components } from "hast-util-to-jsx-runtime";
 import {
+  BadgeCheck,
   ChevronDown,
   Compass,
   Download,
@@ -12,9 +13,13 @@ import {
   MoreHorizontal,
   Package,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   Trash2,
   Upload,
+  Users,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import {
   fetchPluginGrants,
   fetchPluginMarket,
@@ -74,32 +79,58 @@ import { ApiError } from "@/api";
 import { cn } from "@/lib/utils";
 
 /**
- * 来源徽章（契约 v2 §3）：official → 官方、community → 社区、thirdparty → 第三方。
+ * 来源徽章（契约 v2 §3）：official → 官方、community → 社区（再加「已审核 / 未审核」），
+ * local / builtin 只显示来源、不带审核徽章。
  *
  * 来源是**宿主按下载来源赋值**的 `tier`（安装时持久化），不是插件自报，也与 `transport`
- * （打包方式）无关。后端缺省时按 official 兜底（当前只有官方市场在发插件，上传包由后端标
- * thirdparty）。旧的「transport=http 显示外部」逻辑已删除。
+ * （打包方式）无关。旧口径 `thirdparty` 在前端归一为 `community`。
  */
-const TIER_LABEL_KEY: Record<string, string> = {
-  official: "plugins.tier_official",
-  community: "plugins.tier_community",
-  thirdparty: "plugins.tier_thirdparty",
-  local: "plugins.tier_local",
+const TIER_META: Record<string, { labelKey: string; icon?: LucideIcon }> = {
+  official: { labelKey: "plugins.tier_official", icon: BadgeCheck },
+  community: { labelKey: "plugins.tier_community", icon: Users },
+  local: { labelKey: "plugins.tier_local" },
+  builtin: { labelKey: "plugins.builtin" },
 };
 
-function PluginTierChip({ tier }: { tier?: string }) {
+/** 旧口径 thirdparty 归一为 community；空值 / 未知来源返回 undefined（不显示徽章）。 */
+function normalizeTierValue(tier?: string): string | undefined {
+  const v = tier?.trim().toLowerCase();
+  if (!v) return undefined;
+  if (v === "thirdparty") return "community";
+  return v;
+}
+
+function PluginTierBadges({ tier, reviewed }: { tier?: string; reviewed?: boolean }) {
   const { t } = useTranslation();
-  // 未知来源（后端未给 tier/source）不显示徽章，避免把来历不明的插件误标成「官方」。
-  const key = tier ? TIER_LABEL_KEY[tier] : undefined;
-  if (!key) return null;
+  const normalized = normalizeTierValue(tier);
+  const meta = normalized ? TIER_META[normalized] : undefined;
+  if (!meta) return null;
+  const TierIcon = meta.icon;
   return (
-    <Chip
-      size="sm"
-      variant="tertiary"
-      className="border border-border text-muted-foreground"
-    >
-      {t(key)}
-    </Chip>
+    <span data-testid="plugin-tier-badges" className="inline-flex flex-wrap items-center gap-1">
+      <Chip
+        size="sm"
+        variant="tertiary"
+        className="border border-border text-muted-foreground"
+      >
+        {TierIcon ? <TierIcon aria-hidden className="h-3.5 w-3.5" /> : null}
+        {t(meta.labelKey)}
+      </Chip>
+      {normalized === "community" && (
+        <Chip
+          size="sm"
+          variant="tertiary"
+          className="border border-border text-muted-foreground"
+        >
+          {reviewed ? (
+            <ShieldCheck aria-hidden className="h-3.5 w-3.5" />
+          ) : (
+            <ShieldAlert aria-hidden className="h-3.5 w-3.5" />
+          )}
+          {t(reviewed ? "plugins.tier_reviewed" : "plugins.tier_unreviewed")}
+        </Chip>
+      )}
+    </span>
   );
 }
 
@@ -498,7 +529,7 @@ function PluginSectionForm({ plugin }: { plugin: PluginMeta }) {
  * 这里按站点渲染一个 Cookie 输入框，值存在后端 `site.<site>.cookie`。
  *
  * 为什么不再按插件 id 挂组件：B 站/知乎的「贴 Cookie」原本是写死的设置组件，
- * 现在所有插件（含第三方）只要声明 credentialSites 就有同样输入框；
+ * 现在所有插件（含社区插件）只要声明 credentialSites 就有同样输入框；
  * 同一站点登录一次，声明了同站点的其它插件直接复用。
  */
 function CredentialSitesForm({ plugin }: { plugin: PluginMeta }) {
@@ -973,7 +1004,7 @@ function PluginRowMenu({
  * 停用后设置区与自动化动作一并消失 —— 这里只管界面，动作失效由后端 dispatch 保证。
  *
  * 来源徽章（契约 v2 §3）：已安装与发现两处都按后端 `tier`（安装时持久化）显示
- * 官方 / 社区 / 第三方；`transport`（打包方式）不再被当成来源。
+ * 官方 / 社区；社区插件再带「已审核 / 未审核」；`transport`（打包方式）不再被当成来源。
  *
  * 视觉上沿用设置页那张分区卡：整页一张卡，卡头左侧是页签、右侧是当前页签的操作，
  * 卡内每个插件是一个**细边框分组**（图标/名称/版本/说明 + 右侧开关与卸载）；启用且有
@@ -1531,7 +1562,7 @@ export function PluginsSettings() {
                                   <span className="min-w-0 truncate text-[13px] font-semibold text-foreground">
                                     {cardTitle}
                                   </span>
-                                  <PluginTierChip tier={plugin.tier ?? plugin.source} />
+                                  <PluginTierBadges tier={plugin.tier} reviewed={plugin.reviewed} />
                                   {plugin.version && (
                                     <span className="shrink-0 rounded-full bg-secondary/70 px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums leading-4 text-muted-foreground">
                                       v{plugin.version}
@@ -1692,7 +1723,7 @@ export function PluginsSettings() {
                                   <h3 className="text-sm font-medium text-foreground">
                                     {item.name}
                                   </h3>
-                                  <PluginTierChip tier={item.tier} />
+                                  <PluginTierBadges tier={item.tier} reviewed={item.reviewed} />
                                   {item.version && (
                                     <span className="text-[11px] tabular-nums text-muted-foreground/70">
                                       v{item.version}
@@ -2005,6 +2036,7 @@ export function PluginsSettings() {
                   {detailItem?.version && (
                     <span className="tabular-nums">v{detailItem.version}</span>
                   )}
+                  <PluginTierBadges tier={detailItem?.tier} reviewed={detailItem?.reviewed} />
                   {detailItem?.author && <span>{detailItem.author}</span>}
                   {isSafeHref(detailItem?.homepage) && (
                     <a

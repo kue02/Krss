@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -111,9 +112,13 @@ type pluginService struct {
 	marketURL    string
 	marketClient *http.Client
 	market       marketCache
-	// topicURL GitHub topic 发现（第三方插件仓）。空=默认接口；"off"=关闭。
+	// reviewed 审核清单实例级缓存（按实例隔离；互斥锁保证并发安全，见 plugin_review.go）。
+	reviewedMu    sync.Mutex
+	reviewedCache *reviewedList
+	// topicURL GitHub topic 发现（社区插件仓）。空=默认接口；"off"=关闭。
 	topicURL string
-	// marketRawBase 第三方 topic 仓原始文件根地址（缺省 raw.githubusercontent.com；测试 / 自建 GitHub 镜像可覆盖）。
+	// marketRawBase 社区 topic 仓原始文件根地址（显式配置；缺省再回退环境变量 KRSS_PLUGIN_RAW_BASE，
+	// 最后回退 raw.githubusercontent.com；测试 / 自建 GitHub 镜像可覆盖）。
 	marketRawBase string
 	// sites 站点共享凭证（契约 v2）：插件按 manifest.credentialSites 声明要读哪些站点。
 	// nil = 没装（该部署不返回站点凭证）。
@@ -245,7 +250,8 @@ func WithPluginTopic(url string) PluginServiceOption {
 	return func(s *pluginService) { s.topicURL = url }
 }
 
-// WithPluginRawBase 覆盖第三方 topic 仓原始文件根地址（测试 / 自建 GitHub 原始文件镜像用）。
+// WithPluginRawBase 覆盖社区 topic 仓原始文件根地址（测试 / 自建 GitHub 原始文件镜像用；
+// 显式配置优先于环境变量 KRSS_PLUGIN_RAW_BASE）。
 func WithPluginRawBase(base string) PluginServiceOption {
 	return func(s *pluginService) { s.marketRawBase = base }
 }
@@ -651,21 +657,45 @@ func (s *pluginService) Catalog(ctx context.Context) ([]plugin.CatalogItem, erro
 	if s.host != nil {
 		s.host.Decorate(items)
 	}
-	// 来源（契约 v2）：已安装清单也带 tier/source，界面就能显示「官方 / 第三方 / 本地」。
+	// 来源（契约 v2）：已安装清单也带 tier/source/repo/reviewed，界面就能显示
+	// 「官方 / 社区 / 本地」徽章与审核标记。tier 由来源反推，插件自报无效。
 	for i := range items {
 		if items[i].Builtin {
-			items[i].Tier = "builtin"
+			items[i].Tier = tierBuiltin
 			items[i].Source = "builtin"
 			continue
 		}
 		source := ""
+		repo := ""
 		if s.settings != nil {
 			if st, err := s.settings.Get(ctx, "plugin."+items[i].ID+".source"); err == nil && st != nil {
 				source = strings.TrimSpace(st.Value)
 			}
+			// 新装持久化了 plugin.<id>.repo；旧安装没有该键时回退从 source URL 解析 owner/repo。
+			if st, err := s.settings.Get(ctx, "plugin."+items[i].ID+".repo"); err == nil && st != nil {
+				repo = strings.TrimSpace(st.Value)
+			}
+			if repo == "" {
+				repo = repoFromSource(source)
+			}
 		}
 		items[i].Source = source
 		items[i].Tier = s.tierForSource(source)
+		items[i].Repo = repo
+	}
+	// reviewed 标记只对社区（community）条目展示；仅当确实存在需要判定的已安装社区插件时
+	// 才拉取审核清单。迁移 / 启停 / 卸载等通用 Catalog 路径在冷缓存、无社区插件时不出网，
+	// 避免冷启动一次网络请求；其余条目 reviewed 保持零值（未审核）。
+	if reviewedNeeded := slices.ContainsFunc(items, func(it plugin.CatalogItem) bool {
+		return it.Tier == tierCommunity
+	}); reviewedNeeded {
+		reviewedList := s.loadReviewed(ctx)
+		for i := range items {
+			if items[i].Tier != tierCommunity {
+				continue
+			}
+			items[i].Reviewed = reviewedMatches(reviewedList.entries, items[i].Repo, items[i].ID, items[i].Version)
+		}
 	}
 	return items, nil
 }

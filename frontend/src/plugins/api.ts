@@ -596,8 +596,12 @@ export type MarketPlugin = {
   readme?: string;
   /** README 由后端转好的 HTML（goldmark 渲染，前端直接过 parseHtml 消毒） */
   readmeHtml?: string;
-  /** 层级：official（官方）/ community（社区）/ thirdparty（第三方）；未知则前端不显示徽章 */
+  /** 层级：official（官方）/ community（社区）/ local（本机）/ builtin（内置）；未知则前端不显示徽章 */
   tier?: string;
+  /** 来源仓库 owner/repo（宿主按来源推导；审核匹配用） */
+  repo?: string;
+  /** 是否命中官方审核清单（repo + id + 版本同时命中）；仅展示，不构成信任保证 */
+  reviewed?: boolean;
   /** 安装确认展示：插件申请的权限（最终以插件包 manifest 为准） */
   permissions?: string[];
   /** 安装确认展示：插件将代抓访问的主机后缀（最终以插件包 manifest 为准） */
