@@ -141,6 +141,17 @@
 
 > 剩余边界：内置官方公钥要在真正发布签名体系落地后，由发布流水线把对应公钥经 ldflags 注入发布构建；仓库内不存放官方私钥，也不伪造测试签名冒充生产签名。
 
+### 2.7 外部图标拉取（manifest `icon` / 市场 `iconUrl`）
+
+插件 manifest 的外部 `https://` 图标与发现页 registry 的 `iconUrl`，都由宿主代理拉取并按 URL 内存缓存，**不 302 跳转**——避免把用户 IP / 网络环境暴露给第三方站点。
+
+- **Scheme / 形态**：仅 `https://`；拒绝 `http` / `data` / `file` / `javascript` / `ftp` 等 scheme，拒绝含 userinfo（`user:pass@`）、空白、超长与非法 host 的地址。
+- **SSRF 防护**：出网前用主机守卫校验目标地址，解析后拒绝回环 / 私网 / ULA / 链路本地 / 保留段；每条重定向逐跳复核，跳到非 https 或私网地址即拒绝（防 DNS rebinding）。
+- **资源上限**：单次超时 10 秒；响应体上限 2MB；仅接受 `image/*` 图片类型，缺省 / octet-stream 时按内容嗅探 SVG，其它类型（`text/plain`、HTML 等）拒绝。
+- **缓存**：成功结果缓存 10 分钟，失败结果短缓存 30 秒（避免刷新即回源打第三方）；插件被卸载 / 停用后对应本机图标直接 404，外部缓存条目随 TTL 自然过期。
+- **响应头**：与包内图标一致——`X-Content-Type-Options: nosniff`、`Cache-Control: no-cache`；SVG 额外挂 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`，防止直接打开 SVG 文档时跑脚本 / 偷登录态。
+- **失败口径**：未配置地址、拉取失败、类型 / 大小不合规一律 404，前端回落统一默认图标，不阻断插件安装或市场展示。
+
 ## 3. OS 级沙箱现状
 
 | 方案 | 现状 | 本批决定 |

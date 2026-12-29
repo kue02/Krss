@@ -686,6 +686,8 @@ definitions:
         type: string
       folderId:
         type: string
+      iconBadgePath:
+        type: string
       iconPath:
         type: string
       id:
@@ -2879,6 +2881,9 @@ definitions:
         type: array
       icon:
         type: string
+      iconUrl:
+        description: 市场图标原始 https 地址（未安装时由宿主代理拉取缓存）
+        type: string
       id:
         type: string
       installed:
@@ -3978,6 +3983,12 @@ definitions:
           声明了 Page 的贡献必须是富面板 surface（见 registry.sanitizeContributions），
           否则丢弃 —— 防止把 iframe 面板塞进按钮 / 右键菜单。
         type: string
+      panel:
+        description: |-
+          Panel 设置卡片里的宿主渲染声明式面板（settings.section 专用）：该贡献不带 Page，
+          宿主在插件授权区下方调用 Action，按返回的 ResultKindPanel（PanelSpec）用原生组件渲染并负责刷新。
+          与 Page 互斥；不需要 ui:custom 权限。
+        type: boolean
       permissions:
         description: |-
           Permissions 由宿主在聚合时注入该插件声明的 Meta.Permissions（与 View.Permissions 同口径），
@@ -6619,6 +6630,29 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 插件市场清单（官方 + 第三方插件仓，带本机安装 / 更新状态）
+      tags:
+      - plugins
+  /api/plugins/market/icon/{id}:
+    get:
+      description: 清单里只放 iconUrl，打开发现页时由宿主代理拉取并按 URL 缓存；返回图片字节，未配置 / 拉取失败返回 404。
+      parameters:
+      - description: 市场条目插件 id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - image/*
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+        "404":
+          description: 未配置图标或拉取失败
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 按需拉取发现页市场图标（registry iconUrl）
       tags:
       - plugins
   /api/plugins/market/install:

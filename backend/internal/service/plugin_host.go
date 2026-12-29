@@ -437,11 +437,13 @@ func (h *PluginHost) readManifestLocked(dirName string) (pluginManifest, error) 
 		return pluginManifest{}, fmt.Errorf("插件 %s 的 transport=%q 不支持（v1 只有 http）", manifest.ID, manifest.Transport)
 	}
 	manifest.Network = plugin.NormalizeNetworkConfig(manifest.Network)
-	// 图标是插件作者自带资源：manifest.icon 写包内相对路径，解析成宿主公开图标地址；
-	// 没写 / 不是包内合法图片文件 ⇒ 空图标，前端统一渲染默认图标（绝不因图标跳过插件）。
+	// 图标是插件作者声明的资源：manifest.icon 可为包内相对路径或外部 https 网址，
+	// 都解析成宿主公开图标地址；没写 / 来源非法 ⇒ 空图标，前端统一渲染默认图标（绝不因图标跳过插件）。
 	rawIcon := strings.TrimSpace(manifest.Icon)
 	manifest.Icon = ""
-	if _, err := pluginIconAssetPath(filepath.Join(h.dir, dirName), rawIcon); err == nil {
+	if _, extOK := pluginIconExternalURL(rawIcon); extOK {
+		manifest.Icon = pluginIconURL(dirName)
+	} else if _, err := pluginIconAssetPath(filepath.Join(h.dir, dirName), rawIcon); err == nil {
 		manifest.Icon = pluginIconURL(dirName)
 	}
 	for i := range manifest.PublicRoutes {
@@ -1223,6 +1225,14 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	}
 	if manifest.Transport != plugin.TransportHTTP {
 		return "", fmt.Errorf("%w：transport=%q 不支持（v1 只有 http）", ErrPluginPackageInvalid, manifest.Transport)
+	}
+	// 兼容声明形状校验：sdkVersion / minHostVersion 必须是严格 SemVer（缺省放行旧插件）；
+	// 非法形状在安装前就拒收并给出明确错误，而不是静默通过或走到分段比较时崩。
+	if err := ValidateStrictSemVer(manifest.SDKVersion); err != nil {
+		return "", fmt.Errorf("%w: sdkVersion %v", ErrPluginPackageInvalid, err)
+	}
+	if err := ValidateStrictSemVer(manifest.MinHostVersion); err != nil {
+		return "", fmt.Errorf("%w: minHostVersion %v", ErrPluginPackageInvalid, err)
 	}
 	// 兼容校验：SDK 版本 / 最低宿主版本不满足直接拒收（字段缺省的旧插件放行）。
 	if err := checkPluginCompat(manifest.SDKVersion, manifest.MinHostVersion); err != nil {

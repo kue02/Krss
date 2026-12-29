@@ -9,8 +9,6 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -83,6 +81,7 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/market", h.Market)
 	g.GET("/plugins/market/search", h.SearchMarket)
 	g.GET("/plugins/market/readme", h.MarketReadme)
+	g.GET("/plugins/market/icon/:id", h.MarketIcon)
 	g.GET("/plugins/market/mirrors", h.MarketMirrors)
 	g.PUT("/plugins/market/mirrors", h.MarketMirrors)
 	g.POST("/plugins/market/install", h.InstallFromMarket)
@@ -148,50 +147,59 @@ func (h *PluginHandler) RegisterPublicRoutes(g *echo.Group) {
 	g.GET("/plugin-icons/:id", h.GetPluginIcon)
 }
 
-type pluginIconFileProvider interface {
-	PluginIconFile(id string) (string, error)
+type pluginIconAssetProvider interface {
+	PluginIconAsset(ctx context.Context, id string) (service.IconAsset, error)
 }
 
-var pluginIconTypes = map[string]string{
-	".svg":  "image/svg+xml",
-	".png":  "image/png",
-	".jpg":  "image/jpeg",
-	".jpeg": "image/jpeg",
-	".webp": "image/webp",
-	".gif":  "image/gif",
-	".ico":  "image/x-icon",
-	".avif": "image/avif",
-}
-
-func (h *PluginHandler) GetPluginIcon(c echo.Context) error {
-	provider, ok := h.service.(pluginIconFileProvider)
-	if !ok {
-		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
-	}
-	path, err := provider.PluginIconFile(c.Param("id"))
-	if err != nil {
-		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
-	}
-	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 2<<20 {
-		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
-	}
-	contentType, ok := pluginIconTypes[strings.ToLower(filepath.Ext(path))]
-	if !ok {
-		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
-	}
-	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
-	c.Response().Header().Set("Cache-Control", "no-cache")
+// pluginIconHeaders 图标响应统一安全头：禁 MIME 嗅探、不缓存；SVG 额外挂 CSP 禁脚本 / 外链。
+func pluginIconHeaders(contentType string, h *echo.Response) {
+	h.Header().Set("X-Content-Type-Options", "nosniff")
+	h.Header().Set("Cache-Control", "no-cache")
 	if contentType == "image/svg+xml" {
 		// SVG 作为图片被 <img> 加载时不会执行脚本；但用户直接打开图标地址时是同源 SVG 文档，
 		// 用 CSP 禁掉脚本 / 外链，避免恶意插件借图标页偷宿主登录态。
-		c.Response().Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+		h.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
 	}
-	return c.Blob(http.StatusOK, contentType, data)
+}
+
+func (h *PluginHandler) GetPluginIcon(c echo.Context) error {
+	provider, ok := h.service.(pluginIconAssetProvider)
+	if !ok {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	asset, err := provider.PluginIconAsset(c.Request().Context(), c.Param("id"))
+	if err != nil {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	pluginIconHeaders(asset.ContentType, c.Response())
+	return c.Blob(http.StatusOK, asset.ContentType, asset.Data)
+}
+
+// pluginMarketIconProvider 发现页（未安装插件）市场图标的代理拉取入口。
+type pluginMarketIconProvider interface {
+	FetchPluginMarketIcon(ctx context.Context, id string) (service.IconAsset, error)
+}
+
+// MarketIcon godoc
+// @Summary 按需拉取发现页市场图标（registry iconUrl）
+// @Description 清单里只放 iconUrl，打开发现页时由宿主代理拉取并按 URL 缓存；返回图片字节，未配置 / 拉取失败返回 404。
+// @Tags plugins
+// @Produce image/*
+// @Param id path string true "市场条目插件 id"
+// @Success 200 {file} binary
+// @Failure 404 {object} errorResponse "未配置图标或拉取失败"
+// @Router /api/plugins/market/icon/{id} [get]
+func (h *PluginHandler) MarketIcon(c echo.Context) error {
+	provider, ok := h.service.(pluginMarketIconProvider)
+	if !ok {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "market icon not found"})
+	}
+	asset, err := provider.FetchPluginMarketIcon(c.Request().Context(), c.Param("id"))
+	if err != nil {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "market icon not found"})
+	}
+	pluginIconHeaders(asset.ContentType, c.Response())
+	return c.Blob(http.StatusOK, asset.ContentType, asset.Data)
 }
 
 type pluginCatalogResponse struct {
