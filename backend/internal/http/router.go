@@ -57,6 +57,8 @@ func NewRouter(
 	// Public API routes (no auth required)
 	publicAPI := e.Group("/api")
 	authHandler.RegisterPublicRoutes(publicAPI)
+	// 插件自带图标：<img> 请求带不了 JWT，走只读公开路由，只发插件包内静态图标文件。
+	pluginHandler.RegisterPublicRoutes(publicAPI)
 
 	// Protected API routes (auth required)
 	api := e.Group("/api")

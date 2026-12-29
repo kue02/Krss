@@ -60,7 +60,7 @@ export interface FeedSyncSource {
   pluginId: string;
   /** 同步源显示名（优先于 pluginId 展示） */
   label?: string;
-  /** 插件图标名（走宿主 PLUGIN_ICONS 映射；缺失/未知回落占位图标） */
+  /** 同步源插件图标地址（/api/plugin-icons/<id>；缺失或加载失败回落统一默认图标） */
   icon?: string;
 }
 
@@ -93,6 +93,8 @@ export interface Feed {
   /** 订阅单独指定的一套代理（密码是掩码）；缺省 = 用全局那套 */
   proxyConfig?: ProxyOverrideConfig | null;
   iconPath?: string;
+  /** 订阅图标右下角小徽标（FeedIconWithBadgeProvider 插件提供，如 GitHub 头像的作者/项目头像徽标） */
+  iconBadgePath?: string;
   type: ContentType;
   etag?: string;
   lastModified?: string;

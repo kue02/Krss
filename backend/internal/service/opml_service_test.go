@@ -453,8 +453,12 @@ func (s *iconServiceStub) FetchAndSaveIcon(ctx context.Context, feedImageURL, si
 }
 
 // FetchAndSaveIconForFeed / EnsureIconForFeed：14 批新增的接口方法（按来源取代理那条），stub 里不需要真抓。
-func (s *iconServiceStub) FetchAndSaveIconForFeed(ctx context.Context, feedID int64, feedImageURL, siteURL string) (string, error) {
-	return "", nil
+func (s *iconServiceStub) FetchAndSaveIconForFeed(ctx context.Context, feedID int64, feedImageURL, siteURL string) (string, string, error) {
+	return "", "", nil
+}
+
+func (s *iconServiceStub) RefreshProviderIcons(ctx context.Context) error {
+	return nil
 }
 
 func (s *iconServiceStub) EnsureIconForFeed(ctx context.Context, feedID int64, iconPath, siteURL string) error {

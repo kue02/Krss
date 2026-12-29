@@ -1539,6 +1539,13 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("backfill feeds.article_mode: %w", err)
 	}
 
+	// Migration 89: feeds.icon_badge_path 订阅图标右下角小徽标文件名。
+	// 由实现 FeedIconWithBadgeProvider 的插件（如 GitHub 头像）同时提供主图标与徽标 URL，宿主下载保存；
+	// 旧行 NULL = 无小徽标。幂等。
+	if err := addColumnIfMissing(db, "feeds", "icon_badge_path", `ALTER TABLE feeds ADD COLUMN icon_badge_path TEXT`); err != nil {
+		return fmt.Errorf("add feeds.icon_badge_path column: %w", err)
+	}
+
 	return nil
 }
 

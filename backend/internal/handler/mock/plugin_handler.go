@@ -189,6 +189,85 @@ func (mr *MockpluginCredentialWriterMockRecorder) PutPluginCredentials(ctx, plug
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutPluginCredentials", reflect.TypeOf((*MockpluginCredentialWriter)(nil).PutPluginCredentials), ctx, pluginID, site, values)
 }
 
+// MockpluginCredentialAccountsProvider is a mock of pluginCredentialAccountsProvider interface.
+type MockpluginCredentialAccountsProvider struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginCredentialAccountsProviderMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginCredentialAccountsProviderMockRecorder is the mock recorder for MockpluginCredentialAccountsProvider.
+type MockpluginCredentialAccountsProviderMockRecorder struct {
+	mock *MockpluginCredentialAccountsProvider
+}
+
+// NewMockpluginCredentialAccountsProvider creates a new mock instance.
+func NewMockpluginCredentialAccountsProvider(ctrl *gomock.Controller) *MockpluginCredentialAccountsProvider {
+	mock := &MockpluginCredentialAccountsProvider{ctrl: ctrl}
+	mock.recorder = &MockpluginCredentialAccountsProviderMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginCredentialAccountsProvider) EXPECT() *MockpluginCredentialAccountsProviderMockRecorder {
+	return m.recorder
+}
+
+// PluginCredentialAccounts mocks base method.
+func (m *MockpluginCredentialAccountsProvider) PluginCredentialAccounts(ctx context.Context, pluginID string) (map[string][]service.CredentialLibraryAccount, map[string]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PluginCredentialAccounts", ctx, pluginID)
+	ret0, _ := ret[0].(map[string][]service.CredentialLibraryAccount)
+	ret1, _ := ret[1].(map[string]string)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// PluginCredentialAccounts indicates an expected call of PluginCredentialAccounts.
+func (mr *MockpluginCredentialAccountsProviderMockRecorder) PluginCredentialAccounts(ctx, pluginID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PluginCredentialAccounts", reflect.TypeOf((*MockpluginCredentialAccountsProvider)(nil).PluginCredentialAccounts), ctx, pluginID)
+}
+
+// MockpluginCredentialAccountWriter is a mock of pluginCredentialAccountWriter interface.
+type MockpluginCredentialAccountWriter struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginCredentialAccountWriterMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginCredentialAccountWriterMockRecorder is the mock recorder for MockpluginCredentialAccountWriter.
+type MockpluginCredentialAccountWriterMockRecorder struct {
+	mock *MockpluginCredentialAccountWriter
+}
+
+// NewMockpluginCredentialAccountWriter creates a new mock instance.
+func NewMockpluginCredentialAccountWriter(ctrl *gomock.Controller) *MockpluginCredentialAccountWriter {
+	mock := &MockpluginCredentialAccountWriter{ctrl: ctrl}
+	mock.recorder = &MockpluginCredentialAccountWriterMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginCredentialAccountWriter) EXPECT() *MockpluginCredentialAccountWriterMockRecorder {
+	return m.recorder
+}
+
+// SetPluginCredentialAccount mocks base method.
+func (m *MockpluginCredentialAccountWriter) SetPluginCredentialAccount(ctx context.Context, pluginID, site, accountID string) (map[string]map[string]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetPluginCredentialAccount", ctx, pluginID, site, accountID)
+	ret0, _ := ret[0].(map[string]map[string]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SetPluginCredentialAccount indicates an expected call of SetPluginCredentialAccount.
+func (mr *MockpluginCredentialAccountWriterMockRecorder) SetPluginCredentialAccount(ctx, pluginID, site, accountID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetPluginCredentialAccount", reflect.TypeOf((*MockpluginCredentialAccountWriter)(nil).SetPluginCredentialAccount), ctx, pluginID, site, accountID)
+}
+
 // MockpluginNetRequester is a mock of pluginNetRequester interface.
 type MockpluginNetRequester struct {
 	ctrl     *gomock.Controller

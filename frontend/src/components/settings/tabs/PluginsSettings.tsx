@@ -54,7 +54,7 @@ import {
   PluginRemoteAccessSection,
   REMOTE_ACCESS_PERMISSION,
 } from "@/plugins/PluginRemoteAccessSection";
-import { pluginIcon } from "@/plugins/plugin-icon";
+import { PluginLogo } from "@/plugins/plugin-icon";
 import { PluginConsentDialog } from "@/plugins/PluginConsentDialog";
 import { refreshPluginAreas, usePluginAreas } from "@/plugins/useAreas";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
@@ -1422,7 +1422,6 @@ export function PluginsSettings() {
               ) : (
                 <div className="space-y-3 py-1.5">
                   {plugins.map((plugin) => {
-                    const Icon = pluginIcon(plugin.icon);
                     // 卡片标题走插件字典（manifest 的可选 title：`{"$t":"key"}` 或字符串），缺省回落 name。
                     const cardTitle =
                       resolveText(plugin.title, {
@@ -1454,7 +1453,10 @@ export function PluginsSettings() {
                                 data-slot="plugin-group-icon"
                                 className="flex size-7 shrink-0 items-center justify-center rounded-[8px] border border-border/60 bg-secondary/50 text-muted-foreground"
                               >
-                                <Icon className="size-4" aria-hidden />
+                                <PluginLogo
+                                  icon={plugin.icon}
+                                  className="size-4 object-contain"
+                                />
                               </span>
                               <ChevronDown
                                 data-slot="plugin-group-chevron"
@@ -1598,7 +1600,7 @@ export function PluginsSettings() {
                         const local = installed.get(item.id);
                         const isInstalled = local !== undefined || item.installed;
                         const localVersion = local?.version ?? item.installedVersion;
-                        const Icon = pluginIcon(item.icon);
+                        const icon = local?.icon || item.icon;
                         const incompatIssues = item.compatibility?.compatible === false
                           ? item.compatibility.issues
                           : undefined;
@@ -1620,7 +1622,10 @@ export function PluginsSettings() {
                           >
                             <div className="flex min-w-0 flex-1 items-start gap-2.5">
                               <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                                <Icon className="size-4" aria-hidden />
+                                <PluginLogo
+                                  icon={icon}
+                                  className="size-4 object-contain"
+                                />
                               </span>
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">

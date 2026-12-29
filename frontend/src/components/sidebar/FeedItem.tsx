@@ -41,6 +41,8 @@ interface FeedItemProps {
    */
   asListBoxItem?: boolean;
   iconPath?: string;
+  /** 订阅图标右下角小徽标（插件提供的作者/项目头像） */
+  iconBadgePath?: string;
   unreadCount?: number;
   isActive?: boolean;
   errorMessage?: string;
@@ -105,6 +107,7 @@ export function FeedItem({
   siteUrl,
   asListBoxItem = false,
   iconPath,
+  iconBadgePath,
   unreadCount,
   isActive = false,
   errorMessage,
@@ -197,6 +200,7 @@ export function FeedItem({
             <FeedIconWithSyncSourceBadge
               iconPath={iconPath}
               syncSource={syncSource}
+              badgeIconPath={iconBadgePath}
               className={sidebarItemIconStyles}
               imageClassName={feedIconImageStyles}
               placeholderClassName="size-4 text-muted-foreground"
@@ -382,6 +386,7 @@ export function FeedItem({
             <FeedIconWithSyncSourceBadge
               iconPath={iconPath}
               syncSource={syncSource}
+              badgeIconPath={iconBadgePath}
               className={sidebarItemIconStyles}
               imageClassName={feedIconImageStyles}
               placeholderClassName="size-4 text-muted-foreground"
