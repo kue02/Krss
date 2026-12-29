@@ -88,6 +88,12 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/market/mirrors", h.MarketMirrors)
 	g.PUT("/plugins/market/mirrors", h.MarketMirrors)
 	g.POST("/plugins/market/install", h.InstallFromMarket)
+	// 插件包：导入链接（记住后留在发现列表）与移除导入；安装记录 / 移除记录 / 默认包成员安装。
+	g.POST("/plugins/market/bundles/import", h.ImportBundle)
+	g.DELETE("/plugins/market/bundles/imported", h.RemoveImportedBundle)
+	g.POST("/plugins/market/bundles/installed", h.AddInstalledBundle)
+	g.DELETE("/plugins/market/bundles/installed", h.RemoveInstalledBundle)
+	g.POST("/plugins/market/bundles/install", h.InstallDefaultBundleMember)
 	g.PATCH("/plugins/:id", h.SetEnabled)
 	g.DELETE("/plugins/:id", h.Uninstall)
 	g.GET("/plugins/:id/settings", h.GetSettings)
@@ -245,9 +251,13 @@ type pluginCatalogItem struct {
 	Sections  []plugin.SettingsSection `json:"sections"`
 	// LastError 外部插件最近一次故障（非空 ⇒ UI 显示「已崩溃 / 起不来」）
 	LastError string `json:"lastError,omitempty"`
-	// Tier / Source 插件来源（builtin / official / thirdparty / local）
+	// Tier / Source 插件来源（builtin / official / community / local）
 	Tier   string `json:"tier,omitempty"`
 	Source string `json:"source,omitempty"`
+	// Repo 来源仓库 owner/repo（宿主按来源填；审核匹配用）
+	Repo string `json:"repo,omitempty"`
+	// Reviewed 是否命中官方审核清单（repo + id + 版本同时命中）
+	Reviewed bool `json:"reviewed"`
 	// CredentialSites 插件声明要读的站点（契约 v2）；设置页据此渲染「站点凭证」输入框。
 	CredentialSites []string `json:"credentialSites,omitempty"`
 	// Title 插件卡片标题的可选文本引用（manifest 的 title，审查 P2-10）：
@@ -290,6 +300,8 @@ func toCatalogItems(items []plugin.CatalogItem) []pluginCatalogItem {
 			LastError:       item.LastError,
 			Tier:            item.Tier,
 			Source:          item.Source,
+			Repo:            item.Repo,
+			Reviewed:        item.Reviewed,
 			CredentialSites: item.CredentialSites,
 			Title:           item.Title,
 			Settings:        item.Settings,
@@ -1589,13 +1601,188 @@ type pluginReadme interface {
 	FetchPluginReadme(ctx context.Context, rawURL string) (string, error)
 }
 
+// pluginBundleManager 只由真实现提供：插件包链接导入 / 已安装记录 / 默认包成员安装（测试或精简部署可缺省）。
+type pluginBundleManager interface {
+	ImportBundle(ctx context.Context, rawURL string) (service.MarketItem, error)
+	RemoveImportedBundle(ctx context.Context, rawURL string) error
+	AddInstalledBundle(ctx context.Context, id string) (service.MarketItem, error)
+	RemoveInstalledBundle(ctx context.Context, id string, uninstallMembers bool) (service.BundleRemoveResult, error)
+	InstallDefaultBundleMember(ctx context.Context, bundleID, pluginID, version string) ([]plugin.CatalogItem, error)
+}
+
+type pluginBundleImportRequest struct {
+	URL string `json:"url"`
+}
+
+type pluginBundleResponse struct {
+	Bundle service.MarketItem `json:"bundle"`
+}
+
+type pluginBundleInstalledRequest struct {
+	ID string `json:"id"`
+}
+
+type pluginBundleRemoveResponse struct {
+	Plugins []pluginCatalogItem           `json:"plugins"`
+	Failed  []service.BundleMemberFailure `json:"failed,omitempty"`
+}
+
+type pluginBundleMemberInstallRequest struct {
+	BundleID string `json:"bundleId"`
+	ID       string `json:"id"`
+	Version  string `json:"version"`
+}
+
+// ImportBundle godoc
+// @Summary 导入一个插件包链接
+// @Description 拉取并校验插件包 JSON（GitHub blob 链接自动转 raw），成功后记住该链接；之后 GET /api/plugins/market 会以 imported 条目返回。
+// @Description 服务端对链接做 SSRF 守卫。插件包只含插件 id 清单，不含下载地址/权限/凭证。
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param body body pluginBundleImportRequest true "插件包链接"
+// @Success 200 {object} pluginBundleResponse
+// @Failure 400 {object} errorResponse "链接或插件包格式不合法"
+// @Failure 502 {object} errorResponse "拉取失败"
+// @Router /api/plugins/market/bundles/import [post]
+func (h *PluginHandler) ImportBundle(c echo.Context) error {
+	m, ok := h.service.(pluginBundleManager)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持导入插件包"})
+	}
+	var req pluginBundleImportRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "请求格式不正确"})
+	}
+	if strings.TrimSpace(req.URL) == "" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "缺少插件包链接"})
+	}
+	item, err := m.ImportBundle(c.Request().Context(), req.URL)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, pluginBundleResponse{Bundle: item})
+}
+
+// RemoveImportedBundle godoc
+// @Summary 移除导入的插件包（?url=）
+// @Description 只删除记住的导入链接与发现列表里的导入卡片，不动任何已安装插件。
+// @Tags plugins
+// @Param url query string true "导入时使用的插件包链接"
+// @Success 204 "已移除"
+// @Failure 400 {object} errorResponse "缺少或不合法的链接"
+// @Router /api/plugins/market/bundles/imported [delete]
+func (h *PluginHandler) RemoveImportedBundle(c echo.Context) error {
+	m, ok := h.service.(pluginBundleManager)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持导入插件包"})
+	}
+	rawURL := strings.TrimSpace(c.QueryParam("url"))
+	if rawURL == "" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "缺少插件包链接"})
+	}
+	if err := m.RemoveImportedBundle(c.Request().Context(), rawURL); err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.NoContent(http.StatusNoContent)
+}
+
+// AddInstalledBundle godoc
+// @Summary 把插件包加入「已安装」（只写本地安装记录，不安装插件）
+// @Description 记录当前来源与成员清单快照；来源失效/移除后仍可在发现与已安装页查看管理。
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param body body pluginBundleInstalledRequest true "插件包 id"
+// @Success 200 {object} pluginBundleResponse
+// @Failure 400 {object} errorResponse "参数或插件包内容不合法"
+// @Failure 404 {object} errorResponse "找不到这个插件包"
+// @Router /api/plugins/market/bundles/installed [post]
+func (h *PluginHandler) AddInstalledBundle(c echo.Context) error {
+	m, ok := h.service.(pluginBundleManager)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持安装插件包"})
+	}
+	var req pluginBundleInstalledRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "请求格式不正确"})
+	}
+	if strings.TrimSpace(req.ID) == "" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "缺少插件包 id"})
+	}
+	item, err := m.AddInstalledBundle(c.Request().Context(), req.ID)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, pluginBundleResponse{Bundle: item})
+}
+
+// RemoveInstalledBundle godoc
+// @Summary 移除已安装插件包记录（?id=&uninstallMembers=）
+// @Description 默认只移除本地安装记录、保留已装插件；uninstallMembers=true 时一并逐个卸载包内已装插件成员（单个失败不阻断）。
+// @Tags plugins
+// @Param id query string true "插件包 id"
+// @Param uninstallMembers query string false "是否同时卸载包内已装插件（true/false）"
+// @Success 200 {object} pluginBundleRemoveResponse
+// @Failure 400 {object} errorResponse "缺少插件包 id"
+// @Failure 404 {object} errorResponse "没有这个插件包的安装记录"
+// @Router /api/plugins/market/bundles/installed [delete]
+func (h *PluginHandler) RemoveInstalledBundle(c echo.Context) error {
+	m, ok := h.service.(pluginBundleManager)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持卸载插件包"})
+	}
+	id := strings.TrimSpace(c.QueryParam("id"))
+	if id == "" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "缺少插件包 id"})
+	}
+	uninstallMembers := strings.EqualFold(strings.TrimSpace(c.QueryParam("uninstallMembers")), "true") ||
+		strings.TrimSpace(c.QueryParam("uninstallMembers")) == "1"
+	result, err := m.RemoveInstalledBundle(c.Request().Context(), id, uninstallMembers)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, pluginBundleRemoveResponse{Plugins: toCatalogItems(result.Plugins), Failed: result.Failed})
+}
+
+// InstallDefaultBundleMember godoc
+// @Summary 安装 / 更新默认插件包成员并自动启用
+// @Description 只允许官方内置默认插件包成员；安装后按默认包口径自动授权并启用，不弹逐插件权限确认。
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param body body pluginBundleMemberInstallRequest true "默认包 id、成员插件 id 与版本"
+// @Success 200 {object} pluginCatalogResponse
+// @Failure 400 {object} errorResponse "参数不合法或不是默认包成员"
+// @Failure 404 {object} errorResponse "市场里没有这个插件"
+// @Failure 409 {object} errorResponse "自动启用失败"
+// @Router /api/plugins/market/bundles/install [post]
+func (h *PluginHandler) InstallDefaultBundleMember(c echo.Context) error {
+	m, ok := h.service.(pluginBundleManager)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持安装插件包"})
+	}
+	var req pluginBundleMemberInstallRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "请求格式不正确"})
+	}
+	if strings.TrimSpace(req.BundleID) == "" || strings.TrimSpace(req.ID) == "" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "缺少插件包 id 或插件 id"})
+	}
+	items, err := m.InstallDefaultBundleMember(c.Request().Context(), req.BundleID, req.ID, req.Version)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, pluginCatalogResponse{Plugins: toCatalogItems(items)})
+}
+
 type pluginReadmeResponse struct {
 	HTML string `json:"html"`
 }
 
 // Market godoc
-// @Summary 插件市场清单（官方 + 第三方插件仓，带本机安装 / 更新状态）
-// @Description 清单来自官方 registry（可用 KRSS_PLUGIN_MARKET_URL 换源）+ GitHub topic krss-plugin 第三方仓的 registry.json（tier=thirdparty，最佳努力合并）。
+// @Summary 插件市场清单（官方 + 社区插件仓，带本机安装 / 更新状态）
+// @Description 清单来自官方 registry（可用 KRSS_PLUGIN_MARKET_URL 换源）+ GitHub topic krss-plugin 社区仓的 registry.json（tier=community，最佳努力合并）；reviewed 由宿主按官方 reviewed.json 清单比对。
 // @Description installed / installedVersion / updateAvailable 按本机插件目录现算；更新判定按语义版本比大小，不会把「源里更旧」也算成可更新。
 // @Tags plugins
 // @Produce json
@@ -1616,7 +1803,7 @@ func (h *PluginHandler) Market(c echo.Context) error {
 
 // SearchMarket godoc
 // @Summary 按关键字过滤插件市场（?q=）
-// @Description 在市场清单（官方 / 配置源 + GitHub topic 第三方仓）里按 id / 名称 / 描述过滤。
+// @Description 在市场清单（官方 / 配置源 + GitHub topic 社区仓）里按 id / 名称 / 描述过滤。
 // @Tags plugins
 // @Produce json
 // @Param q query string false "关键字（留空 = 全部）"
@@ -1663,7 +1850,7 @@ type pluginMarketInstallRequest struct {
 
 // InstallFromMarket godoc
 // @Summary 从插件市场安装或更新一个插件
-// @Description 服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；第三方来源不要求官方公钥签名，但仍校验 sha256。更新时先归档旧目录、失败回滚，插件数据与设置保留。
+// @Description 服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；非官方（community / local）来源不要求官方公钥签名，但仍校验 sha256。更新时先归档旧目录、失败回滚，插件数据与设置保留。
 // @Description 包内 manifest.id 必须与索引 id 一致，否则拒绝并清理。
 // @Tags plugins
 // @Accept json

@@ -579,11 +579,36 @@ export function exportPluginFiles(
   });
 }
 
-/** 市场里的一个官方插件（对应后端 GET /api/plugins/market 的 items）。 */
+/** 插件包里的成员引用：只含插件 id 与可选最低版本；安装按 id 解析到市场插件条目。 */
+export type MarketBundleMember = {
+  id: string;
+  minVersion?: string;
+};
+
+/** 市场里的一个条目：插件或插件包（对应后端 GET /api/plugins/market 的 items）。 */
 export type MarketPlugin = {
   id: string;
+  /** plugin（缺省）/ bundle（插件包）：两者同在发现列表混排 */
+  kind?: "plugin" | "bundle";
+  /** 插件包成员（仅 kind=bundle）；不含下载地址 / 权限 / 凭证 */
+  plugins?: MarketBundleMember[];
+  /** 导入的插件包：来源 URL（移除时用；也用于导入包长期记住来源） */
+  source?: string;
+  /** 导入的插件包（带「导入」标记，可移除） */
+  imported?: boolean;
+  /** 导入的插件包本次拉取失败的原因（保留占位卡片） */
+  error?: string;
+  /** 内置默认插件包（固定排最前，新实例自动安装并自动启用） */
+  default?: boolean;
+  /** 本地已有该插件包的安装记录（与来源解耦，来源失效仍保留） */
+  bundleInstalled?: boolean;
+  /** 后台/批量安装进行中（显示安装中 x/y 并禁止重复触发） */
+  installing?: boolean;
+  /** 仅导入来源仍可「移除来源」 */
+  sourceRemovable?: boolean;
   name: string;
   description: string;
+  /** 插件版本；插件包为空 */
   version: string;
   author?: string;
   /** 插件图标名（registry.json 的 icon 字段，如 bell / rss） */
@@ -598,8 +623,12 @@ export type MarketPlugin = {
   readme?: string;
   /** README 由后端转好的 HTML（goldmark 渲染，前端直接过 parseHtml 消毒） */
   readmeHtml?: string;
-  /** 层级：official（官方）/ community（社区）/ thirdparty（第三方）；未知则前端不显示徽章 */
+  /** 层级：official（官方）/ community（社区）/ local（本机）/ builtin（内置）；未知则前端不显示徽章 */
   tier?: string;
+  /** 来源仓库 owner/repo（宿主按来源推导；审核匹配用） */
+  repo?: string;
+  /** 是否命中官方审核清单（repo + id + 版本同时命中）；仅展示，不构成信任保证 */
+  reviewed?: boolean;
   /** 安装确认展示：插件申请的权限（最终以插件包 manifest 为准） */
   permissions?: string[];
   /** 安装确认展示：插件将代抓访问的主机后缀（最终以插件包 manifest 为准） */
@@ -619,18 +648,93 @@ export type MarketPlugin = {
   updateAvailable: boolean;
 };
 
-function normalizeMarket(data: { plugins?: MarketPlugin[] | null }): MarketPlugin[] {
-  return (data.plugins ?? []).map((it) => ({
+function normalizeMarketItem(it: MarketPlugin): MarketPlugin {
+  return {
     ...it,
+    kind: it.kind === "bundle" ? "bundle" : "plugin",
+    plugins: Array.isArray(it.plugins) ? it.plugins : [],
     installed: it.installed ?? false,
     updateAvailable: it.updateAvailable ?? false,
     platforms: it.platforms ?? {},
-  }));
+    default: it.default ?? false,
+    bundleInstalled: it.bundleInstalled ?? false,
+    installing: it.installing ?? false,
+    sourceRemovable: it.sourceRemovable ?? false,
+  };
+}
+
+function normalizeMarket(data: { plugins?: MarketPlugin[] | null }): MarketPlugin[] {
+  return (data.plugins ?? []).map(normalizeMarketItem);
 }
 
 /** 官方插件市场清单（带本机安装/更新状态）。 */
 export function fetchPluginMarket(): Promise<MarketPlugin[]> {
   return request<{ plugins: MarketPlugin[] }>("/api/plugins/market").then(normalizeMarket);
+}
+
+/** 导入一个插件包链接：后端拉取校验并记住该链接，之后市场清单里以 imported 条目返回。 */
+export function importPluginBundle(rawUrl: string): Promise<MarketPlugin> {
+  return request<{ bundle: MarketPlugin }>("/api/plugins/market/bundles/import", {
+    method: "POST",
+    body: JSON.stringify({ url: rawUrl.trim() }),
+  }).then((data) => normalizeMarketItem(data.bundle));
+}
+
+/** 移除导入来源链接（只删记住的来源；已有安装记录的包会保留为本地快照）。 */
+export function removeImportedPluginBundle(rawUrl: string): Promise<void> {
+  return request<void>(
+    `/api/plugins/market/bundles/imported?url=${encodeURIComponent(rawUrl)}`,
+    { method: "DELETE" },
+  );
+}
+
+/** 把插件包加入「已安装」：只写本地安装记录与当前成员快照，不安装插件。 */
+export function addInstalledPluginBundle(id: string): Promise<MarketPlugin> {
+  return request<{ bundle: MarketPlugin }>("/api/plugins/market/bundles/installed", {
+    method: "POST",
+    body: JSON.stringify({ id }),
+  }).then((data) => normalizeMarketItem(data.bundle));
+}
+
+export type BundleMemberFailure = {
+  id: string;
+  name?: string;
+  error: string;
+};
+
+export type RemoveInstalledPluginBundleResult = {
+  plugins: PluginMeta[];
+  failed: BundleMemberFailure[];
+};
+
+/** 移除已安装插件包记录；uninstallMembers=true 时一并逐个卸载包内已装成员（单个失败不阻断）。 */
+export function removeInstalledPluginBundle(
+  id: string,
+  uninstallMembers: boolean,
+): Promise<RemoveInstalledPluginBundleResult> {
+  const params = new URLSearchParams({
+    id,
+    uninstallMembers: uninstallMembers ? "true" : "false",
+  });
+  return request<{ plugins?: PluginMeta[] | null; failed?: BundleMemberFailure[] | null }>(
+    `/api/plugins/market/bundles/installed?${params.toString()}`,
+    { method: "DELETE" },
+  ).then((data) => ({
+    plugins: normalizeList(data),
+    failed: Array.isArray(data.failed) ? data.failed : [],
+  }));
+}
+
+/** 安装/更新官方内置默认包成员：后端按默认包口径自动授权并启用。 */
+export function installDefaultBundleMember(
+  bundleId: string,
+  id: string,
+  version?: string,
+): Promise<PluginMeta[]> {
+  return request<{ plugins: PluginMeta[] }>("/api/plugins/market/bundles/install", {
+    method: "POST",
+    body: JSON.stringify({ bundleId, id, version: version ?? "" }),
+  }).then(normalizeList);
 }
 
 /** 按插件 README 地址按需拉取（后端转 HTML，只允许 raw.githubusercontent.com）。 */

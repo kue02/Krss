@@ -76,13 +76,17 @@ export interface PluginMeta {
    */
   icon?: string;
   /**
-   * 来源层级：official（官方）/ community（社区）/ thirdparty（第三方）。
-   * 由宿主按「来源」赋值（官方市场 → official，GitHub topic → thirdparty 等），
+   * 来源层级：official（官方）/ community（社区）/ local（本机）/ builtin（内置）。
+   * 由宿主按「来源」赋值（官方市场 → official，GitHub topic / 额外源 → community 等），
    * 安装时持久化；与 transport 无关（transport 说的是打包方式，不是来源）。
    */
   tier?: string;
   /** 来源别名（后端可能以 source 字段回传，取 tier 优先、source 兜底） */
   source?: string;
+  /** 来源仓库 owner/repo（宿主按来源推导；审核匹配用） */
+  repo?: string;
+  /** 是否命中官方审核清单（repo + id + 版本同时命中）；仅展示，不构成信任保证 */
+  reviewed?: boolean;
   /** 插件声明的权限词（如 ["sync.source"]）；宿主据此在卡片内挂对应通用区块 */
   permissions?: string[];
   /** 契约 v2：插件声明要读的站点（如 ["bilibili"]），设置页据此渲染站点凭证输入框 */

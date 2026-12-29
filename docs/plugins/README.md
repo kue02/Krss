@@ -11,29 +11,77 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 
 内置轨保留给「想跟主程序一起分发」的自建插件，Krss 自己已经不再内置任何插件，官方能力全部走外部轨。
 
-外部插件默认停用：手动上传、放进数据目录或从「官方插件市场」安装后都保持停用，需在授权弹窗确认插件声明的能力 / 访问主机 / 替换设施后再启用（「声明 ≠ 授权」）。唯一例外是老实例升级时，原来已启用的旧内置插件由后台自动补装，并按 manifest 声明写入迁移授权后直接启用。宿主不把插件当成安全边界——插件的 `permissions` 是能力声明，不是沙箱；安装外部插件等于在本机运行它的代码。
+外部插件默认停用：手动上传、放进数据目录或从「官方插件市场」安装后都保持停用，需在授权弹窗确认插件声明的能力 / 访问主机 / 替换设施后再启用（「声明 ≠ 授权」）。例外只有两类：老实例升级时，原来已启用的旧内置插件由后台自动补装，并按 manifest 声明写入迁移授权后直接启用；全新实例首启时，官方内置默认插件包「开箱即用」的成员会自动安装并按声明写入授权后直接启用（社区包与 URL 导入包的新装成员仍需手动启用并确认权限）。宿主不把插件当成安全边界——插件的 `permissions` 是能力声明，不是沙箱；安装外部插件等于在本机运行它的代码。
 
 ## 官方插件仓与插件市场
 
 原本内置的 7 个插件（bark、rsshub、B 站 / YouTube / 知乎评论、GitHub 头像、微信公众号正文）已迁到官方仓 <https://github.com/kue02/krss-plugins>，不再编译进主程序。插件页的「官方插件市场」直接读该仓的 `registry.json`，一键安装 / 更新；升级老实例时，原来启用的内置插件会在后台自动从市场补装。
 
-后端三个接口（都需要登录态）：
+后端插件市场与插件包接口（都需要登录态）：
 
-- `GET /api/plugins/market` — 市场清单（官方 registry 源 + GitHub topic `krss-plugin` 第三方仓），带本机安装 / 更新状态；
-- `GET /api/plugins/market/search?q=` — 在市场清单里按 id / 名称 / 描述过滤；
-- `POST /api/plugins/market/install` `{id, version?}` — 下载当前平台包 → 校验 sha256 → 签名校验（按策略）→ 安装（已装则先归档旧目录，实现更新）。
+- `GET /api/plugins/market` — 市场清单（官方 / 配置 registry 源 + GitHub topic `krss-plugin` 社区仓 + 插件包持久化条目：内置默认包固定最前，导入包次之；含本机安装 / 更新状态、`default` / `bundleInstalled` / `installing` / `sourceRemovable` 等字段）；
+- `GET /api/plugins/market/search?q=` — 在市场清单 + GitHub topic `krss-plugin` 社区发现（含社区仓库根 `bundle.json` 插件包）里按 id / 名称 / 描述过滤，插件包另外按成员插件 id 与名称匹配；无平台包的社区项仍可见，安装时返回没有当前平台安装包；
+- `POST /api/plugins/market/install` `{id, version?}` — 下载当前平台包 → 校验 sha256 → 签名校验（按策略）→ 安装（已装则先归档旧目录，实现更新）；
+- `POST /api/plugins/market/bundles/import` `{"url":"..."}` — 拉取并记住一个 URL 导入的插件包来源，返回 `{"bundle": ...}`；
+- `DELETE /api/plugins/market/bundles/imported?url=` — 移除记住的导入来源（204），只删来源链接，不动已装插件与本地安装记录；
+- `POST /api/plugins/market/bundles/installed` `{"id":"..."}` — 把插件包写入持久化「已安装」记录（只写记录与当前成员快照，不安装成员），返回 `{"bundle": ...}`；
+- `DELETE /api/plugins/market/bundles/installed?id=&uninstallMembers=true|false` — 移除本地安装记录，返回 `{"plugins": [...], "failed?": [...]}`；`uninstallMembers=true` 时按当前合并成员集合逐个卸载已装的外部插件，单个失败不阻断其余成员；仅移除记录时返回的 `plugins` 为当前插件清单；记录不存在 404，非法参数 400；
+- `POST /api/plugins/market/bundles/install` `{"bundleId":"builtin:starter","id":"...","version?":"..."}` — 仅允许官方内置默认包成员：安装后按默认包口径写入声明授权并自动启用，返回 `{"plugins": [...]}`（非默认包 / 非清单成员 400，授权被手动撤销或启用失败 409）。
 
-`registry.json` 可用环境变量 `KRSS_PLUGIN_MARKET_URL` 指向私有镜像（多个源用逗号分隔，第一个为 official，其余为 thirdparty）；GitHub topic 发现可用 `KRSS_PLUGIN_TOPIC_URL` 覆盖，设为 `off` 关闭；topic 名默认 `krss-plugin`，设置项 `market.github_topic` 可改。
+`registry.json` 可用环境变量 `KRSS_PLUGIN_MARKET_URL` 指向私有镜像（多个源用逗号分隔，第一个为 `official`，其余为 `community`）；GitHub topic 发现可用 `KRSS_PLUGIN_TOPIC_URL` 覆盖，设为 `off` 关闭；topic 名默认 `krss-plugin`，设置项 `market.github_topic` 可改。topic 仓原始文件根地址默认 `https://raw.githubusercontent.com`，可用环境变量 `KRSS_PLUGIN_RAW_BASE` 覆盖（用于本地 mock GitHub topic + 本地 raw 路径走完整链路；显式配置的 `marketRawBase` 优先级高于环境变量）。
 
-#### 第三方插件仓（GitHub topic）
+#### 社区插件仓（GitHub topic）
 
-第三方作者可以独立建仓发布插件，和官方仓走同一套安装 / 更新流程，唯一区别是来源徽章标「第三方」（`tier=thirdparty`）：
+社区作者可以独立建仓发布插件，和官方仓走同一套安装 / 更新流程，唯一区别是来源徽章标「社区」（`tier=community`）：
 
 1. 仓库默认分支根目录放一份 `registry.json`（格式与官方仓一致：插件 id、名称、版本、description、README、`iconUrl` 市场图标、`platforms` 各平台包 URL 与 `sha256`）；
 2. 给仓库打 GitHub topic `krss-plugin`；
 3. 插件即可出现在「发现」清单里，像官方插件一样一键安装 / 更新；同 id 与官方 / 优先配置源冲突时以官方为准。
 
-仓库没有 `registry.json` 时仍会以仓库级条目出现在发现里，但没有安装包（按钮显示不可用）。第三方来源不要求内置官方公钥签名：未签名或作者自带未信任 `keyId` 的包在 `enforce` 策略下同样放行（仍校验 `sha256`、兼容性与安装确认）；若签名命中宿主信任的公钥但验不过，照常拒绝。已安装插件的来源按 `plugin.<id>.source` 记录，升级 / 刷新后徽章不变。
+仓库没有 `registry.json` 时仍会以仓库级条目出现在发现里，但没有安装包（按钮显示不可用）。社区来源不要求内置官方公钥签名：未签名或作者自带未信任 `keyId` 的包在 `enforce` 策略下同样放行（仍校验 `sha256`、兼容性与安装确认）；若签名命中宿主信任的公钥但验不过，照常拒绝。已安装插件的来源按 `plugin.<id>.source` 记录、来源仓库按 `plugin.<id>.repo` 记录，升级 / 刷新后徽章不变。
+
+#### 审核清单（reviewed.json）
+
+除来源徽章外，社区插件还带「已审核 / 未审核」标记。审核清单由官方插件仓根目录的 `reviewed.json` 提供，宿主从第一个官方 registry 源同目录推导其地址（把 `registry.json` 文件名替换为 `reviewed.json`），走既有镜像 / 无缓存请求逻辑拉取；也可用环境变量 `KRSS_PLUGIN_REVIEWED_URL` 显式覆盖为自建审核清单地址（同一信任级别：仅部署者本机环境变量可设，插件 / registry 无法自报，本地预览也用它挂载 reviewed.json 覆盖而不改官方仓）：
+
+```json
+{
+  "version": 1,
+  "plugins": [
+    { "repo": "owner/repo", "id": "plugin-id", "versions": ["1.0.0"] }
+  ]
+}
+```
+
+`version` 仅接受 `1`；其它版本按空清单降级并记 warn，不接受未知版本结构。匹配规则：`repo`（owner/repo，大小写不敏感）+ `id` + `versions` 中的版本三者同时命中才算已审核；只按 id 不命中；`repo` 为空视为未审核。`repo` 由宿主按来源推导（`raw.githubusercontent.com/<owner>/<repo>/...` 或 `KRSS_PLUGIN_RAW_BASE` 同构路径、`github.com/<owner>/<repo>`、topic 仓 `full_name`，额外源路径含 `/<owner>/<repo>/<branch>/registry.json` 语义时取前两段），不读 registry / 插件自报。已安装插件按已安装版本实时比对；市场条目按清单版本比对。清单拉取失败按空清单降级：市场照常可用，所有社区插件视为未审核，不会拖垮整个市场。清单内存缓存成功 5 分钟、失败 30 秒短 TTL，避免每次打开插件页都打网络。`reviewed` 标记仅作展示，不构成信任保证；审核状态与签名门禁是两条独立链路。
+
+### 插件包（bundle）作者契约
+
+插件包只是插件 id 清单（可选 `minVersion`），**不含**二进制、下载地址、权限、凭证或设置；成员由宿主按 id 跨已配置市场源解析，逐个走现有单插件安装与权限确认链路。社区包与 URL 导入包的新装成员默认停用、启用前需权限确认；只有官方内置默认包「开箱即用」（`builtin:starter`）在新实例首启时自动安装并按声明写入授权后自动启用。清单格式（`registry.json` 的 `bundles[]` 与独立 `bundle.json` 同构）：
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "starter",
+  "name": "开箱即用",
+  "description": "常用插件一次装好",
+  "author": "Alice",
+  "homepage": "https://github.com/alice/krss-bundles",
+  "plugins": [
+    { "id": "bilicomments" },
+    { "id": "rsshub", "minVersion": "0.0.2" }
+  ]
+}
+```
+
+- 包 id 为 `[A-Za-z0-9][A-Za-z0-9._-]*`；成员 id 可为插件 id 或社区插件 `owner/repo` 形式，不能等于包 id，重复成员自动去重，至少 1 个、最多 64 个成员。
+- 来源命名空间：内置默认包 id 固定为 `builtin:starter`；官方市场源（第一源）的包保持清单自报 id；非官方市场源的包 id 为 `thirdparty:<来源 URL 哈希>:<清单 id>`；社区发现包 id 为仓库 `owner/repo`；URL 导入包 id 为 `imported:<来源 URL 哈希>:<清单 id>`，不同链接发布同 id 清单不会互相覆盖。同一市场源内插件包 id 不能与插件 id 重复。
+- 社区发现：GitHub topic `krss-plugin` 下的仓库若在默认分支根目录提供 `bundle.json`，会被识别为插件包条目（与同 topic 的社区插件混排）；探测 `bundle.json` 与 URL 导入走同一套 SSRF 守卫（逐跳复核重定向）；解析失败或没有可安装包段的成员按不可用展示，不会中断整包解析。
+- 官方/mirror 源：在 `registry.json` 顶层 `bundles` 数组里列插件包，排在 `plugins` 之前返回。
+- 用户导入：前端工具条「导入插件包」输入插件包 JSON 的 http(s) 链接（GitHub blob 链接会自动转为 raw 链接）；后端 `POST /api/plugins/market/bundles/import` 拉取并持久化记住来源（最多 20 个），之后市场刷新时按缓存重新拉取（成功缓存 5 分钟、失败占位保留 2 分钟并继续留在发现页）；`DELETE /api/plugins/market/bundles/imported?url=` 移除导入来源，只删记住的链接，不动已安装插件包记录与已装插件。导入链接启用 SSRF 守卫并逐跳复核重定向；单条拉取超时 8 秒、最多 4 条并发。
+- 持久化安装记录：`market.installed_bundles` 保存插件包展示快照、来源与成员快照，来源失效 / 移除后仍以「本地」快照保留在发现页和已安装页；记录与来源解耦，移除来源后不再跟随链接刷新，但仍可管理已安装记录。只有全新实例（数据库里没有任何外部插件记录且没有处理标记）首启会自动创建官方默认包记录并安装启用成员；默认包首启待装名单记录在 `autoInstallPending`，失败项下次启动只重试这批成员，用户主动卸载已装成员不会被静默重装；新版本内置清单新增成员只提示补装、不静默安装；用户移除默认包记录后写处理标记，后续启动不再自动重装；默认包成员单独安装/补装走 `POST /api/plugins/market/bundles/install` 自动启用，其他包成员走普通安装接口。
+- 插件包本身不可通过 `POST /api/plugins/market/install` 直接安装（返回 `plugin_market_not_installable`），不占插件 id；成员按已配置源解析，找不到显示「来源未配置」，市场版本低于 `minVersion` 显示「需要 vX 及以上」，无平台可安装包显示「暂不可安装」；已装成员不自动升降（已装低于 `minVersion` 时，只有市场版本本身满足 `minVersion` 且比已装新才提供更新按钮）。
+- 演示数据见 `docs/design/plugin-bundles/` 设计文档。
 
 #### registry 平台条目与包签名
 
@@ -81,7 +129,7 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 - `off`：不要求签名，有无签名都放行；
 - `warn`：未签名放行并记一条 warn；签名存在但不可信 / 不通过一律拒绝；
 - `enforce`：未签名也拒绝；签名不可信 / 不通过同样拒绝。
-- 例外：`tier=thirdparty` 的市场包（配置源 / GitHub topic 第三方仓）不要求官方公钥签名——未签名或 `keyId` 不在信任列表按未签名放行；若签名命中信任公钥但验不过仍拒绝。
+- 例外：非官方来源（`tier=community` / `local` / `builtin`）的市场包不要求官方公钥签名——未签名或 `keyId` 不在信任列表按未签名放行；若签名命中信任公钥但验不过仍拒绝。
 
 缺省推导（未在设置项 / 环境变量显式配置策略时）：配了任一可信公钥（内置 / 设置 / 环境变量）→ 自动收紧到 `enforce`；没有任何可信公钥 → 维持 `warn` 并记告警。显式配置的 `off` / `warn` / `enforce` 一律优先，不被缺省推导覆盖。
 

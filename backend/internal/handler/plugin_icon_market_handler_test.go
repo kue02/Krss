@@ -59,8 +59,15 @@ func TestPluginMarketHandler_MarketIcon(t *testing.T) {
 		} `json:"plugins"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &list))
-	require.Len(t, list.Plugins, 2)
-	require.Equal(t, iconTS.URL+"/icon.svg", list.Plugins[0].IconURL)
+	require.Len(t, list.Plugins, 3, "内置默认包 + 两个市场插件")
+	barkIndex := -1
+	for i, item := range list.Plugins {
+		if item.ID == "bark" {
+			barkIndex = i
+		}
+	}
+	require.NotEqual(t, -1, barkIndex)
+	require.Equal(t, iconTS.URL+"/icon.svg", list.Plugins[barkIndex].IconURL)
 
 	// 有 iconUrl：代理返回 SVG 字节与安全头。
 	rec = doGET(t, e, "/api/plugins/market/icon/bark")
