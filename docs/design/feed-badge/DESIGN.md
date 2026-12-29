@@ -41,9 +41,8 @@
 
 - **触发**：鼠标悬浮头像 / 角标、点击钉住（触屏点按）、键盘聚焦（`:focus-visible`）；移开、点击外部或 `Esc` 收回（`Esc` 同时把焦点移出头像，避免 `:focus-visible` 让展开态残留）。
 - **形态**：身份（`--i:0`）留在角上不动，后层 `translate(calc(var(--i) * var(--step) * -1), calc(var(--i) * 12px))` 向左下汇到身份正下方一列（从上到下：身份 → 后层），列步进 12px（2px 缝），每枚整枚露出；后层延迟 `i × 30ms`。
-- **条目栏**：展开列落在头像正下方左侧沟里，不压标题正文；不需要卡片底。实测推荐流 / 文章列表 / 移动端卡片均未被 `overflow-hidden` 裁切（条目行高足够容纳向下挂出的列）。
-- **订阅栏（顶层 portal 浮层）**：侧栏 `.list-box` 的 `overflow: clip` 与 `FeedCategory` 折叠容器的 `overflow-hidden` 会裁切/盖住向下展开的角标（曾出现分类标题「社交」盖在展开列上）。v7 最终实现把展开态用 `createPortal` 挂到 `document.body` 下的 `[data-slot="feed-icon-badges-overlay"]`：`position: fixed`（rect 取头像 `getBoundingClientRect`，监听 scroll / resize 更新）、`z-index: 100002`（高于移动端 HeroUI Drawer overlay `100000`，低于 toast `100010`）；包含白底卡片 `.krss-fb-portal-card`（宽 = 头像宽 + 8px、以头像为中心左右各 4px；上缘头像上方 6px、下缘到展开列最后一枚下方 4px；圆角 8px、1px 描边 + 轻投影）、头像副本与展开角标栈。root 加 `data-portal-active` 隐藏内联栈与旧 `::before` 卡片。悬停/聚焦/钉住状态由 JS 维护（160ms 离开缓冲、浮层内 pointerdown 不触发外部关闭、点击浮层等价点击头像、`Esc` 收起并失焦、`suppressHoverRef` 防止收起后指针仍在立刻复开）。**条目栏**不需卡片，展开列仍走内联定位，落在头像下方左侧沟，不压标题正文，行高足够容纳。
-- **悬浮桥**：条目栏展开区 `::after` 与展开列同尺寸，展开后接管指针事件，指针从一排移到下方任一枚跨过 2px 缝也不断 hover；订阅栏浮层自身承接指针。
+- **展开态统一走顶层 portal 浮层（订阅栏与条目栏共用）**：侧栏 `.list-box` 的 `overflow: clip`、`FeedCategory` 折叠容器的 `overflow-hidden`，以及条目行的 `overflow-hidden` 都会裁切/盖住向下展开的角标（曾出现分类标题「社交」盖在展开列上）。展开态用 `createPortal` 挂到 `document.body` 下的 `[data-slot="feed-icon-badges-overlay"]`：`position: fixed`（rect 取头像 / 图标根的 `getBoundingClientRect`，监听 scroll / resize 更新）、`z-index: 100002`（高于移动端 HeroUI Drawer overlay `100000`，低于 toast `100010`）。**订阅栏**多一层白底卡片 `.krss-fb-portal-card`（宽 = 头像宽 + 8px、以头像为中心左右各 4px；上缘头像上方 6px、下缘到展开列最后一枚下方 4px；圆角 8px、1px 描边 + 轻投影）与头像副本；**条目栏**不画卡片/头像副本，只放展开角标栈，落在头像下方左侧沟，不压标题正文。root 加 `data-portal-active` 隐藏内联栈与旧 `::before` 卡片。悬停/聚焦/钉住状态由 JS 维护（160ms 离开缓冲、浮层内 pointerdown 不触发外部关闭、点击浮层等价点击头像、`Esc` 收起并失焦、`suppressHoverRef` 防止收起后指针仍在立刻复开）；`style` 里的自定义 CSS 变量（如 `--fb-ring`）透传到浮层。
+- **悬浮桥**：浮层角标栈自身承接指针事件，指针从一排移到下方任一枚跨过 2px 缝也不断 hover。
 - **动效**：只动 `transform`，`0.2s cubic-bezier(.2,.75,.3,1)`；portal 卡片与角标用 keyframes 淡入/展开；`prefers-reduced-motion: reduce` 关闭过渡。
 - **提示**：每枚角标包 Radix `Tooltip`（`delayDuration={300}`，`disableHoverableContent`——角标竖排仅间隔 2px，若允许 hover 内容会形成 grace area 卡住相邻角标，导致下一枚提示不弹或显示上一枚）；第一行标题（同步源：xxx / 视图：xxx / 图标徽标 / 插件 `label`），第二行说明（内置徽标的 i18n 说明或插件 `description`）。`TooltipContent` 用 `z-[100003]` 高于 portal 浮层；不再保留原生 `title` 以免双重提示。root 用 `aria-label` 汇总所有角标提示（单枚时为该枚提示），每枚 chip 带 `aria-label={tooltip}`；无角标时 root 才回退到头像名 `title`。
 
@@ -73,8 +72,8 @@
 }
 ```
 
-- SDK 新增 `plugin.FeedBadgeSpec`、manifest `Meta.Badges` 校验与规范化；`badges[].id` 必填且唯一，`label` 与 `description` 去首尾空白后都必须非空（否则 manifest 校验报错），`icon` 相对插件包路径（校验越界 / 符号链接 / 类型 / 大小，和插件图标同一套安全规则）。
-- 插件通过通用 `FeedBadgeProvider` 可选能力（`feed-badges` RPC）按订阅回答**命中的徽标 id 列表**；插件未声明 / 未启用 / 调用失败 / 超时不影响订阅其它功能（只丢弃该插件徽标）。
+- SDK 新增 `plugin.FeedBadgeSpec`、manifest `Meta.Badges` 校验与规范化；`badges[]` 最多 32 枚；`badges[].id` 必填且唯一（≤64 字符）；`label`（≤64 字）与 `description`（≤280 字）去首尾空白后都必须非空（否则 manifest 校验报错）；`icon` 相对插件包路径（校验越界 / 符号链接 / 类型 / 大小，和插件图标同一套安全规则）。
+- 插件通过通用 `FeedBadgeProvider` 可选能力（`feed-badges` RPC）按订阅回答**命中的徽标 id 列表**；RPC 只传精简的 `model.FeedBadgeContext`（`id/title/url/siteUrl/type/sourceType`），由 `Feed.BadgeContext()` 投影，不发送 `ProxyConfig` / `MCPConfig` / `SyncFields` / 描述 / 错误信息等敏感字段。插件未声明 / 未启用 / 调用失败 / 超时不影响订阅其它功能（只丢弃该插件徽标）。
 - 宿主统一徽标键：`view`（宿主视图标记）、`icon`（旧 `feed.iconBadgePath` 图标徽标）、`sync:<pluginId>`（同步源）、`<pluginId>:<badgeId>`（插件 manifest 徽标）。
 - 宿主将命中键持久化到 `feeds.plugin_badges`（迁移 91，`SchemaVersion=91`）；在图标抓取 / 回填 / `RefreshProviderIcons` 时随订阅重算并缓存；`FeedService.Add` 与刷新 `saveEntries` 两条入库路径都会经 `EnqueueIconFetch → FetchAndSaveIconForFeed` 触发重算。
 - `GET /api/plugins` 下发每个插件的 `badges`（含解析后的图标 URL `/api/plugin-icons/<pluginId>/badges/<badgeId>`）与 `sync` 声明；公开只读 `GET /api/plugin-icons/:id/badges/:badge` 返回徽标图片（带 CSP / `nosniff`）。前端设置页和编辑订阅的徽标目录直接由 `buildFeedBadgeCatalog(plugins, t)` 构建。
@@ -84,6 +83,7 @@
 `frontend/src/lib/feed-badges.ts`：
 
 - 层序：`sync:<pluginId>` → `icon` → `<pluginId>:<badgeId>`（`pluginBadges`，按插件 id / 徽标键稳定排序）→ `view`；只返回候选层。
+- 插件徽标依赖插件目录解析标题/说明：目录未就绪（首屏异步加载 / 失败）或目录里找不到插件 / 徽标声明（已卸载 / 旧缓存残留键）时跳过该插件徽标，绝不把内部键 `plugin:badge` 显示成提示；目录加载失败后按 30s 退避，不随每次挂载重发请求。
 - 全局 + 订阅设置合并：`resolveFeedBadgeSettings(overrides, global)` → `enabled`、`scope`、`isVisible(key)`；订阅覆盖优先全局，`visibility.show` 可覆盖全局隐藏列表。
 - `coversPlacement(scope, placement)`：`sidebar` / `entries` / `both`。
 
@@ -132,10 +132,10 @@ UI settings 键（`useUISettings.ts`，同步登记默认值 / 归一化 / 导�
 
 | 开关 · 范围 | 订阅栏 | 条目（条目列表 / 推荐流 / 通知） |
 | --- | --- | --- |
-| **开 · 仅订阅栏**（默认） | 角标全开；推荐视图文字药丸收成角标；文件夹行文字药丸改为图标 chip | 维持现状：无角标、推荐流文字药丸保留 |
-| 开 · 仅条目 | 无角标（不回归文字药丸，保持干净） | 角标全开；推荐流顶行文字药丸收掉 |
-| 开 · 都显示 | 角标全开 | 角标全开；推荐流顶行文字药丸收掉 |
-| 关 | 无角标，恢复文字药丸 / 同步源文字 | 无角标，恢复文字药丸 / 同步源文字 |
+| **开 · 仅订阅栏**（默认） | 角标全开；推荐视图文字药丸收成角标；文件夹行文字药丸改为图标 chip | 无角标；推荐流文字药丸保留 |
+| 开 · 仅条目 | 无角标；推荐视图恢复文字药丸（`useFeedBadgeViewInStack=false`）；同步源/插件/图标徽标直接隐藏（无文字兜底） | 角标全开；推荐流顶行文字药丸收掉 |
+| 开 · 都显示 | 角标全开；推荐视图文字药丸收成角标 | 角标全开；推荐流顶行文字药丸收掉 |
+| 关 | 无角标；推荐视图恢复文字药丸；同步源/插件/图标徽标隐藏 | 无角标；推荐视图恢复文字药丸；同步源/插件/图标徽标隐藏 |
 
 - 升级用户默认「开 + 仅订阅栏」：订阅栏外观基本不变（单枚钉回右下角原位；双存时多一枚垫在右侧；三枚出头像 6px）。
 - 单个订阅可覆盖任意一档；关闭单个订阅角标后其两处都不显示（推荐流恢复该条文字药丸）；文件夹批量可统一设置一批订阅。
@@ -201,7 +201,19 @@ UI settings 键（`useUISettings.ts`，同步登记默认值 / 归一化 / 导�
   - feed2 `github:release`：「新版本 / 仓库发布了新版本时显示的徽标」
   截图 `/tmp/feed-badge-shots/int-06-tooltip-plugin.png`、`int-07-tooltip-view.png`、`int-08-tooltip-release.png`。
 - 实测边界：单枚角标 root `aria-label` = 该枚标题（如「同步源：Miniflux」），多枚 root `aria-label` =「图标角标：…」汇总列表，chip 各自带 `aria-label`；不再输出原生 `title`（无角标时 root 才回退 `title={avatarTitle}`）。
-- 待观察：键盘聚焦 root 可展开/收起并读出汇总标题，但逐枚说明仅通过鼠标悬浮 tooltip 展示（未给每枚 chip 单独键盘焦点）。
+- 无障碍补充：root 带 `aria-description`（拼出每枚「标题：说明」），`aria-expanded` 反映实际展开状态（含 hover/focus）；`aria-label` 单枚 = 该枚标题、多枚 = 汇总标题。文件夹行 `folder-view-chip` 也用同一 Radix Tooltip（标题 + 解释）。
+- 待观察：键盘聚焦 root 可展开/收起并读写汇总标题与说明，但逐枚 chip 没有单独键盘焦点（逐枚说明主要靠鼠标悬浮 tooltip）。
+
+### 7.5 独立审查与返修（审查者结论：初版暂不可交付）
+
+独立审查列出 4 项 P1 与 9 项 P2，已全部修复并在集合树重跑质量门：
+
+- **P1-1 设置页预览丢描述**：`catalogEntryToLayer` 漏拷 `description`，已补并加 `FeedBadgeCatalogIcon.test.tsx`。
+- **P1-2 插件徽标漏出内部键**：`resolveFeedBadgeLayers` 在插件目录未就绪/请求失败时回退成 `pluginId:badgeId`、已卸载插件也继续渲染；现改为目录未就绪或声明找不到时跳过插件徽标，声明缺 `description` 用插件名兜底；`plugin-catalog-store` 失败后 30s 退避（不再随每次挂载重发请求）。补 `feed-badges.test.ts` 与 `plugin-catalog-store.test.ts`。
+- **P1-3 `feed-badges` RPC 向第三方插件发完整 `model.Feed`**（含代理密码/MCP 配置/同步字段）：新增 `model.FeedBadgeContext`（仅 `id/title/url/siteUrl/type/sourceType`）+ `Feed.BadgeContext()`，SDK `FeedBadgeProvider`/remote/serve 与后端 `resolveFeedBadges` 全部改用精简上下文；补 SDK `TestFeedBadgeContext_ExcludesSensitiveFeedFields` 与 `TestRemotePlugin_FeedBadgesSendsLeanContext`。既有 `feed-icon` RPC 仍是旧签名（本次不改，记入待观察）。
+- **P1-4 目录失败请求风暴**：同 P1-2，`plugin-catalog-store` 新增 `RETRY_MS=30s` 与 `lastAttemptAt`，保留旧快照并退避。
+- **P2 修复**：`feedBadgeOverridesEqual` 对 `visibility` 键排序后比较（不再因键序误判脏态）；`FolderOverridesDialog` 更易触发确认；文件夹行 `folder-view-chip` 补标题+说明 Tooltip；条目栏也统一走 portal（补测试与 `--fb-ring` 等 CSS 变量透传）；`FeedIconBadges` 的 `globalSettings` 改 `useMemo`、`aria-expanded` 随真实展开态、root 补 `aria-description`；插件徽标 manifest 加数量/长度上限（32 枚、label ≤64 字、description ≤280 字）并删 `normalizePluginBadges` 死代码；更新实现落点与状态矩阵（范围仅条目时订阅栏恢复视图文字药丸，非“保持干净”）。
+- **保留边界/待观察（非阻塞）**：`feed-icon` RPC 仍发送完整 `model.Feed`（既有能力，单独收敛）；每个 `FeedIconBadges` 实例挂本地 Radix `TooltipProvider` 的成本；关闭角标后 `ContentTypeBadge` 文字药丸仍用原生 `title`；旧草图 `index.html` 为历史稿；真机多尺寸截图未覆盖。
 
 ## 8. 待 k 拍板 / 待观察
 
