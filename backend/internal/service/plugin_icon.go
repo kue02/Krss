@@ -40,7 +40,8 @@ func pluginBadgeIconURL(pluginID, badgeID string) string {
 	return "/api/plugin-icons/" + pluginID + "/badges/" + badgeID
 }
 
-// validatePluginBadges 校验 manifest.badges：id 必须合法且在插件内唯一；label 缺省回落 id。
+// validatePluginBadges 校验 manifest.badges：id 必须合法且在插件内唯一；
+// label（短标题）与 description（悬浮提示里的解释文字）都必须由插件作者提供，缺一拒绝安装/加载。
 func validatePluginBadges(badges []plugin.FeedBadgeSpec) error {
 	seen := make(map[string]struct{}, len(badges))
 	for i := range badges {
@@ -51,13 +52,19 @@ func validatePluginBadges(badges []plugin.FeedBadgeSpec) error {
 		if _, dup := seen[id]; dup {
 			return fmt.Errorf("badges id=%q 重复", id)
 		}
+		if strings.TrimSpace(badges[i].Label) == "" {
+			return fmt.Errorf("badges[%d] (id=%q) 缺少 label：插件徽标必须提供标题文字", i, id)
+		}
+		if strings.TrimSpace(badges[i].Description) == "" {
+			return fmt.Errorf("badges[%d] (id=%q) 缺少 description：插件徽标必须提供一段解释文字", i, id)
+		}
 		seen[id] = struct{}{}
 	}
 	return nil
 }
 
-// normalizePluginBadges 校验并规范化 manifest.badges：label 缺省 id、icon 解析成宿主公开图标地址。
-// 图标文件缺失 / 路径非法时保留空 icon（前端回落插件自身图标），不视为 manifest 错误。
+// normalizePluginBadges 校验并规范化 manifest.badges：label/description 必填（去掉首尾空白）、
+// icon 解析成宿主公开图标地址。图标文件缺失 / 路径非法时保留空 icon（前端回落插件自身图标），不视为 manifest 错误。
 func normalizePluginBadges(pluginID, pluginDir string, badges []plugin.FeedBadgeSpec) ([]plugin.FeedBadgeSpec, error) {
 	if len(badges) == 0 {
 		return nil, nil

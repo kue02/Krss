@@ -19,6 +19,8 @@ export interface FeedBadgeLayer {
   key: string;
   source: FeedBadgeSource;
   label: string;
+  /** 悬浮提示里的解释文字（内置徽标走文案；插件徽标用 manifest.badges[].description） */
+  description?: string;
   /** 图片类图标 URL（图标徽标 / 同步源 Logo / 通用插件徽标） */
   iconUrl?: string;
   /** 同步源 / 插件主图标回退（PluginLogo 用） */
@@ -225,6 +227,7 @@ export function resolveFeedBadgeLayers(
       key: `sync:${sync.pluginId}`,
       source: "sync",
       label: name,
+      description: t("feeds.feed_badge_sync_hint"),
       pluginIcon: sync.icon || plugin?.icon,
       pluginId: sync.pluginId,
     });
@@ -236,6 +239,7 @@ export function resolveFeedBadgeLayers(
       key: FEED_BADGE_KEY_ICON,
       source: "icon",
       label: t("feeds.feed_badge_icon"),
+      description: t("feeds.feed_badge_icon_hint"),
       iconUrl: `/icons/${feed.iconBadgePath}`,
     });
     seen.add(FEED_BADGE_KEY_ICON);
@@ -251,6 +255,7 @@ export function resolveFeedBadgeLayers(
       key,
       source: "plugin",
       label: badge?.label || `${parsed.pluginId}:${parsed.badgeId}`,
+      description: badge?.description?.trim() || undefined,
       iconUrl: badge?.icon || `/api/plugin-icons/${parsed.pluginId}/badges/${parsed.badgeId}`,
       pluginIcon: plugin?.icon,
       pluginId: parsed.pluginId,
@@ -264,6 +269,7 @@ export function resolveFeedBadgeLayers(
       key: FEED_BADGE_KEY_VIEW,
       source: "view",
       label: t("feeds.feed_badge_view"),
+      description: t("feeds.feed_badge_view_hint"),
       contentType,
     });
   }

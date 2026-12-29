@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render } from "@testing-library/react";
+import { fireEvent, render, waitFor } from "@testing-library/react";
 import { FeedIconBadges } from "./FeedIconBadges";
 import type { FeedBadgeLayer, FeedBadgeGlobalSettings } from "@/lib/feed-badges";
 
@@ -77,6 +77,69 @@ describe("FeedIconBadges（v7 右下角徽标摞）", () => {
     expect(root.getAttribute("data-open")).toBeNull();
   });
 
+
+  it("展开内容挂到 body 顶层浮层，不被侧栏裁剪；悬浮、点击与外部点击状态互通", async () => {
+    render(
+      <FeedIconBadges
+        rawLayers={layers(5)}
+        placement="sidebar"
+        globalOverride={{ enabled: true, scope: "sidebar", hidden: [] }}
+        size={16}
+      />,
+    );
+    const root = document.querySelector<HTMLElement>('[data-slot="feed-icon-badges"]')!;
+    expect(document.querySelector('[data-slot="feed-icon-badges-overlay"]')).toBeNull();
+
+    fireEvent.mouseEnter(root);
+    const overlay = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>(
+        '[data-slot="feed-icon-badges-overlay"]',
+      );
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    expect(overlay.parentElement).toBe(document.body);
+    expect(root.getAttribute("data-portal-active")).toBe("true");
+    expect(overlay.className).toContain("krss-fb-portal--sidebar");
+    expect(overlay.querySelectorAll("[data-badge-key]")).toHaveLength(5);
+    expect(overlay.querySelector(".krss-fb-portal-card")).not.toBeNull();
+
+    // 指针移入浮层保持展开，移出后等待 160ms 才收起（留出跨过头像到浮层的缓冲）
+    fireEvent.mouseLeave(root);
+    fireEvent.mouseEnter(overlay);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(
+      document.querySelector('[data-slot="feed-icon-badges-overlay"]'),
+    ).not.toBeNull();
+    fireEvent.mouseLeave(overlay);
+    await waitFor(
+      () =>
+        expect(
+          document.querySelector('[data-slot="feed-icon-badges-overlay"]'),
+        ).toBeNull(),
+      { timeout: 600 },
+    );
+
+    fireEvent.click(root);
+    const pinned = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>(
+        '[data-slot="feed-icon-badges-overlay"]',
+      );
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    // 点浮层本身不算点击外部；再点浮层等价点头像，切回未钉住
+    fireEvent.pointerDown(pinned);
+    expect(root.getAttribute("data-open")).toBe("true");
+    fireEvent.click(pinned);
+    expect(root.getAttribute("data-open")).toBeNull();
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="feed-icon-badges-overlay"]'),
+      ).toBeNull(),
+    );
+  });
+
   it("全局开关 / 显示范围 / 逐徽标隐藏与订阅覆盖生效", () => {
     const feed = {
       iconBadgePath: "badge.png",
@@ -145,7 +208,8 @@ describe("FeedIconBadges（v7 右下角徽标摞）", () => {
     );
     const root = document.querySelector<HTMLElement>('[data-slot="feed-icon-badges"]')!;
     expect(root.getAttribute("data-badge-count")).toBe("1");
-    expect(root.getAttribute("title")).toBe("feeds.sync_source_tooltip");
+    expect(root.getAttribute("title")).toBeNull();
+    expect(root.querySelector('[data-badge-key="sync:miniflux"]')).not.toBeNull();
     fireEvent.click(root);
     expect(onAvatarClick).toHaveBeenCalledTimes(1);
   });

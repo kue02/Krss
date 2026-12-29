@@ -2,15 +2,18 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { usePluginCatalogLite } from "@/plugins/usePluginCatalog";
 import { PluginLogo } from "@/plugins/plugin-icon";
@@ -178,7 +181,15 @@ function FeedIconBadgesView({
   const unreadBadge = useUISettingKey("unreadBadge");
   const [iconFailed, setIconFailed] = useState(false);
   const [open, setOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focusVisible, setFocusVisible] = useState(false);
+  const [portalRect, setPortalRect] = useState<{ left: number; top: number } | null>(
+    null,
+  );
   const rootRef = useRef<HTMLSpanElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const hoverHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressHoverRef = useRef(false);
 
   useEffect(() => {
     setIconFailed(false);
@@ -266,14 +277,45 @@ function FeedIconBadgesView({
       ? Math.min(3, 6 / (visibleLayers.length - 1))
       : 3;
 
+  const expanded = multi && visibleLayers.length > 1 && (open || hovered || focusVisible);
+
+  const clearHoverHide = useCallback(() => {
+    if (hoverHideTimer.current !== null) {
+      clearTimeout(hoverHideTimer.current);
+      hoverHideTimer.current = null;
+    }
+  }, []);
+
+  const scheduleHoverHide = useCallback(() => {
+    if (open) return;
+    clearHoverHide();
+    hoverHideTimer.current = setTimeout(() => {
+      hoverHideTimer.current = null;
+      setHovered(false);
+    }, 160);
+  }, [open, clearHoverHide]);
+
   useEffect(() => {
-    if (!open) return;
+    return () => clearHoverHide();
+  }, [clearHoverHide]);
+
+  useEffect(() => {
+    if (!expanded) return;
     const handlePointerDown = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      if (rootRef.current?.contains(target) || overlayRef.current?.contains(target)) {
+        return;
+      }
+      setOpen(false);
+      setHovered(false);
+      setFocusVisible(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        suppressHoverRef.current = true;
         setOpen(false);
+        setHovered(false);
+        setFocusVisible(false);
         // focus-visible 也会展开：Esc 收起时把焦点移出头像，否则键盘用户按完 Esc 仍然看到展开态。
         if (rootRef.current?.contains(document.activeElement)) {
           rootRef.current.blur();
@@ -286,19 +328,90 @@ function FeedIconBadgesView({
       document.removeEventListener("pointerdown", handlePointerDown, true);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [open]);
+  }, [expanded]);
+
+  useLayoutEffect(() => {
+    if (!expanded) {
+      setPortalRect(null);
+      return;
+    }
+    const updateRect = () => {
+      const node = rootRef.current;
+      if (!node) return;
+      const rect = node.getBoundingClientRect();
+      setPortalRect((prev) =>
+        prev && prev.left === rect.left && prev.top === rect.top
+          ? prev
+          : { left: rect.left, top: rect.top },
+      );
+    };
+    updateRect();
+    window.addEventListener("scroll", updateRect, true);
+    window.addEventListener("resize", updateRect);
+    return () => {
+      window.removeEventListener("scroll", updateRect, true);
+      window.removeEventListener("resize", updateRect);
+    };
+  }, [expanded]);
 
   useEffect(() => {
-    if (!multi) setOpen(false);
+    if (!multi) {
+      setOpen(false);
+      setHovered(false);
+      setFocusVisible(false);
+    }
   }, [multi]);
+
+  const handlePointerEnter = useCallback(() => {
+    if (!multi || suppressHoverRef.current) return;
+    clearHoverHide();
+    setHovered(true);
+  }, [multi, clearHoverHide]);
+
+  const handlePointerLeave = useCallback(() => {
+    if (!multi) return;
+    suppressHoverRef.current = false;
+    scheduleHoverHide();
+  }, [multi, scheduleHoverHide]);
+
+  const handleFocus = useCallback(
+    (event: React.FocusEvent<HTMLSpanElement>) => {
+      if (!multi) return;
+      let visible = false;
+      try {
+        visible = event.currentTarget.matches(":focus-visible");
+      } catch {
+        visible = false;
+      }
+      if (visible) setFocusVisible(true);
+    },
+    [multi],
+  );
+
+  const handleBlur = useCallback(() => {
+    setFocusVisible(false);
+  }, []);
+
+  const toggleOpen = useCallback(() => {
+    if (open) {
+      // 指针仍停在头像/浮层上时，Esc 或再次点击收起后不能被 hover 立刻重新展开
+      suppressHoverRef.current = true;
+      setHovered(false);
+      setFocusVisible(false);
+      setOpen(false);
+      return;
+    }
+    suppressHoverRef.current = false;
+    setOpen(true);
+  }, [open]);
 
   const handleActivate = useCallback(() => {
     if (multi) {
-      setOpen((prev) => !prev);
+      toggleOpen();
       return;
     }
     onAvatarClick?.();
-  }, [multi, onAvatarClick]);
+  }, [multi, toggleOpen, onAvatarClick]);
 
   const handleClick = useCallback(
     (event: React.MouseEvent) => {
@@ -306,7 +419,7 @@ function FeedIconBadgesView({
         // 多枚角标：头像区点击优先用于展开 / 钉住，不触发下层行选中 / 跳源
         event.stopPropagation();
         event.preventDefault();
-        setOpen((prev) => !prev);
+        toggleOpen();
         return;
       }
       if (onAvatarClick) {
@@ -315,7 +428,7 @@ function FeedIconBadgesView({
         onAvatarClick();
       }
     },
-    [multi, onAvatarClick],
+    [multi, toggleOpen, onAvatarClick],
   );
 
   const handleKeyDown = useCallback(
@@ -325,7 +438,10 @@ function FeedIconBadgesView({
         event.stopPropagation();
         handleActivate();
       } else if (event.key === "Escape") {
+        suppressHoverRef.current = true;
         setOpen(false);
+        setHovered(false);
+        setFocusVisible(false);
         if (rootRef.current?.contains(document.activeElement)) {
           rootRef.current.blur();
         }
@@ -344,6 +460,10 @@ function FeedIconBadgesView({
           .join("、"),
       })
     : undefined;
+  const singleBadgeLabel =
+    !multi && visibleLayers.length === 1
+      ? feedBadgeTooltip(visibleLayers[0]!, t)
+      : undefined;
 
   const cssVars = {
     "--fb-avsize": `${size}px`,
@@ -352,87 +472,59 @@ function FeedIconBadgesView({
     ...style,
   } as CSSProperties;
 
-  return (
-    <span
-      ref={rootRef}
-      data-slot="feed-icon-badges"
-      data-placement={placement}
-      data-open={open ? "true" : undefined}
-      data-badge-count={visibleLayers.length}
+  const avatarVisual = showImage ? (
+    <img
+      src={resolvedSrc ?? undefined}
+      alt=""
+      width={size}
+      height={size}
+      loading="lazy"
+      decoding="async"
+      onError={() => setIconFailed(true)}
       className={cn(
-        "krss-fb-avatar",
-        placement === "sidebar" && "krss-fb-avatar--sidebar",
-        multi && "krss-fb-avatar--multi",
-        mirrorByUnread && "krss-fb-avatar--mirror",
-        className,
+        "krss-fb-avatar-img shrink-0 object-cover",
+        isCircle && "rounded-full",
+        imageClassName,
       )}
-      style={cssVars}
-      role={multi ? "button" : undefined}
-      tabIndex={multi ? 0 : undefined}
-      aria-label={multi ? label : avatarTitle}
-      aria-expanded={multi ? open : undefined}
-      aria-controls={multi ? `${uid}-badges` : undefined}
-      title={
-        multi
-          ? undefined
-          : avatarTitle ??
-            (visibleLayers.length === 1
-              ? feedBadgeTooltip(visibleLayers[0]!, t)
-              : undefined)
+      style={
+        isCircle ? undefined : { borderRadius: "var(--ui-icon-radius, 8px)" }
       }
-      onClick={multi || onAvatarClick ? handleClick : undefined}
-      onKeyDown={multi ? handleKeyDown : undefined}
-    >
-      {showImage ? (
-        <img
-          src={resolvedSrc ?? undefined}
-          alt=""
-          width={size}
-          height={size}
-          loading="lazy"
-          decoding="async"
-          onError={() => setIconFailed(true)}
-          className={cn(
-            "krss-fb-avatar-img shrink-0 object-cover",
-            isCircle && "rounded-full",
-            imageClassName,
-          )}
-          style={
-            isCircle
-              ? undefined
-              : { borderRadius: "var(--ui-icon-radius, 8px)" }
-          }
-        />
-      ) : (
-        fallback ?? (
-          <FeedIcon
-            className={cn(
-              "krss-fb-avatar-fallback shrink-0 text-muted-foreground",
-              isCircle && "rounded-full",
-              placeholderClassName,
-            )}
-          />
-        )
-      )}
+    />
+  ) : (
+    fallback ?? (
+      <FeedIcon
+        className={cn(
+          "krss-fb-avatar-fallback shrink-0 text-muted-foreground",
+          isCircle && "rounded-full",
+          placeholderClassName,
+        )}
+      />
+    )
+  );
 
-      {visibleLayers.length > 0 && (
-        <span
-          id={`${uid}-badges`}
-          className={cn("krss-fb-stack", stackClassName)}
-          role="group"
-          aria-label={label}
-        >
-          {visibleLayers.map((layer, index) => {
-            const tooltip = feedBadgeTooltip(layer, t);
-            const isImageLayer =
-              (layer.source === "icon" || layer.source === "plugin") &&
-              Boolean(layer.iconUrl);
-            return (
+  const badgeStack = (isPortal: boolean) => (
+    <span
+      id={isPortal ? undefined : `${uid}-badges`}
+      className={cn(
+        "krss-fb-stack",
+        isPortal && "krss-fb-portal-stack",
+        stackClassName,
+      )}
+      role={isPortal ? undefined : "group"}
+      aria-label={isPortal ? undefined : label}
+    >
+      {visibleLayers.map((layer, index) => {
+        const tooltip = feedBadgeTooltip(layer, t);
+        const isImageLayer =
+          (layer.source === "icon" || layer.source === "plugin") &&
+          Boolean(layer.iconUrl);
+        return (
+          <Tooltip key={layer.key}>
+            <TooltipTrigger asChild>
               <span
-                key={layer.key}
                 data-badge-key={layer.key}
                 data-badge-source={layer.source}
-                title={tooltip}
+                aria-label={tooltip}
                 className={cn(
                   "krss-fb-chip",
                   layer.source === "sync" && "krss-fb-chip--sync",
@@ -443,11 +535,99 @@ function FeedIconBadgesView({
               >
                 <BadgeIcon layer={layer} />
               </span>
-            );
-          })}
-        </span>
-      )}
+            </TooltipTrigger>
+            <TooltipContent
+              side="right"
+              sideOffset={6}
+              className="z-[100003] max-w-64 rounded-xl px-3 py-2 text-left"
+            >
+              <div className="font-medium leading-snug">{tooltip}</div>
+              {layer.description && (
+                <div className="mt-0.5 text-[11px] font-normal leading-snug text-muted-foreground">
+                  {layer.description}
+                </div>
+              )}
+            </TooltipContent>
+          </Tooltip>
+        );
+      })}
     </span>
+  );
+
+  return (
+    <TooltipProvider delayDuration={300} disableHoverableContent>
+      <span
+        ref={rootRef}
+        data-slot="feed-icon-badges"
+        data-placement={placement}
+        data-open={open ? "true" : undefined}
+        data-portal-active={expanded ? "true" : undefined}
+        data-badge-count={visibleLayers.length}
+        className={cn(
+          "krss-fb-avatar",
+          placement === "sidebar" && "krss-fb-avatar--sidebar",
+          multi && "krss-fb-avatar--multi",
+          mirrorByUnread && "krss-fb-avatar--mirror",
+          className,
+        )}
+        style={cssVars}
+        role={multi ? "button" : undefined}
+        tabIndex={multi ? 0 : undefined}
+        aria-label={multi ? label : (singleBadgeLabel ?? avatarTitle)}
+        aria-expanded={multi ? open : undefined}
+        aria-controls={multi ? `${uid}-badges` : undefined}
+        title={!multi && visibleLayers.length === 0 ? avatarTitle : undefined}
+        onClick={multi || onAvatarClick ? handleClick : undefined}
+        onKeyDown={multi ? handleKeyDown : undefined}
+        onMouseEnter={multi ? handlePointerEnter : undefined}
+        onMouseLeave={multi ? handlePointerLeave : undefined}
+        onFocus={multi ? handleFocus : undefined}
+        onBlur={multi ? handleBlur : undefined}
+      >
+        {avatarVisual}
+        {visibleLayers.length > 0 && badgeStack(false)}
+      </span>
+      {expanded &&
+        portalRect &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={overlayRef}
+            data-slot="feed-icon-badges-overlay"
+            data-placement={placement}
+            data-badge-count={visibleLayers.length}
+            data-focus-visible={focusVisible ? "true" : undefined}
+            aria-hidden="true"
+            className={cn(
+              "krss-fb-portal",
+              placement === "sidebar" && "krss-fb-portal--sidebar",
+              mirrorByUnread && "krss-fb-portal--mirror",
+            )}
+            style={
+              {
+                left: portalRect.left,
+                top: portalRect.top,
+                "--fb-avsize": `${size}px`,
+                "--fb-chip": "10px",
+                "--fb-step": `${step}px`,
+                "--fb-maxi": Math.max(0, visibleLayers.length - 1),
+              } as CSSProperties
+            }
+            onMouseEnter={handlePointerEnter}
+            onMouseLeave={handlePointerLeave}
+            onClick={handleClick}
+          >
+            {placement === "sidebar" && (
+              <>
+                <span className="krss-fb-portal-card" />
+                <span className="krss-fb-portal-avatar">{avatarVisual}</span>
+              </>
+            )}
+            {badgeStack(true)}
+          </div>,
+          document.body,
+        )}
+    </TooltipProvider>
   );
 }
 

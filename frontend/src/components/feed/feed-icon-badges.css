@@ -163,3 +163,124 @@
     transition: none;
   }
 }
+
+/* 展开态走顶层浮层：脱离侧栏 ListBox / 折叠动画容器等 overflow 与层叠上下文，
+   临时盖在后续行、分类标题和条目之上（移动端侧栏抽屉属于 HeroUI overlay 100000 层）。 */
+.krss-fb-avatar[data-portal-active="true"] > .krss-fb-stack {
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+.krss-fb-avatar[data-portal-active="true"]::before {
+  opacity: 0;
+}
+.krss-fb-portal {
+  position: fixed;
+  z-index: 100002;
+  width: var(--fb-avsize);
+  height: var(--fb-avsize);
+  pointer-events: none;
+  isolation: isolate;
+  --fb-chip: 10px;
+  --fb-ring: var(--background);
+}
+.krss-fb-portal--mirror .krss-fb-stack {
+  left: 0;
+  right: auto;
+}
+.krss-fb-portal .krss-fb-stack {
+  z-index: 2;
+}
+.krss-fb-portal-stack {
+  pointer-events: auto;
+}
+.krss-fb-portal-card {
+  position: absolute;
+  z-index: 0;
+  left: -4px;
+  top: -6px;
+  bottom: calc(-1 * (var(--fb-maxi) * 12px) - 4px);
+  width: calc(var(--fb-avsize) + 8px);
+  border-radius: 8px;
+  background: var(--fb-card, #fff);
+  box-shadow: 0 0 0 1px var(--fb-card-ring, rgba(9, 9, 11, 0.08)),
+    0 6px 16px -6px var(--fb-card-shadow, rgba(20, 18, 14, 0.28));
+  pointer-events: auto;
+  opacity: 0;
+  animation: krss-fb-portal-card-in 0.14s cubic-bezier(0.23, 1, 0.32, 1) forwards;
+}
+.krss-fb-portal-avatar {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  top: 0;
+  width: var(--fb-avsize);
+  height: var(--fb-avsize);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+.krss-fb-portal-avatar > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.krss-fb-portal-avatar > .krss-fb-avatar-fallback {
+  width: 100%;
+  height: 100%;
+  flex: none;
+}
+.krss-fb-portal[data-focus-visible="true"] .krss-fb-portal-avatar {
+  box-shadow: 0 0 0 2px var(--fb-ring), 0 0 0 3.5px var(--foreground);
+  border-radius: 6px;
+}
+.krss-fb-portal--sidebar {
+  --fb-card: #fff;
+  --fb-card-ring: rgba(9, 9, 11, 0.08);
+  --fb-card-shadow: rgba(20, 18, 14, 0.28);
+}
+.dark .krss-fb-portal--sidebar {
+  --fb-card: var(--background-secondary, #27272a);
+  --fb-card-ring: rgba(255, 255, 255, 0.1);
+  --fb-card-shadow: rgba(0, 0, 0, 0.45);
+}
+.krss-fb-portal-stack .krss-fb-chip {
+  animation: krss-fb-portal-chip-in 0.2s cubic-bezier(0.2, 0.75, 0.3, 1) both;
+  animation-delay: calc(var(--fb-i) * 30ms);
+}
+@keyframes krss-fb-portal-card-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes krss-fb-portal-chip-in {
+  from {
+    transform: translate(0, 0);
+  }
+  to {
+    transform: translate(
+      calc(var(--fb-i) * var(--fb-step) * -1),
+      calc(var(--fb-i) * 12px)
+    );
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .krss-fb-portal-card,
+  .krss-fb-portal-stack .krss-fb-chip {
+    animation: none;
+  }
+  .krss-fb-portal-card {
+    opacity: 1;
+  }
+  .krss-fb-portal-stack .krss-fb-chip {
+    transform: translate(
+      calc(var(--fb-i) * var(--fb-step) * -1),
+      calc(var(--fb-i) * 12px)
+    );
+  }
+}

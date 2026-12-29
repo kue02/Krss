@@ -34,8 +34,8 @@ func TestIconService_RefreshProviderIcons_GenericFeedBadges(t *testing.T) {
 	require.NoError(t, reg.Register(fakeFeedBadgePlugin{
 		fakeFeedIconPlugin: fakeFeedIconPlugin{id: "gh", url: "https://example.com/a.png"},
 		badges: []plugin.FeedBadgeSpec{
-			{ID: "repo", Label: "仓库"},
-			{ID: "star", Label: "星标"},
+			{ID: "repo", Label: "仓库", Description: "GitHub 仓库徽标"},
+			{ID: "star", Label: "星标", Description: "GitHub 星标徽标"},
 		},
 		ids: []string{"repo", "undeclared", "repo"},
 	}))

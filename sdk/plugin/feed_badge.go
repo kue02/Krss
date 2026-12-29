@@ -8,11 +8,12 @@ import (
 
 // FeedBadgeSpec 插件在 manifest 的 "badges" 段声明的一枚订阅图标角标。
 // id 在同一个插件内唯一（[A-Za-z0-9][A-Za-z0-9._-]*）；宿主对外用 "<pluginId>:<badgeId>" 作为全局徽标键。
+// Label 是短标题，Description 是悬浮在该角标上时显示的解释文字，两者都必填（宿主校验缺一拒绝）。
 // Icon 是插件包内相对图标文件路径；省略时回落到插件自己的图标。
 type FeedBadgeSpec struct {
 	ID          string `json:"id"`
 	Label       string `json:"label"`
-	Description string `json:"description,omitempty"`
+	Description string `json:"description"`
 	Icon        string `json:"icon,omitempty"`
 }
 
