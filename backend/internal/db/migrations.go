@@ -1545,7 +1545,6 @@ func runMigrations(db *sql.DB) error {
 	if _, err := db.Exec(`DROP TABLE IF EXISTS share_links`); err != nil {
 		return fmt.Errorf("drop legacy share_links table: %w", err)
 	}
-	}
 
 	return nil
 }
