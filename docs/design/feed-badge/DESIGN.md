@@ -1,0 +1,194 @@
+# 订阅图标角标 · 设计说明（v7 定稿 + 子树实现）
+
+- 日期：2026-12-29
+- 状态：**v7 已实现（worktree `feat/feed-badge-20261229`），已通过单元测试与 ego 浏览器实测；待 k 验收后合并主树**（未合 main、未 push、未发版、未改 GitHub 仓库）
+- 沿革：v1「四角分工」被否 → v2「左下叠一摞」被否（位置应为右下）→ v3「右下迷你头像组、横向相叠、向右散开」被否（超出头像框、订阅栏展开不对）→ v4「右下斜向硬币摞 + 向下展开」（k 认可展开方式 / 条目左侧沟 / 订阅栏白底浮层小卡片 / 开关与范围）→ v5「HeroUI AvatarGroup 式横向紧叠、步进 4px、右缘外探」被否 → v6「步进 3px、左右都不越出头像框」（k 语音输入更正：**不要往左顶，可以往右顶，但右边有边界，到边界后再加要更紧密**）→ **v7：身份角标整枚钉在头像右下角原位不动，其余往右紧叠——不往左顶、只往右长；最多长出头像右缘 6px 到边界；到边界后再加角标就收紧步进（总宽锁死 16px）；悬浮 / 点击 / 键盘聚焦时身份留在角上，后层向左下汇到身份正下方一列；条目栏落在头像下方左侧沟，订阅栏垫白底浮层小卡片**。
+- 草图：同目录 [`index.html`](./index.html)（可真实悬浮、点击、键盘操作）；截图：`shots/`（01–15）。
+- 本轮 k 追加需求（已实现）：
+  1. 做成**通用能力**，插件可在 manifest 声明徽标并由宿主统一查询、显示和挂载；
+  2. 设置页提供**全局统一设置**：总开关、显示范围（仅订阅栏 / 仅条目 / 都显示）、逐个徽标显示 / 隐藏；
+  3. 「编辑订阅」和「文件夹批量设置」接入同一套控制，并支持逐订阅 / 逐文件夹覆盖；
+  4. 范围三档：**仅订阅栏（默认）/ 仅条目 / 都显示**。
+
+## 1. 要解决的问题
+
+- Miniflux 同步源徽标与 GitHub 图标徽标都叠在订阅图标右下角，双存时同步源会顶掉图标徽标；后续推荐视图的「视图类型」标记还要再挤进来。
+- 插件想挂自己的徽标（如 GitHub 仓库 / Release、Bilibili 直播）没有通用口子。
+- 徽标是否显示、显示在哪里，需要统一管理：全局一处配置、单个订阅可覆盖、文件夹可批量覆盖。
+
+## 2. 设计结论
+
+### 2.1 参考与取舍
+
+| 参考 | 做法 | 本设计取什么 |
+| --- | --- | --- |
+| HeroUI v3 AvatarGroup（`avatar-group.css`） | 圆片相叠；`overlap="ring"` 用背景色接缝描边；`max` 溢出收成 `+N` | 圆片 + 1px 背景色接缝描边（缩到 10px 角标）；叠得更紧（步进 3px、只露 2px 边）；**不做 `+N`、不加新头像**，到边界后收紧步进而不是外扩 |
+| HASH Design / Koala UI AvatarGroup | 悬浮被盖住的那枚抬到最前；溢出用 `+N` | 悬浮 / 点击 / 聚焦时把后层展开成整列，每枚整枚露出 |
+| 折叠文件夹式堆叠（k 的初始方向） | 叠在一起、悬浮 / 点击错开 | 收起 = 钉在右下角往右紧叠；展开 = 身份留在角上不动，后层向左下汇成一列 |
+
+### 2.2 收起态：钉住右下角、只往右长、到边界收紧
+
+- **锚点**：身份角标整枚钉在头像右下角原位（`left: calc(100% - 10px); bottom: 0`），不随枚数移动；其余角标叠在它右边。头像左下角 6px 宽始终空着（不往左顶）。
+- **形态**：每枚 10px 圆片，1px 背景色接缝描边（`box-shadow: 0 0 0 1px var(--ring)`）；插件徽标图标占满圆片，同步源 / 视图图标 6.5px 居中。
+- **叠法**：flex 横排，从左到右 = 前 → 后（`z-index: calc(9 - var(--i))`，`--i:0` 是身份），相邻 `margin-left: calc(var(--step) - 10px)`；默认步进 3px（每枚露 2px 边 + 1px 接缝）。
+- **枚数总占**：1 枚 10px（右缘内缩 6px）、2 枚 13px（右缘出头像 3px）、3 枚 16px（右缘出头像 6px = **边界**）。20px 头像同理（左缘距头像左缘 10px，右缘最多出头像 6px）。
+- **到边界后的兜底**：步进取 `min(3px, 6px / (n - 1))`（3 枚 3px、4 枚 2px、5 枚 1.5px），总占恒为 16px（右缘 = 头像右缘 +6px）。**到边界后不是继续外扩，而是自动收紧步进**。
+- **层序（左 → 右 = 前 → 后）**：身份（同步源优先，否则图标徽标）→ 其余图标徽标（双存时保留不再被顶掉）→ 插件通用徽标（`pluginBadges`，后端按插件 id / 徽标键稳定排序）→ 视图角标（`view`）。只有视图角标时它独自站最左（身份）。
+
+### 2.3 展开态：向下汇成一列（悬浮 / 点击 / 键盘聚焦）
+
+- **触发**：鼠标悬浮头像 / 角标、点击钉住（触屏点按）、键盘聚焦（`:focus-visible`）；移开、点击外部或 `Esc` 收回（`Esc` 同时把焦点移出头像，避免 `:focus-visible` 让展开态残留）。
+- **形态**：身份（`--i:0`）留在角上不动，后层 `translate(calc(var(--i) * var(--step) * -1), calc(var(--i) * 12px))` 向左下汇到身份正下方一列（从上到下：身份 → 后层），列步进 12px（2px 缝），每枚整枚露出；后层延迟 `i × 30ms`。
+- **条目栏**：展开列落在头像正下方左侧沟里，不压标题正文；不需要卡片底。实测推荐流 / 文章列表 / 移动端卡片均未被 `overflow-hidden` 裁切（条目行高足够容纳向下挂出的列）。
+- **订阅栏**：列下面垫一张背景色浮层小卡片（宽 = 头像宽 + 8px、以头像为中心左右各 4px；上缘头像上方 6px 包住头像，下缘到展开列最后一枚下方 4px；圆角 8px、1px 描边 + 轻投影），画在头像容器 `::before` 上（`z-index:-1`，随头像在悬浮时 `z-index: 30` 浮在行上），**头像与角标都在卡片之上**；盖在下方一两行之上，读作浮层；收起不挤行高。单枚不展开，也不显示卡片（仅 `is-multi` 且多枚时）。
+- **悬浮桥**：展开区 `::after` 与展开列同尺寸，展开后接管指针事件，指针从一排移到下方任一枚跨过 2px 缝也不断 hover。
+- **动效**：只动 `transform`，`0.2s cubic-bezier(.2,.75,.3,1)`；`prefers-reduced-motion: reduce` 关闭过渡。
+- **提示**：每枚保留原生 `title` / `aria-label`（如「同步源：Miniflux」「视图：文章」「GitHub 仓库」）。
+
+### 2.4 规则与边界
+
+1. **左上未读不动**：未读（墨点 / 数字）默认仍在左上。
+2. **未读被自定义到右下时**：未读优先，角标排镜像到左下（`left:0`），仍向下展开（`mirror`）。
+3. **视图只留图标**：推荐视图在桌面与移动统一用角标；侧栏订阅行、推荐流顶行的「视图类型」文字药丸收进角标（范围含条目时）。文件夹行无头像，保留行尾 16px 图标 chip。
+4. **关掉总开关**：所有角标隐藏，推荐视图恢复名称旁文字药丸，条目恢复「同步源」文字标签。
+5. **通用徽标能力**：宿主、同步源、插件图标徽标、插件 manifest 徽标统一成一张「徽标目录」；视图与显隐只认徽标键。
+6. **热区**：角标区可点击 / 聚焦；点击只负责展开钉住，不触发头像原跳转；其余头像区域保持原行为。
+
+## 3. 通用插件徽标能力（新增）
+
+### 3.1 插件声明（manifest / SDK）
+
+```json
+{
+  "badges": [
+    {
+      "id": "repo",
+      "label": "GitHub 仓库",
+      "description": "来自 GitHub 的仓库徽标",
+      "icon": "badges/repo.svg"
+    }
+  ]
+}
+```
+
+- SDK 新增 `plugin.FeedBadgeSpec`、manifest `Meta.Badges` 校验与规范化；`badges[].id` 必填且唯一，`label` 必填，`icon` 相对插件包路径（校验越界 / 符号链接 / 类型 / 大小，和插件图标同一套安全规则）。
+- 插件通过通用 `FeedBadgeProvider` 可选能力（`feed-badges` RPC）按订阅回答**命中的徽标 id 列表**；插件未声明 / 未启用 / 调用失败 / 超时不影响订阅其它功能（只丢弃该插件徽标）。
+- 宿主统一徽标键：`view`（宿主视图标记）、`icon`（旧 `feed.iconBadgePath` 图标徽标）、`sync:<pluginId>`（同步源）、`<pluginId>:<badgeId>`（插件 manifest 徽标）。
+- 宿主将命中键持久化到 `feeds.plugin_badges`（迁移 91，`SchemaVersion=91`）；在图标抓取 / 回填 / `RefreshProviderIcons` 时随订阅重算并缓存；`FeedService.Add` 与刷新 `saveEntries` 两条入库路径都会经 `EnqueueIconFetch → FetchAndSaveIconForFeed` 触发重算。
+- `GET /api/plugins` 下发每个插件的 `badges`（含解析后的图标 URL `/api/plugin-icons/<pluginId>/badges/<badgeId>`）与 `sync` 声明；公开只读 `GET /api/plugin-icons/:id/badges/:badge` 返回徽标图片（带 CSP / `nosniff`）。前端设置页和编辑订阅的徽标目录直接由 `buildFeedBadgeCatalog(plugins, t)` 构建。
+
+### 3.2 前端徽标层解析
+
+`frontend/src/lib/feed-badges.ts`：
+
+- 层序：`sync:<pluginId>` → `icon` → `<pluginId>:<badgeId>`（`pluginBadges`，按插件 id / 徽标键稳定排序）→ `view`；只返回候选层。
+- 全局 + 订阅设置合并：`resolveFeedBadgeSettings(overrides, global)` → `enabled`、`scope`、`isVisible(key)`；订阅覆盖优先全局，`visibility.show` 可覆盖全局隐藏列表。
+- `coversPlacement(scope, placement)`：`sidebar` / `entries` / `both`。
+
+## 4. 设置入口与覆盖语义
+
+### 4.1 全局：设置 → 外观 → 阅读 →「卡片与列表」
+
+插在 `未读标记` 与 `引文样式` 之间，组件 `FeedIconBadgesSettings`：
+
+| 项 | 说明 |
+| --- | --- |
+| 总开关「订阅图标角标」 | 默认开；关闭后隐藏范围与逐徽标控制（渐进披露），预览显示关闭提示 |
+| 显示范围 | 仅订阅栏（默认）/ 仅条目 / 都显示 |
+| 徽标显隐 | 统一列出所有徽标：`视图标记`、`图标徽标`、各同步源（`Miniflux`）、各插件徽标（`GitHub 仓库`、`新版本`、`正在直播`…），逐个开关；关闭的徽标全局不显示 |
+| 效果预览 | 「订阅栏」「条目」两处真实头像 + 可悬浮展开的角标示例，跟随当前选择即时变化 |
+
+UI settings 键（`useUISettings.ts`，同步登记默认值 / 归一化 / 导入导出）：
+
+- `feedIconBadges: boolean`，默认 `true`
+- `feedIconBadgeScope: "sidebar" | "entries" | "both"`，默认 `"sidebar"`
+- `feedIconBadgeHidden: string[]`，默认 `[]`
+
+### 4.2 编辑订阅（`EditFeedDialog` → 阅读页签）
+
+- 卡片「订阅图标角标」：角标开关三态（跟随全局 / 开 / 关）、显示范围四选（跟随全局 / 仅订阅栏 / 仅条目 / 都显示）、逐徽标三态（跟随全局 / 显示 / 隐藏）。
+- **即时保存**：改动即 `PATCH /api/feeds/:id/icon-badge-overrides`，失败回滚到最近确认值并显示保存失败提示；保存后主界面角标即时生效。
+- 覆盖对象 `feed.iconBadgeOverrides`：`{ enabled?: boolean; scope?: "sidebar" | "entries" | "both"; visibility?: Record<string, "show" | "hide"> }`；三项都没设置时后端归一化为 `null`。
+
+### 4.3 文件夹批量设置（`FolderOverridesDialog` →「阅读与网络」→ 角标卡）
+
+- 卡片「订阅图标角标」：开关四态（不修改 / 跟随全局 / 开 / 关）、显示范围五态（不修改 / 跟随全局 / 仅订阅栏 / 仅条目 / 都显示）、逐徽标四态（不修改 / 跟随全局 / 显示 / 隐藏）。
+- 作用域覆盖当前文件夹自身及**全部子孙文件夹**的订阅（`folder-overrides-diff.ts` 计算）：
+  - 只为真正有变化的订阅生成 `badgeUpdates`（已等于目标值的订阅不下发）；
+  - 角标变化不进入 `standardChangedIds`（标准字段无改动也算有变化）；
+  - 保存前进入确认层：逐条展示订阅头像、名称与「旧值 → 新值」（`徽标开关` / `显示范围` / `徽标：<label>`），只列出实际变化的订阅；
+  - 清除所有覆盖时返回 `overrides: null`。
+- `PATCH /api/feeds/:id/icon-badge-overrides` 由服务端校验 scope / visibility 值，写入 `feeds.icon_badge_overrides` JSON 列。
+
+### 4.4 生效优先级
+
+1. 订阅级 `enabled` / `scope` / `visibility[key]` 优先；
+2. 否则全局 `feedIconBadges` / `feedIconBadgeScope` / `feedIconBadgeHidden`；
+3. 订阅级 `visibility[key] === "show"` 可以覆盖全局隐藏；`"hide"` 覆盖全局显示。
+
+## 5. 状态矩阵（全局）
+
+| 开关 · 范围 | 订阅栏 | 条目（条目列表 / 推荐流 / 通知） |
+| --- | --- | --- |
+| **开 · 仅订阅栏**（默认） | 角标全开；推荐视图文字药丸收成角标；文件夹行文字药丸改为图标 chip | 维持现状：无角标、推荐流文字药丸保留 |
+| 开 · 仅条目 | 无角标（不回归文字药丸，保持干净） | 角标全开；推荐流顶行文字药丸收掉 |
+| 开 · 都显示 | 角标全开 | 角标全开；推荐流顶行文字药丸收掉 |
+| 关 | 无角标，恢复文字药丸 / 同步源文字 | 无角标，恢复文字药丸 / 同步源文字 |
+
+- 升级用户默认「开 + 仅订阅栏」：订阅栏外观基本不变（单枚钉回右下角原位；双存时多一枚垫在右侧；三枚出头像 6px）。
+- 单个订阅可覆盖任意一档；关闭单个订阅角标后其两处都不显示（推荐流恢复该条文字药丸）；文件夹批量可统一设置一批订阅。
+
+## 6. 实现落点
+
+### 前端
+
+- `components/feed/FeedIconBadges.tsx` + `feed-icon-badges.css`：统一角标组件（头像 + 头像图 / 占位 + 角标层叠 / 展开 / 可选 `onAvatarClick`）；根节点 `data-slot="feed-icon-badges"`，每枚 `data-badge-key` / `data-badge-source`，`data-placement="sidebar|entry"`，`data-badge-count`，`aria-expanded` 跟随钉住态。
+- `components/feed/FeedBadgeCatalogIcon.tsx`：设置页 / 编辑订阅 / 批量设置里渲染目录徽标图标。
+- `components/feed/FeedIconBadgesSettings.tsx`：全局统一设置（外观 → 阅读）。
+- `components/sidebar/FolderOverridesDialog.tsx`、`folder-overrides-diff.ts`：文件夹批量与确认层。
+- `components/settings/tabs/EditFeedDialog.tsx`：编辑订阅角标覆盖与即时保存。
+- `hooks/useFeedBadgeViewInStack.ts`：判断当前推荐流是否把视图标记收进角标；`hooks/useFeeds.ts` / `api/index.ts` 增角标覆盖 mutation。
+- `plugins/plugin-catalog-store.ts` + `usePluginCatalogLite`：不依赖 react-query Provider 的模块级插件目录快照（5 分钟 TTL，测试环境跳过网络），供任意位置（设置表格、侧栏）读取插件徽标定义。
+- 替换调用点：`FeedItem`、`FeedCategory`、`Sidebar`、`SmartViewFolder`、`ArticleRowsList`、`ArticlePlainList`、`EntryListItem`、`NotificationCards`、`NotificationTimeline`、`RecommendAvatarCard`、`RecommendSourceRow`、`FeedsSettings`。旧 `FeedIconWithSyncSourceBadge.tsx` 已删除（无调用点）。
+- `i18n`：`common.json` 中英同步新增 `feeds.feed_badge_*`、`appearance_reading.feed_icon_badge*`。
+
+### 后端
+
+- 迁移 91：`feeds` 新增 `plugin_badges TEXT`、`icon_badge_overrides TEXT`；`SchemaVersion=91`。
+- 模型 / 仓库：`model.Feed` 增 `PluginBadges []string`、`IconBadgeOverrides *FeedIconBadgeOverrides`；`FeedRepository.UpdatePluginBadges`、`UpdateIconBadgeOverrides`；feed JSON 输出 `pluginBadges`、`iconBadgeOverrides`。
+- `service/feed_badge.go`：`resolveFeedBadges` / `updateFeedBadges`；`icon_service.go` 在 `FetchAndSaveIconForFeed`、`BackfillIcons`、`RefreshProviderIcons` 调用；`plugin_host.go` manifest 校验与规范化 `badges`；`plugin_icon.go` 徽标图标路由解析。
+- `handler/feed_handler.go`：`PATCH /api/feeds/:id/icon-badge-overrides`；`handler/plugin_handler.go`：`/api/plugins` 输出 `badges`（修复 `pluginCatalogItem` 投影遗漏）；路由公开只读徽标图片路由。
+- SDK：`sdk/plugin/feed_badge.go`、`registry_feed_badge.go`、`serve.go` 新增 `feed-badges` RPC，`remote.go` 客户端方法；`sdk/model/feed.go` 模型与校验。
+
+## 7. 验证记录
+
+### 7.1 单元测试（最终质量门见 §7.3）
+
+- 前端：`FeedIconBadges.test.tsx`（3 枚 step=3px / 5 枚 step=1.5px；点击 / Enter / Esc（含失焦）/ 外部点击；全局开关 / 范围 / 隐藏 / 订阅覆盖；未命中范围 count=0；单枚点击回调；未读右下镜像）；`folder-overrides-diff.test.ts` 追加角标开关 / 范围 / 逐徽标 diff 与 `badgeUpdates`、清除覆盖为 `null`；`EditFeedDialog.test.tsx` 追加角标覆盖即时保存与失败回滚；旧断言迁移到 `feed-icon-badges`。
+- 后端：SDK `FeedBadgeSpec` 解析校验；`service/feed_badge_test.go`、`plugin_badge_internal_test.go`；`repository/feed_badge_test.go`；`handler/feed_badge_handler_test.go`、`routes_test.go`（PATCH overrides）；`plugin_handler_test.go` 新增 `/api/plugins` `badges` 投影断言。
+
+### 7.2 ego 浏览器真实 UI 实测（隔离后端 18092 + Vite 15173，1440×900 / 390×844）
+
+- **侧栏 5 枚（Miniflux + 图标 + GitHub 仓库 + 正在直播 + 视图：文章）**：收起 `data-badge-count=5`、步进 1.5px，身份在 x6/y6 不动，其余 x=7.5/9/10.5/12、y=6，总宽 16px、最大出头像右缘 6px；悬浮 → 5 枚 x 全 6、y=6/18/30/42/54，白底卡片垫在头像与角标之下；`aria-label` 完整列出 5 枚名称。
+- **全局设置页**：外观 → 阅读 →「订阅图标角标」渲染开关、显示范围三档（默认仅订阅栏选中）、6 项徽标目录（视图标记 / 图标徽标 / 正在直播 / GitHub 仓库 / 新版本 / Miniflux）；关闭「GitHub 仓库」→ 预览 6→5 枚且实际侧栏同步少一枚；切「都显示」→ 预览订阅栏与条目均 5 枚；关闭总开关 → 主界面所有角标消失，侧栏与条目恢复「Miniflux」「synced via Miniflux」文字标签；重新打开恢复正常。
+- **文件夹批量设置**：右键「技术」→ 批量设置订阅 → 阅读与网络 → 角标卡；选择显示范围「仅条目」、视图标记「隐藏」、GitHub 仓库「显示」→ 保存弹出确认层，列出 5 条订阅及旧值 → 新值（无变化的字段不列）；确认后 `GET /api/feeds` 中 5 条订阅的 `iconBadgeOverrides` 全部更新，主界面立即生效：feed1 侧栏 0 枚 / 条目 4 枚（sync、icon、GitHub 仓库、正在直播；视图已隐藏），feed4/5/6 同步覆盖。
+- **编辑订阅**：右键「Miniflux 技术日报」→ 编辑 → 阅读页签 → 角标卡回显当前覆盖（范围仅条目、视图隐藏、GitHub 仓库显示）；点「都显示」立即 PATCH 并 toast「已保存」，再把视图标记改「显示」、GitHub 仓库改「隐藏」→ API 立即更新为 `{scope:"both",visibility:{view:"show",repo:"hide"}}`，关闭弹窗后侧栏与条目即时变为 4 枚（sync、icon、正在直播、视图）。
+- **文章视图 / 推荐视图**：角标在条目头像下方展开完整可见，未被卡片 `overflow-hidden` 裁切；文章视图条目不再重复显示「视图：文章」角标（侧栏仍保留）。
+- **深色模式**：设置页 / 预览 / 侧栏 / 条目角标准确使用深色背景接缝与卡片；文字与图标可辨。
+- **移动端 390×844**：推荐流条目角标点按展开列完整露出（不裁切、不挡标题）；抽屉侧栏订阅角标点按展开为带底卡的纵列。
+- **交互修正**：`Esc` 在 `focus-visible` 状态下会同时 `blur()` 头像，收起后不会因焦点残留而重新展开（`FeedIconBadges.test.tsx` 断言 `document.activeElement !== root`）。
+- **文件夹批量角标卡布局**：将角标开关说明列限宽 `288px`，四态控件「不修改 / 跟随全局 / 开 / 关」保持单行（原 185px 宽时「关」换行）。
+
+### 7.3 质量门（最终代码）
+
+- 前端：`bunx tsc -b` **EXIT=0**；`bun run test` **381 文件 / 4005 用例通过 EXIT=0**（`/tmp/krss-feed-badge-fe-test.log`）。
+- 后端：`GOFLAGS=-timeout=25m PATH="$HOME/go/bin:$PATH" make test` **EXIT=0**（`internal/service` -race 642.004s；日志 `/tmp/krss-feed-badge-maketest.log`）；`make lint` **0 issues**；`go build ./...` 通过；SDK `go test ./...` 全部 ok；`make docs`（swag init）重新生成 `backend/docs`。
+- `impeccable detect --json --changed`：`[]`。
+- 注意：`make test` 必须带 `GOFLAGS=-timeout=25m`（service 包 -race 约 642s，默认 10m 会超时）。
+
+## 8. 待 k 拍板 / 待观察
+
+- 默认范围「仅订阅栏」、默认「开」。
+- 文件夹批量角标四态（不修改 / 跟随全局 / 显示 / 隐藏）与编辑订阅三态（跟随全局 / 显示 / 隐藏）为当前实现。
+- 条目展开列在推荐流 / 文章列表中已验证可见；后续如果新增更矮的条目行样式（例如单行紧凑模式），需复查 `overflow-hidden` 与行高是否足够。
+- `Esc` 收起会移走焦点（键盘用户需 Tab 回来），这是为了避免 `:focus-visible` 残留导致「按了 Esc 还展开」。

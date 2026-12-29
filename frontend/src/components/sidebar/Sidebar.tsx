@@ -1404,6 +1404,8 @@ function SidebarImpl({
                       onRefresh={handleRefreshFeed}
                       iconPath={feed.iconPath}
               iconBadgePath={feed.iconBadgePath}
+              pluginBadges={feed.pluginBadges}
+              iconBadgeOverrides={feed.iconBadgeOverrides}
                       unreadCount={displayCounts.get(feed.id) || 0}
                       isActive={isFeedSelected(feed.id)}
                       errorMessage={feed.errorMessage}
@@ -1433,6 +1435,8 @@ function SidebarImpl({
                     onRefresh={handleRefreshFeed}
                     iconPath={feed.iconPath}
               iconBadgePath={feed.iconBadgePath}
+              pluginBadges={feed.pluginBadges}
+              iconBadgeOverrides={feed.iconBadgeOverrides}
                     unreadCount={displayCounts.get(feed.id) || 0}
                     isActive={isFeedSelected(feed.id)}
                     errorMessage={feed.errorMessage}
@@ -1702,6 +1706,8 @@ function FolderNode({
               onRefresh={handleRefreshFeed}
               iconPath={feed.iconPath}
               iconBadgePath={feed.iconBadgePath}
+              pluginBadges={feed.pluginBadges}
+              iconBadgeOverrides={feed.iconBadgeOverrides}
               unreadCount={unreadCounts.get(feed.id) || 0}
               isActive={isFeedSelected(feed.id)}
               errorMessage={feed.errorMessage}
@@ -1731,6 +1737,8 @@ function FolderNode({
             onRefresh={handleRefreshFeed}
             iconPath={feed.iconPath}
               iconBadgePath={feed.iconBadgePath}
+              pluginBadges={feed.pluginBadges}
+              iconBadgeOverrides={feed.iconBadgeOverrides}
             unreadCount={unreadCounts.get(feed.id) || 0}
             isActive={isFeedSelected(feed.id)}
             errorMessage={feed.errorMessage}

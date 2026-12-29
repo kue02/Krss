@@ -1,4 +1,5 @@
 import { ApiError, request } from "@/api";
+import { setPluginCatalogSnapshot } from "./plugin-catalog-store";
 import type {
   PluginCompatibility,
   PluginContribution,
@@ -44,6 +45,7 @@ export function normalize(item: PluginMeta): PluginMeta {
     lastError: item.lastError ?? "",
     // 同步源能力声明原样透传（manifest 的 sync 段；旧后端 / 旧插件缺省 undefined）
     sync: item.sync,
+    badges: item.badges ?? [],
   };
 }
 
@@ -52,7 +54,12 @@ function normalizeList(data: { plugins?: PluginMeta[] | null }): PluginMeta[] {
 }
 
 export function fetchPlugins(): Promise<PluginMeta[]> {
-  return request<{ plugins: PluginMeta[] }>("/api/plugins").then(normalizeList);
+  return request<{ plugins: PluginMeta[] }>("/api/plugins")
+    .then(normalizeList)
+    .then((list) => {
+      setPluginCatalogSnapshot(list);
+      return list;
+    });
 }
 
 export function setPluginEnabled(

@@ -67,6 +67,20 @@ export interface FeedSyncSource {
 /** 订阅级正文打开方式（三态枚举，null 表示跟随全局） */
 export type FeedArticleMode = "reader" | "rss" | "site";
 
+/** 订阅图标角标的作用范围：仅订阅栏 / 仅条目 / 都显示 */
+export type FeedIconBadgeScope = "sidebar" | "entries" | "both";
+
+/** 单枚徽标的显示可见性覆盖 */
+export type FeedIconBadgeVisibility = "show" | "hide";
+
+/** 订阅级图标角标覆盖（缺省字段 = 跟随全局） */
+export interface FeedIconBadgeOverrides {
+  enabled?: boolean | null;
+  scope?: FeedIconBadgeScope | null;
+  /** 徽标键 → show / hide；未出现的键跟随全局 */
+  visibility?: Record<string, FeedIconBadgeVisibility>;
+}
+
 export interface Feed {
   id: string;
   folderId?: string;
@@ -95,6 +109,10 @@ export interface Feed {
   iconPath?: string;
   /** 订阅图标右下角小徽标（FeedIconWithBadgeProvider 插件提供，如 GitHub 头像的作者/项目头像徽标） */
   iconBadgePath?: string;
+  /** 订阅级图标角标覆盖：开关 / 范围 / 逐个徽标显隐；缺省 = 跟随全局 */
+  iconBadgeOverrides?: FeedIconBadgeOverrides | null;
+  /** 插件通用徽标键（`<pluginId>:<badgeId>`，由宿主按插件声明解析后缓存） */
+  pluginBadges?: string[];
   type: ContentType;
   etag?: string;
   lastModified?: string;

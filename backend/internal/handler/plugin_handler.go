@@ -152,10 +152,15 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 // 只暴露插件作者打包进插件目录的静态图片文件，不暴露插件数据 / 设置 / 动作。
 func (h *PluginHandler) RegisterPublicRoutes(g *echo.Group) {
 	g.GET("/plugin-icons/:id", h.GetPluginIcon)
+	g.GET("/plugin-icons/:id/badges/:badge", h.GetPluginBadgeIcon)
 }
 
 type pluginIconFileProvider interface {
 	PluginIconFile(id string) (string, error)
+}
+
+type pluginBadgeIconFileProvider interface {
+	PluginBadgeIconFile(id, badgeID string) (string, error)
 }
 
 var pluginIconTypes = map[string]string{
@@ -174,7 +179,24 @@ func (h *PluginHandler) GetPluginIcon(c echo.Context) error {
 	if !ok {
 		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
 	}
-	path, err := provider.PluginIconFile(c.Param("id"))
+	return servePluginIconFile(c, func() (string, error) {
+		return provider.PluginIconFile(c.Param("id"))
+	})
+}
+
+// GetPluginBadgeIcon 通用订阅图标角标（manifest.badges[].icon）的公开只读图标资源。
+func (h *PluginHandler) GetPluginBadgeIcon(c echo.Context) error {
+	provider, ok := h.service.(pluginBadgeIconFileProvider)
+	if !ok {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	return servePluginIconFile(c, func() (string, error) {
+		return provider.PluginBadgeIconFile(c.Param("id"), c.Param("badge"))
+	})
+}
+
+func servePluginIconFile(c echo.Context, resolve func() (string, error)) error {
+	path, err := resolve()
 	if err != nil {
 		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
 	}
@@ -240,6 +262,8 @@ type pluginCatalogItem struct {
 	Permissions []string `json:"permissions,omitempty"`
 	// Sync 同步源通用订阅能力声明（manifest "sync" 段）：订阅写操作、额外字段、文件夹约束、新增路由。
 	Sync *plugin.SyncCapabilities `json:"sync,omitempty"`
+	// Badges 通用订阅图标角标声明（manifest "badges" 段）：设置页统一列表据此列出插件徽标。
+	Badges []plugin.FeedBadgeSpec `json:"badges,omitempty"`
 	// Size 外部插件目录静态占用（字节，不含 .home / tmp / 日志 / socket）；内置插件缺省。
 	Size int64 `json:"size,omitempty"`
 	// SDKVersion / MinHostVersion 插件声明的 SDK 与最低宿主版本要求（缺省 = 不限）。
@@ -274,6 +298,7 @@ func toCatalogItems(items []plugin.CatalogItem) []pluginCatalogItem {
 			Settings:        item.Settings,
 			Permissions:     item.Permissions,
 			Sync:            item.Sync,
+			Badges:          item.Badges,
 			SDKVersion:      item.SDKVersion,
 			MinHostVersion:  item.MinHostVersion,
 			Compatibility:   service.CheckPluginCompatibility(item.SDKVersion, item.MinHostVersion),

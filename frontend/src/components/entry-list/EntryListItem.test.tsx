@@ -661,7 +661,7 @@ describe("EntryListItem", () => {
       // 20px 订阅图标（不再是 32px 圆头像）
       const img = avatarCol!.querySelector("img")!;
       expect(img.getAttribute("width")).toBe("20");
-      expect(img.className).toContain("size-5");
+      expect(avatarCol!.querySelector(".krss-fb-avatar")).not.toBeNull();
       expect(img.className).not.toContain("rounded-full");
       expect(avatarCol!.textContent ?? "").toBe("");
       // 统一顶行：订阅名 → 类型徽标 → 理由 → 反馈 → 时间（贴右）
@@ -726,8 +726,8 @@ describe("EntryListItem", () => {
         "[data-entry-card] img",
       )!;
       expect(nativeImg.getAttribute("width")).toBe("32");
-      expect(nativeImg.className).toContain("size-8");
       expect(nativeImg.className).toContain("rounded-full");
+      expect(native.container.querySelector(".krss-fb-avatar")).not.toBeNull();
       // 原生社媒卡没有统一顶行的 data-entry-source-row
       expect(native.container.querySelector("[data-entry-source-row]")).toBeNull();
       // 原生社媒卡的悬停操作条仍是右上角浮动条

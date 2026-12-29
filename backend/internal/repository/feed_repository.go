@@ -27,6 +27,10 @@ type FeedRepository interface {
 	UpdateIconPath(ctx context.Context, id int64, iconPath string) error
 	// UpdateIconBadgePath 只更新订阅图标右下角小徽标文件名（空串 = 清除徽标；迁移 89）。
 	UpdateIconBadgePath(ctx context.Context, id int64, badgePath string) error
+	// UpdateIconBadgeOverrides 只更新订阅级角标覆盖 JSON（nil = 清除覆盖，跟随全局；迁移 91）。
+	UpdateIconBadgeOverrides(ctx context.Context, id int64, overrides *model.FeedIconBadgeOverrides) error
+	// UpdatePluginBadges 只更新通用 FeedBadgeProvider 命中到该订阅的徽标键列表（空切片 = 清除；迁移 91）。
+	UpdatePluginBadges(ctx context.Context, id int64, badgeKeys []string) error
 	UpdateErrorMessage(ctx context.Context, id int64, errorMessage *string) error
 	// RecordRefreshFailure 连续失败计数 +1 并打上失败时间（22-4 退避用；SQL 里原子加，不怕并发轮）。
 	RecordRefreshFailure(ctx context.Context, id int64, failedAt time.Time) error
@@ -117,7 +121,7 @@ func (r *feedRepository) Create(ctx context.Context, feed model.Feed) (model.Fee
 }
 
 func (r *feedRepository) GetByID(ctx context.Context, id int64) (model.Feed, error) {
-	row := r.db.QueryRowContext(ctx, `SELECT id, folder_id, title, url, site_url, description, summary_prompt_reminder, icon_path, icon_badge_path, type, etag, last_modified, error_message, created_at, updated_at, auto_translate, auto_summary, reader_mode, article_mode, proxy_mode, proxy_config, refresh_fail_count, refresh_last_fail_at, source_type, mcp_config, sort_order, last_fetched_at, no_change_streak, is_r18, quality_auto_score, sync_fields FROM feeds WHERE id = ?`, id)
+	row := r.db.QueryRowContext(ctx, `SELECT id, folder_id, title, url, site_url, description, summary_prompt_reminder, icon_path, icon_badge_path, type, etag, last_modified, error_message, created_at, updated_at, auto_translate, auto_summary, reader_mode, article_mode, proxy_mode, proxy_config, refresh_fail_count, refresh_last_fail_at, source_type, mcp_config, sort_order, last_fetched_at, no_change_streak, is_r18, quality_auto_score, sync_fields, icon_badge_overrides, plugin_badges FROM feeds WHERE id = ?`, id)
 	return scanFeed(row)
 }
 
@@ -130,7 +134,7 @@ func (r *feedRepository) GetByIDs(ctx context.Context, ids []int64) ([]model.Fee
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT id, folder_id, title, url, site_url, description, summary_prompt_reminder, icon_path, icon_badge_path, type, etag, last_modified, error_message, created_at, updated_at, auto_translate, auto_summary, reader_mode, article_mode, proxy_mode, proxy_config, refresh_fail_count, refresh_last_fail_at, source_type, mcp_config, sort_order, last_fetched_at, no_change_streak, is_r18, quality_auto_score, sync_fields FROM feeds WHERE id IN (`+placeholders+`)`, args...)
+	rows, err := r.db.QueryContext(ctx, `SELECT id, folder_id, title, url, site_url, description, summary_prompt_reminder, icon_path, icon_badge_path, type, etag, last_modified, error_message, created_at, updated_at, auto_translate, auto_summary, reader_mode, article_mode, proxy_mode, proxy_config, refresh_fail_count, refresh_last_fail_at, source_type, mcp_config, sort_order, last_fetched_at, no_change_streak, is_r18, quality_auto_score, sync_fields, icon_badge_overrides, plugin_badges FROM feeds WHERE id IN (`+placeholders+`)`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("get feeds by ids: %w", err)
 	}
@@ -151,7 +155,7 @@ func (r *feedRepository) GetByIDs(ctx context.Context, ids []int64) ([]model.Fee
 }
 
 func (r *feedRepository) FindByURL(ctx context.Context, url string) (*model.Feed, error) {
-	row := r.db.QueryRowContext(ctx, `SELECT id, folder_id, title, url, site_url, description, summary_prompt_reminder, icon_path, icon_badge_path, type, etag, last_modified, error_message, created_at, updated_at, auto_translate, auto_summary, reader_mode, article_mode, proxy_mode, proxy_config, refresh_fail_count, refresh_last_fail_at, source_type, mcp_config, sort_order, last_fetched_at, no_change_streak, is_r18, quality_auto_score, sync_fields FROM feeds WHERE url = ?`, url)
+	row := r.db.QueryRowContext(ctx, `SELECT id, folder_id, title, url, site_url, description, summary_prompt_reminder, icon_path, icon_badge_path, type, etag, last_modified, error_message, created_at, updated_at, auto_translate, auto_summary, reader_mode, article_mode, proxy_mode, proxy_config, refresh_fail_count, refresh_last_fail_at, source_type, mcp_config, sort_order, last_fetched_at, no_change_streak, is_r18, quality_auto_score, sync_fields, icon_badge_overrides, plugin_badges FROM feeds WHERE url = ?`, url)
 	feed, err := scanFeed(row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -163,10 +167,10 @@ func (r *feedRepository) FindByURL(ctx context.Context, url string) (*model.Feed
 }
 
 func (r *feedRepository) List(ctx context.Context, folderID *int64) ([]model.Feed, error) {
-	query := `SELECT id, folder_id, title, url, site_url, description, summary_prompt_reminder, icon_path, icon_badge_path, type, etag, last_modified, error_message, created_at, updated_at, auto_translate, auto_summary, reader_mode, article_mode, proxy_mode, proxy_config, refresh_fail_count, refresh_last_fail_at, source_type, mcp_config, sort_order, last_fetched_at, no_change_streak, is_r18, quality_auto_score, sync_fields FROM feeds ORDER BY sort_order, title`
+	query := `SELECT id, folder_id, title, url, site_url, description, summary_prompt_reminder, icon_path, icon_badge_path, type, etag, last_modified, error_message, created_at, updated_at, auto_translate, auto_summary, reader_mode, article_mode, proxy_mode, proxy_config, refresh_fail_count, refresh_last_fail_at, source_type, mcp_config, sort_order, last_fetched_at, no_change_streak, is_r18, quality_auto_score, sync_fields, icon_badge_overrides, plugin_badges FROM feeds ORDER BY sort_order, title`
 	args := []interface{}{}
 	if folderID != nil {
-		query = `SELECT id, folder_id, title, url, site_url, description, summary_prompt_reminder, icon_path, icon_badge_path, type, etag, last_modified, error_message, created_at, updated_at, auto_translate, auto_summary, reader_mode, article_mode, proxy_mode, proxy_config, refresh_fail_count, refresh_last_fail_at, source_type, mcp_config, sort_order, last_fetched_at, no_change_streak, is_r18, quality_auto_score, sync_fields FROM feeds WHERE folder_id = ? ORDER BY sort_order, title`
+		query = `SELECT id, folder_id, title, url, site_url, description, summary_prompt_reminder, icon_path, icon_badge_path, type, etag, last_modified, error_message, created_at, updated_at, auto_translate, auto_summary, reader_mode, article_mode, proxy_mode, proxy_config, refresh_fail_count, refresh_last_fail_at, source_type, mcp_config, sort_order, last_fetched_at, no_change_streak, is_r18, quality_auto_score, sync_fields, icon_badge_overrides, plugin_badges FROM feeds WHERE folder_id = ? ORDER BY sort_order, title`
 		args = append(args, *folderID)
 	}
 	rows, err := r.db.QueryContext(ctx, query, args...)
@@ -191,7 +195,7 @@ func (r *feedRepository) List(ctx context.Context, folderID *int64) ([]model.Fee
 }
 
 func (r *feedRepository) ListWithoutIcon(ctx context.Context) ([]model.Feed, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id, folder_id, title, url, site_url, description, summary_prompt_reminder, icon_path, icon_badge_path, type, etag, last_modified, error_message, created_at, updated_at, auto_translate, auto_summary, reader_mode, article_mode, proxy_mode, proxy_config, refresh_fail_count, refresh_last_fail_at, source_type, mcp_config, sort_order, last_fetched_at, no_change_streak, is_r18, quality_auto_score, sync_fields FROM feeds WHERE icon_path IS NULL OR icon_path = ''`)
+	rows, err := r.db.QueryContext(ctx, `SELECT id, folder_id, title, url, site_url, description, summary_prompt_reminder, icon_path, icon_badge_path, type, etag, last_modified, error_message, created_at, updated_at, auto_translate, auto_summary, reader_mode, article_mode, proxy_mode, proxy_config, refresh_fail_count, refresh_last_fail_at, source_type, mcp_config, sort_order, last_fetched_at, no_change_streak, is_r18, quality_auto_score, sync_fields, icon_badge_overrides, plugin_badges FROM feeds WHERE icon_path IS NULL OR icon_path = ''`)
 	if err != nil {
 		return nil, fmt.Errorf("list feeds without icon: %w", err)
 	}
@@ -309,6 +313,67 @@ func (r *feedRepository) UpdateIconBadgePath(ctx context.Context, id int64, badg
 		id,
 	)
 	return err
+}
+
+// UpdateIconBadgeOverrides 只写订阅级角标覆盖列（迁移 91）；nil 写 NULL 清除覆盖。
+func (r *feedRepository) UpdateIconBadgeOverrides(ctx context.Context, id int64, overrides *model.FeedIconBadgeOverrides) error {
+	normalized := overrides.Normalize()
+	var raw interface{}
+	if normalized != nil {
+		payload, err := json.Marshal(normalized)
+		if err != nil {
+			return fmt.Errorf("marshal icon badge overrides: %w", err)
+		}
+		raw = string(payload)
+	}
+	_, err := r.db.ExecContext(
+		ctx,
+		`UPDATE feeds SET icon_badge_overrides = ?, updated_at = ? WHERE id = ?`,
+		raw,
+		formatTime(time.Now()),
+		id,
+	)
+	if err != nil {
+		return fmt.Errorf("update icon badge overrides: %w", err)
+	}
+	return nil
+}
+
+// UpdatePluginBadges 只写通用插件徽标键列表列（迁移 91）；空列表写 NULL 清除。
+func (r *feedRepository) UpdatePluginBadges(ctx context.Context, id int64, badgeKeys []string) error {
+	var raw interface{}
+	if len(badgeKeys) > 0 {
+		clean := make([]string, 0, len(badgeKeys))
+		seen := make(map[string]struct{}, len(badgeKeys))
+		for _, key := range badgeKeys {
+			if key == "" {
+				continue
+			}
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			clean = append(clean, key)
+		}
+		if len(clean) > 0 {
+			payload, err := json.Marshal(clean)
+			if err != nil {
+				return fmt.Errorf("marshal plugin badges: %w", err)
+			}
+			raw = string(payload)
+		}
+	}
+	_, err := r.db.ExecContext(
+		ctx,
+		`UPDATE feeds SET plugin_badges = ?, updated_at = ? WHERE id = ?`,
+		raw,
+		formatTime(time.Now()),
+		id,
+	)
+	if err != nil {
+		return fmt.Errorf("update plugin badges: %w", err)
+	}
+	return nil
 }
 
 func (r *feedRepository) UpdateSiteURL(ctx context.Context, id int64, siteURL string) error {
@@ -577,6 +642,8 @@ func scanFeed(scanner interface {
 	var isR18 int
 	var qualityAutoScore sql.NullBool
 	var syncFields sql.NullString
+	var iconBadgeOverrides sql.NullString
+	var pluginBadges sql.NullString
 	if err := scanner.Scan(
 		&feed.ID,
 		&folderID,
@@ -609,6 +676,8 @@ func scanFeed(scanner interface {
 		&isR18,
 		&qualityAutoScore,
 		&syncFields,
+		&iconBadgeOverrides,
+		&pluginBadges,
 	); err != nil {
 		return model.Feed{}, err
 	}
@@ -629,6 +698,20 @@ func scanFeed(scanner interface {
 	}
 	if iconBadgePath.Valid {
 		feed.IconBadgePath = &iconBadgePath.String
+	}
+	if iconBadgeOverrides.Valid && strings.TrimSpace(iconBadgeOverrides.String) != "" {
+		var ov model.FeedIconBadgeOverrides
+		if err := json.Unmarshal([]byte(iconBadgeOverrides.String), &ov); err == nil {
+			if normalized := ov.Normalize(); normalized != nil {
+				feed.IconBadgeOverrides = normalized
+			}
+		}
+	}
+	if pluginBadges.Valid && strings.TrimSpace(pluginBadges.String) != "" {
+		var keys []string
+		if err := json.Unmarshal([]byte(pluginBadges.String), &keys); err == nil && len(keys) > 0 {
+			feed.PluginBadges = keys
+		}
 	}
 	if feedType.Valid {
 		feed.Type = feedType.String

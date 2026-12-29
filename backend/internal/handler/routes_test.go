@@ -98,6 +98,7 @@ func TestHandler_RegisterRoutes(t *testing.T) {
 	assertRoute(t, routes, http.MethodGet, "/feeds")
 	assertRoute(t, routes, http.MethodPut, "/feeds/:id")
 	assertRoute(t, routes, http.MethodPatch, "/feeds/:id/type")
+	assertRoute(t, routes, http.MethodPatch, "/feeds/:id/icon-badge-overrides")
 	assertRoute(t, routes, http.MethodDelete, "/feeds/:id")
 	assertRoute(t, routes, http.MethodDelete, "/feeds")
 

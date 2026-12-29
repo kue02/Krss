@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   moveFeed: vi.fn(),
   updateFeedAI: vi.fn(),
   updateFeedProxy: vi.fn(),
+  updateFeedBadges: vi.fn().mockResolvedValue({}),
   updateFeedUrl: vi.fn(),
   getFeedMergePreview: vi.fn(),
   mergeFeed: vi.fn(),
@@ -85,6 +86,10 @@ vi.mock("@/hooks/useFeeds", () => ({
   }),
   useUpdateFeedAI: () => ({
     mutateAsync: mocks.updateFeedAI,
+    isPending: false,
+  }),
+  useUpdateFeedIconBadgeOverrides: () => ({
+    mutateAsync: mocks.updateFeedBadges ?? vi.fn().mockResolvedValue({}),
     isPending: false,
   }),
   useMoveFeedToFolder: () => ({
@@ -817,6 +822,52 @@ describe("EditFeedDialog（三期：即时保存 / 层级文件夹 / 来自插�
         folderId: "folder-2",
       });
     });
+  });
+
+  it("图标角标覆盖即时保存：范围 / 逐徽标显隐 / 开关；失败回滚并显示错误条", async () => {
+    mocks.updateFeedBadges.mockResolvedValue({});
+    renderDialog(buildFeed({ iconBadgeOverrides: null }));
+    goToSection("feeds.edit_section_reading");
+    const card = screen.getByTestId("feed-badge-overrides");
+
+    fireEvent.click(
+      within(card).getByRole("button", { name: "feeds.feed_badge_scope_entries" }),
+    );
+    await waitFor(() =>
+      expect(mocks.updateFeedBadges).toHaveBeenCalledWith({
+        id: "feed-1",
+        overrides: { scope: "entries" },
+      }),
+    );
+
+    const viewRow = card.querySelector('[data-badge-key="view"]') as HTMLElement;
+    fireEvent.click(
+      within(viewRow).getByRole("button", { name: "feeds.feed_badge_hide" }),
+    );
+    await waitFor(() =>
+      expect(mocks.updateFeedBadges).toHaveBeenLastCalledWith({
+        id: "feed-1",
+        overrides: { scope: "entries", visibility: { view: "hide" } },
+      }),
+    );
+
+    mocks.updateFeedBadges.mockRejectedValueOnce(new Error("boom"));
+    fireEvent.click(within(card).getByRole("button", { name: "feeds.on" }));
+    await waitFor(() =>
+      expect(mocks.updateFeedBadges).toHaveBeenLastCalledWith({
+        id: "feed-1",
+        overrides: { scope: "entries", visibility: { view: "hide" }, enabled: true },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByText("feeds.update_failed")).toBeTruthy(),
+    );
+    // 失败回滚到最近一次确认值：开关回到跟随全局，范围与逐徽标保留
+    expect(
+      within(card)
+        .getByRole("button", { name: "feeds.follow_global", pressed: true })
+        .textContent,
+    ).toBeTruthy();
   });
 
   it("正文打开方式：显示RSS原文排第一，标签旁带问号说明", () => {

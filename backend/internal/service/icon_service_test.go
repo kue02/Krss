@@ -33,16 +33,17 @@ import (
 type feedRepoStub struct {
 	mu sync.Mutex
 	// 14 批：代理覆盖的最后一次写入（供断言）
-	proxyFeedID         int64
-	proxyMode           *model.ProxyMode
-	proxyConfig         *model.ProxyOverrideConfig
-	listWithoutIconFn   func(context.Context) ([]model.Feed, error)
-	listFn              func(context.Context, *int64) ([]model.Feed, error)
-	updateIconPathFn    func(context.Context, int64, string) error
-	updateBadgePathFn   func(context.Context, int64, string) error
-	getByIDFn           func(context.Context, int64) (model.Feed, error)
-	clearAllIconPathsFn func(context.Context) (int64, error)
-	clearAllCondGetFn   func(context.Context) (int64, error)
+	proxyFeedID          int64
+	proxyMode            *model.ProxyMode
+	proxyConfig          *model.ProxyOverrideConfig
+	listWithoutIconFn    func(context.Context) ([]model.Feed, error)
+	listFn               func(context.Context, *int64) ([]model.Feed, error)
+	updateIconPathFn     func(context.Context, int64, string) error
+	updateBadgePathFn    func(context.Context, int64, string) error
+	updatePluginBadgesFn func(context.Context, int64, []string) error
+	getByIDFn            func(context.Context, int64) (model.Feed, error)
+	clearAllIconPathsFn  func(context.Context) (int64, error)
+	clearAllCondGetFn    func(context.Context) (int64, error)
 }
 
 func (f *feedRepoStub) Create(context.Context, model.Feed) (model.Feed, error) {
@@ -94,6 +95,17 @@ func (f *feedRepoStub) UpdateIconBadgePath(ctx context.Context, id int64, badgeP
 		return nil
 	}
 	return f.updateBadgePathFn(ctx, id, badgePath)
+}
+
+func (f *feedRepoStub) UpdateIconBadgeOverrides(context.Context, int64, *model.FeedIconBadgeOverrides) error {
+	return nil
+}
+
+func (f *feedRepoStub) UpdatePluginBadges(ctx context.Context, id int64, keys []string) error {
+	if f.updatePluginBadgesFn == nil {
+		return nil
+	}
+	return f.updatePluginBadgesFn(ctx, id, keys)
 }
 
 func (f *feedRepoStub) UpdateErrorMessage(context.Context, int64, *string) error {

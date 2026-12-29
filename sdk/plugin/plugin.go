@@ -56,6 +56,10 @@ type Meta struct {
 	// Sync 同步源插件声明的通用订阅能力（manifest 的 "sync" 段）：订阅写操作、额外编辑字段、
 	// 文件夹约束、新增订阅路由。nil = 旧插件只读行为。宿主只按声明通用路由，不写死具体同步源语义。
 	Sync *SyncCapabilities `json:"sync,omitempty"`
+	// Badges 通用「订阅图标角标」声明（manifest 的 "badges" 段，SDK 0.1.9）：每项是一个可挂到订阅头像
+	// 右下角角标栈里的徽标（id/label/icon）。插件实现 FeedBadgeProvider 按订阅返回命中的徽标 id；
+	// 宿主负责把 id 规范成 "<pluginId>:<badgeId>"、解析标签图标并缓存到订阅上。
+	Badges []FeedBadgeSpec `json:"badges,omitempty"`
 	// I18n 插件自带的多语言字典（K0 · F1）：lang（zh / en）→ key → 文案。
 	// 界面贡献里用 {"$t":"key"} 引用；宿主把字典下发给前端，缺失键回落成 key 本身。
 	// 中英必须同步（契约测试会查两边的键集合是否一致）。

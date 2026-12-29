@@ -11,6 +11,7 @@ import {
   useMoveFeedToFolder,
   useUpdateFeed,
   useUpdateFeedAI,
+  useUpdateFeedIconBadgeOverrides,
 } from "@/hooks/useFeeds";
 import { useFolders } from "@/hooks/useFolders";
 import { useFeedStats } from "@/hooks/useFeedStats";
@@ -37,6 +38,13 @@ import { TriStateControl } from "@/components/ui/tri-state-control";
 import { PillChoiceGroup } from "@/components/ui/pill-choice-group";
 import { HeroSwitch } from "@/components/ui/hero-switch";
 import { FeedAvatar } from "@/components/ui/feed-avatar";
+import { FeedBadgeCatalogIcon } from "@/components/feed/FeedBadgeCatalogIcon";
+import {
+  buildFeedBadgeCatalog,
+  feedBadgeOverridesEqual,
+  normalizeFeedBadgeOverrides,
+  patchFeedBadgeOverrides,
+} from "@/lib/feed-badges";
 import { ProxyEffectiveLine } from "@/components/settings/ProxyEffectiveLine";
 import { MCPSubscriptionWizard } from "@/components/settings/tabs/MCPSubscriptionWizard";
 import { AreaEntry } from "@/plugins/AreaHost";
@@ -73,7 +81,15 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import type { Feed, FeedArticleMode, ProxyEffective, ProxyMode } from "@/types/api";
+import type {
+  Feed,
+  FeedArticleMode,
+  FeedIconBadgeOverrides,
+  FeedIconBadgeScope,
+  FeedIconBadgeVisibility,
+  ProxyEffective,
+  ProxyMode,
+} from "@/types/api";
 import {
   ApiError,
   getFeedMergePreview,
@@ -232,6 +248,9 @@ export function EditFeedDialog({
   const [proxyMode, setProxyMode] = useState<ProxyMode>("inherit");
   const [proxySaving, setProxySaving] = useState(false);
   const [effective, setEffective] = useState<ProxyEffective | null>(null);
+  // 订阅图标角标覆盖（即时保存，nil 表示全部跟随全局）
+  const [badgeOverrides, setBadgeOverrides] =
+    useState<FeedIconBadgeOverrides | null>(null);
   // 来自插件：插件元信息（显示名/图标）+ 分组折叠状态（默认展开）
   const [pluginMetas, setPluginMetas] = useState<Record<string, PluginMeta>>({});
   // 插件目录是否已经返回（含失败回退）：用于判断同步源插件是否停用/缺失，未加载前不提前锁死
@@ -241,6 +260,10 @@ export function EditFeedDialog({
   const [collapsedPluginGroups, setCollapsedPluginGroups] = useState<
     Record<string, boolean>
   >({});
+  const badgeCatalog = useMemo(
+    () => buildFeedBadgeCatalog(Object.values(pluginMetas), t),
+    [pluginMetas, t],
+  );
   const areaFeedEditContributions = useAreaContributions("feed.edit");
   const surfaceFeedEditContributions = useContributions("feed.edit");
   // 标题栏轻量保存反馈：保存中… / 短暂 已保存；失败走顶部错误条
@@ -250,6 +273,7 @@ export function EditFeedDialog({
   const updateFeed = useUpdateFeed();
   const updateFeedAI = useUpdateFeedAI();
   const updateFeedProxy = useUpdateFeedProxy();
+  const updateFeedBadges = useUpdateFeedIconBadgeOverrides();
   const moveFeed = useMoveFeedToFolder();
   const queryClient = useQueryClient();
   const { data: foldersData } = useFolders();
@@ -316,6 +340,8 @@ export function EditFeedDialog({
     articleMode: null as FeedArticleMode | null,
     isR18: false,
   });
+  const badgeSavedRef = useRef<FeedIconBadgeOverrides | null>(null);
+  const badgeDraftRef = useRef<FeedIconBadgeOverrides | null>(null);
   const activeFeedIdRef = useRef<string | null>(null);
   const initializedOpenRef = useRef(false);
   const sessionGenRef = useRef(0);
@@ -453,6 +479,12 @@ export function EditFeedDialog({
     setR18(feed.isR18 ?? false);
     setProxyMode(feed.proxyMode ?? "inherit");
     setProxySaving(false);
+    const initialBadgeOverrides = normalizeFeedBadgeOverrides(
+      feed.iconBadgeOverrides,
+    );
+    badgeSavedRef.current = initialBadgeOverrides;
+    badgeDraftRef.current = initialBadgeOverrides;
+    setBadgeOverrides(initialBadgeOverrides);
     setCollapsedPluginGroups({});
     setEffective(null);
     setError(null);
@@ -1178,6 +1210,36 @@ export function EditFeedDialog({
         if (gen !== sessionGenRef.current) return;
         const confirmed = aiSavedRef.current.isR18;
         setR18((cur) => (cur === next ? confirmed : cur));
+        setError(t("feeds.update_failed"));
+        endSave(false, gen);
+      }
+    })();
+  };
+
+  const changeBadgeOverrides = (
+    patch: Parameters<typeof patchFeedBadgeOverrides>[1],
+  ) => {
+    if (!feed) return;
+    const next = patchFeedBadgeOverrides(badgeDraftRef.current, patch);
+    if (feedBadgeOverridesEqual(badgeDraftRef.current, next)) return;
+    setError(null);
+    badgeDraftRef.current = next;
+    setBadgeOverrides(next);
+    const gen = sessionGenRef.current;
+    const feedIdAtStart = feed.id;
+    beginSave();
+    void (async () => {
+      try {
+        await enqueueWrite(() =>
+          updateFeedBadges.mutateAsync({ id: feedIdAtStart, overrides: next }),
+        );
+        if (gen === sessionGenRef.current) badgeSavedRef.current = next;
+        endSave(true, gen);
+      } catch {
+        if (gen !== sessionGenRef.current) return;
+        const confirmed = badgeSavedRef.current;
+        badgeDraftRef.current = confirmed;
+        setBadgeOverrides(confirmed);
         setError(t("feeds.update_failed"));
         endSave(false, gen);
       }
@@ -2054,6 +2116,89 @@ export function EditFeedDialog({
             onChange={handleR18Change}
             aria-label={t("feeds.r18_content")}
           />
+        </div>
+      </section>
+      <section
+        className={cn(cardClass, "divide-y divide-border/50 px-3.5 py-1 md:px-4")}
+        data-testid="feed-badge-overrides"
+      >
+        <div className={rowClass}>
+          <div className="flex items-center gap-0.5">
+            <span className={rowLabelClass}>
+              {t("feeds.feed_badge_override_title")}
+            </span>
+            <InfoHint text={t("feeds.feed_badge_override_hint")} />
+          </div>
+          <TriStateControl
+            value={badgeOverrides?.enabled ?? null}
+            onChange={(value) =>
+              changeBadgeOverrides({
+                enabled: typeof value === "boolean" ? value : null,
+              })
+            }
+            inheritLabel={t("feeds.follow_global")}
+            onLabel={t("feeds.on")}
+            offLabel={t("feeds.off")}
+          />
+        </div>
+        <div className={rowClass}>
+          <span className={rowLabelClass}>
+            {t("feeds.feed_badge_scope_label")}
+          </span>
+          <PillChoiceGroup<"global" | FeedIconBadgeScope>
+            ariaLabel={t("feeds.feed_badge_scope_label")}
+            value={badgeOverrides?.scope ?? "global"}
+            onChange={(value) =>
+              changeBadgeOverrides({
+                scope: value === "global" ? null : value,
+              })
+            }
+            options={[
+              { value: "global", label: t("feeds.follow_global") },
+              { value: "sidebar", label: t("feeds.feed_badge_scope_sidebar") },
+              { value: "entries", label: t("feeds.feed_badge_scope_entries") },
+              { value: "both", label: t("feeds.feed_badge_scope_both") },
+            ]}
+          />
+        </div>
+        <div className="py-2.5">
+          <div className={rowLabelClass}>
+            {t("feeds.feed_badge_visibility_label")}
+          </div>
+          <div className="mt-2 flex flex-col gap-1.5">
+            {badgeCatalog.map((entry) => (
+              <div
+                key={entry.key}
+                data-badge-key={entry.key}
+                className="flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-secondary/70 text-muted-foreground">
+                    <FeedBadgeCatalogIcon entry={entry} />
+                  </span>
+                  <span className="truncate text-[12.5px] text-foreground">
+                    {entry.label}
+                  </span>
+                </div>
+                <PillChoiceGroup<"global" | FeedIconBadgeVisibility>
+                  ariaLabel={entry.label}
+                  value={badgeOverrides?.visibility?.[entry.key] ?? "global"}
+                  onChange={(value) =>
+                    changeBadgeOverrides({
+                      visibility: {
+                        [entry.key]: value === "global" ? null : value,
+                      },
+                    })
+                  }
+                  options={[
+                    { value: "global", label: t("feeds.follow_global") },
+                    { value: "show", label: t("feeds.feed_badge_show") },
+                    { value: "hide", label: t("feeds.feed_badge_hide") },
+                  ]}
+                />
+              </div>
+            ))}
+          </div>
         </div>
       </section>
     </div>

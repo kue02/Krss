@@ -686,6 +686,10 @@ definitions:
         type: string
       folderId:
         type: string
+      iconBadgeOverrides:
+        allOf:
+        - $ref: '#/definitions/model.FeedIconBadgeOverrides'
+        description: IconBadgeOverrides 订阅级「订阅图标角标」覆盖（迁移 91）；缺省 = 全部跟随全局。
       iconBadgePath:
         type: string
       iconPath:
@@ -700,6 +704,12 @@ definitions:
       mcpConfig:
         items:
           type: integer
+        type: array
+      pluginBadges:
+        description: PluginBadges 通用 FeedBadgeProvider 插件给这条订阅命中的徽标键（"<pluginId>:<badgeId>"，迁移
+          91）。
+        items:
+          type: string
         type: array
       proxyConfig:
         allOf:
@@ -1549,6 +1559,11 @@ definitions:
         items:
           $ref: '#/definitions/plugin.ActionMeta'
         type: array
+      badges:
+        description: Badges 通用订阅图标角标声明（manifest "badges" 段）：设置页统一列表据此列出插件徽标。
+        items:
+          $ref: '#/definitions/plugin.FeedBadgeSpec'
+        type: array
       builtin:
         type: boolean
       compatibility:
@@ -2350,6 +2365,13 @@ definitions:
     properties:
       folderId:
         type: string
+    type: object
+  internal_handler.updateFeedIconBadgeOverridesRequest:
+    properties:
+      overrides:
+        items:
+          type: integer
+        type: array
     type: object
   internal_handler.updateFeedRequest:
     properties:
@@ -3787,6 +3809,17 @@ definitions:
         description: Signature base64url（无填充）的 ed25519 签名，64 字节。
         type: string
     type: object
+  model.FeedIconBadgeOverrides:
+    properties:
+      enabled:
+        type: boolean
+      scope:
+        type: string
+      visibility:
+        additionalProperties:
+          type: string
+        type: object
+    type: object
   model.FilterCondition:
     properties:
       field:
@@ -4241,6 +4274,17 @@ definitions:
       filename:
         type: string
       mime:
+        type: string
+    type: object
+  plugin.FeedBadgeSpec:
+    properties:
+      description:
+        type: string
+      icon:
+        type: string
+      id:
+        type: string
+      label:
         type: string
     type: object
   plugin.Field:
@@ -5564,6 +5608,41 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.feedResponse'
       summary: Update feed AI overrides
+      tags:
+      - feeds
+  /api/feeds/{id}/icon-badge-overrides:
+    patch:
+      consumes:
+      - application/json
+      description: 'Set or clear per-feed overrides (enabled / scope / per-badge visibility)
+        for the feed icon badge stack. Send overrides: null to follow global settings
+        again.'
+      parameters:
+      - description: Feed ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 'Icon badge overrides (overrides: null clears)'
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.updateFeedIconBadgeOverridesRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.feedResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Update feed icon badge overrides
       tags:
       - feeds
   /api/feeds/{id}/mcp-config:

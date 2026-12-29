@@ -1,0 +1,161 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render } from "@testing-library/react";
+import { FeedIconBadges } from "./FeedIconBadges";
+import type { FeedBadgeLayer, FeedBadgeGlobalSettings } from "@/lib/feed-badges";
+
+const layers = (n: number): FeedBadgeLayer[] =>
+  Array.from({ length: n }, (_, index) => {
+    if (index === 0) {
+      return {
+        key: "sync:miniflux",
+        source: "sync",
+        label: "Miniflux",
+        pluginIcon: "miniflux",
+        pluginId: "miniflux",
+      };
+    }
+    if (index === n - 1) {
+      return {
+        key: "view",
+        source: "view",
+        label: "View",
+        contentType: "social",
+      };
+    }
+    return {
+      key: `gh:repo${index}`,
+      source: "plugin",
+      label: `GitHub ${index}`,
+      iconUrl: `/api/plugin-icons/gh/badges/repo${index}`,
+      pluginId: "gh",
+      badgeId: `repo${index}`,
+    };
+  });
+
+const entryGlobal: FeedBadgeGlobalSettings = {
+  enabled: true,
+  scope: "entries",
+  hidden: [],
+};
+
+describe("FeedIconBadges（v7 右下角徽标摞）", () => {
+  it("3 枚静置步进 3px、5 枚到边界收紧到 1.5px（总宽锁死 16px）", () => {
+    const { rerender } = render(
+      <FeedIconBadges rawLayers={layers(3)} placement="entry" globalOverride={entryGlobal} size={20} />,
+    );
+    const root = document.querySelector<HTMLElement>('[data-slot="feed-icon-badges"]')!;
+    expect(root.getAttribute("data-badge-count")).toBe("3");
+    expect(root.style.getPropertyValue("--fb-step")).toBe("3px");
+    expect(root.style.getPropertyValue("--fb-maxi")).toBe("2");
+    expect(root.querySelectorAll("[data-badge-key]")).toHaveLength(3);
+
+    rerender(
+      <FeedIconBadges rawLayers={layers(5)} placement="entry" globalOverride={entryGlobal} size={20} />,
+    );
+    expect(root.style.getPropertyValue("--fb-step")).toBe("1.5px");
+    expect(root.style.getPropertyValue("--fb-maxi")).toBe("4");
+    expect(root.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("多枚时点击 / Enter 展开，Esc 与点击外部收起", () => {
+    render(
+      <FeedIconBadges rawLayers={layers(3)} placement="entry" globalOverride={entryGlobal} size={20} />,
+    );
+    const root = document.querySelector<HTMLElement>('[data-slot="feed-icon-badges"]')!;
+    fireEvent.click(root);
+    expect(root.getAttribute("data-open")).toBe("true");
+    expect(root.getAttribute("aria-expanded")).toBe("true");
+    root.focus();
+    expect(document.activeElement).toBe(root);
+    fireEvent.keyDown(root, { key: "Escape" });
+    expect(root.getAttribute("data-open")).toBeNull();
+    // :focus-visible 也会展开；Esc 后必须失焦，否则键盘操作看着没收起。
+    expect(document.activeElement).not.toBe(root);
+    fireEvent.keyDown(root, { key: "Enter" });
+    expect(root.getAttribute("data-open")).toBe("true");
+    fireEvent.pointerDown(document.body);
+    expect(root.getAttribute("data-open")).toBeNull();
+  });
+
+  it("全局开关 / 显示范围 / 逐徽标隐藏与订阅覆盖生效", () => {
+    const feed = {
+      iconBadgePath: "badge.png",
+      syncSource: { pluginId: "miniflux", label: "Miniflux", icon: "miniflux" },
+      pluginBadges: ["gh:repo"],
+      iconBadgeOverrides: undefined,
+    };
+    const { rerender } = render(
+      <FeedIconBadges
+        feed={feed}
+        placement="entry"
+        globalOverride={{ enabled: true, scope: "entries", hidden: ["gh:repo"] }}
+      />,
+    );
+    const root = document.querySelector<HTMLElement>('[data-slot="feed-icon-badges"]')!;
+    expect(root.querySelector('[data-badge-key="gh:repo"]')).toBeNull();
+    expect(root.querySelector('[data-badge-key="icon"]')).not.toBeNull();
+    expect(root.querySelector('[data-badge-key="sync:miniflux"]')).not.toBeNull();
+
+    rerender(
+      <FeedIconBadges
+        feed={{
+          ...feed,
+          iconBadgeOverrides: { scope: "sidebar", visibility: { "gh:repo": "show" } },
+        }}
+        placement="entry"
+        globalOverride={{ enabled: true, scope: "entries", hidden: ["gh:repo"] }}
+      />,
+    );
+    expect(root.getAttribute("data-badge-count")).toBe("0");
+
+    rerender(
+      <FeedIconBadges
+        feed={{
+          ...feed,
+          iconBadgeOverrides: { scope: "sidebar", visibility: { "gh:repo": "show" } },
+        }}
+        placement="sidebar"
+        globalOverride={{ enabled: true, scope: "entries", hidden: ["gh:repo"] }}
+      />,
+    );
+    expect(root.querySelector('[data-badge-key="gh:repo"]')).not.toBeNull();
+    expect(root.getAttribute("data-badge-count")).toBe("3");
+  });
+
+  it("全局关闭或未命中范围不渲染徽标；单枚点击回调头像能触发跳源", () => {
+    const onAvatarClick = vi.fn();
+    const { rerender } = render(
+      <FeedIconBadges
+        rawLayers={layers(1)}
+        placement="entry"
+        globalOverride={{ enabled: true, scope: "sidebar", hidden: [] }}
+      />,
+    );
+    expect(
+      document.querySelector('[data-slot="feed-icon-badges"]')?.getAttribute("data-badge-count"),
+    ).toBe("0");
+
+    rerender(
+      <FeedIconBadges
+        rawLayers={layers(1)}
+        placement="entry"
+        globalOverride={{ enabled: true, scope: "entries", hidden: [] }}
+        onAvatarClick={onAvatarClick}
+      />,
+    );
+    const root = document.querySelector<HTMLElement>('[data-slot="feed-icon-badges"]')!;
+    expect(root.getAttribute("data-badge-count")).toBe("1");
+    expect(root.getAttribute("title")).toBe("feeds.sync_source_tooltip");
+    fireEvent.click(root);
+    expect(onAvatarClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("mirror 时角标排镜像到左下", () => {
+    render(
+      <FeedIconBadges rawLayers={layers(2)} placement="entry" mirror globalOverride={entryGlobal} />,
+    );
+    expect(
+      document.querySelector('[data-slot="feed-icon-badges"]')?.className,
+    ).toContain("krss-fb-avatar--mirror");
+  });
+});

@@ -26,10 +26,15 @@ type Feed struct {
 	// 代理覆盖（迁移 26）：nil = 跟随文件夹链 → 全局；ProxyConfig 空 = 用全局那套代理。
 	ProxyMode   *ProxyMode
 	ProxyConfig *ProxyOverrideConfig
-	IconPath      *string
+	IconPath    *string
 	// IconBadgePath 订阅图标右下角小徽标的文件名（由 FeedIconWithBadgeProvider 插件提供，迁移 89）。
 	IconBadgePath *string
-	Type        string // article, picture, video, notification, social
+	// IconBadgeOverrides 订阅级「订阅图标角标」覆盖（迁移 91）：nil = 全部跟随全局设置。
+	IconBadgeOverrides *FeedIconBadgeOverrides
+	// PluginBadges 由通用插件徽标能力（FeedBadgeProvider + manifest.badges）挂到这条订阅上的徽标键
+	// （"<pluginId>:<badgeId>"，迁移 91）；宿主只存键，标签和图标从插件清单解析。
+	PluginBadges []string
+	Type         string // article, picture, video, notification, social
 	// IsR18 R18 内容标记（迁移 43）：true = 该订阅为 R18 内容，默认 false。
 	IsR18 bool
 	// SourceType：这条订阅「怎么取数」——rss（默认）/ mcp（16 批：MCP 取到的内容当 Feed 处理）。
@@ -53,6 +58,74 @@ type Feed struct {
 	NoChangeStreak int
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+}
+
+// FeedIconBadgeOverrides 订阅级「订阅图标角标」覆盖（feeds.icon_badge_overrides，迁移 91）。
+// 所有字段缺省 / nil = 跟随全局；visibility 的键是徽标键（view / icon / sync:<pluginId> /
+// <pluginId>:<badgeId>），值为 "show" 或 "hide"。
+type FeedIconBadgeOverrides struct {
+	Enabled    *bool             `json:"enabled,omitempty"`
+	Scope      *string           `json:"scope,omitempty"`
+	Visibility map[string]string `json:"visibility,omitempty"`
+}
+
+// 角标显示范围（全局 UI 设置与订阅覆盖共用）。
+const (
+	FeedBadgeScopeSidebar = "sidebar"
+	FeedBadgeScopeEntries = "entries"
+	FeedBadgeScopeBoth    = "both"
+)
+
+// IsValidFeedBadgeScope 判断角标显示范围取值是否合法。
+func IsValidFeedBadgeScope(scope string) bool {
+	switch scope {
+	case FeedBadgeScopeSidebar, FeedBadgeScopeEntries, FeedBadgeScopeBoth:
+		return true
+	default:
+		return false
+	}
+}
+
+// 订阅级逐徽标可见性覆盖取值。
+const (
+	FeedBadgeVisibilityShow = "show"
+	FeedBadgeVisibilityHide = "hide"
+)
+
+// Normalize 合并空覆盖并校验取值；空对象返回 nil（等价于跟随全局）。
+// 非法 scope 会被丢弃（跟随全局），visibility 只保留合法取值。
+func (o *FeedIconBadgeOverrides) Normalize() *FeedIconBadgeOverrides {
+	if o == nil {
+		return nil
+	}
+	out := &FeedIconBadgeOverrides{}
+	if o.Enabled != nil {
+		v := *o.Enabled
+		out.Enabled = &v
+	}
+	if o.Scope != nil && IsValidFeedBadgeScope(*o.Scope) {
+		v := *o.Scope
+		out.Scope = &v
+	}
+	if len(o.Visibility) > 0 {
+		clean := make(map[string]string, len(o.Visibility))
+		for key, value := range o.Visibility {
+			if key == "" {
+				continue
+			}
+			if value != FeedBadgeVisibilityShow && value != FeedBadgeVisibilityHide {
+				continue
+			}
+			clean[key] = value
+		}
+		if len(clean) > 0 {
+			out.Visibility = clean
+		}
+	}
+	if out.Enabled == nil && out.Scope == nil && len(out.Visibility) == 0 {
+		return nil
+	}
+	return out
 }
 
 // 正文打开方式（feeds.article_mode，迁移 88）。
