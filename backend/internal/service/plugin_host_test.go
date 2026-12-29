@@ -251,6 +251,27 @@ func TestPluginHost_CrashRestartsAndCapsOut(t *testing.T) {
 	require.Contains(t, items[0].LastError, "崩溃")
 }
 
+func TestPluginHost_DecorateReadsRequirementsFromDiskManifest(t *testing.T) {
+	pluginsDir := shortTempDir(t)
+	extDir := filepath.Join(pluginsDir, "disk-meta")
+	require.NoError(t, os.MkdirAll(extDir, 0o755))
+	manifest := `{"id":"disk-meta","name":"Disk Meta","version":"0.0.1","transport":"http","entrypoint":"./x","sdkVersion":"0.2.0","minHostVersion":"99.99.99"}`
+	require.NoError(t, os.WriteFile(filepath.Join(extDir, "plugin.json"), []byte(manifest), 0o644))
+
+	host := service.NewPluginHost(plugin.NewRegistry(), newFakePluginRepo(), pluginsDir)
+	items := []plugin.CatalogItem{
+		// 运行中 /meta 自报的旧值不可信，Decorate 必须以磁盘 manifest 覆盖。
+		{Meta: plugin.Meta{ID: "disk-meta", Name: "Disk Meta", Version: "0.0.1", SDKVersion: "0.0.1", MinHostVersion: "1.4.0"}},
+		// 内置插件不走外部 manifest。
+		{Meta: plugin.Meta{ID: "builtin", Name: "Builtin", Builtin: true, SDKVersion: "0.1.0"}},
+	}
+	host.Decorate(items)
+	require.Equal(t, "0.2.0", items[0].SDKVersion)
+	require.Equal(t, "99.99.99", items[0].MinHostVersion)
+	require.Equal(t, "0.1.0", items[1].SDKVersion)
+	require.Empty(t, items[1].MinHostVersion)
+}
+
 // TestPluginHost_DisableKillsProcess 停用 ⇒ 进程真没了（SIGTERM 后等它退出），再启用 ⇒ 又起来。
 func TestPluginHost_DisableKillsProcess(t *testing.T) {
 	ctx := context.Background()

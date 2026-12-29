@@ -230,6 +230,9 @@ export default defineConfig({
     // 局域网 dev 访问：0.0.0.0 监听 + 放行任意 Host（仅开发服务器，生产走构建产物不受影响）
     host: "0.0.0.0",
     allowedHosts: true,
+    // sandbox iframe 的内嵌登录验证页是不透明源（Origin: null），页面内接口请求会先发 OPTIONS；
+    // Vite 自带 CORS 中间件会抢答这个预检且不返回带凭证的 Allow-Origin，必须交给后端代理处理。
+    cors: false,
     proxy: {
       "/api": backendOrigin,
       // 知乎安全验证同源内嵌代理：iframe 走 /account/unhuman，页面内接口走 /zhihu-verify-proxy

@@ -1530,44 +1530,21 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("add plugin_sync_state.last_feeds_error column: %w", err)
 	}
 
-	// Migration 88: 只读分享链接（issue #26）。一条分享可指向内置内容视图 / 文件夹 /
-	// 智能文件夹 / 一组订阅；不另存规则副本，访问时实时解析目标取条目。
-	// token 唯一；expires_at 可空（永不过期）；web_enabled 控制网页版只读页是否开放
-	// （JSON / Atom 端点不受此开关影响）。target_key 存内置视图 key；feed_ids 存 JSON 数组。
-	//
-	// 历史迁移不可回收：已跑过 88 的开发库仍会停在 user_version=88，故保留本段占位；
-	// 宿主内置分享已拆为官方插件 share-links，由 Migration 89 清理该表。
-	if _, err := db.Exec(`
-		CREATE TABLE IF NOT EXISTS share_links (
-			id          INTEGER PRIMARY KEY,
-			token       TEXT NOT NULL UNIQUE,
-			target_type TEXT NOT NULL,
-			target_id   INTEGER NOT NULL,
-			target_key  TEXT NOT NULL DEFAULT '',
-			feed_ids    TEXT NOT NULL DEFAULT '',
-			web_enabled INTEGER NOT NULL DEFAULT 1,
-			expires_at  TEXT,
-			created_at  TEXT NOT NULL,
-			updated_at  TEXT NOT NULL
-		)
-	`); err != nil {
-		return fmt.Errorf("create share_links table: %w", err)
+	// Migration 88: feeds.article_mode 三态正文打开方式（NULL 跟随全局 / reader 阅读模式 / rss 显示原文 / site 原文网站）。
+	// 旧列 reader_mode 保留兼容并回填：1→reader，0→rss；之后由仓储与服务保持两列同步。
+	if err := addColumnIfMissing(db, "feeds", "article_mode", `ALTER TABLE feeds ADD COLUMN article_mode TEXT`); err != nil {
+		return fmt.Errorf("add feeds.article_mode column: %w", err)
 	}
-	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_share_links_target ON share_links(target_type, target_id)`); err != nil {
-		return fmt.Errorf("create share_links index: %w", err)
-	}
-	if err := addColumnIfMissing(db, "share_links", "target_key",
-		`ALTER TABLE share_links ADD COLUMN target_key TEXT NOT NULL DEFAULT ''`); err != nil {
-		return fmt.Errorf("add share_links.target_key column: %w", err)
-	}
-	if err := addColumnIfMissing(db, "share_links", "feed_ids",
-		`ALTER TABLE share_links ADD COLUMN feed_ids TEXT NOT NULL DEFAULT ''`); err != nil {
-		return fmt.Errorf("add share_links.feed_ids column: %w", err)
+	if _, err := db.Exec(`UPDATE feeds SET article_mode = CASE WHEN reader_mode = 1 THEN 'reader' WHEN reader_mode = 0 THEN 'rss' END WHERE article_mode IS NULL AND reader_mode IS NOT NULL`); err != nil {
+		return fmt.Errorf("backfill feeds.article_mode: %w", err)
 	}
 
 	// Migration 89: 宿主只读分享拆为官方插件后清理旧的 share_links 表（幂等）。
+	// 说明：旧 #26 分支曾在本地 migrations 里占用过 88（share_links）；合入 main 后 88 归 feeds.article_mode，
+	// 旧库无论停在旧 88 还是新 88，都由本迁移统一清理 share_links（历史表不保留）。
 	if _, err := db.Exec(`DROP TABLE IF EXISTS share_links`); err != nil {
 		return fmt.Errorf("drop legacy share_links table: %w", err)
+	}
 	}
 
 	return nil

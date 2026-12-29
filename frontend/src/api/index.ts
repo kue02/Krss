@@ -29,6 +29,7 @@ ProxyDomainMemoryItem,
   ProxyRuleInput,
   FeedStats,
   SyncSourceAddPolicy,
+  FeedArticleMode,
 } from "@/types/api";
 import {
   LS_KEYS,
@@ -659,13 +660,14 @@ export async function deleteFeed(id: string): Promise<void> {
   });
 }
 
-/** 订阅级覆盖自动翻译/自动摘要/质量打分（传 null 表示跟随全局） */
+/** 订阅级覆盖自动翻译/自动摘要/质量打分/正文打开方式（传 null 表示跟随全局） */
 export async function updateFeedAI(
   id: string,
   payload: {
     autoTranslate?: boolean | null;
     autoSummary?: boolean | null;
     qualityAutoScore?: boolean | null;
+    articleMode?: FeedArticleMode | null;
     readerMode?: boolean | null;
     isR18?: boolean | null;
   },
@@ -2765,6 +2767,58 @@ export async function deleteSiteCredentialAccount(
 ): Promise<SiteCredential> {
   return request<SiteCredential>(
     `/api/site-credentials/${site}/accounts/${encodeURIComponent(accountId)}`,
+    { method: "DELETE" },
+  );
+}
+
+/** 凭证库里的一个站点账号（不含明文 cookie；设置 → 凭证库页展示用）。 */
+export interface CredentialLibraryAccount {
+  site: string;
+  id: string;
+  label?: string;
+  name?: string;
+  avatar?: string;
+  source?: string;
+  primary: boolean;
+}
+
+/** 凭证库按站点分组的一段。 */
+export interface CredentialLibrarySite {
+  site: string;
+  accounts: CredentialLibraryAccount[];
+}
+
+/** 设置 → 凭证库页的全部数据：按站点一对多保存账号。 */
+export interface CredentialLibraryView {
+  sites: CredentialLibrarySite[];
+}
+
+/** 读取凭证库（固定 bilibili / zhihu / x 分区 + 有账号的额外站点，不含明文 cookie）。 */
+export async function getCredentialLibrary(): Promise<CredentialLibraryView> {
+  const data = await request<{ sites?: CredentialLibrarySite[] | null }>(
+    "/api/credential-library",
+  );
+  return { sites: Array.isArray(data.sites) ? data.sites : [] };
+}
+
+/** 切换某站点的默认账号（共享 cookie 与收藏默认账号同步跟随）。 */
+export async function setCredentialAccountPrimary(
+  site: string,
+  accountId: string,
+): Promise<SiteCredential> {
+  return request<SiteCredential>(
+    `/api/site-credentials/${encodeURIComponent(site)}/accounts/${encodeURIComponent(accountId)}/primary`,
+    { method: "PUT" },
+  );
+}
+
+/** 删除凭证库里的一个站点账号（删除默认账号会自动顺延同站点下一个）。 */
+export async function deleteCredentialAccount(
+  site: string,
+  accountId: string,
+): Promise<SiteCredential> {
+  return request<SiteCredential>(
+    `/api/site-credentials/${encodeURIComponent(site)}/accounts/${encodeURIComponent(accountId)}`,
     { method: "DELETE" },
   );
 }

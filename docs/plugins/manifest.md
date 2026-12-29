@@ -49,6 +49,7 @@
 | 值 | 含义 |
 | --- | --- |
 | `data` | 读写插件自己的数据（bridge `data.*` 与插件专属 KV 存储 `plugin_data`）。 |
+| `credentials` | 使用宿主站点凭证库：插件凭证接口（`credentialSites`）与 bridge `credentials.get/set`、`loginVerify.createSession/resume`（内嵌登录安全验证）的能力门；跨插件共享按站点一对多的账号。 |
 | `entries:read` | 读取条目（标题与摘要）；界面直调可拿到标题、链接、摘要，不含正文。 |
 | `entries:full` | 读取条目全文；在 `entries:read` 基础上包含正文，蕴含 `entries:read`。 |
 | `feeds:read` | 读取订阅列表。 |
@@ -60,7 +61,7 @@
 | `public:http` | 提供匿名公开只读路由：允许宿主把 `publicRoutes` 匹配的匿名请求（仅 GET/HEAD）转给插件 `PublicHTTPProvider`（协议 `POST /public`）。宿主统一做限流、安全头、超时与响应体上限；未授权 / 停用插件时公开路由返回 403 / 404，不落进 SPA。 |
 | `theme.write` | 写入主题（应用 VS Code 配色，按能力 key 派发）。 |
 | `ui:custom` | 自绘界面面板：允许注册 `kind: "custom"` 视图、声明 `feed.edit` 等 `page` 富面板并访问 `/api/plugins/<id>/ui/*` 沙箱资源（`host:init` 会携带当前 `entry` / `feed` 上下文）。 |
-| `settings` | **宿主内部词**，不是可向用户授予的能力：不出现在授权面板 / 安装确认清单里。它是 bridge `settings.get/set` 与 `credentials.get/set` 的读写门；写进 manifest 时上传校验与契约自检都放行。 |
+| `settings` | **宿主内部词**，不是可向用户授予的能力：不出现在授权面板 / 安装确认清单里。它是 bridge `settings.get/set` 的读写门（凭证读写改由 `credentials` 门禁）；写进 manifest 时上传校验与契约自检都放行。 |
 
 两级权限的区别：
 
@@ -146,10 +147,12 @@
 }
 ```
 
+- **权限门**：声明 `credentialSites` 的插件还必须在 manifest `permissions` 里声明 `credentials`（外部插件需用户在授权面板同意）；未声明返回 403 `credential permission undeclared`，未授权返回 403 能力未授权。
 - **可见性校验**：插件只能读写自己 `credentialSites` 声明过的站点；未声明站点读取返回空、写入返回 403。
 - **字段通用**：凭证按规范键 `site.<site>.credentials` 存成 JSON 字段表 `{field: value}`；字段名不限定 `cookie`，`token` / `apiKey` / `username` 等任意字段都通用存、读回。同站点多字段并存；多个插件声明同一站点时共享同一份值。
-- **接口**：`GET/PUT /api/plugins/<id>/credentials`、bridge `credentials.get(site)` / `credentials.set(site, values)`、settings schema `type:"credential"` 字段（`site` + `field`）都按站点 + 字段通用读写，不硬编码字段名。
-- **边界**：统一凭证层只存 `site → 字段值`，不存账号列表、主账号标记、昵称头像、来源标签、同步状态等账号元数据；这类收藏视图模型归宿主收藏模块自有存储。
+- **接口**：`GET /api/plugins/<id>/credentials` 返回 `{sites, accounts, selection}`（`sites` 为所选账号覆盖后的字段真值，`accounts` 为该站点凭证库账号列表，`selection` 为该插件已选账号）；`PUT /api/plugins/<id>/credentials` 写字段（新写入非空 cookie 自动入凭证库账号并切换插件选择）；`PUT /api/plugins/<id>/credential-account` 选账号；bridge `credentials.get(site)` / `credentials.set(site, values)`、settings schema `type:"credential"` 字段（`site` + `field`）都按站点 + 字段通用读写。凭证明文不回显在设置输入框。
+- **多账号选择**：同一站点在凭证库里有多个账号且该插件还没选过时，bridge `credentials.get` 由宿主弹层让用户选账号并持久化到插件选择（选择由宿主管理，不写插件 settings）；只有一个账号或已选过直接使用该账号。
+- **内嵌登录验证**：遇到风控时插件 `login.poll` 可返回 `verify` 描述（`actionId` / `resumeActionId` / `params` / `origin` / `entryPath` / `allowedPathPrefixes` / `successTexts`）；宿主签发 15 分钟一次性会话，用无 `allow-same-origin` 的 sandbox iframe 通过宿主代理加载（不新开标签页），页面出现成功文案后发 `postMessage({type:"krss-login-verified",token})`，宿主调 `resumeActionId` 续扫二维码。
 - 旧站点键（`site.<site>.cookie` / `site.<site>.cookies` / legacy 评论插件设置键）仅作升级兼容回退读取，新插件按上面的字段表口径使用即可。
 
 ## sync

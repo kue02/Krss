@@ -12,7 +12,7 @@ import { PluginIcon } from "@/plugins/icons";
 import { isPluginIconName } from "@/plugins/icon-names";
 import type { PluginMeta, SyncFeedField } from "@/plugins/types";
 import { cn } from "@/lib/utils";
-import type { Feed } from "@/types/api";
+import type { Feed, FeedArticleMode } from "@/types/api";
 import {
   AlertCircle,
   ArrowRight,
@@ -28,6 +28,7 @@ import {
   hasOverrideSelection,
   isPluginFieldDiff,
   type AiChoice,
+  type ArticleModeChoice,
   type FolderOverrideSelection,
   type PluginFieldTarget,
   type R18Choice,
@@ -83,6 +84,15 @@ function aiChoiceToValue(choice: AiChoice): boolean | null | undefined {
   if (choice === "keep") return undefined;
   if (choice === "global") return null;
   return choice === "on";
+}
+
+/** ArticleModeChoice → 提交给接口的值：keep=undefined，global=null，其余枚举值 */
+function articleModeChoiceToValue(
+  choice: ArticleModeChoice,
+): FeedArticleMode | null | undefined {
+  if (choice === "keep") return undefined;
+  if (choice === "global") return null;
+  return choice;
 }
 
 function OverrideRow({
@@ -156,7 +166,7 @@ export function FolderOverridesDialog({
   const [autoTranslate, setAutoTranslate] = useState<AiChoice>("keep");
   const [autoSummary, setAutoSummary] = useState<AiChoice>("keep");
   const [qualityAutoScore, setQualityAutoScore] = useState<AiChoice>("keep");
-  const [readerMode, setReaderMode] = useState<AiChoice>("keep");
+  const [articleMode, setArticleMode] = useState<ArticleModeChoice>("keep");
   const [r18, setR18] = useState<boolean | undefined>(undefined);
   const [proxyMode, setProxyMode] = useState<
     "inherit" | "proxy" | "direct" | undefined
@@ -179,7 +189,7 @@ export function FolderOverridesDialog({
     setAutoTranslate("keep");
     setAutoSummary("keep");
     setQualityAutoScore("keep");
-    setReaderMode("keep");
+    setArticleMode("keep");
     setR18(undefined);
     setProxyMode(undefined);
     setPluginFieldDrafts({});
@@ -307,11 +317,11 @@ export function FolderOverridesDialog({
       autoTranslate,
       autoSummary,
       qualityAutoScore,
-      readerMode,
+      articleMode,
       isR18: r18,
       proxyMode,
     }),
-    [autoTranslate, autoSummary, qualityAutoScore, readerMode, r18, proxyMode],
+    [autoTranslate, autoSummary, qualityAutoScore, articleMode, r18, proxyMode],
   );
   const diff = useMemo(
     () => computeFolderOverridesDiff(feeds, selection, activePluginTargets),
@@ -342,7 +352,7 @@ export function FolderOverridesDialog({
         autoTranslate: aiChoiceToValue(autoTranslate),
         autoSummary: aiChoiceToValue(autoSummary),
         qualityAutoScore: aiChoiceToValue(qualityAutoScore),
-        readerMode: aiChoiceToValue(readerMode),
+        articleMode: articleModeChoiceToValue(articleMode),
         isR18: r18,
         proxyMode,
         ...(diff.pluginUpdates.length > 0
@@ -475,15 +485,16 @@ export function FolderOverridesDialog({
         )}
       >
         <OverrideRow label={t("feeds.reader_mode")}>
-          <PillChoiceGroup<AiChoice>
+          <PillChoiceGroup<ArticleModeChoice>
             ariaLabel={t("feeds.reader_mode")}
-            value={readerMode}
-            onChange={setReaderMode}
+            value={articleMode}
+            onChange={setArticleMode}
             options={[
               { value: "keep", label: t("feeds.bulk_keep_unchanged") },
               { value: "global", label: t("feeds.follow_global") },
-              { value: "on", label: t("feeds.reader_mode_on") },
-              { value: "off", label: t("feeds.reader_mode_off") },
+              { value: "reader", label: t("feeds.reader_mode_on") },
+              { value: "rss", label: t("feeds.reader_mode_off") },
+              { value: "site", label: t("feeds.reader_mode_site") },
             ]}
           />
         </OverrideRow>

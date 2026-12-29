@@ -141,8 +141,6 @@ func writeServiceError(c echo.Context, err error) error {
 		return c.JSON(http.StatusConflict, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginMarketNotFound):
 		return c.JSON(http.StatusNotFound, errorResponse{Error: err.Error()})
-	case errors.Is(err, service.ErrPluginMarketNotInstallable):
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginMarketNoPlatform):
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginMarketChecksum):
@@ -182,6 +180,10 @@ func writeServiceError(c echo.Context, err error) error {
 	// 站点共享凭证：读/写未声明的站点一律 403（插件不该碰别的站点登录态）。
 	case errors.Is(err, service.ErrPluginCredentialSiteUndeclared):
 		return c.JSON(http.StatusForbidden, errorResponse{Error: "plugin credential site not declared"})
+	case errors.Is(err, service.ErrPluginCredentialPermissionUndeclared):
+		return c.JSON(http.StatusForbidden, errorResponse{Error: "plugin has not declared credentials permission"})
+	case errors.Is(err, service.ErrPluginCredentialAccountNotFound):
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin credential account not found"})
 	// 56-5/56-6 界面直调：动作没装 / 没实现 Invoker / 这个挂点没声明。
 	case errors.Is(err, service.ErrPluginActionNotFound):
 		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin action not found"})

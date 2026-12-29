@@ -290,6 +290,12 @@ func main() {
 			Filters:   filterRepo,
 			Recommend: recommendService,
 		}))
+	// 插件翻译通道（translate.text）：AI 设置里的插件翻译 Provider（如 DeepL）经通用能力派发调用。
+	if invoker, ok := pluginService.(interface {
+		InvokeCapability(ctx context.Context, pluginID, key string, payload json.RawMessage) (plugin.CapabilityResult, error)
+	}); ok {
+		service.SetPluginTextTranslator(service.NewPluginCapabilityTextTranslator(invoker.InvokeCapability))
+	}
 	// P4-1 级联：条目批量删除 / 合并订阅删掉重复条目后，清掉残留的条目级插件数据。
 	entryService.WithPluginDataCleaner(pluginService)
 	feedService.WithPluginDataCleaner(pluginService)
@@ -383,11 +389,11 @@ func main() {
 	}
 	podcastTranscriptHandler := handler.NewPodcastTranscriptHandler(transcriptService)
 
-	// 统一站点凭证层（site → 字段，供插件/播放器/收藏同步共享）+ 收藏视图：
-	// 账号列表、主账号标记、昵称头像等收藏模型归收藏模块自有存储。
+	// 统一站点凭证库（站点一对多账号 + site → 字段，供收藏同步/评论插件/播放器/设置凭证库共享）。
 	siteCredentialService = service.NewSiteCredentialService(settingsRepo,
 		service.WithSiteCredentialPluginHost(pluginHost),
 		service.WithSiteCredentialPluginWriter(pluginService),
+		service.WithSiteCredentialProfileResolver(service.NewHTTPSiteProfileResolver(clientFactory)),
 	)
 	bilibiliPlayService.SetSiteCredential(siteCredentialService)
 	favoriteRepo := repository.NewFavoriteRepository(dbConn)

@@ -92,6 +92,11 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	// GET 返回真值——插件自身要用真实 Cookie 去调第三方；信任模型与 permissions 一致（本机单用户，非沙箱）。
 	g.GET("/plugins/:id/credentials", h.PluginCredentials)
 	g.PUT("/plugins/:id/credentials", h.PutPluginCredentials)
+	// 插件使用凭证库时的账号选择（站点一对多里挑一个给该插件使用；accountId 空 = 默认账号）。
+	g.PUT("/plugins/:id/credential-account", h.SetPluginCredentialAccount)
+	// 内嵌登录安全验证：签发短期会话，验证完成后用同一登录会话续扫二维码。
+	g.POST("/plugins/:id/login-verify/sessions", h.CreateLoginVerifySession)
+	g.POST("/plugins/:id/login-verify/resume", h.ResumeLoginVerify)
 	g.POST("/plugins/:id/actions/:actionId/test", h.TestAction)
 	g.POST("/plugins/:id/actions/:actionId/invoke", h.InvokePluginAction)
 	// 通用宿主只读数据 API（插件 token 域）：feeds/folders/filters/entries，按权限门返回数据。
@@ -153,7 +158,7 @@ type pluginCatalogItem struct {
 	Sections  []plugin.SettingsSection `json:"sections"`
 	// LastError 外部插件最近一次故障（非空 ⇒ UI 显示「已崩溃 / 起不来」）
 	LastError string `json:"lastError,omitempty"`
-	// Tier / Source 插件来源（builtin / official / thirdparty / community / local）
+	// Tier / Source 插件来源（builtin / official / thirdparty / local）
 	Tier   string `json:"tier,omitempty"`
 	Source string `json:"source,omitempty"`
 	// CredentialSites 插件声明要读的站点（契约 v2）；设置页据此渲染「站点凭证」输入框。
@@ -171,6 +176,13 @@ type pluginCatalogItem struct {
 	Permissions []string `json:"permissions,omitempty"`
 	// Sync 同步源通用订阅能力声明（manifest "sync" 段）：订阅写操作、额外字段、文件夹约束、新增路由。
 	Sync *plugin.SyncCapabilities `json:"sync,omitempty"`
+	// Size 外部插件目录静态占用（字节，不含 .home / tmp / 日志 / socket）；内置插件缺省。
+	Size int64 `json:"size,omitempty"`
+	// SDKVersion / MinHostVersion 插件声明的 SDK 与最低宿主版本要求（缺省 = 不限）。
+	SDKVersion     string `json:"sdkVersion,omitempty"`
+	MinHostVersion string `json:"minHostVersion,omitempty"`
+	// Compatibility 相对当前宿主的兼容状态（与安装拦截同一套规则）。
+	Compatibility service.PluginCompatibility `json:"compatibility"`
 }
 
 // toCatalogItems 清单出参（三条路由共用一份映射，别各写一遍）。
@@ -196,9 +208,31 @@ func toCatalogItems(items []plugin.CatalogItem) []pluginCatalogItem {
 			Settings:        item.Settings,
 			Permissions:     item.Permissions,
 			Sync:            item.Sync,
+			SDKVersion:      item.SDKVersion,
+			MinHostVersion:  item.MinHostVersion,
+			Compatibility:   service.CheckPluginCompatibility(item.SDKVersion, item.MinHostVersion),
 		})
 	}
 	return out
+}
+
+// pluginSizeProvider 只由真实现提供（与 DataTokenResolver 同款类型断言，不扩 PluginService 接口逼 mock 跟着改）。
+type pluginSizeProvider interface {
+	PluginSizeBytes(id string) int64
+}
+
+// catalogResponse 组清单出参：纯映射之外，若有真 service 就补外部插件的磁盘占用。
+func (h *PluginHandler) catalogResponse(items []plugin.CatalogItem) pluginCatalogResponse {
+	out := toCatalogItems(items)
+	if provider, ok := h.service.(pluginSizeProvider); ok {
+		for i := range out {
+			if out[i].Builtin {
+				continue
+			}
+			out[i].Size = provider.PluginSizeBytes(out[i].ID)
+		}
+	}
+	return pluginCatalogResponse{Plugins: out}
 }
 
 type pluginMirrorSettings interface {
@@ -258,14 +292,24 @@ type pluginSettingsRequest struct {
 }
 
 // pluginCredentialsResponse 站点凭证出参：sites.<site> = {field: 真值} 字段表；只含该插件声明过的站点。
+// accounts/selection 给设置页（插件凭证字段、插件调用凭证时的选账号弹层）渲染账号列表与当前选择；
+// 账号信息不含明文 cookie，cookie 仍只在 sites 里返回当前生效的那一份。
 type pluginCredentialsResponse struct {
-	Sites map[string]map[string]string `json:"sites"`
+	Sites     map[string]map[string]string                  `json:"sites"`
+	Accounts  map[string][]service.CredentialLibraryAccount `json:"accounts,omitempty"`
+	Selection map[string]string                             `json:"selection,omitempty"`
 }
 
 // pluginCredentialWriteRequest 写站点凭证：一次写一个站点的若干字段（空值=删该字段）。
 type pluginCredentialWriteRequest struct {
 	Site   string            `json:"site"`
 	Values map[string]string `json:"values"`
+}
+
+// pluginCredentialAccountRequest 为插件选择某站点要使用的凭证库账号。
+type pluginCredentialAccountRequest struct {
+	Site      string `json:"site"`
+	AccountID string `json:"accountId"`
 }
 
 // pluginCredentialProvider 只有真 pluginService 实现；用类型断言取，不往 PluginService 接口加方法。
@@ -275,6 +319,28 @@ type pluginCredentialProvider interface {
 
 type pluginCredentialWriter interface {
 	PutPluginCredentials(ctx context.Context, pluginID, site string, values map[string]string) (map[string]map[string]string, error)
+}
+
+type pluginCredentialAccountsProvider interface {
+	PluginCredentialAccounts(ctx context.Context, pluginID string) (map[string][]service.CredentialLibraryAccount, map[string]string, error)
+}
+
+type pluginCredentialAccountWriter interface {
+	SetPluginCredentialAccount(ctx context.Context, pluginID, site, accountID string) (map[string]map[string]string, error)
+}
+
+func (h *PluginHandler) credentialResponse(ctx context.Context, pluginID string, sites map[string]map[string]string) pluginCredentialsResponse {
+	if sites == nil {
+		sites = map[string]map[string]string{}
+	}
+	resp := pluginCredentialsResponse{Sites: sites}
+	if provider, ok := h.service.(pluginCredentialAccountsProvider); ok {
+		if accounts, selection, err := provider.PluginCredentialAccounts(ctx, pluginID); err == nil {
+			resp.Accounts = accounts
+			resp.Selection = selection
+		}
+	}
+	return resp
 }
 
 type pluginEnabledRequest struct {
@@ -334,7 +400,7 @@ func (h *PluginHandler) List(c echo.Context) error {
 		logger.Error("plugin catalog failed", "module", "handler", "action", "list", "resource", "plugin", "result", "failed", "error", err)
 		return writeServiceError(c, err)
 	}
-	return c.JSON(http.StatusOK, pluginCatalogResponse{Plugins: toCatalogItems(items)})
+	return c.JSON(http.StatusOK, h.catalogResponse(items))
 }
 
 // SetEnabled godoc
@@ -357,7 +423,7 @@ func (h *PluginHandler) SetEnabled(c echo.Context) error {
 		logger.Error("plugin set enabled failed", "module", "handler", "action", "update", "resource", "plugin", "result", "failed", "id", c.Param("id"), "error", err)
 		return writeServiceError(c, err)
 	}
-	return c.JSON(http.StatusOK, pluginCatalogResponse{Plugins: toCatalogItems(items)})
+	return c.JSON(http.StatusOK, h.catalogResponse(items))
 }
 
 // Uninstall godoc
@@ -379,7 +445,7 @@ func (h *PluginHandler) Uninstall(c echo.Context) error {
 		logger.Error("plugin uninstall failed", "module", "handler", "action", "uninstall", "resource", "plugin", "result", "failed", "id", c.Param("id"), "error", err)
 		return writeServiceError(c, err)
 	}
-	return c.JSON(http.StatusOK, pluginCatalogResponse{Plugins: toCatalogItems(items)})
+	return c.JSON(http.StatusOK, h.catalogResponse(items))
 }
 
 // GetSettings godoc
@@ -434,18 +500,16 @@ func (h *PluginHandler) PluginCredentials(c echo.Context) error {
 	if !ok {
 		return c.JSON(http.StatusOK, pluginCredentialsResponse{Sites: map[string]map[string]string{}})
 	}
-	sites, err := provider.PluginCredentials(c.Request().Context(), id)
+	ctx := c.Request().Context()
+	sites, err := provider.PluginCredentials(ctx, id)
 	if err != nil {
 		return writeServiceError(c, err)
 	}
-	if sites == nil {
-		sites = map[string]map[string]string{}
-	}
-	return c.JSON(http.StatusOK, pluginCredentialsResponse{Sites: sites})
+	return c.JSON(http.StatusOK, h.credentialResponse(ctx, id, sites))
 }
 
 // PutPluginCredentials godoc
-// @Summary 写插件声明过的站点共享凭证（未声明站点 403）
+// @Summary 写插件声明过的站点共享凭证（未声明站点 403；外部插件需申请并获授 credentials 能力）
 // @Tags plugins
 // @Accept json
 // @Produce json
@@ -453,7 +517,7 @@ func (h *PluginHandler) PluginCredentials(c echo.Context) error {
 // @Param body body pluginCredentialWriteRequest true "{site, values}"
 // @Success 200 {object} pluginCredentialsResponse
 // @Failure 400 {object} errorResponse
-// @Failure 403 {object} errorResponse "该站点未在 manifest.credentialSites 声明"
+// @Failure 403 {object} errorResponse "该站点未在 manifest.credentialSites 声明，或未获 credentials 能力"
 // @Failure 404 {object} errorResponse
 // @Router /api/plugins/{id}/credentials [put]
 func (h *PluginHandler) PutPluginCredentials(c echo.Context) error {
@@ -465,14 +529,43 @@ func (h *PluginHandler) PutPluginCredentials(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return writeServiceError(c, err)
 	}
-	sites, err := writer.PutPluginCredentials(c.Request().Context(), strings.TrimSpace(c.Param("id")), strings.TrimSpace(req.Site), req.Values)
+	ctx := c.Request().Context()
+	id := strings.TrimSpace(c.Param("id"))
+	sites, err := writer.PutPluginCredentials(ctx, id, strings.TrimSpace(req.Site), req.Values)
 	if err != nil {
 		return writeServiceError(c, err)
 	}
-	if sites == nil {
-		sites = map[string]map[string]string{}
+	return c.JSON(http.StatusOK, h.credentialResponse(ctx, id, sites))
+}
+
+// SetPluginCredentialAccount godoc
+// @Summary 为插件选择某站点要使用的凭证库账号（accountId 为空 = 用站点默认账号）
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param id path string true "插件 id"
+// @Param body body pluginCredentialAccountRequest true "{site, accountId}"
+// @Success 200 {object} pluginCredentialsResponse
+// @Failure 400 {object} errorResponse
+// @Failure 403 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Router /api/plugins/{id}/credential-account [put]
+func (h *PluginHandler) SetPluginCredentialAccount(c echo.Context) error {
+	writer, ok := h.service.(pluginCredentialAccountWriter)
+	if !ok {
+		return c.JSON(http.StatusOK, pluginCredentialsResponse{Sites: map[string]map[string]string{}})
 	}
-	return c.JSON(http.StatusOK, pluginCredentialsResponse{Sites: sites})
+	var req pluginCredentialAccountRequest
+	if err := c.Bind(&req); err != nil {
+		return writeServiceError(c, err)
+	}
+	ctx := c.Request().Context()
+	id := strings.TrimSpace(c.Param("id"))
+	sites, err := writer.SetPluginCredentialAccount(ctx, id, strings.TrimSpace(req.Site), strings.TrimSpace(req.AccountID))
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, h.credentialResponse(ctx, id, sites))
 }
 
 // TestAction godoc
@@ -590,7 +683,7 @@ func (h *PluginHandler) Rescan(c echo.Context) error {
 		logger.Error("plugin rescan failed", "module", "handler", "action", "rescan", "resource", "plugin", "result", "failed", "error", err)
 		return writeServiceError(c, err)
 	}
-	return c.JSON(http.StatusOK, pluginCatalogResponse{Plugins: toCatalogItems(items)})
+	return c.JSON(http.StatusOK, h.catalogResponse(items))
 }
 
 // UploadPlugin godoc
@@ -632,7 +725,7 @@ func (h *PluginHandler) UploadPlugin(c echo.Context) error {
 		logger.Error("plugin upload failed", "module", "handler", "action", "upload", "resource", "plugin", "result", "failed", "filename", fh.Filename, "error", err)
 		return writeServiceError(c, err)
 	}
-	return c.JSON(http.StatusCreated, pluginCatalogResponse{Plugins: toCatalogItems(items)})
+	return c.JSON(http.StatusCreated, h.catalogResponse(items))
 }
 
 // pluginDataValueResponse 单键出参：键 + 不透明值（插件自己的 JSON 字符串，本体不动）。
@@ -1414,9 +1507,9 @@ type pluginReadmeResponse struct {
 }
 
 // Market godoc
-// @Summary 官方插件市场清单（带本机安装 / 更新状态）
-// @Description 清单来自官方 registry（可用 KRSS_PLUGIN_MARKET_URL 换源）；installed / installedVersion / updateAvailable 按本机插件目录现算。
-// @Description 更新判定按语义版本比大小，不会把「源里更旧」也算成可更新。
+// @Summary 插件市场清单（官方 + 第三方插件仓，带本机安装 / 更新状态）
+// @Description 清单来自官方 registry（可用 KRSS_PLUGIN_MARKET_URL 换源）+ GitHub topic krss-plugin 第三方仓的 registry.json（tier=thirdparty，最佳努力合并）。
+// @Description installed / installedVersion / updateAvailable 按本机插件目录现算；更新判定按语义版本比大小，不会把「源里更旧」也算成可更新。
 // @Tags plugins
 // @Produce json
 // @Success 200 {object} pluginMarketResponse
@@ -1436,7 +1529,7 @@ func (h *PluginHandler) Market(c echo.Context) error {
 
 // SearchMarket godoc
 // @Summary 按关键字过滤插件市场（?q=）
-// @Description 官方清单按 id / 名称 / 描述过滤；同时尽力并入带 krss-plugin topic 的社区仓（失败只记日志，不影响官方结果）。
+// @Description 在市场清单（官方 / 配置源 + GitHub topic 第三方仓）里按 id / 名称 / 描述过滤。
 // @Tags plugins
 // @Produce json
 // @Param q query string false "关键字（留空 = 全部）"
@@ -1483,7 +1576,7 @@ type pluginMarketInstallRequest struct {
 
 // InstallFromMarket godoc
 // @Summary 从插件市场安装或更新一个插件
-// @Description 服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；更新时先归档旧目录、失败回滚，插件数据与设置保留。
+// @Description 服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；第三方来源不要求官方公钥签名，但仍校验 sha256。更新时先归档旧目录、失败回滚，插件数据与设置保留。
 // @Description 包内 manifest.id 必须与索引 id 一致，否则拒绝并清理。
 // @Tags plugins
 // @Accept json
@@ -1511,5 +1604,5 @@ func (h *PluginHandler) InstallFromMarket(c echo.Context) error {
 		logger.Error("plugin market install failed", "module", "handler", "action", "install", "resource", "plugin", "result", "failed", "id", req.ID, "error", err)
 		return writeServiceError(c, err)
 	}
-	return c.JSON(http.StatusCreated, pluginCatalogResponse{Plugins: toCatalogItems(items)})
+	return c.JSON(http.StatusCreated, h.catalogResponse(items))
 }

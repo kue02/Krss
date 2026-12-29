@@ -8,6 +8,12 @@ import type {
   PluginBridgeFeed,
   PluginBridgeView,
 } from "./bridge";
+import type { PluginCredentialAccount } from "./api";
+import {
+  credentialAccountMeta,
+  credentialSiteName,
+} from "./credential-display";
+import { CredentialAccountRadioList } from "./CredentialAccountRadioList";
 
 /**
  * 插件自带界面的沙箱容器（56-25）。
@@ -109,6 +115,14 @@ export function SandboxFrame({
   >(null);
   /** 当前待确认请求的出口。放 ref 里：卸载时也要能把它兑现（插件不该永远等回执） */
   const pendingConfirmRef = useRef<((ok: boolean) => void) | null>(null);
+  /** 插件调用凭证且站点有多个账号时的选账号弹层；出口同样放 ref 里供卸载收尾 */
+  const [pickRequest, setPickRequest] = useState<{
+    pluginId: string;
+    site: string;
+    accounts: PluginCredentialAccount[];
+  } | null>(null);
+  const [pickedAccountId, setPickedAccountId] = useState("");
+  const pendingPickRef = useRef<((accountId: string | null) => void) | null>(null);
 
   /** 把一条「插件想确认」变成宿主弹窗，并等用户点（回调里才碰 ref，渲染期不碰） */
   const requestConfirm = useCallback(
@@ -116,6 +130,25 @@ export function SandboxFrame({
       new Promise<boolean>((resolve) => {
         pendingConfirmRef.current = resolve;
         setConfirmRequest({ title, body });
+      }),
+    [],
+  );
+
+  /** 多账号站点上插件首次调用凭证时，弹层让用户选本次使用的账号 */
+  const requestPickCredential = useCallback(
+    (request: {
+      pluginId: string;
+      site: string;
+      accounts: PluginCredentialAccount[];
+    }) =>
+      new Promise<string | null>((resolve) => {
+        pendingPickRef.current = resolve;
+        const preferred =
+          request.accounts.find((account) => account.primary)?.id ??
+          request.accounts[0]?.id ??
+          "";
+        setPickedAccountId(preferred);
+        setPickRequest(request);
       }),
     [],
   );
@@ -148,11 +181,13 @@ export function SandboxFrame({
           : undefined,
         locale,
         confirm: requestConfirm,
+        pickCredentialAccount: requestPickCredential,
         navigate: onNavigate ? (target) => onNavigate(target) : undefined,
       }),
     [
       getFrameWindow,
       requestConfirm,
+      requestPickCredential,
       pluginId,
       locale,
       permissionsKey,
@@ -219,6 +254,8 @@ export function SandboxFrame({
     () => () => {
       pendingConfirmRef.current?.(false);
       pendingConfirmRef.current = null;
+      pendingPickRef.current?.(null);
+      pendingPickRef.current = null;
     },
     [],
   );
@@ -227,6 +264,12 @@ export function SandboxFrame({
     pendingConfirmRef.current?.(ok);
     pendingConfirmRef.current = null;
     setConfirmRequest(null);
+  };
+
+  const settlePick = (accountId: string | null) => {
+    pendingPickRef.current?.(accountId);
+    pendingPickRef.current = null;
+    setPickRequest(null);
   };
 
   return (
@@ -248,6 +291,62 @@ export function SandboxFrame({
         }}
         data-plugin-id={pluginId}
       />
+      {pickRequest && (
+        <Modal>
+          <Modal.Backdrop isOpen onOpenChange={(open) => !open && settlePick(null)}>
+            <Modal.Container>
+              <Modal.Dialog className="max-w-md">
+                <Modal.CloseTrigger />
+                <Modal.Header>
+                  <Modal.Heading>
+                    {t("plugins.credential_pick_title", {
+                      site: credentialSiteName(pickRequest.site, t),
+                    })}
+                  </Modal.Heading>
+                </Modal.Header>
+                <Modal.Body>
+                  <div className="text-xs leading-relaxed text-muted-foreground">
+                    {t("plugins.credential_pick_desc", {
+                      site: credentialSiteName(pickRequest.site, t),
+                    })}
+                  </div>
+                  <div className="mt-3">
+                    <CredentialAccountRadioList
+                      accounts={pickRequest.accounts}
+                      value={pickedAccountId}
+                      onChange={setPickedAccountId}
+                      ariaLabel={t("plugins.credential_pick_title", {
+                        site: credentialSiteName(pickRequest.site, t),
+                      })}
+                      unnamedLabel={t("plugins.credential_unnamed_account")}
+                      defaultBadgeLabel={t("credentials.default_badge")}
+                      renderMeta={(account, displayName) =>
+                        credentialAccountMeta(account, displayName, t)
+                      }
+                    />
+                  </div>
+                </Modal.Body>
+                <Modal.Footer>
+                  <span className="mr-auto self-center text-[11px] text-muted-foreground">
+                    {t("plugins.credential_pick_scope")}
+                  </span>
+                  <Button size="sm" variant="ghost" onPress={() => settlePick(null)}>
+                    {t("actions.cancel")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    isDisabled={!pickedAccountId}
+                    onPress={() => settlePick(pickedAccountId)}
+                  >
+                    {t("plugins.credential_pick_confirm")}
+                  </Button>
+                </Modal.Footer>
+              </Modal.Dialog>
+            </Modal.Container>
+          </Modal.Backdrop>
+        </Modal>
+      )}
       {confirmRequest && (
         <Modal>
           <Modal.Backdrop isOpen onOpenChange={(open) => !open && settleConfirm(false)}>

@@ -22,9 +22,11 @@ import {
 } from "@/stores/filter-editor-store";
 import { copyToClipboard } from "@/stores/toast-store";
 import { useUpdateFeedProxy, useProxySources } from "@/hooks/useProxySources";
-import { Select } from "@/components/ui/select";
 import { formatRelativeTime } from "@/lib/date-utils";
+import { InfoHint } from "@/components/settings/settings-primitives";
 import { buildFeedFolderOptions } from "@/lib/feed-folder-options";
+import { FeedFolderTreeSelect } from "./FeedFolderTreeSelect";
+import { getFeedArticleMode } from "@/lib/article-mode";
 import {
   describeActions,
   describeConditions,
@@ -32,6 +34,7 @@ import {
   type FilterWritePayload,
 } from "@/types/filters";
 import { TriStateControl } from "@/components/ui/tri-state-control";
+import { PillChoiceGroup } from "@/components/ui/pill-choice-group";
 import { HeroSwitch } from "@/components/ui/hero-switch";
 import { FeedAvatar } from "@/components/ui/feed-avatar";
 import { ProxyEffectiveLine } from "@/components/settings/ProxyEffectiveLine";
@@ -70,7 +73,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import type { Feed, ProxyEffective, ProxyMode } from "@/types/api";
+import type { Feed, FeedArticleMode, ProxyEffective, ProxyMode } from "@/types/api";
 import {
   ApiError,
   getFeedMergePreview,
@@ -222,7 +225,7 @@ export function EditFeedDialog({
   const [autoSummary, setAutoSummary] = useState<boolean | null>(null);
   // 质量打分覆盖（issue #12）：三态 null=跟随全局类型范围 / true=开 / false=关
   const [qualityAutoScore, setQualityAutoScore] = useState<boolean | null>(null);
-  const [readerMode, setReaderMode] = useState<boolean | null>(null);
+  const [articleMode, setArticleMode] = useState<FeedArticleMode | null>(null);
   // R18 内容标记：该订阅条目在列表/预览里整卡模糊（详情仍清晰）
   const [r18, setR18] = useState(false);
   // 14 批：代理覆盖（三态）+ 保存后回显的实际生效结果
@@ -310,7 +313,7 @@ export function EditFeedDialog({
     autoTranslate: null as boolean | null,
     autoSummary: null as boolean | null,
     qualityAutoScore: null as boolean | null,
-    readerMode: null as boolean | null,
+    articleMode: null as FeedArticleMode | null,
     isR18: false,
   });
   const activeFeedIdRef = useRef<string | null>(null);
@@ -429,7 +432,7 @@ export function EditFeedDialog({
       autoTranslate: feed.autoTranslate ?? null,
       autoSummary: feed.autoSummary ?? null,
       qualityAutoScore: feed.qualityAutoScore ?? null,
-      readerMode: feed.readerMode ?? null,
+      articleMode: getFeedArticleMode(feed),
       isR18: feed.isR18 ?? false,
     };
     titleDraftRef.current = saved.title;
@@ -446,7 +449,7 @@ export function EditFeedDialog({
     setAutoTranslate(feed.autoTranslate ?? null);
     setAutoSummary(feed.autoSummary ?? null);
     setQualityAutoScore(feed.qualityAutoScore ?? null);
-    setReaderMode(feed.readerMode ?? null);
+    setArticleMode(getFeedArticleMode(feed));
     setR18(feed.isR18 ?? false);
     setProxyMode(feed.proxyMode ?? "inherit");
     setProxySaving(false);
@@ -1082,8 +1085,7 @@ export function EditFeedDialog({
   type AiField =
     | "autoTranslate"
     | "autoSummary"
-    | "qualityAutoScore"
-    | "readerMode";
+    | "qualityAutoScore";
 
   const saveAiField = (
     field: AiField,
@@ -1100,9 +1102,7 @@ export function EditFeedDialog({
         ? { id: feedIdAtStart, autoTranslate: next }
         : field === "autoSummary"
           ? { id: feedIdAtStart, autoSummary: next }
-          : field === "qualityAutoScore"
-            ? { id: feedIdAtStart, qualityAutoScore: next }
-            : { id: feedIdAtStart, readerMode: next };
+          : { id: feedIdAtStart, qualityAutoScore: next };
     void (async () => {
       try {
         // 后端 AI 覆盖是整行写：与标题/文件夹/提示词走同一串行队列，避免读后写覆盖
@@ -1126,7 +1126,6 @@ export function EditFeedDialog({
       autoTranslate: setAutoTranslate,
       autoSummary: setAutoSummary,
       qualityAutoScore: setQualityAutoScore,
-      readerMode: setReaderMode,
     };
     const setter = setters[field];
     setter(next);
@@ -1134,6 +1133,31 @@ export function EditFeedDialog({
       const confirmed = aiSavedRef.current[field];
       setter((cur) => (cur === next ? confirmed : cur));
     });
+  };
+
+  const changeArticleMode = (next: FeedArticleMode | null) => {
+    if (!feed) return;
+    setError(null);
+    setArticleMode(next);
+    const gen = sessionGenRef.current;
+    const feedIdAtStart = feed.id;
+    beginSave();
+    void (async () => {
+      try {
+        await enqueueWrite(() =>
+          updateFeedAI.mutateAsync({ id: feedIdAtStart, articleMode: next }),
+        );
+        if (gen === sessionGenRef.current) aiSavedRef.current.articleMode = next;
+        endSave(true, gen);
+      } catch {
+        if (gen !== sessionGenRef.current) return;
+        setArticleMode((cur) =>
+          cur === next ? aiSavedRef.current.articleMode : cur,
+        );
+        setError(t("feeds.update_failed"));
+        endSave(false, gen);
+      }
+    })();
   };
 
   const handleR18Change = (next: boolean) => {
@@ -1559,7 +1583,7 @@ export function EditFeedDialog({
             <span className={fieldLabelClass}>
               {t("feeds.edit_folder_label")}
             </span>
-            <Select
+            <FeedFolderTreeSelect
               ariaLabel={t("feeds.edit_folder_label")}
               value={folderId}
               onChange={handleFolderChange}
@@ -1999,16 +2023,22 @@ export function EditFeedDialog({
   const readingPane = (
     <div className="flex flex-col gap-3 md:gap-3.5">
       <section className={cn(cardClass, "divide-y divide-border/50 px-3.5 py-1 md:px-4")}>
-        {/* 正文打开方式：阅读模式（提取正文）/ 原文 */}
+        {/* 正文打开方式：显示RSS原文 / 跟随全局 / 阅读模式（站内提取全文）/ 原文网站（内嵌加载原站） */}
         <div className={rowClass}>
-          <span className={rowLabelClass}>{t("feeds.reader_mode")}</span>
-          <TriStateControl
-            value={readerMode}
-            onChange={(v) =>
-              changeAiTriState("readerMode", v === "smart" ? null : v)
-            }
-            onLabel={t("feeds.reader_mode_on")}
-            offLabel={t("feeds.reader_mode_off")}
+          <div className="flex items-center gap-0.5">
+            <span className={rowLabelClass}>{t("feeds.reader_mode")}</span>
+            <InfoHint text={t("feeds.reader_mode_hint")} />
+          </div>
+          <PillChoiceGroup<"global" | FeedArticleMode>
+            value={articleMode ?? "global"}
+            onChange={(v) => changeArticleMode(v === "global" ? null : v)}
+            ariaLabel={t("feeds.reader_mode")}
+            options={[
+              { value: "rss", label: t("feeds.reader_mode_off") },
+              { value: "global", label: t("feeds.follow_global") },
+              { value: "reader", label: t("feeds.reader_mode_on") },
+              { value: "site", label: t("feeds.reader_mode_site") },
+            ]}
           />
         </div>
         {/* R18 内容：开启后该订阅的条目在列表/预览里整卡模糊，点开详情才清晰 */}

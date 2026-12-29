@@ -112,6 +112,10 @@ var (
 	//   ErrPluginCredentialStoreUnavailable 该部署没接站点凭证存储 —— 500。
 	ErrPluginCredentialSiteUndeclared   = errors.New("plugin credential site not declared")
 	ErrPluginCredentialStoreUnavailable = errors.New("plugin credential store unavailable")
+	// ErrPluginCredentialPermissionUndeclared 插件 manifest 没有申请 credentials 能力 —— 403。
+	ErrPluginCredentialPermissionUndeclared = errors.New("plugin has not declared credentials permission")
+	// ErrPluginCredentialAccountNotFound 指定的凭据库账号不存在 / 不属于该站点 —— 404。
+	ErrPluginCredentialAccountNotFound = errors.New("plugin credential account not found")
 	// 异步任务（P4-3）：
 	//   ErrTaskNotFound        任务不存在 / 不属于该插件；
 	//   ErrTaskHandlerNotFound 插件没有注册这个任务处理器；

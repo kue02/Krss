@@ -1062,7 +1062,7 @@ const docTemplate = `{
         },
         "/api/feeds/{id}/ai": {
             "patch": {
-                "description": "Per-feed override for auto translate / auto summary / reader mode / quality score / R18 (omitted = keep, null = follow global)",
+                "description": "Per-feed override for auto translate / auto summary / article mode / quality score / R18 (omitted = keep, null = follow global)",
                 "consumes": [
                     "application/json"
                 ],
@@ -1416,14 +1416,14 @@ const docTemplate = `{
         },
         "/api/plugins/market": {
             "get": {
-                "description": "清单来自官方 registry（可用 KRSS_PLUGIN_MARKET_URL 换源）；installed / installedVersion / updateAvailable 按本机插件目录现算。\n更新判定按语义版本比大小，不会把「源里更旧」也算成可更新。",
+                "description": "清单来自官方 registry（可用 KRSS_PLUGIN_MARKET_URL 换源）+ GitHub topic krss-plugin 第三方仓的 registry.json（tier=thirdparty，最佳努力合并）。\ninstalled / installedVersion / updateAvailable 按本机插件目录现算；更新判定按语义版本比大小，不会把「源里更旧」也算成可更新。",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "plugins"
                 ],
-                "summary": "官方插件市场清单（带本机安装 / 更新状态）",
+                "summary": "插件市场清单（官方 + 第三方插件仓，带本机安装 / 更新状态）",
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -1442,7 +1442,7 @@ const docTemplate = `{
         },
         "/api/plugins/market/install": {
             "post": {
-                "description": "服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；更新时先归档旧目录、失败回滚，插件数据与设置保留。\n包内 manifest.id 必须与索引 id 一致，否则拒绝并清理。",
+                "description": "服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；第三方来源不要求官方公钥签名，但仍校验 sha256。更新时先归档旧目录、失败回滚，插件数据与设置保留。\n包内 manifest.id 必须与索引 id 一致，否则拒绝并清理。",
                 "consumes": [
                     "application/json"
                 ],
@@ -1552,7 +1552,7 @@ const docTemplate = `{
         },
         "/api/plugins/market/search": {
             "get": {
-                "description": "官方清单按 id / 名称 / 描述过滤；同时尽力并入带 krss-plugin topic 的社区仓（失败只记日志，不影响官方结果）。",
+                "description": "在市场清单（官方 / 配置源 + GitHub topic 第三方仓）里按 id / 名称 / 描述过滤。",
                 "produces": [
                     "application/json"
                 ],
@@ -2026,6 +2026,64 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/plugins/{id}/credential-account": {
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "为插件选择某站点要使用的凭证库账号（accountId 为空 = 用站点默认账号）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件 id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "{site, accountId}",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginCredentialAccountRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginCredentialsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/{id}/credentials": {
             "get": {
                 "produces": [
@@ -2060,7 +2118,7 @@ const docTemplate = `{
                 "tags": [
                     "plugins"
                 ],
-                "summary": "写插件声明过的站点共享凭证（未声明站点 403）",
+                "summary": "写插件声明过的站点共享凭证（未声明站点 403；外部插件需申请并获授 credentials 能力）",
                 "parameters": [
                     {
                         "type": "string",
@@ -2093,7 +2151,7 @@ const docTemplate = `{
                         }
                     },
                     "403": {
-                        "description": "该站点未在 manifest.credentialSites 声明",
+                        "description": "该站点未在 manifest.credentialSites 声明，或未获 credentials 能力",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.errorResponse"
                         }
@@ -8005,11 +8063,15 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "translateChannels": {
-                    "description": "TranslateChannels：免费翻译通道轮询列表（顺序即轮询顺序）；为空 = 翻译直接走模型",
+                    "description": "TranslateChannels：翻译通道轮询列表（内置免 key + 插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
+                },
+                "translationDisplayMode": {
+                    "description": "TranslationDisplayMode：译文展示方式 translated（仅译文，默认）| bilingual（双语对照）",
+                    "type": "string"
                 },
                 "useProxy": {
                     "description": "UseProxy：AI 调用是否走代理（含智能代理），默认 false（默认直连）",
@@ -8095,11 +8157,15 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "translateChannels": {
-                    "description": "TranslateChannels：免费翻译通道轮询列表（顺序即轮询顺序）；为空 = 翻译直接走模型",
+                    "description": "TranslateChannels：翻译通道轮询列表（内置免 key + 插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
+                },
+                "translationDisplayMode": {
+                    "description": "TranslationDisplayMode：译文展示方式 translated（仅译文，默认）| bilingual（双语对照）",
+                    "type": "string"
                 },
                 "useProxy": {
                     "description": "UseProxy：AI 调用是否走代理（含智能代理），默认 false（默认直连）",
@@ -8872,6 +8938,9 @@ const docTemplate = `{
         "internal_handler.feedResponse": {
             "type": "object",
             "properties": {
+                "articleMode": {
+                    "type": "string"
+                },
                 "autoSummary": {
                     "type": "boolean"
                 },
@@ -10129,6 +10198,14 @@ const docTemplate = `{
                 "builtin": {
                     "type": "boolean"
                 },
+                "compatibility": {
+                    "description": "Compatibility 相对当前宿主的兼容状态（与安装拦截同一套规则）。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/krss_backend_internal_service.PluginCompatibility"
+                        }
+                    ]
+                },
                 "credentialSites": {
                     "description": "CredentialSites 插件声明要读的站点（契约 v2）；设置页据此渲染「站点凭证」输入框。",
                     "type": "array",
@@ -10152,6 +10229,9 @@ const docTemplate = `{
                     "description": "LastError 外部插件最近一次故障（非空 ⇒ UI 显示「已崩溃 / 起不来」）",
                     "type": "string"
                 },
+                "minHostVersion": {
+                    "type": "string"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -10161,6 +10241,10 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "sdkVersion": {
+                    "description": "SDKVersion / MinHostVersion 插件声明的 SDK 与最低宿主版本要求（缺省 = 不限）。",
+                    "type": "string"
                 },
                 "sections": {
                     "type": "array",
@@ -10176,6 +10260,10 @@ const docTemplate = `{
                         }
                     ]
                 },
+                "size": {
+                    "description": "Size 外部插件目录静态占用（字节，不含 .home / tmp / 日志 / socket）；内置插件缺省。",
+                    "type": "integer"
+                },
                 "source": {
                     "type": "string"
                 },
@@ -10188,7 +10276,7 @@ const docTemplate = `{
                     ]
                 },
                 "tier": {
-                    "description": "Tier / Source 插件来源（builtin / official / thirdparty / community / local）",
+                    "description": "Tier / Source 插件来源（builtin / official / thirdparty / local）",
                     "type": "string"
                 },
                 "title": {
@@ -10229,6 +10317,17 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.pluginCredentialAccountRequest": {
+            "type": "object",
+            "properties": {
+                "accountId": {
+                    "type": "string"
+                },
+                "site": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.pluginCredentialWriteRequest": {
             "type": "object",
             "properties": {
@@ -10246,6 +10345,21 @@ const docTemplate = `{
         "internal_handler.pluginCredentialsResponse": {
             "type": "object",
             "properties": {
+                "accounts": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/definitions/krss_backend_internal_service.CredentialLibraryAccount"
+                        }
+                    }
+                },
+                "selection": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
                 "sites": {
                     "type": "object",
                     "additionalProperties": {
@@ -11237,6 +11351,12 @@ const docTemplate = `{
         "internal_handler.updateFeedAIRequest": {
             "type": "object",
             "properties": {
+                "articleMode": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
                 "autoSummary": {
                     "type": "array",
                     "items": {
@@ -11643,6 +11763,32 @@ const docTemplate = `{
                 },
                 "qn": {
                     "type": "integer"
+                }
+            }
+        },
+        "krss_backend_internal_service.CredentialLibraryAccount": {
+            "type": "object",
+            "properties": {
+                "avatar": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "primary": {
+                    "type": "boolean"
+                },
+                "site": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
                 }
             }
         },
@@ -12077,6 +12223,14 @@ const docTemplate = `{
                 "author": {
                     "type": "string"
                 },
+                "compatibility": {
+                    "description": "Compatibility 相对当前宿主 SDK / 应用版本的兼容判定（与安装拦截共用规则）。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/krss_backend_internal_service.PluginCompatibility"
+                        }
+                    ]
+                },
                 "description": {
                     "type": "string"
                 },
@@ -12136,6 +12290,10 @@ const docTemplate = `{
                 "sdkVersion": {
                     "description": "SDKVersion / MinHostVersion 兼容声明（registry 索引 + 包内 manifest 同源）：\n缺省 = 旧插件，不拦截；显式声明后安装/更新由 checkPluginCompat 校验。",
                     "type": "string"
+                },
+                "size": {
+                    "description": "Size 当前平台安装包大小（字节，取 platforms[当前平台].size）；当前平台无包时缺省。",
+                    "type": "integer"
                 },
                 "source": {
                     "description": "来自哪个源（registry 地址）；只由宿主按来源填",
@@ -12261,6 +12419,34 @@ const docTemplate = `{
                                 "type": "string"
                             }
                         }
+                    }
+                }
+            }
+        },
+        "krss_backend_internal_service.PluginCompatIssue": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "currentVersion": {
+                    "type": "string"
+                },
+                "requiredVersion": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.PluginCompatibility": {
+            "type": "object",
+            "properties": {
+                "compatible": {
+                    "type": "boolean"
+                },
+                "issues": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.PluginCompatIssue"
                     }
                 }
             }

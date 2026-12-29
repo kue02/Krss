@@ -169,12 +169,15 @@
 | --- | --- | --- | --- |
 | `krss.settings.get()` | — | `Promise<{key: value}>`（本插件全部设置，值为字符串） | `settings` |
 | `krss.settings.set(key, value)` | `key` 非空；`value` 字符串原样存，对象由 bridge JSON 序列化 | `Promise<{key: value}>` | `settings` |
-| `krss.credentials.get(site)` | `site` 非空字符串 | `Promise<{field: value}>`（没填过/站点未声明给空对象） | `settings` |
-| `krss.credentials.set(site, values)` | `site` 非空字符串；`values` 为 `{field: 值}`，空串 = 删该字段 | `Promise<{field: value}>` | `settings` |
+| `krss.credentials.get(site)` | `site` 非空字符串 | `Promise<{field: value}>`（没填过/站点未声明给空对象；多账号未选择时宿主先弹选账号弹层） | `credentials` |
+| `krss.credentials.set(site, values)` | `site` 非空字符串；`values` 为 `{field: 值}`，空串 = 删该字段 | `Promise<{field: value}>` | `credentials` |
+| `krss.loginVerify.createSession(descriptor)` | `descriptor` 结构见 manifest `credentialSites`（`actionId` / `origin` / `entryPath` / `allowedPathPrefixes` / `successTexts` / `resumeActionId` / `params`） | `Promise<{token, url, expiresAt}>`（短期代理会话，iframe 加载 `url`） | `credentials` |
+| `krss.loginVerify.resume(token)` | `token` 非空（`createSession` 返回的会话 token） | `Promise<InvokeResult>`（验证完成后续扫，返回新二维码 `qr` 首屏） | `credentials` |
 
 - `settings.*` 与「设置 → 插件」里那张卡片共用同一份值（键 `plugin.<id>.<key>`）。
-- 凭证按站点存、跨插件共享；插件只能读写 `manifest.credentialSites` 声明过的站点，未声明站点宿主拒绝。凭证读写与设置共用 `settings` 门。
-- 统一凭证层只存 `site → 字段值`（规范键 `site.<site>.credentials`，JSON 字段表，空串 = 删该字段）；多个插件声明同一站点时共享同一份字段值。账号列表、主账号标记、昵称头像等账号元数据属于宿主收藏模块自有模型，不在凭证层，插件凭据接口也不暴露、不依赖它们。
+- 凭证按站点存、跨插件共享；插件只能读写 `manifest.credentialSites` 声明过的站点，未声明站点宿主拒绝。凭证读写与内嵌登录验证都要 manifest 声明 `credentials` 权限并获授（旧 `settings` 权限不再放行）。
+- 统一凭证库按站点一对多保存账号（同一站点可保存多个登录账号，带一个默认账号）；收藏登录、评论插件、播放器与设置页共用同一份。多个插件声明同一站点时共享字段真值；插件自己可以选使用哪个账号（选过则用所选账号 cookie，未选用站点默认账号；多账号且未选时宿主弹层选一次并持久化）。
+- 内嵌登录安全验证（`krss.loginVerify.*`）只在扫码弹窗内用 sandbox iframe 加载宿主代理页（`sandbox="allow-scripts allow-forms allow-popups"`，不给 `allow-same-origin`），绝不打开新标签页；验证页检测成功文案后 `postMessage({type:"krss-login-verified", token})`，宿主只认当前 iframe 且 token 匹配后自动续扫。
 
 ### 条目 / 订阅源 / 面板（`entries` / `feeds` / `panels`）
 
@@ -227,7 +230,8 @@ bridge 每条消息对应的权限门（宿主 `frontend/src/plugins/bridge.ts`�
 | --- | --- | --- | --- |
 | `data.get/set/list/remove` | `plugin:data.*` | `data` | `permission denied: data` |
 | `settings.get/set` | `plugin:settings.*` | `settings` | `permission denied: settings` |
-| `credentials.get/set` | `plugin:credentials.*` | `settings` | `permission denied: settings` |
+| `credentials.get/set` | `plugin:credentials.*` | `credentials` | `permission denied: credentials` |
+| `loginVerify.createSession/resume` | `plugin:loginVerify.*` | `credentials` | `permission denied: credentials` |
 | `entries.get` | `plugin:entries.get` | `entries:read` 或 `entries:full` | `permission denied: entries:read` |
 | `entries.query` | `plugin:entries.query` | `entries:read` 或 `entries:full` | `permission denied: entries:read` |
 | `panels.list` | `plugin:panels.list` | `entries:read` 或 `entries:full` | `permission denied: entries:read` |
@@ -249,6 +253,8 @@ plugin:settings.get                  {id}
 plugin:settings.set                  {id, key, value}
 plugin:credentials.get               {id, site}
 plugin:credentials.set                {id, site, values}
+plugin:loginVerify.createSession      {id, descriptor}
+plugin:loginVerify.resume             {id, token}
 plugin:entries.get                   {id, entryId}
 plugin:entries.query                 {id, filter?, limit?, offset?}
 plugin:feeds.list                    {id}
@@ -279,6 +285,7 @@ host:confirm.result                  {id, confirmed, error?}
 host:settings.result                 {id, values?, error?}
 host:net.result                      {id, status?, headers?, body?, error?}
 host:credentials.result               {id, values?, error?}
+host:loginVerify.result               {id, session?, result?, error?}
 host:export.result                    {id, error?}
 ```
 
