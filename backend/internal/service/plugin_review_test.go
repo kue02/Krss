@@ -20,13 +20,24 @@ import (
 func TestReviewedURLForRegistry(t *testing.T) {
 	cases := map[string]string{
 		"https://raw.githubusercontent.com/kue02/krss-plugins/main/registry.json": "https://raw.githubusercontent.com/kue02/krss-plugins/main/reviewed.json",
-		"https://example.com/plugins/registry.json":                                "https://example.com/plugins/reviewed.json",
-		"https://example.com/owner/repo/main/registry.json":                        "https://example.com/owner/repo/main/reviewed.json",
+		"https://example.com/plugins/registry.json":                               "https://example.com/plugins/reviewed.json",
+		"https://example.com/owner/repo/main/registry.json":                       "https://example.com/owner/repo/main/reviewed.json",
 	}
 	for in, want := range cases {
 		require.Equal(t, want, reviewedURLForRegistry(in))
 	}
 	require.Empty(t, reviewedURLForRegistry(""))
+}
+
+// KRSS_PLUGIN_REVIEWED_URL 显式覆盖优先于官方 registry 同目录推导。
+func TestReviewedListURL_EnvOverride(t *testing.T) {
+	override := "http://127.0.0.1:19190/reviewed.json"
+	t.Setenv("KRSS_PLUGIN_REVIEWED_URL", override)
+	svc := &pluginService{marketURL: "https://raw.githubusercontent.com/kue02/krss-plugins/main/registry.json"}
+	require.Equal(t, override, svc.reviewedListURL(), "显式覆盖优先")
+
+	t.Setenv("KRSS_PLUGIN_REVIEWED_URL", "")
+	require.Equal(t, "https://raw.githubusercontent.com/kue02/krss-plugins/main/reviewed.json", svc.reviewedListURL(), "未设置时按官方源同目录推导")
 }
 
 // ---- 纯函数：解析 ----
@@ -81,17 +92,17 @@ func TestReviewedMatches(t *testing.T) {
 
 func TestRepoFromSource(t *testing.T) {
 	cases := map[string]string{
-		"https://raw.githubusercontent.com/alice/foo/main/registry.json":  "alice/foo",
-		"https://raw.githubusercontent.com/alice/foo/main/plugin.json":     "alice/foo",
-		"https://github.com/alice/foo":                                     "alice/foo",
-		"https://github.com/alice/foo/tree/main/":                         "alice/foo",
-		"https://github.com/alice/foo/issues":                              "alice/foo",
-		"https://example.com/owner/repo/main/registry.json":                "owner/repo",
-		"https://example.com/owner/repo/branch/reviewed.json":              "owner/repo",
-		"https://example.com/owner/repo/branch/":                           "owner/repo",
-		"https://example.com/registry.json":                                "",
-		"not a url":                                                        "",
-		"":                                                                 "",
+		"https://raw.githubusercontent.com/alice/foo/main/registry.json": "alice/foo",
+		"https://raw.githubusercontent.com/alice/foo/main/plugin.json":   "alice/foo",
+		"https://github.com/alice/foo":                                   "alice/foo",
+		"https://github.com/alice/foo/tree/main/":                        "alice/foo",
+		"https://github.com/alice/foo/issues":                            "alice/foo",
+		"https://example.com/owner/repo/main/registry.json":              "owner/repo",
+		"https://example.com/owner/repo/branch/reviewed.json":            "owner/repo",
+		"https://example.com/owner/repo/branch/":                         "owner/repo",
+		"https://example.com/registry.json":                              "",
+		"not a url":                                                      "",
+		"":                                                               "",
 	}
 	for in, want := range cases {
 		require.Equal(t, want, repoFromSource(in), "source=%q", in)
@@ -167,10 +178,10 @@ func (r *reviewPluginRepo) Delete(_ context.Context, id string) error {
 
 type reviewFakePlugin struct{ meta plugin.Meta }
 
-func (p reviewFakePlugin) Meta() plugin.Meta                         { return p.meta }
-func (p reviewFakePlugin) Actions() []plugin.Action                  { return nil }
+func (p reviewFakePlugin) Meta() plugin.Meta                          { return p.meta }
+func (p reviewFakePlugin) Actions() []plugin.Action                   { return nil }
 func (p reviewFakePlugin) SettingsSections() []plugin.SettingsSection { return nil }
-func (p reviewFakePlugin) EntryProcessors() []plugin.EntryProcessor  { return nil }
+func (p reviewFakePlugin) EntryProcessors() []plugin.EntryProcessor   { return nil }
 func (p reviewFakePlugin) FetchClassifiers() []plugin.FetchClassifier { return nil }
 
 func newReviewService(reg *plugin.Registry, settings repository.SettingsRepository, pluginRepo repository.PluginRepository, marketURL string) *pluginService {

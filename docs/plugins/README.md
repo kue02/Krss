@@ -37,7 +37,7 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 
 #### 审核清单（reviewed.json）
 
-除来源徽章外，社区插件还带「已审核 / 未审核」标记。审核清单由官方插件仓根目录的 `reviewed.json` 提供，宿主从第一个官方 registry 源同目录推导其地址（把 `registry.json` 文件名替换为 `reviewed.json`），走既有镜像 / 无缓存请求逻辑拉取：
+除来源徽章外，社区插件还带「已审核 / 未审核」标记。审核清单由官方插件仓根目录的 `reviewed.json` 提供，宿主从第一个官方 registry 源同目录推导其地址（把 `registry.json` 文件名替换为 `reviewed.json`），走既有镜像 / 无缓存请求逻辑拉取；也可用环境变量 `KRSS_PLUGIN_REVIEWED_URL` 显式覆盖为自建审核清单地址（同一信任级别：仅部署者本机环境变量可设，插件 / registry 无法自报，本地预览也用它挂载 reviewed.json 覆盖而不改官方仓）：
 
 ```json
 {

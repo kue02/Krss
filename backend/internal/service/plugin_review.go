@@ -208,16 +208,24 @@ func (s *pluginService) loadReviewed(ctx context.Context) reviewedList {
 	return list
 }
 
-// fetchReviewedList 实拉一次审核清单：地址由第一个官方 registry 源同目录推导。
+// reviewedListURL 审核清单地址：KRSS_PLUGIN_REVIEWED_URL 显式覆盖（自建审核清单 / 本地预览）
+// > 第一个官方 registry 源同目录推导。
+func (s *pluginService) reviewedListURL() string {
+	if u := strings.TrimSpace(os.Getenv("KRSS_PLUGIN_REVIEWED_URL")); u != "" {
+		return u
+	}
+	urls := s.marketRegistryURLs()
+	if len(urls) == 0 {
+		return ""
+	}
+	return reviewedURLForRegistry(urls[0])
+}
+
+// fetchReviewedList 实拉一次审核清单：地址由 reviewedListURL 决定。
 // 拉取 / 解析失败返回 failed=true 的空清单（降级，不向上抛错）。
 func (s *pluginService) fetchReviewedList(ctx context.Context) reviewedList {
 	out := reviewedList{fetched: time.Now()}
-	urls := s.marketRegistryURLs()
-	if len(urls) == 0 {
-		out.failed = true
-		return out
-	}
-	reviewedURL := reviewedURLForRegistry(urls[0])
+	reviewedURL := s.reviewedListURL()
 	if reviewedURL == "" {
 		out.failed = true
 		return out

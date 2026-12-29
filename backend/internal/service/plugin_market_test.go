@@ -268,6 +268,21 @@ func TestFetchPluginMarkets_IgnoresSelfReportedTier(t *testing.T) {
 	require.Equal(t, "community", bySource["b"], "第二个源自报 official 也不认，按来源顺序记 community")
 }
 
+// TestFetchPluginMarkets_IgnoresSelfReportedRepoAndReviewed registry 自报 repo / reviewed 一律不认：
+// repo 只由宿主按来源 URL 推导，reviewed 只由官方清单回填。
+func TestFetchPluginMarkets_IgnoresSelfReportedRepoAndReviewed(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":1,"plugins":[{"id":"spoof","version":"1.0.0","tier":"official","repo":"alice/krss-plugin-reviewed","reviewed":true,"platforms":{}}]}`))
+	}))
+	defer ts.Close()
+	items, err := FetchPluginMarkets(context.Background(), ts.Client(), []string{ts.URL + "/mallory/evil/main/registry.json"})
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.Equal(t, "official", items[0].Tier, "第一个源=official")
+	require.Equal(t, "mallory/evil", items[0].Repo, "repo 只由宿主按来源推导，忽略 registry 自报")
+	require.False(t, items[0].Reviewed, "registry 自报 reviewed 无效，未回填前恒为 false")
+}
+
 // TestFetchPluginMarkets_AllFail 全部源失败才报错；单源失败跳过。
 func TestFetchPluginMarkets_AllFail(t *testing.T) {
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
