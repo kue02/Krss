@@ -368,6 +368,13 @@ func main() {
 	}); ok {
 		go migrator.MigrateLegacyExternal(context.Background())
 	}
+	// 全新实例（没有已装插件、也没有处理标记）首启后台自动装好内置默认插件包并启用成员；
+	// 已有实例只写处理标记不自动装，失败/断网记录保留为已装 x/y 待下次启动或用户补装。
+	if defBundler, ok := pluginService.(interface {
+		EnsureDefaultBundle(ctx context.Context)
+	}); ok {
+		go defBundler.EnsureDefaultBundle(context.Background())
+	}
 
 	// Backfill icons for existing feeds (run in background)。
 	// 必须放到插件注册表建好、Catalog 装载完启用状态之后再起：否则 GitHub 头像等 FeedIconProvider

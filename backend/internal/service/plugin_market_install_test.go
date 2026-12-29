@@ -72,6 +72,7 @@ func newMarketTestEnvWithSources(t *testing.T, ts *httptest.Server, topicURL, ra
 		service.WithPluginHost(host),
 		service.WithPluginMarket(ts.URL+"/registry.json", ts.Client()),
 		service.WithPluginTopic(topicURL),
+		service.WithPluginBundleRawBase(ts.URL + "/community-raw"),
 		service.WithPluginDataRepo(dataRepo),
 		service.WithPluginGrantRepo(grantRepo),
 	}
@@ -1307,8 +1308,17 @@ func TestMarket_CommunityDiscoveryFailureKeepsOfficial(t *testing.T) {
 	env := newMarketTestEnvWithTopic(t, official, badTopic.URL)
 	items, err := asMarket(t, env.svc).Market(context.Background())
 	require.NoError(t, err)
-	require.Len(t, items, 1)
-	require.Equal(t, "bark", items[0].ID)
+	// 内置默认插件包固定排最前；社区发现失败不应影响官方插件照常返回。
+	var bark *service.MarketItem
+	for i := range items {
+		if items[i].ID == service.BuiltinDefaultBundleID {
+			continue
+		}
+		require.Equal(t, "bark", items[i].ID)
+		bark = &items[i]
+	}
+	require.NotNil(t, bark)
+	require.Equal(t, "official", bark.Tier)
 }
 
 // TestInstallFromMarket_CommunityUnsignedAllowedUnderEnforce 发布构建配了官方公钥（enforce）时，

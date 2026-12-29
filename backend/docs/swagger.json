@@ -1433,6 +1433,221 @@
                 }
             }
         },
+        "/api/plugins/market/bundles/import": {
+            "post": {
+                "description": "拉取并校验插件包 JSON（GitHub blob 链接自动转 raw），成功后记住该链接；之后 GET /api/plugins/market 会以 imported 条目返回。\n服务端对链接做 SSRF 守卫。插件包只含插件 id 清单，不含下载地址/权限/凭证。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "导入一个插件包链接",
+                "parameters": [
+                    {
+                        "description": "插件包链接",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginBundleImportRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginBundleResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "链接或插件包格式不合法",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "拉取失败",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/plugins/market/bundles/imported": {
+            "delete": {
+                "description": "只删除记住的导入链接与发现列表里的导入卡片，不动任何已安装插件。",
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "移除导入的插件包（?url=）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "导入时使用的插件包链接",
+                        "name": "url",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "已移除"
+                    },
+                    "400": {
+                        "description": "缺少或不合法的链接",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/plugins/market/bundles/install": {
+            "post": {
+                "description": "只允许官方内置默认插件包成员；安装后按默认包口径自动授权并启用，不弹逐插件权限确认。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "安装 / 更新默认插件包成员并自动启用",
+                "parameters": [
+                    {
+                        "description": "默认包 id、成员插件 id 与版本",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginBundleMemberInstallRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginCatalogResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "参数不合法或不是默认包成员",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "市场里没有这个插件",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "自动启用失败",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/plugins/market/bundles/installed": {
+            "post": {
+                "description": "记录当前来源与成员清单快照；来源失效/移除后仍可在发现与已安装页查看管理。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "把插件包加入「已安装」（只写本地安装记录，不安装插件）",
+                "parameters": [
+                    {
+                        "description": "插件包 id",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginBundleInstalledRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginBundleResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "参数或插件包内容不合法",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "找不到这个插件包",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "description": "默认只移除本地安装记录、保留已装插件；uninstallMembers=true 时一并逐个卸载包内已装插件成员（单个失败不阻断）。",
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "移除已安装插件包记录（?id=\u0026uninstallMembers=）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件包 id",
+                        "name": "id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "是否同时卸载包内已装插件（true/false）",
+                        "name": "uninstallMembers",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginBundleRemoveResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "缺少插件包 id",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "没有这个插件包的安装记录",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/market/install": {
             "post": {
                 "description": "服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；非官方（community / local）来源不要求官方公钥签名，但仍校验 sha256。更新时先归档旧目录、失败回滚，插件数据与设置保留。\n包内 manifest.id 必须与索引 id 一致，否则拒绝并清理。",
@@ -10182,6 +10397,61 @@
                 }
             }
         },
+        "internal_handler.pluginBundleImportRequest": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.pluginBundleInstalledRequest": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.pluginBundleMemberInstallRequest": {
+            "type": "object",
+            "properties": {
+                "bundleId": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.pluginBundleRemoveResponse": {
+            "type": "object",
+            "properties": {
+                "failed": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.BundleMemberFailure"
+                    }
+                },
+                "plugins": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_handler.pluginCatalogItem"
+                    }
+                }
+            }
+        },
+        "internal_handler.pluginBundleResponse": {
+            "type": "object",
+            "properties": {
+                "bundle": {
+                    "$ref": "#/definitions/krss_backend_internal_service.MarketItem"
+                }
+            }
+        },
         "internal_handler.pluginCatalogItem": {
             "type": "object",
             "properties": {
@@ -11770,6 +12040,31 @@
                 }
             }
         },
+        "krss_backend_internal_service.BundleMember": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "minVersion": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.BundleMemberFailure": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "krss_backend_internal_service.CredentialLibraryAccount": {
             "type": "object",
             "properties": {
@@ -12227,15 +12522,21 @@
                 "author": {
                     "type": "string"
                 },
+                "bundleInstalled": {
+                    "description": "BundleInstalled 本地已有这个插件包的安装记录（记录与来源解耦，来源失效仍保留）。",
+                    "type": "boolean"
+                },
                 "compatibility": {
-                    "description": "Compatibility 相对当前宿主 SDK / 应用版本的兼容判定（与安装拦截共用规则）。",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/krss_backend_internal_service.PluginCompatibility"
-                        }
-                    ]
+                    "$ref": "#/definitions/krss_backend_internal_service.PluginCompatibility"
+                },
+                "default": {
+                    "description": "Default 内置默认插件包（随 Krss 版本内置、固定排最前、新实例自动装并自动启用）。",
+                    "type": "boolean"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "error": {
                     "type": "string"
                 },
                 "homepage": {
@@ -12254,10 +12555,22 @@
                 "id": {
                     "type": "string"
                 },
+                "imported": {
+                    "description": "Imported / Error 只用于通过链接导入的插件包：卡片标「导入」，拉取失败时保留占位并可移除。",
+                    "type": "boolean"
+                },
                 "installed": {
                     "type": "boolean"
                 },
                 "installedVersion": {
+                    "type": "string"
+                },
+                "installing": {
+                    "description": "Installing 后台/批量安装进行中（界面显示安装中 x/y，并禁止重复触发）。",
+                    "type": "boolean"
+                },
+                "kind": {
+                    "description": "Kind 条目类型：plugin（缺省，省略不写）或 bundle（插件包）。\n插件包与插件同在发现列表里混排，但点开是「文件夹」：成员是 Plugins 里的插件引用。",
                     "type": "string"
                 },
                 "minHostVersion": {
@@ -12277,6 +12590,13 @@
                     "type": "object",
                     "additionalProperties": {
                         "$ref": "#/definitions/krss_backend_internal_service.MarketPlatform"
+                    }
+                },
+                "plugins": {
+                    "description": "Plugins 插件包的成员引用（仅 kind=bundle）；只含插件 id 与可选 minVersion，\n不含下载地址 / 权限 / 凭证，解析与安装都走成员插件自己的市场条目。",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.BundleMember"
                     }
                 },
                 "readme": {
@@ -12310,6 +12630,10 @@
                 "source": {
                     "description": "来自哪个源（registry 地址）；只由宿主按来源填",
                     "type": "string"
+                },
+                "sourceRemovable": {
+                    "description": "SourceRemovable 导入来源仍可「移除来源」（只有导入链接支持；本地快照与其它来源为 false）。",
+                    "type": "boolean"
                 },
                 "tier": {
                     "type": "string"

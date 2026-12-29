@@ -1508,6 +1508,41 @@ definitions:
       openedAt:
         type: string
     type: object
+  internal_handler.pluginBundleImportRequest:
+    properties:
+      url:
+        type: string
+    type: object
+  internal_handler.pluginBundleInstalledRequest:
+    properties:
+      id:
+        type: string
+    type: object
+  internal_handler.pluginBundleMemberInstallRequest:
+    properties:
+      bundleId:
+        type: string
+      id:
+        type: string
+      version:
+        type: string
+    type: object
+  internal_handler.pluginBundleRemoveResponse:
+    properties:
+      failed:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.BundleMemberFailure'
+        type: array
+      plugins:
+        items:
+          $ref: '#/definitions/internal_handler.pluginCatalogItem'
+        type: array
+    type: object
+  internal_handler.pluginBundleResponse:
+    properties:
+      bundle:
+        $ref: '#/definitions/krss_backend_internal_service.MarketItem'
+    type: object
   internal_handler.pluginCatalogItem:
     properties:
       actions:
@@ -2569,6 +2604,22 @@ definitions:
       qn:
         type: integer
     type: object
+  krss_backend_internal_service.BundleMember:
+    properties:
+      id:
+        type: string
+      minVersion:
+        type: string
+    type: object
+  krss_backend_internal_service.BundleMemberFailure:
+    properties:
+      error:
+        type: string
+      id:
+        type: string
+      name:
+        type: string
+    type: object
   krss_backend_internal_service.CredentialLibraryAccount:
     properties:
       avatar:
@@ -2872,11 +2923,17 @@ definitions:
     properties:
       author:
         type: string
+      bundleInstalled:
+        description: BundleInstalled 本地已有这个插件包的安装记录（记录与来源解耦，来源失效仍保留）。
+        type: boolean
       compatibility:
-        allOf:
-        - $ref: '#/definitions/krss_backend_internal_service.PluginCompatibility'
-        description: Compatibility 相对当前宿主 SDK / 应用版本的兼容判定（与安装拦截共用规则）。
+        $ref: '#/definitions/krss_backend_internal_service.PluginCompatibility'
+      default:
+        description: Default 内置默认插件包（随 Krss 版本内置、固定排最前、新实例自动装并自动启用）。
+        type: boolean
       description:
+        type: string
+      error:
         type: string
       homepage:
         description: 插件主页（仓库里的插件目录）
@@ -2889,9 +2946,20 @@ definitions:
         type: string
       id:
         type: string
+      imported:
+        description: Imported / Error 只用于通过链接导入的插件包：卡片标「导入」，拉取失败时保留占位并可移除。
+        type: boolean
       installed:
         type: boolean
       installedVersion:
+        type: string
+      installing:
+        description: Installing 后台/批量安装进行中（界面显示安装中 x/y，并禁止重复触发）。
+        type: boolean
+      kind:
+        description: |-
+          Kind 条目类型：plugin（缺省，省略不写）或 bundle（插件包）。
+          插件包与插件同在发现列表里混排，但点开是「文件夹」：成员是 Plugins 里的插件引用。
         type: string
       minHostVersion:
         type: string
@@ -2907,6 +2975,13 @@ definitions:
         additionalProperties:
           $ref: '#/definitions/krss_backend_internal_service.MarketPlatform'
         type: object
+      plugins:
+        description: |-
+          Plugins 插件包的成员引用（仅 kind=bundle）；只含插件 id 与可选 minVersion，
+          不含下载地址 / 权限 / 凭证，解析与安装都走成员插件自己的市场条目。
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.BundleMember'
+        type: array
       readme:
         description: README 原文（旧字段，兼容内联清单）
         type: string
@@ -2937,6 +3012,9 @@ definitions:
       source:
         description: 来自哪个源（registry 地址）；只由宿主按来源填
         type: string
+      sourceRemovable:
+        description: SourceRemovable 导入来源仍可「移除来源」（只有导入链接支持；本地快照与其它来源为 false）。
+        type: boolean
       tier:
         type: string
       updateAvailable:
@@ -6643,6 +6721,149 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 插件市场清单（官方 + 社区插件仓，带本机安装 / 更新状态）
+      tags:
+      - plugins
+  /api/plugins/market/bundles/import:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        拉取并校验插件包 JSON（GitHub blob 链接自动转 raw），成功后记住该链接；之后 GET /api/plugins/market 会以 imported 条目返回。
+        服务端对链接做 SSRF 守卫。插件包只含插件 id 清单，不含下载地址/权限/凭证。
+      parameters:
+      - description: 插件包链接
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.pluginBundleImportRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.pluginBundleResponse'
+        "400":
+          description: 链接或插件包格式不合法
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "502":
+          description: 拉取失败
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 导入一个插件包链接
+      tags:
+      - plugins
+  /api/plugins/market/bundles/imported:
+    delete:
+      description: 只删除记住的导入链接与发现列表里的导入卡片，不动任何已安装插件。
+      parameters:
+      - description: 导入时使用的插件包链接
+        in: query
+        name: url
+        required: true
+        type: string
+      responses:
+        "204":
+          description: 已移除
+        "400":
+          description: 缺少或不合法的链接
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 移除导入的插件包（?url=）
+      tags:
+      - plugins
+  /api/plugins/market/bundles/install:
+    post:
+      consumes:
+      - application/json
+      description: 只允许官方内置默认插件包成员；安装后按默认包口径自动授权并启用，不弹逐插件权限确认。
+      parameters:
+      - description: 默认包 id、成员插件 id 与版本
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.pluginBundleMemberInstallRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.pluginCatalogResponse'
+        "400":
+          description: 参数不合法或不是默认包成员
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: 市场里没有这个插件
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "409":
+          description: 自动启用失败
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 安装 / 更新默认插件包成员并自动启用
+      tags:
+      - plugins
+  /api/plugins/market/bundles/installed:
+    delete:
+      description: 默认只移除本地安装记录、保留已装插件；uninstallMembers=true 时一并逐个卸载包内已装插件成员（单个失败不阻断）。
+      parameters:
+      - description: 插件包 id
+        in: query
+        name: id
+        required: true
+        type: string
+      - description: 是否同时卸载包内已装插件（true/false）
+        in: query
+        name: uninstallMembers
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.pluginBundleRemoveResponse'
+        "400":
+          description: 缺少插件包 id
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: 没有这个插件包的安装记录
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 移除已安装插件包记录（?id=&uninstallMembers=）
+      tags:
+      - plugins
+    post:
+      consumes:
+      - application/json
+      description: 记录当前来源与成员清单快照；来源失效/移除后仍可在发现与已安装页查看管理。
+      parameters:
+      - description: 插件包 id
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.pluginBundleInstalledRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.pluginBundleResponse'
+        "400":
+          description: 参数或插件包内容不合法
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: 找不到这个插件包
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 把插件包加入「已安装」（只写本地安装记录，不安装插件）
       tags:
       - plugins
   /api/plugins/market/install:

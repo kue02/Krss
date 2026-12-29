@@ -119,7 +119,21 @@ type pluginService struct {
 	topicURL string
 	// marketRawBase 社区 topic 仓原始文件根地址（显式配置；缺省再回退环境变量 KRSS_PLUGIN_RAW_BASE，
 	// 最后回退 raw.githubusercontent.com；测试 / 自建 GitHub 镜像可覆盖）。
+	// 社区仓 registry.json 与仓库根 bundle.json 探测共用这套基地址。
 	marketRawBase string
+	// importedMu 保护 importedCache：按 URL 缓存导入插件包的解析结果（成功/失败都缓存短暂）。
+	importedMu    sync.Mutex
+	importedCache map[string]importedBundleCacheEntry
+	// bundlesMu 保护 plugins.bundles 设置（已安装插件包记录）的读改写。
+	bundlesMu sync.Mutex
+	// defaultBundleMu 防止默认插件包首启 / 重试补装并发执行。
+	defaultBundleMu sync.Mutex
+	// bundleStateMu 保护 bundleInstalling：后台默认包安装中状态（界面据此显示安装中 x/y）。
+	bundleStateMu    sync.Mutex
+	bundleInstalling map[string]bool
+	// communityMu 保护 communityCache：GitHub topic 社区发现（含 bundle.json 探测）的短缓存。
+	communityMu    sync.Mutex
+	communityCache map[string]communityCacheEntry
 	// sites 站点共享凭证（契约 v2）：插件按 manifest.credentialSites 声明要读哪些站点。
 	// nil = 没装（该部署不返回站点凭证）。
 	sites SiteCredentialService
@@ -248,6 +262,12 @@ func WithPluginMarket(url string, client *http.Client) PluginServiceOption {
 // WithPluginTopic 覆盖 GitHub topic 发现接口（测试 / 关闭用 "off"）。
 func WithPluginTopic(url string) PluginServiceOption {
 	return func(s *pluginService) { s.topicURL = url }
+}
+
+// WithPluginBundleRawBase 覆盖社区插件包 bundle.json 的 raw 基地址（测试用）。
+// 社区仓 registry.json 与 bundle.json 共用同一 raw 基地址，等同 WithPluginRawBase。
+func WithPluginBundleRawBase(base string) PluginServiceOption {
+	return func(s *pluginService) { s.marketRawBase = base }
 }
 
 // WithPluginRawBase 覆盖社区 topic 仓原始文件根地址（测试 / 自建 GitHub 原始文件镜像用；
