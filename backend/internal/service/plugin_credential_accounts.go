@@ -11,6 +11,10 @@ import (
 
 const pluginCredentialSelectionKeyPrefix = "credential.plugin_selection."
 
+// pluginCredentialSelectionNone 标记「该插件明确清除了该站点凭证，不要回退站点默认账号」。
+// 账号 ID 由 ck_/fa_ 前缀哈希生成，不会与这个内部哨兵值冲突。
+const pluginCredentialSelectionNone = "__none__"
+
 // requireCredentialAccess 插件使用站点凭证库的能力门：
 //   - 内置插件随宿主分发，视为已获全部能力；
 //   - 外部插件必须先在 manifest.permissions 申请 credentials，并在 plugin_grants 里被用户授权。
@@ -109,6 +113,9 @@ func (s *pluginService) PluginCredentialAccounts(ctx context.Context, pluginID s
 					selectionOut[site] = account.ID
 				}
 			}
+		}
+		if selection[site] == pluginCredentialSelectionNone {
+			selectionOut[site] = pluginCredentialSelectionNone
 		}
 		accountsBySite[site] = items
 	}

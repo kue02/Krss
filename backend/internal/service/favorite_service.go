@@ -65,7 +65,11 @@ type FavoriteAccountInfo struct {
 }
 
 type FavoriteSourceStatus struct {
-	Source         string                `json:"source"`
+	Source string `json:"source"`
+	// PluginID / SourceID 仅插件收藏来源有值：前端据此识别插件来源（来源键是
+	// `<pluginId>.<sourceId>`，pluginId 自身可能含点号，不能靠切字符串猜）。
+	PluginID       string                `json:"pluginId,omitempty"`
+	SourceID       string                `json:"sourceId,omitempty"`
 	Name           string                `json:"name"`
 	Configured     bool                  `json:"configured"`
 	Count          int64                 `json:"count"`

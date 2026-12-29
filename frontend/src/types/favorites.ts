@@ -94,6 +94,9 @@ export interface FavoriteAccountInfo {
 
 export interface FavoriteSourceStatus {
   source: FavoriteSource;
+  /** 插件收藏来源才有：宿主下发的插件 id / 来源 id（不靠拆 source 猜）。 */
+  pluginId?: string;
+  sourceId?: string;
   name: string;
   configured: boolean;
   count: number;

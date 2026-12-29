@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/kue02/krss/sdk/plugin"
@@ -21,7 +22,8 @@ func credentialSettingsSyncSkipped(ctx context.Context) bool {
 }
 
 // PluginCredentialSites 返回宿主为插件推导/兼容 / 显式声明的全部站点身份：
-// network.hosts 归一 + credentialSites 旧声明 + credentialSiteFrom 设置项 URL。
+// 显式 credentialSites 优先（用于只取部分域名，如多基础设施域名插件只把主服务作为凭证站点）；
+// 否则 network.hosts 归一 + credentialSiteFrom 设置项 URL。
 func (s *pluginService) PluginCredentialSites(ctx context.Context, pluginID string) ([]string, error) {
 	meta, err := s.pluginMeta(ctx, pluginID)
 	if err != nil {
@@ -41,20 +43,57 @@ func (s *pluginService) pluginCredentialSites(ctx context.Context, meta plugin.M
 		seen[site] = true
 		out = append(out, site)
 	}
+	// 显式声明优先：network.hosts 现在同时承担「真实出网主机」的展示/审计职责，
+	// 多域名插件（Cloudflare 边缘、CDN 等）不能把每个基础设施域名都当成用户凭证站点。
+	explicit := make([]string, 0, len(meta.CredentialSites))
+	for _, raw := range meta.CredentialSites {
+		explicit = append(explicit, canonicalCredentialSite(raw))
+	}
+	if len(explicit) > 0 {
+		for _, site := range explicit {
+			add(site)
+		}
+		return out
+	}
 	if meta.Network != nil {
 		for _, host := range meta.Network.Hosts {
 			add(credentialSiteFromHostPattern(host))
 		}
 	}
-	for _, raw := range meta.CredentialSites {
-		add(canonicalCredentialSite(raw))
-	}
 	if key := strings.TrimSpace(meta.CredentialSiteFrom); key != "" {
-		if raw, ok := s.PluginSetting(ctx, meta.ID, key); ok {
-			add(credentialSiteFromURL(raw))
+		raw, ok := s.PluginSetting(ctx, meta.ID, key)
+		if !ok || strings.TrimSpace(raw) == "" {
+			raw = pluginSchemaDefaultSetting(meta, key)
 		}
+		add(credentialSiteFromURL(raw))
 	}
 	return out
+}
+
+// pluginSchemaDefaultSetting 读 schema 字段声明的默认值（设置尚未落盘时用作
+// credentialSiteFrom 的兜底来源）。只处理会出现在 URL 设置里的基本标量。
+func pluginSchemaDefaultSetting(meta plugin.Meta, key string) string {
+	if meta.Settings == nil {
+		return ""
+	}
+	for _, group := range meta.Settings.Groups {
+		for _, field := range group.Fields {
+			if strings.TrimSpace(field.Key) != key || field.Default == nil {
+				continue
+			}
+			switch value := field.Default.(type) {
+			case string:
+				return strings.TrimSpace(value)
+			case float64:
+				return fmt.Sprintf("%v", value)
+			case bool:
+				return fmt.Sprintf("%t", value)
+			default:
+				return strings.TrimSpace(fmt.Sprint(value))
+			}
+		}
+	}
+	return ""
 }
 
 func pluginCredentialSiteAllowed(sites []string, requested string) (string, bool) {
@@ -324,7 +363,7 @@ func (s *pluginService) SyncPluginSettingsFromSiteCredentials(ctx context.Contex
 		selection := s.pluginCredentialSelection(ctx, meta.ID)
 		if account, ok := byID[selection[site]]; ok {
 			effectiveFields = accountFieldsMap(account)
-		} else if len(accounts) > 0 {
+		} else if selection[site] != pluginCredentialSelectionNone && len(accounts) > 0 {
 			effectiveFields = accountFieldsMap(accounts[0])
 		}
 		raw := s.readPluginRawSettings(ctx, meta.ID)

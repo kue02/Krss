@@ -39,6 +39,7 @@ import {
   FAVORITE_SOURCE_ORDER,
   getFavoriteSourceMeta,
   isPluginFavoriteSource,
+  pluginFavoriteSourceId,
 } from "./favorites-meta";
 import type {
   FavoritePublicAccount,
@@ -517,7 +518,7 @@ function SourceCard({
   const { t } = useTranslation();
   const meta = getFavoriteSourceMeta(status.source, status.name);
   // 插件收藏来源（<pluginId>.<sourceId>）：凭证由插件/站点凭证库管理，不渲染内置三站点的 Cookie 输入框。
-  const isPluginSource = isPluginFavoriteSource(status.source);
+  const isPluginSource = isPluginFavoriteSource(status.source, status.pluginId);
   const placeholder =
     status.source === "x"
       ? "auth_token=...; ct0=..."
@@ -546,7 +547,7 @@ function SourceCard({
   const [qrStarting, setQrStarting] = useState(false);
 
   if (isPluginSource) {
-    const pluginId = status.source.split(".", 1)[0];
+    const pluginId = pluginFavoriteSourceId(status.source, status.pluginId);
     const enabled = status.configured;
     return (
       <div

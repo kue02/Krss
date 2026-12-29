@@ -25,6 +25,7 @@ import { CredentialField } from "./CredentialField";
 import { ActionResultView, parseActionResult } from "./action-result";
 import { QrLoginModal } from "./QrLoginModal";
 import { credentialSiteName } from "./credential-display";
+import { PLUGIN_MASKED_VALUE } from "./types";
 import type {
   ActionResponse,
   PluginMeta,
@@ -165,6 +166,7 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
   const [actionResults, setActionResults] = useState<Record<string, ActionResponse>>({});
   const [runningAction, setRunningAction] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<SettingsAction | null>(null);
+  const [pendingSecretClear, setPendingSecretClear] = useState<string[] | null>(null);
   const [clearCredentialTarget, setClearCredentialTarget] = useState<{
     site: string;
     field: string;
@@ -218,7 +220,7 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
     return JSON.stringify(credentials) !== JSON.stringify(snapshot.credentials);
   }, [values, credentials, snapshot]);
 
-  const handleSave = useCallback(async (): Promise<boolean> => {
+  const handleSave = useCallback(async (skipSecretClearCheck = false): Promise<boolean> => {
     // 必填校验（仅可见字段）
     const invalid = new Set<string>();
     for (const group of schema.groups) {
@@ -236,6 +238,25 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
       return false;
     }
     setInvalidKeys(new Set());
+    // 已保存的 secret/password 字段被清空并准备保存：先确认，避免悄悄清掉共享账号里
+    // 可能被其它插件/收藏使用的字段。
+    if (!skipSecretClearCheck) {
+      const clearedSecretKeys: string[] = [];
+      for (const group of schema.groups) {
+        for (const field of group.fields ?? []) {
+          if (field.type === "credential" || !(field.secret === true || field.type === "password")) {
+            continue;
+          }
+          if (snapshot.values[field.key] === PLUGIN_MASKED_VALUE && (values[field.key] ?? "") === "") {
+            clearedSecretKeys.push(field.label || field.key);
+          }
+        }
+      }
+      if (clearedSecretKeys.length > 0) {
+        setPendingSecretClear(clearedSecretKeys);
+        return false;
+      }
+    }
     setSaving(true);
     try {
       await savePluginSettings(plugin.id, values);
@@ -334,7 +355,7 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
           setActionResults((prev) => ({ ...prev, [action.id]: parsed }));
         }
         // 清除凭证类动作（如「清除 Cookie」）：成功后把该站点在 schema 里声明的 credential 字段
-        // 以空串写回，后端 SiteCredentialService.Set 遇空串会 Delete 掉，再重载一次让界面同步。
+        // 以空串写回，后端让本插件退出该站点登录（保留共享账号池），再重载一次让界面同步。
         // 放在动作成功之后执行；接口抛错由下面的 catch 显示错误，不静默。
         if (action.clearsCredential) {
           const site = action.clearsCredential;
@@ -873,6 +894,43 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
             void runAction(action);
           }}
         />
+      )}
+
+      {pendingSecretClear && (
+        <AlertDialog isOpen onOpenChange={(next) => !next && setPendingSecretClear(null)}>
+          <AlertDialog.Backdrop isDismissable isKeyboardDismissDisabled={false}>
+            <AlertDialog.Container>
+              <AlertDialog.Dialog className="max-w-md">
+                <AlertDialog.Header>
+                  <AlertDialog.Heading>
+                    {t("plugins.secret_clear_confirm_title")}
+                  </AlertDialog.Heading>
+                </AlertDialog.Header>
+                <AlertDialog.Body>
+                  <p className="text-sm text-destructive">
+                    {t("plugins.secret_clear_confirm_body", {
+                      fields: pendingSecretClear.join("、"),
+                    })}
+                  </p>
+                </AlertDialog.Body>
+                <AlertDialog.Footer>
+                  <Button variant="ghost" onPress={() => setPendingSecretClear(null)}>
+                    {t("actions.cancel")}
+                  </Button>
+                  <Button
+                    variant="danger"
+                    onPress={() => {
+                      setPendingSecretClear(null);
+                      void handleSave(true);
+                    }}
+                  >
+                    {t("plugins.secret_clear_confirm")}
+                  </Button>
+                </AlertDialog.Footer>
+              </AlertDialog.Dialog>
+            </AlertDialog.Container>
+          </AlertDialog.Backdrop>
+        </AlertDialog>
       )}
     </div>
   );

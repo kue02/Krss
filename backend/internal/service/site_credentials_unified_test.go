@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/kue02/krss/sdk/model"
 	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/service"
 )
@@ -174,4 +175,199 @@ func TestUnifiedCredentials_MultiFieldAccountsAndPrimaryIsolation(t *testing.T) 
 	lib, err := creds.ListCredentialLibrary(ctx)
 	require.NoError(t, err)
 	require.NotEmpty(t, lib.Sites)
+}
+
+// TestUnifiedCredentials_AccountsChangedWiring 模拟 main.go 的装配：通过凭证库修改/清除字段时，
+// SiteCredentialService 的 accounts-changed 回调应端到端回写插件 secret 设置。
+func TestUnifiedCredentials_AccountsChangedWiring(t *testing.T) {
+	ctx := context.Background()
+	stub := newSettingsStub()
+	reg := plugin.NewRegistry()
+	require.NoError(t, reg.Register(fakePluginWithAction{
+		meta: plugin.Meta{
+			ID: "deepl", Name: "DeepL", Builtin: true,
+			Permissions: []string{plugin.PermissionCredentials},
+			Network:     &plugin.NetworkConfig{Hosts: []string{"api.deepl.com"}},
+			Settings:    secretSettingsSchema("api_key"),
+		},
+		action: fakeAction{id: "noop"},
+	}))
+	var svc interface {
+		service.PluginService
+		SyncPluginSettingsFromSiteCredentials(context.Context, string)
+	}
+	creds := service.NewSiteCredentialService(stub,
+		service.WithSiteCredentialAccountsChanged(func(ctx context.Context, site string) {
+			if syncer, ok := svc.(interface {
+				SyncPluginSettingsFromSiteCredentials(context.Context, string)
+			}); ok {
+				syncer.SyncPluginSettingsFromSiteCredentials(ctx, site)
+			}
+		}),
+	)
+	built := service.NewPluginService(reg, newFakePluginRepo(), stub, service.WithSiteCredentials(creds))
+	var ok bool
+	svc, ok = built.(interface {
+		service.PluginService
+		SyncPluginSettingsFromSiteCredentials(context.Context, string)
+	})
+	require.True(t, ok)
+
+	// 模拟正常启动流程：先加载插件清单，注册表才拥有启用态。
+	_, err := svc.Catalog(ctx)
+	require.NoError(t, err)
+
+	_, err = svc.PutSettings(ctx, "deepl", map[string]string{"api_key": "sk-before"})
+	require.NoError(t, err)
+	require.Equal(t, "sk-before", creds.GetFields(ctx, "deepl.com")["api_key"])
+	accounts := creds.ListAccounts(ctx, "deepl.com")
+	require.Len(t, accounts, 1)
+
+	// 在凭证库页替换字段值：自动同步进插件设置（不靠重新保存插件设置）。
+	_, err = creds.UpdateAccountFields(ctx, "deepl.com", accounts[0].ID, map[string]string{"api_key": "sk-after"})
+	require.NoError(t, err)
+	raw, ok := svc.PluginSetting(ctx, "deepl", "api_key")
+	require.True(t, ok)
+	require.Equal(t, "sk-after", raw)
+
+	// 凭证库清空最后一个字段：账号被删除，插件 secret 设置同步清空。
+	_, err = creds.UpdateAccountFields(ctx, "deepl.com", accounts[0].ID, map[string]string{"api_key": ""})
+	require.NoError(t, err)
+	raw, _ = svc.PluginSetting(ctx, "deepl", "api_key")
+	require.Empty(t, raw)
+	require.Empty(t, creds.GetFields(ctx, "deepl.com")["api_key"])
+}
+
+// TestUnifiedCredentials_ExplicitSitesOverrideAndMultiSiteBindings 多基础设施域名插件可以显式声明
+// credentialSites（不让边缘域名污染凭证站点）；未显式声明且多站点时，secret 字段未指定 site 不猜测入池。
+func TestUnifiedCredentials_ExplicitSitesOverrideAndMultiSiteBindings(t *testing.T) {
+	ctx := context.Background()
+
+	explicit := newPluginCredentialFixture(t, plugin.Meta{
+		ID: "cloudflare-tunnel", Name: "Cloudflare Tunnel", Builtin: true,
+		Permissions:     []string{plugin.PermissionCredentials},
+		Network:         &plugin.NetworkConfig{Hosts: []string{"cloudflare.com", "trycloudflare.com", "argotunnel.com"}},
+		CredentialSites: []string{"cloudflare.com"},
+		Settings:        secretSettingsSchema("token"),
+	})
+	sites, err := explicit.svc.(interface {
+		PluginCredentialSites(context.Context, string) ([]string, error)
+	}).PluginCredentialSites(ctx, "cloudflare-tunnel")
+	require.NoError(t, err)
+	require.Equal(t, []string{"cloudflare.com"}, sites)
+	_, err = explicit.svc.PutSettings(ctx, "cloudflare-tunnel", map[string]string{"token": "cf-token"})
+	require.NoError(t, err)
+	require.Equal(t, "cf-token", explicit.creds.GetFields(ctx, "cloudflare.com")["token"])
+	require.Empty(t, explicit.creds.GetFields(ctx, "trycloudflare.com")["token"])
+
+	// 无显式声明、network.hosts 有多个站点，且字段未指定 site：跳过自动入池，不猜测归属。
+	multi := newPluginCredentialFixture(t, plugin.Meta{
+		ID: "multi", Name: "Multi", Builtin: true,
+		Permissions: []string{plugin.PermissionCredentials},
+		Network:     &plugin.NetworkConfig{Hosts: []string{"cloudflare.com", "trycloudflare.com"}},
+		Settings:    secretSettingsSchema("token"),
+	})
+	_, err = multi.svc.PutSettings(ctx, "multi", map[string]string{"token": "secret"})
+	require.NoError(t, err)
+	require.Empty(t, multi.creds.GetFields(ctx, "cloudflare.com")["token"])
+	require.Empty(t, multi.creds.GetFields(ctx, "trycloudflare.com")["token"])
+
+	// 字段显式 site 后按声明站点入池。
+	siteSchema := secretSettingsSchema("token")
+	siteSchema.Groups[0].Fields[0].Site = "cloudflare.com"
+	withSite := newPluginCredentialFixture(t, plugin.Meta{
+		ID: "multi-site", Name: "Multi Site", Builtin: true,
+		Permissions: []string{plugin.PermissionCredentials},
+		Network:     &plugin.NetworkConfig{Hosts: []string{"cloudflare.com", "trycloudflare.com"}},
+		Settings:    siteSchema,
+	})
+	_, err = withSite.svc.PutSettings(ctx, "multi-site", map[string]string{"token": "secret-2"})
+	require.NoError(t, err)
+	require.Equal(t, "secret-2", withSite.creds.GetFields(ctx, "cloudflare.com")["token"])
+}
+
+// TestUnifiedCredentials_CredentialSiteFromSchemaDefault 仅在 schema 里声明默认 URL、未落盘设置时，
+// credentialSiteFrom 仍能推导出默认实例站点。
+func TestUnifiedCredentials_CredentialSiteFromSchemaDefault(t *testing.T) {
+	ctx := context.Background()
+	schema := &plugin.SettingsSchema{Groups: []plugin.SchemaGroup{{
+		ID: "general", Title: "General",
+		Fields: []plugin.SchemaField{
+			{Key: "serverUrl", Type: "url", Default: "https://forum.example.org:8443/"},
+			{Key: "apiToken", Type: "password", Secret: true},
+		},
+	}}}
+	f := newPluginCredentialFixture(t, plugin.Meta{
+		ID: "miniflux", Name: "Miniflux", Builtin: true,
+		Permissions:        []string{plugin.PermissionCredentials},
+		Network:            &plugin.NetworkConfig{Hosts: []string{"*"}},
+		CredentialSiteFrom: "serverUrl",
+		Settings:           schema,
+	})
+	sites, err := f.svc.(interface {
+		PluginCredentialSites(context.Context, string) ([]string, error)
+	}).PluginCredentialSites(ctx, "miniflux")
+	require.NoError(t, err)
+	require.Equal(t, []string{"forum.example.org:8443"}, sites)
+}
+
+// TestUnifiedCredentials_CatalogReconcileOnce Catalog 首次返回时补扫已有 secret；只补扫一次。
+func TestUnifiedCredentials_CatalogReconcileOnce(t *testing.T) {
+	ctx := context.Background()
+	stub := newSettingsStub()
+	stub.data["plugin.deepl.api_key"] = modelSetting("plugin.deepl.api_key", "sk-existing")
+	reg := plugin.NewRegistry()
+	require.NoError(t, reg.Register(fakePluginWithAction{
+		meta: plugin.Meta{
+			ID: "deepl", Name: "DeepL", Builtin: true,
+			Permissions: []string{plugin.PermissionCredentials},
+			Network:     &plugin.NetworkConfig{Hosts: []string{"api.deepl.com"}},
+			Settings:    secretSettingsSchema("api_key"),
+		},
+		action: fakeAction{id: "noop"},
+	}))
+	creds := service.NewSiteCredentialService(stub)
+	svc := service.NewPluginService(reg, newFakePluginRepo(), stub, service.WithSiteCredentials(creds))
+	_, err := svc.Catalog(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "sk-existing", creds.GetFields(ctx, "deepl.com")["api_key"])
+
+	// 首次补扫之后，仅写入插件设置（绕过 PutSettings）不会在后续 Catalog 被再次扫描。
+	stub.data["plugin.deepl.api_key"] = modelSetting("plugin.deepl.api_key", "sk-late")
+	_, err = svc.Catalog(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "sk-existing", creds.GetFields(ctx, "deepl.com")["api_key"])
+}
+
+func modelSetting(key, value string) model.Setting {
+	return model.Setting{Key: key, Value: value}
+}
+
+// TestUnifiedCredentials_ReconcilePluginSettingsCleared 在插件设置里清空唯一 secret 字段时，
+// 只清该插件选择/来源账号里的对应字段，不残留旧值，也不影响其它账号。
+func TestUnifiedCredentials_ReconcilePluginSettingsCleared(t *testing.T) {
+	ctx := context.Background()
+	f := newPluginCredentialFixture(t, plugin.Meta{
+		ID: "deepl", Name: "DeepL", Builtin: true,
+		Permissions: []string{plugin.PermissionCredentials},
+		Network:     &plugin.NetworkConfig{Hosts: []string{"api.deepl.com"}},
+		Settings:    secretSettingsSchema("api_key"),
+	})
+	other, err := f.creds.SaveAccountFields(ctx, "deepl.com", "其它账号", "user", map[string]string{"api_key": "sk-other"}, true)
+	require.NoError(t, err)
+	require.NotEmpty(t, other.ID)
+
+	_, err = f.svc.PutSettings(ctx, "deepl", map[string]string{"api_key": "sk-plugin"})
+	require.NoError(t, err)
+	require.Equal(t, "sk-other", f.creds.GetFields(ctx, "deepl.com")["api_key"], "站点默认账号不变")
+
+	_, err = f.svc.PutSettings(ctx, "deepl", map[string]string{"api_key": ""})
+	require.NoError(t, err)
+	require.Len(t, f.creds.ListAccounts(ctx, "deepl.com"), 1, "只清插件自己的账号/字段，不碰其它账号")
+	require.Equal(t, "sk-other", f.creds.GetFields(ctx, "deepl.com")["api_key"])
+	accounts, _, err := f.svc.(interface {
+		PluginCredentialAccounts(context.Context, string) (map[string][]service.CredentialLibraryAccount, map[string]string, error)
+	}).PluginCredentialAccounts(ctx, "deepl")
+	require.NoError(t, err)
+	require.Equal(t, service.PluginMaskedValue, accounts["deepl.com"][0].Fields["api_key"], "凭证库只展示掩码，但账号仍在")
 }

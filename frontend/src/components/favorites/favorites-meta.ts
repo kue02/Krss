@@ -73,9 +73,20 @@ export function getFavoriteSourceMeta(source: string, fallbackLabel?: string): F
   };
 }
 
-/** 是否为插件收藏来源（内置来源固定只有 bilibili / zhihu / x，其余均为 `<pluginId>.<sourceId>`）。 */
-export function isPluginFavoriteSource(source: string): boolean {
-  return !FAVORITE_SOURCE_ORDER.includes(source);
+/** 是否为插件收藏来源：优先使用后端下发的 pluginId；旧响应回退识别 `<pluginId>.<sourceId>`（至少含一个点）。 */
+export function isPluginFavoriteSource(source: string, pluginId?: string): boolean {
+  if (pluginId) return true;
+  if (FAVORITE_SOURCE_ORDER.includes(source)) return false;
+  const dot = source.lastIndexOf(".");
+  return dot > 0 && dot < source.length - 1;
+}
+
+/** 从插件来源取 pluginId：后端下发的值最可靠（pluginId 自身允许含点号）。 */
+export function pluginFavoriteSourceId(source: string, pluginId?: string): string {
+  if (pluginId) return pluginId;
+  if (FAVORITE_SOURCE_ORDER.includes(source)) return source;
+  const dot = source.lastIndexOf(".");
+  return dot > 0 ? source.slice(0, dot) : source;
 }
 
 /** 来源键是否非空（内置来源与 `<pluginId>.<sourceId>` 插件来源都算）。 */

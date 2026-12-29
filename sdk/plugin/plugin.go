@@ -47,9 +47,10 @@ type Meta struct {
 	Replaces []string `json:"replaces,omitempty"`
 	// Network 插件出网策略（manifest 的 network 段）。nil / inherit = 跟随域名规则与全局设置。
 	Network *NetworkConfig `json:"network,omitempty"`
-	// CredentialSites 旧版显式站点声明（如 ["bilibili"]），仅为兼容老宿主/老插件保留。
-	// 新插件不需要写：宿主从 network.hosts 自动推导站点身份，自托管插件用 CredentialSiteFrom
-	// 指定「哪个设置项里填了实例 URL」；显式声明与推导站点合并生效。
+	// CredentialSites 显式指定凭证站点 key 列表（如 ["bilibili"]、["cloudflare.com"]）。
+	// 声明后只使用这里列出的站点，不再从 network.hosts 自动推导——真实出网域名多于
+	// 用户凭证站点时必须写它；未声明时宿主从 network.hosts 推导，自托管插件用
+	// CredentialSiteFrom 指定「哪个设置项里填了实例 URL」。
 	CredentialSites []string `json:"credentialSites,omitempty"`
 	// CredentialSiteFrom 自托管插件填写实例地址的设置项 key（如 "serverUrl"）。宿主保存设置后
 	// 解析该 URL 的 host[:非默认端口] 作为站点身份；固定域名插件不需要它。

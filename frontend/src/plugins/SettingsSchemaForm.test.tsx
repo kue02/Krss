@@ -587,4 +587,57 @@ describe("SettingsSchemaForm（§3.2 通用渲染）", () => {
     await flushLoad();
     expect(screen.queryByText(/plugins.schema_credential_group_title/)).toBeNull();
   });
+
+  it("凭证选择为 __none__ 时不回退高亮默认账号", async () => {
+    mocks.fetchPluginCredentialBundle.mockResolvedValue({
+      sites: { bilibili: { cookie: "old-cookie" } },
+      accounts: {
+        bilibili: [
+          { site: "bilibili", id: "a1", name: "主号", primary: true },
+          { site: "bilibili", id: "a2", name: "小号", primary: false },
+        ],
+      },
+      selection: { bilibili: "__none__" },
+    });
+    render(
+      <SettingsSchemaForm
+        plugin={makePlugin({
+          groups: [{
+            id: "cred",
+            title: "凭证",
+            fields: [{ type: "credential", key: "cookie", label: "Cookie", site: "bilibili", field: "cookie" }],
+          }],
+        })}
+      />,
+    );
+    await flushLoad();
+    const primary = screen.getByRole("radio", { name: /主号/ }) as HTMLInputElement;
+    const secondary = screen.getByRole("radio", { name: /小号/ }) as HTMLInputElement;
+    expect(primary.checked).toBe(false);
+    expect(secondary.checked).toBe(false);
+  });
+
+  it("清空已保存的 secret/password 字段并保存前先确认，确认后才提交空值", async () => {
+    mocks.fetchPluginSettings.mockResolvedValue({ api_key: "••••••••" });
+    render(
+      <SettingsSchemaForm
+        plugin={makePlugin({
+          groups: [{ id: "g", title: "基础", fields: [{ type: "password", key: "api_key", label: "API Key" }] }],
+        })}
+      />,
+    );
+    const input = (await screen.findByLabelText("API Key")) as HTMLInputElement;
+    await flushLoad();
+    expect(input.value).toBe("••••••••");
+    fireEvent.change(input, { target: { value: "" } });
+    const save = screen.getByText("plugins.schema_save") as HTMLButtonElement;
+    await waitFor(() => expect(save.disabled).toBe(false));
+    fireEvent.click(save);
+    expect(await screen.findByText("plugins.secret_clear_confirm_title")).toBeTruthy();
+    expect(mocks.savePluginSettings).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("plugins.secret_clear_confirm"));
+    await waitFor(() =>
+      expect(mocks.savePluginSettings).toHaveBeenCalledWith("rsshub", expect.objectContaining({ api_key: "" })),
+    );
+  });
 })

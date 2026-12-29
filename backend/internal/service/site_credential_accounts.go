@@ -386,6 +386,7 @@ func (s *siteCredentialService) SaveAccountFields(ctx context.Context, site, lab
 	if err != nil {
 		return FavoriteCookieAccount{}, err
 	}
+	previous := append([]FavoriteCookieAccount(nil), all...)
 	matchAccount := func(account FavoriteCookieAccount) bool {
 		if account.Site != site {
 			return false
@@ -472,7 +473,7 @@ func (s *siteCredentialService) SaveAccountFields(ctx context.Context, site, lab
 	if err := s.saveAccounts(ctx, all); err != nil {
 		return FavoriteCookieAccount{}, err
 	}
-	_ = s.mirrorPrimaryAccount(ctx, site, all)
+	_ = s.mirrorPrimaryAccount(ctx, site, previous, all)
 	s.notifyAccountsChanged(ctx, site)
 	return *stored, nil
 }
@@ -491,6 +492,7 @@ func (s *siteCredentialService) UpdateAccountFields(ctx context.Context, site, a
 	if err != nil {
 		return FavoriteCookieAccount{}, err
 	}
+	previous := append([]FavoriteCookieAccount(nil), all...)
 	idx := -1
 	for i := range all {
 		if all[i].Site == site && all[i].ID == accountID {
@@ -544,7 +546,7 @@ func (s *siteCredentialService) UpdateAccountFields(ctx context.Context, site, a
 	if err := s.saveAccounts(ctx, all); err != nil {
 		return FavoriteCookieAccount{}, err
 	}
-	_ = s.mirrorPrimaryAccount(ctx, site, all)
+	_ = s.mirrorPrimaryAccount(ctx, site, previous, all)
 	s.notifyAccountsChanged(ctx, site)
 	return updated, nil
 }
@@ -563,6 +565,7 @@ func (s *siteCredentialService) DeleteAccount(ctx context.Context, site, account
 	if err != nil {
 		return err
 	}
+	previous := append([]FavoriteCookieAccount(nil), all...)
 	kept := make([]FavoriteCookieAccount, 0, len(all))
 	removed := FavoriteCookieAccount{}
 	found := false
@@ -588,7 +591,7 @@ func (s *siteCredentialService) DeleteAccount(ctx context.Context, site, account
 	if err := s.saveAccounts(ctx, kept); err != nil {
 		return err
 	}
-	_ = s.mirrorPrimaryAccount(ctx, site, kept)
+	_ = s.mirrorPrimaryAccount(ctx, site, previous, kept)
 	s.notifyAccountsChanged(ctx, site)
 	return nil
 }
@@ -607,6 +610,7 @@ func (s *siteCredentialService) SetPrimaryAccount(ctx context.Context, site, acc
 	if err != nil {
 		return err
 	}
+	previous := append([]FavoriteCookieAccount(nil), all...)
 	found := false
 	for i := range all {
 		if all[i].Site == site && all[i].ID == accountID {
@@ -622,7 +626,7 @@ func (s *siteCredentialService) SetPrimaryAccount(ctx context.Context, site, acc
 	if err := s.saveAccounts(ctx, all); err != nil {
 		return err
 	}
-	_ = s.mirrorPrimaryAccount(ctx, site, all)
+	_ = s.mirrorPrimaryAccount(ctx, site, previous, all)
 	s.notifyAccountsChanged(ctx, site)
 	return nil
 }
@@ -659,17 +663,20 @@ func (s *siteCredentialService) ClearAccounts(ctx context.Context, site string) 
 }
 
 // mirrorPrimaryAccount 把站点默认账号的全部字段镜像进规范字段表，并同步旧插件 Cookie。
-// 对站点账号管理着的键，以当前默认账号为准（默认账号没有的字段会被清掉，避免切换后读到旧值）；
-// 账号不管辖的站点级字段（老数据里的非 cookie 字段）原样保留。
-func (s *siteCredentialService) mirrorPrimaryAccount(ctx context.Context, site string, accounts []FavoriteCookieAccount) error {
+// 对站点账号管理着的键（本次变更前后任一账号出现过的字段），以当前默认账号为准；
+// 默认账号没有的字段会被清掉，避免删除最后一个账号/字段后规范键还残留旧值。
+// 账号从未管辖的站点级兼容字段（老数据里的非 cookie 字段）原样保留。
+func (s *siteCredentialService) mirrorPrimaryAccount(ctx context.Context, site string, previous, accounts []FavoriteCookieAccount) error {
 	fields := s.loadCanonicalFields(ctx, site)
 	managed := map[string]bool{}
-	for _, account := range accounts {
-		if account.Site != site {
-			continue
-		}
-		for k := range accountFieldsMap(account) {
-			managed[k] = true
+	for _, list := range [][]FavoriteCookieAccount{previous, accounts} {
+		for _, account := range list {
+			if account.Site != site {
+				continue
+			}
+			for k := range accountFieldsMap(account) {
+				managed[k] = true
+			}
 		}
 	}
 	for k := range managed {

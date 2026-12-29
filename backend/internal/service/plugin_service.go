@@ -141,7 +141,7 @@ type pluginService struct {
 	// communityMu 保护 communityCache：GitHub topic 社区发现（含 bundle.json 探测）的短缓存。
 	communityMu    sync.Mutex
 	communityCache map[string]communityCacheEntry
-	// sites 站点共享凭证：站点身份从 network.hosts / credentialSiteFrom / 旧 credentialSites 推导。
+	// sites 站点共享凭证：显式 credentialSites 优先，否则从 network.hosts / credentialSiteFrom 推导。
 	// nil = 没装（该部署不返回站点凭证）。
 	sites SiteCredentialService
 	// credentialReconcileOnce 启动后首次 Catalog 时补扫一次插件 secret 设置进账号池（幂等）。
@@ -473,11 +473,10 @@ func (s *pluginService) PutPluginCredentials(ctx context.Context, pluginID, site
 	rawCookie, hasCookie := clean["cookie"]
 	if hasCookie && normalizeCookie(rawCookie) == "" {
 		if len(clean) == 1 {
-			// 兼容旧语义：插件清空 Cookie = 退出该站点登录（清站点账号与共享 cookie），并清插件选择。
-			if err := creds.SetField(rctx, site, "cookie", ""); err != nil {
-				return nil, err
-			}
-			if err := saveSelection(""); err != nil {
+			// 插件清空自己的 Cookie 只表示「本插件退出该站点登录」：绝不删除站点凭证库的
+			// 账号、默认账号或共享 Cookie（收藏登录、其它插件可能仍在用）。写入内部哨兵选择，
+			// 让本插件读到空凭证，同时保留凭证库数据完整。
+			if err := saveSelection(pluginCredentialSelectionNone); err != nil {
 				return nil, err
 			}
 			s.SyncPluginSettingsFromSiteCredentials(ctx, site)
@@ -502,6 +501,11 @@ func (s *pluginService) PutPluginCredentials(ctx context.Context, pluginID, site
 	// 非 Cookie 字段（如 API Key）：优先更新插件当前选择的账号（无选择则站点默认账号），
 	// 不新建重复账号；没有账号时才新建，且不抢占站点默认账号。
 	accountID := selection[site]
+	if accountID == pluginCredentialSelectionNone {
+		// 之前清空了本插件 Cookie（哨兵选择）：写入其它非 Cookie 字段时按未选择处理，
+		// 落到站点默认账号，而不是拿哨兵 ID 去撞账号更新。
+		accountID = ""
+	}
 	if accountID == "" {
 		if accounts := creds.ListAccounts(ctx, site); len(accounts) > 0 {
 			accountID = accounts[0].ID
@@ -563,6 +567,10 @@ func (s *pluginService) siteCredentialValues(ctx context.Context, meta plugin.Me
 	}
 	selection := s.pluginCredentialSelection(ctx, meta.ID)
 	for _, site := range sites {
+		if selection[site] == pluginCredentialSelectionNone {
+			out[site] = map[string]string{}
+			continue
+		}
 		// 统一凭证库按站点一对多存账号：默认账号的字段已由 GetFields 合并；
 		// 插件若挑过账号，则用所选账号的全部字段覆盖（cookie / apiKey / token …）。
 		fields := creds.GetFields(ctx, site)
@@ -570,7 +578,6 @@ func (s *pluginService) siteCredentialValues(ctx context.Context, meta plugin.Me
 	}
 	return out, nil
 }
-
 
 // ensureBuiltin 把表里没有的内置插件补进行（默认启用 ⇒ 老实例升级后行为零变化）。
 // 首次落库的启用位按 Meta.DefaultEnabled：nil = 开；demo 这类样板设 false ⇒ 装而不启。
@@ -769,7 +776,7 @@ func (s *pluginService) Catalog(ctx context.Context) ([]plugin.CatalogItem, erro
 			items[i].Reviewed = reviewedMatches(reviewedList.entries, items[i].Repo, items[i].ID, items[i].Version)
 		}
 	}
-	// 站点身份统一从这里出：network.hosts 归一 + 旧 credentialSites + 自托管 URL 设置项推导。
+	// 站点身份统一从这里出：显式 credentialSites 优先，否则 network.hosts 归一 + 自托管 URL 设置项推导。
 	// 前端设置页据此自动渲染站点凭证区，插件无需再逐个声明站点别名。
 	for i := range items {
 		items[i].CredentialSites = s.pluginCredentialSites(ctx, items[i].Meta)

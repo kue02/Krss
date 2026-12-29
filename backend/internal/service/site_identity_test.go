@@ -67,3 +67,32 @@ func TestCredentialSiteFromURLPreservesInstance(t *testing.T) {
 		}
 	}
 }
+
+func TestPluginCredentialSiteAllowedMatrix(t *testing.T) {
+	sites := []string{"deepl.com", "reader.example.org:8443", "127.0.0.1:8080", "cloudflare.com"}
+	cases := []struct {
+		requested string
+		want      string
+		ok        bool
+	}{
+		{"deepl.com", "deepl.com", true},
+		{"api.deepl.com", "deepl.com", true},
+		{"https://api.deepl.com/v2/translate", "deepl.com", true},
+		{"https://api.deepl.com:443/v2", "deepl.com", true},
+		{"https://reader.example.org:8443/feed", "reader.example.org:8443", true},
+		{"http://127.0.0.1:8080/", "127.0.0.1:8080", true},
+		{"reader.example.org", "", false},
+		{"other.example.org", "", false},
+		{"example.org", "", false},
+		{"cloudflare.com", "cloudflare.com", true},
+		{"api.trycloudflare.com", "", false},
+		{"https://cloudflare.com/", "cloudflare.com", true},
+		{"", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := pluginCredentialSiteAllowed(sites, tc.requested)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("pluginCredentialSiteAllowed(%q) = (%q,%v), want (%q,%v)", tc.requested, got, ok, tc.want, tc.ok)
+		}
+	}
+}

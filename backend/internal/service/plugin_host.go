@@ -83,7 +83,8 @@ type pluginManifest struct {
 	Views         []plugin.View         `json:"views"`
 	// Network 出网策略（inherit/direct/proxy/smart）；未知值按 inherit 处理。
 	Network *plugin.NetworkConfig `json:"network,omitempty"`
-	// CredentialSites 旧版显式站点声明（如 ["bilibili"]），仅作兼容回退。
+	// CredentialSites 显式凭证站点声明（如 ["cloudflare.com"]、["bilibili"]）；
+	// 声明后只使用这里列出的站点，不再从 network.hosts 自动推导。
 	CredentialSites []string `json:"credentialSites,omitempty"`
 	// CredentialSiteFrom 自托管插件填写实例地址的设置项 key（如 "serverUrl"）。
 	CredentialSiteFrom string `json:"credentialSiteFrom,omitempty"`

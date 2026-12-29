@@ -68,10 +68,13 @@ export function CredentialField({
     "w-full rounded-field border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none transition-colors duration-200 focus:border-accent disabled:opacity-60",
     invalid && "border-destructive",
   );
+  // 后端用 __none__ 表示插件明确退出该站点登录（不回退默认账号）；此时单选列表不高亮任何账号。
   const selectedId =
-    selectedAccountId && accounts.some((account) => account.id === selectedAccountId)
-      ? selectedAccountId
-      : accounts.find((account) => account.primary)?.id ?? "";
+    selectedAccountId === "__none__"
+      ? ""
+      : selectedAccountId && accounts.some((account) => account.id === selectedAccountId)
+        ? selectedAccountId
+        : accounts.find((account) => account.primary)?.id ?? "";
 
   return (
     <div className="space-y-3">
