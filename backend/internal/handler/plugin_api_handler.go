@@ -135,7 +135,7 @@ func (h *PluginHandler) ServeAPIHTTP(c echo.Context) (bool, error) {
 		Query:   c.Request().URL.RawQuery,
 		Headers: headers,
 		Body:    body,
-		BaseURL: publicBaseURL(c),
+		BaseURL: h.baseURL(c),
 	}
 	resp, err := svc.ServeAPI(c.Request().Context(), match.PluginID, req)
 	if err != nil {
