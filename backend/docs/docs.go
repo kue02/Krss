@@ -5899,6 +5899,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/internal_handler.viewCountsResponse"
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -8310,6 +8316,12 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.starredCountResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -12516,6 +12528,13 @@ const docTemplate = `{
             "properties": {
                 "avatar": {
                     "type": "string"
+                },
+                "fields": {
+                    "description": "Fields 已保存字段的掩码视图：键是字段名（cookie/apiKey/token …），值统一是掩码占位，\n让凭证库页可以逐个字段展示「可替换/清除」而不发明文。",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
                 },
                 "id": {
                     "type": "string"

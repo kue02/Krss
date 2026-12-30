@@ -1202,13 +1202,18 @@ func (h *EntryHandler) MarkNotInterested(c echo.Context) error {
 // @Produce json
 // @Param contentType query string false "Only count this content type (article, picture, video, notification, social, podcast, allview); allview = no content-type filter (all content types)"
 // @Success 200 {object} starredCountResponse
+// @Failure 400 {object} errorResponse
 // @Router /starred-count [get]
 func (h *EntryHandler) GetStarredCount(c echo.Context) error {
 	// contentType 可选：侧栏「只显示当前内容类型的星标」那一档要按类型数；
-	// allview（前端新增一级「全部视图」）等同不传，按全部类型统计。
-	rawContentType := strings.TrimSpace(c.QueryParam("contentType"))
-	if rawContentType == "allview" {
-		rawContentType = ""
+	// allview（前端新增一级「全部视图」）等同不传，按全部类型统计；非法值仍 400。
+	contentType, ok := parseContentTypeFilter(c.QueryParam("contentType"))
+	if !ok {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
+	}
+	rawContentType := ""
+	if contentType != nil {
+		rawContentType = *contentType
 	}
 	count, err := h.service.GetStarredCount(c.Request().Context(), rawContentType)
 	if err != nil {

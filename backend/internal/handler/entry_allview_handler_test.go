@@ -238,7 +238,7 @@ func TestFilterHandler_ViewCounts_AllviewNoFilter(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 }
 
-// 非法 contentType 仍返回 400（list / count / mark-read / matched-feeds）。
+// 非法 contentType 仍返回 400（list / count / mark-read / matched-feeds / starred-count / view-counts）。
 func TestAllviewEntries_InvalidContentTypeStill400(t *testing.T) {
 	t.Run("list", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
@@ -284,6 +284,28 @@ func TestAllviewEntries_InvalidContentTypeStill400(t *testing.T) {
 		c, rec := newTestContext(e, newJSONRequest(http.MethodGet, "/views/12/matched-feeds?contentType=bogus", nil))
 		setPathParams(c, map[string]string{"id": "12"})
 		require.NoError(t, h.ViewMatchedFeeds(c))
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+	})
+
+	t.Run("starred-count", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		mockService := mock.NewMockEntryService(ctrl)
+		h := handler.NewEntryHandlerHelper(mockService, nil)
+		e := newTestEcho()
+		c, rec := newTestContext(e, newJSONRequest(http.MethodGet, "/starred-count?contentType=bogus", nil))
+		require.NoError(t, h.GetStarredCount(c))
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+	})
+
+	t.Run("view-counts", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		mockService := mock.NewMockFilterService(ctrl)
+		h := handler.NewFilterHandlerHelper(mockService)
+		e := newTestEcho()
+		c, rec := newTestContext(e, newJSONRequest(http.MethodGet, "/filters/view-counts?contentType=bogus", nil))
+		require.NoError(t, h.ViewCounts(c))
 		require.Equal(t, http.StatusBadRequest, rec.Code)
 	})
 }
