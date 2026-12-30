@@ -792,19 +792,19 @@ export function searchPluginMarket(query: string): Promise<MarketPlugin[]> {
 }
 
 /**
+ * 市场安装 / 更新的请求超时：后端定位 registry 最坏约 24s（冷缓存逐候选），
+ * 加上下载总预算 50s（见 plugin_market.go 的 pluginDownloadAttemptTimeout / TotalTimeout），
+ * 前端给 120s 兜底，确保拿到后端返回的可读失败原因，而不是先被默认 30s 超时掐断。
+ */
+const MARKET_INSTALL_TIMEOUT_MS = 120_000;
+
+/**
  * 从市场安装（或更新）一个插件：后端下载当前平台包 → 校验 sha256 → 安装。
  * 与上传一样回整份插件清单，页面直接 setState。
  *
  * `source` 为条目所属 registry 地址（链接化成员 / 第三方来源）：非空时后端只拉取该
  * registry 定位条目；缺省保持旧的按 id 安装行为（兼容旧调用 / 测试）。
  */
-/**
- * 市场安装 / 更新的请求超时：后端下载单个候选包最长 25s、总预算 50s
- * （见 plugin_market.go 的 pluginDownloadAttemptTimeout），前端要比它长，
- * 才能拿到后端返回的可读失败原因，而不是先被 30s 兜底超时掐断。
- */
-const MARKET_INSTALL_TIMEOUT_MS = 70_000;
-
 export function installFromMarket(
   id: string,
   version?: string,

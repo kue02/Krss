@@ -100,8 +100,11 @@ func isSignatureExemptTier(tier string) bool {
 var (
 	ErrPluginMarketUnavailable = errors.New("插件市场不可用")
 	ErrPluginMarketNotFound    = errors.New("市场里没有这个插件")
-	ErrPluginMarketNoPlatform  = errors.New("没有当前平台的安装包")
-	ErrPluginMarketChecksum    = errors.New("插件包校验失败")
+	// ErrPluginMarketNotPublished 作者尚未发布这个版本的安装包（官方下载地址明确 404/410）。
+	// 同时包裹 ErrPluginMarketUnavailable 兼容既有调用方，handler 单独映射 404 而非 502。
+	ErrPluginMarketNotPublished = errors.New("该插件尚未发布（安装包下载地址返回 404），等作者发布这个版本后才能安装")
+	ErrPluginMarketNoPlatform   = errors.New("没有当前平台的安装包")
+	ErrPluginMarketChecksum     = errors.New("插件包校验失败")
 	// ErrPluginMarketNotInstallable 插件包条目不能当作单个插件直接安装（需打开插件包选择成员）。
 	ErrPluginMarketNotInstallable = errors.New("该插件暂不支持一键安装")
 	// ErrPluginBundleInvalid 插件包清单不合法（id/成员为空、字段越界等）。
@@ -599,10 +602,13 @@ func FetchPluginMarkets(ctx context.Context, client *http.Client, urls []string)
 	return out, nil
 }
 
-// 下载插件包的单候选 / 总预算：直连 GitHub 与不可用镜像经常「挂着不动」，
+// 下载插件包的单候选「无进展」超时 / 总预算：直连 GitHub 与不可用镜像经常「挂着不动」，
 // 不能让安装请求一直等到反向代理（Cloudflare Tunnel 等）100 秒先超时返回 502 HTML。
+// 单候选超时只看有没有进展（建连 / 等响应头 / 等下一段 body 字节），body 持续有数据就续期，
+// 大包在慢速链路上只要总耗时不超过 50s 仍可装完；连续 12s 完全没进展才放弃该候选，
+// 这样直连挂住时还能把剩余约 38s 留给镜像。
 var (
-	pluginDownloadAttemptTimeout = 25 * time.Second
+	pluginDownloadAttemptTimeout = 12 * time.Second
 	pluginDownloadTotalTimeout   = 50 * time.Second
 )
 
@@ -629,7 +635,6 @@ func downloadAndVerify(ctx context.Context, client *http.Client, platform Market
 	}
 	// 官方地址在前，失败再按镜像前缀逐个重试；每个候选都要过 sha256（有的话）。
 	var (
-		sawNotFound bool
 		sawTimeout  bool
 		sawStatus   int
 		checksumErr string
@@ -643,17 +648,30 @@ func downloadAndVerify(ctx context.Context, client *http.Client, platform Market
 			}
 			break
 		}
-		attemptCtx, cancel := context.WithTimeout(downloadCtx, pluginDownloadAttemptTimeout)
+		// 单候选预算用「无进展超时」：timer 到点取消 attemptCtx；body 每次读到字节就重置 timer。
+		attemptCtx, cancelAttempt := context.WithCancelCause(downloadCtx)
+		var idleTimer *time.Timer
+		if pluginDownloadAttemptTimeout > 0 {
+			idleTimer = time.AfterFunc(pluginDownloadAttemptTimeout, func() {
+				cancelAttempt(context.DeadlineExceeded)
+			})
+		}
+		stopAttempt := func() {
+			if idleTimer != nil {
+				idleTimer.Stop()
+			}
+			cancelAttempt(nil)
+		}
 		req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, u, nil)
 		if err != nil {
-			cancel()
+			stopAttempt()
 			networkErr = "下载地址不合法"
 			continue
 		}
 		resp, err := client.Do(req)
 		if err != nil {
 			timedOut := isDownloadTimeout(attemptCtx, err)
-			cancel()
+			stopAttempt()
 			if timedOut {
 				sawTimeout = true
 			} else if ctx.Err() == nil {
@@ -664,14 +682,16 @@ func downloadAndVerify(ctx context.Context, client *http.Client, platform Market
 		if resp.StatusCode != http.StatusOK {
 			status := resp.StatusCode
 			_ = resp.Body.Close()
-			cancel()
+			stopAttempt()
 			if status == http.StatusNotFound || status == http.StatusGone {
-				sawNotFound = true
-				// 官方地址明确 404 = 发布包根本不存在，镜像只是代理同一个 GitHub 地址，
+				// 官方地址明确 404/410 = 发布包根本不存在，镜像只是代理同一个 GitHub 地址，
 				// 不必再等镜像（免得镜像挂住拖到反向代理超时）。
 				if idx == 0 {
-					return nil, fmt.Errorf("%w: 该插件尚未发布（安装包下载地址返回 404），等作者发布这个版本后才能安装", ErrPluginMarketUnavailable)
+					return nil, fmt.Errorf("%w: %w", ErrPluginMarketUnavailable, ErrPluginMarketNotPublished)
 				}
+				// 镜像返回 404 不能说明插件未发布（可能是镜像路径/缓存问题），只记作普通失败，
+				// 最终文案优先报真正的超时 / 5xx，避免把直连超时误报成「尚未发布」。
+				networkErr = fmt.Sprintf("下载地址返回 HTTP %d", status)
 			} else if status >= 500 {
 				sawStatus = status
 			} else {
@@ -679,10 +699,18 @@ func downloadAndVerify(ctx context.Context, client *http.Client, platform Market
 			}
 			continue
 		}
-		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, marketPlatformMaxBytes+1))
+		body := io.LimitReader(resp.Body, marketPlatformMaxBytes+1)
+		if idleTimer != nil {
+			body = &resetOnReadReader{
+				r:       body,
+				timer:   idleTimer,
+				timeout: pluginDownloadAttemptTimeout,
+			}
+		}
+		raw, readErr := io.ReadAll(body)
 		_ = resp.Body.Close()
 		readTimedOut := readErr != nil && isDownloadTimeout(attemptCtx, readErr)
-		cancel()
+		stopAttempt()
 		if readErr != nil {
 			if readTimedOut {
 				sawTimeout = true
@@ -710,10 +738,8 @@ func downloadAndVerify(ctx context.Context, client *http.Client, platform Market
 	if tooLargeErr != "" {
 		return nil, fmt.Errorf("%w: %s", ErrPluginPackageInvalid, tooLargeErr)
 	}
-	// 优先给出最有信息量的原因：404 = 作者还没发布这个版本；超时 / 5xx = 下载源不可用。
+	// 优先给出最有信息量的原因：超时 / 5xx = 下载源不可用；官方 404 已在上面的循环里立即返回。
 	switch {
-	case sawNotFound:
-		return nil, fmt.Errorf("%w: 该插件尚未发布（安装包下载地址返回 404），等作者发布这个版本后才能安装", ErrPluginMarketUnavailable)
 	case sawTimeout:
 		return nil, fmt.Errorf("%w: 下载插件包超时，请检查网络或代理后重试", ErrPluginMarketUnavailable)
 	case sawStatus != 0:
@@ -725,9 +751,26 @@ func downloadAndVerify(ctx context.Context, client *http.Client, platform Market
 	}
 }
 
-// isDownloadTimeout 判断单次下载失败是否超时（请求超时或单候选预算用尽）。
+// resetOnReadReader 每次从上游读到字节就重置无进展定时器，避免大包慢速下载被单次固定超时误杀。
+type resetOnReadReader struct {
+	r       io.Reader
+	timer   *time.Timer
+	timeout time.Duration
+}
+
+func (rr *resetOnReadReader) Read(p []byte) (int, error) {
+	n, err := rr.r.Read(p)
+	if n > 0 && rr.timer != nil && rr.timeout > 0 {
+		rr.timer.Reset(rr.timeout)
+	}
+	return n, err
+}
+
+// isDownloadTimeout 判断单次下载失败是否超时（请求超时 / 无进展定时器到点 / 总预算用尽）。
 func isDownloadTimeout(attemptCtx context.Context, err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(attemptCtx.Err(), context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(attemptCtx.Err(), context.DeadlineExceeded) ||
+		errors.Is(context.Cause(attemptCtx), context.DeadlineExceeded) {
 		return true
 	}
 	var netErr net.Error
