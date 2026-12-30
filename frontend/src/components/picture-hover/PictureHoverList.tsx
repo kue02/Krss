@@ -6,11 +6,11 @@ import { formatRelativeTime } from "@/lib/date-utils";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { useAISettings } from "@/hooks/useAISettings";
 import { useTranslationStore } from "@/stores/translation-store";
-import { apiUrl } from "@/lib/server-url";
 import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
+import { FeedIconBadges } from "@/components/feed/FeedIconBadges";
 import type { Entry, Feed } from "@/types/api";
 import "./picture-hover.css";
 
@@ -108,8 +108,16 @@ export function PictureHoverList({
           /* 29-3：第一张保留做回退（单图行与原来一字一致），全部图走 imageSrcs */
           imageSrc: images[0] ?? "",
           imageSrcs: images,
-          // 沿用项目里 `/icons/<iconPath>` 的取法（上游没有这个字段）
-          iconSrc: feed?.iconPath ? apiUrl(`/icons/${feed.iconPath}`) : undefined,
+          /* 来源图标走角标组件（自带图标失败兜底），与图片网格行同一套 */
+          iconNode: feed ? (
+            <FeedIconBadges
+              feed={feed}
+              placement="entry"
+              size={16}
+              contentType={feed.type ?? "picture"}
+              className="flex-none"
+            />
+          ) : undefined,
         };
       }),
     [items, t, targetLanguage, translationsData],
