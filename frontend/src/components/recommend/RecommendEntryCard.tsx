@@ -36,6 +36,8 @@ interface RecommendEntryCardProps {
   onPodcastPlay?: (entry: Entry, feed?: Feed) => void;
   /** 是否显示「感兴趣 / 不感兴趣」反馈按钮；默认显示（推荐流可整体关闭） */
   showFeedback?: boolean;
+  /** 当前混排视图（recommended | allview），供通知/图片卡片解析各自的已读判定。 */
+  mixedView?: "recommended" | "allview";
 }
 
 /** 按条目所属订阅的内容类型，选用该类型在各自视图里的原生条目样式。 */
@@ -76,6 +78,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
   podcastProgress,
   onPodcastPlay,
   showFeedback = true,
+  mixedView = "recommended",
 }: RecommendEntryCardProps) {
   const kind = recommendEntryKind(feed);
 
@@ -118,6 +121,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
           onMarkAboveEntry={onMarkAboveEntry}
           onLongPress={onLongPress}
           showFeedback={showFeedback}
+          view={mixedView}
         />
       );
     case "video":
@@ -153,6 +157,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
           onMarkAboveEntry={onMarkAboveEntry}
           onLongPress={onLongPress}
           showFeedback={showFeedback}
+          view={mixedView}
         />
       );
     case "podcast":

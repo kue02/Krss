@@ -957,7 +957,7 @@ export function EntryList({
    */
   const useVirtualList =
     !inlineNoVirtual &&
-    (contentType === "article" || isSocialView);
+    (contentType === "article" || isSocialView || isAllView);
   /**
    * 虚拟列表（文章 / 社媒）必须 `overflow-anchor:none` + JS 补「头部插入」：
    * 行是按 `estimateSize` 绝对定位的（社媒用 `transform: translateY(start)`），
@@ -1362,12 +1362,15 @@ export function EntryList({
     scrollKey,
     containerRef,
     entries,
-    /* 社交卡片变高，按 600px 估；Inoreader 列表是固定 42px 单行档；其余卡片档 148px */
-    estimateSize: isSocialView
-      ? VIRTUAL_SOCIAL_ESTIMATE_PX
-      : isArticlePlain
-        ? VIRTUAL_PLAIN_ROW_ESTIMATE_PX
-        : undefined,
+    /* 社交卡片变高，按 600px 估；Inoreader 列表是固定 42px 单行档；其余卡片档 148px；
+       全部视图混排卡片（图/视频/通知/社媒混杂）变高且无界，首屏按 360px 估，实测回填。 */
+    estimateSize: isAllView
+      ? 360
+      : isSocialView
+        ? VIRTUAL_SOCIAL_ESTIMATE_PX
+        : isArticlePlain
+          ? VIRTUAL_PLAIN_ROW_ESTIMATE_PX
+          : undefined,
   });
   // 供键盘 j/k 的 revealEntry 使用（把被虚拟化卸载的选中行滚回来）。
   useEffect(() => {
@@ -2169,6 +2172,7 @@ export function EntryList({
           onLongPress={handleEntryLongPress}
           isMobile={isMobile}
           showFeedback={isRecommendedView}
+          mixedView={isAllView ? "allview" : "recommended"}
           articleExpandLong={expandLongByView?.article ?? false}
           socialExpandLong={expandLongByView?.social ?? false}
           pictureMultiStack={recommendPictureMultiStack}
@@ -2523,8 +2527,21 @@ export function EntryList({
                   className="w-full py-1"
                   data-testid="recommend-mixed-stream"
                 >
-                  {entries.map((entry, index) =>
-                    renderRecommendRow(entry, index, false),
+                  {useVirtualList ? (
+                    /* 全部视图承载无界全量条目：接整列虚拟容器，只挂可视行 + overscan，
+                       行高由 VirtualRow 实测回填（与文章 / 社媒同一条虚拟化路径）。 */
+                    <VirtualizedArticleList
+                      virtualList={virtualList}
+                      entries={entries}
+                      disableTransform={inlineActive}
+                      renderItem={(entry, index) =>
+                        renderRecommendRow(entry, index, true)
+                      }
+                    />
+                  ) : (
+                    entries.map((entry, index) =>
+                      renderRecommendRow(entry, index, false),
+                    )
                   )}
                 </div>
               ) : isArticlePlain ? (

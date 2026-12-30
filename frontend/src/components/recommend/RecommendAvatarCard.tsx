@@ -36,6 +36,7 @@ interface RecommendAvatarCardRootProps
   extends Omit<React.HTMLAttributes<HTMLDivElement>, "className" | "children"> {
   className?: string;
   "data-testid"?: string;
+  "data-entry-id"?: string;
   "data-entry-card"?: "";
   "data-layout"?: "grid" | "list";
   "data-pull-row"?: "";

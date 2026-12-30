@@ -679,6 +679,36 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
     fireEvent.click(document.querySelector("[data-entry-id='n1']")!);
     expect(markAsReadMutate).not.toHaveBeenCalled();
   });
+
+  it("全部视图使用自己的已读判定： recommended=clickOnly 而 allview=manual 时点开不标已读", () => {
+    uiState.readDecisionByView = {
+      recommended: "clickOnly",
+      allview: "manual",
+    };
+    renderCard({ view: "allview" });
+    fireEvent.click(document.querySelector("[data-entry-id='n1']")!);
+    expect(markAsReadMutate).not.toHaveBeenCalled();
+  });
+
+  it("全部视图选跟随所属视图：内嵌通知按通知视图口径标已读", () => {
+    const restore = stubClippedBody();
+    try {
+      uiState.readDecisionByView = {
+        recommended: "manual",
+        allview: "followEntryView",
+        notification: "clickOnly",
+      };
+      renderCard({ view: "allview" });
+      fireEvent.click(document.querySelector("[data-entry-id='n1']")!);
+      expect(markAsReadMutate).toHaveBeenCalledWith({
+        id: "n1",
+        read: true,
+        skipInvalidate: true,
+      });
+    } finally {
+      restore();
+    }
+  });
 });
 
 // 以下旧用例（拖高手柄 / 长贴自动展开）随旧样式一起移除：新样式展开正文无固定高度，也没有「长贴自动展开」。

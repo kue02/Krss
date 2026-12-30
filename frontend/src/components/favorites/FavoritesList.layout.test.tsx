@@ -5,6 +5,8 @@ import type { FavoriteItem } from "@/types/favorites";
 const mockState = vi.hoisted(() => ({
   data: null as unknown,
   layout: "list" as "list" | "mixed",
+  hasNextPage: false,
+  fetchNextPage: vi.fn(async () => {}),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -42,8 +44,8 @@ vi.mock("@/hooks/useFavorites", () => ({
     isError: false,
     error: null,
     refetch: vi.fn(async () => {}),
-    fetchNextPage: vi.fn(),
-    hasNextPage: false,
+    fetchNextPage: mockState.fetchNextPage,
+    hasNextPage: mockState.hasNextPage,
     isFetchingNextPage: false,
   }),
   useFavoriteStatus: () => ({ data: { sources: [] } }),
@@ -89,7 +91,20 @@ function setItems(items: FavoriteItem[]) {
 
 describe("FavoritesList · 收藏布局", () => {
   beforeEach(() => {
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+        takeRecords() {
+          return [];
+        }
+      },
+    );
     mockState.layout = "list";
+    mockState.hasNextPage = false;
+    mockState.fetchNextPage.mockClear();
     setItems([makeItem("1"), makeItem("2")]);
   });
 
@@ -117,5 +132,35 @@ describe("FavoritesList · 收藏布局", () => {
     expect(screen.getByTestId("favorite-mixed-stream")).toBeTruthy();
     expect(screen.getAllByTestId("favorite-mixed-card")).toHaveLength(2);
     expect(screen.queryByTestId("favorite-card")).toBeNull();
+  });
+
+  it("favoritesLayout=mixed 空收藏：仍走既有空态，不渲染混合流", () => {
+    mockState.layout = "mixed";
+    setItems([]);
+    render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("favorites-empty")).toBeTruthy();
+    expect(screen.queryByTestId("favorite-mixed-stream")).toBeNull();
+  });
+
+  it("favoritesLayout=mixed 加载更多：底部按钮与列表态共用，点击调用 fetchNextPage", () => {
+    mockState.layout = "mixed";
+    mockState.hasNextPage = true;
+    render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("favorite-mixed-stream")).toBeTruthy();
+    const loadMore = screen.getByRole("button", { name: "favorites.load_more" });
+    loadMore.click();
+    expect(mockState.fetchNextPage).toHaveBeenCalledTimes(1);
   });
 });
