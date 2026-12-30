@@ -97,6 +97,45 @@ func (mr *MockpluginMarketIconProviderMockRecorder) FetchPluginMarketIcon(ctx, i
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchPluginMarketIcon", reflect.TypeOf((*MockpluginMarketIconProvider)(nil).FetchPluginMarketIcon), ctx, id)
 }
 
+// MockpluginBadgeIconFileProvider is a mock of pluginBadgeIconFileProvider interface.
+type MockpluginBadgeIconFileProvider struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginBadgeIconFileProviderMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginBadgeIconFileProviderMockRecorder is the mock recorder for MockpluginBadgeIconFileProvider.
+type MockpluginBadgeIconFileProviderMockRecorder struct {
+	mock *MockpluginBadgeIconFileProvider
+}
+
+// NewMockpluginBadgeIconFileProvider creates a new mock instance.
+func NewMockpluginBadgeIconFileProvider(ctrl *gomock.Controller) *MockpluginBadgeIconFileProvider {
+	mock := &MockpluginBadgeIconFileProvider{ctrl: ctrl}
+	mock.recorder = &MockpluginBadgeIconFileProviderMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginBadgeIconFileProvider) EXPECT() *MockpluginBadgeIconFileProviderMockRecorder {
+	return m.recorder
+}
+
+// PluginBadgeIconFile mocks base method.
+func (m *MockpluginBadgeIconFileProvider) PluginBadgeIconFile(id, badgeID string) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PluginBadgeIconFile", id, badgeID)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PluginBadgeIconFile indicates an expected call of PluginBadgeIconFile.
+func (mr *MockpluginBadgeIconFileProviderMockRecorder) PluginBadgeIconFile(id, badgeID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PluginBadgeIconFile", reflect.TypeOf((*MockpluginBadgeIconFileProvider)(nil).PluginBadgeIconFile), id, badgeID)
+}
+
 // MockpluginSizeProvider is a mock of pluginSizeProvider interface.
 type MockpluginSizeProvider struct {
 	ctrl     *gomock.Controller

@@ -59,6 +59,11 @@ type Meta struct {
 	// Events 插件在 manifest 里声明订阅的宿主事件名（见 events.go）；缺省 = 不订阅任何事件，
 	// 向后兼容。宿主只向已启用且声明了对应事件的插件投递。
 	Events []string `json:"events,omitempty"`
+	// Badges 通用「订阅图标角标」声明（manifest 的 "badges" 段，SDK 0.1.9）：每项是一个可挂到订阅头像
+	// 右下角角标栈里的徽标（id/label/description/icon；label 与 description 必填，description 用于悬浮解释）。
+	// 插件实现 FeedBadgeProvider 按订阅返回命中的徽标 id；
+	// 宿主负责把 id 规范成 "<pluginId>:<badgeId>"、解析标签图标并缓存到订阅上。
+	Badges []FeedBadgeSpec `json:"badges,omitempty"`
 	// I18n 插件自带的多语言字典（K0 · F1）：lang（zh / en）→ key → 文案。
 	// 界面贡献里用 {"$t":"key"} 引用；宿主把字典下发给前端，缺失键回落成 key 本身。
 	// 中英必须同步（契约测试会查两边的键集合是否一致）。

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { FeedAvatar } from "@/components/ui/feed-avatar";
+import { FeedBadgeCatalogIcon } from "@/components/feed/FeedBadgeCatalogIcon";
+import { buildFeedBadgeCatalog } from "@/lib/feed-badges";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { PillChoiceGroup } from "@/components/ui/pill-choice-group";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -33,6 +35,8 @@ import {
   type PluginFieldTarget,
   type R18Choice,
   type ProxyChoice,
+  type BadgeScopeChoice,
+  type BadgeVisibilityChoice,
 } from "./folder-overrides-diff";
 
 interface FolderOverridesDialogProps {
@@ -98,10 +102,12 @@ function articleModeChoiceToValue(
 function OverrideRow({
   label,
   description,
+  descriptionClassName,
   children,
 }: {
   label: string;
   description?: string;
+  descriptionClassName?: string;
   children: ReactNode;
 }) {
   return (
@@ -109,7 +115,12 @@ function OverrideRow({
       <div className="min-w-0">
         <div className={rowLabelClass}>{label}</div>
         {description && (
-          <div className="mt-0.5 max-w-[360px] text-xs leading-relaxed text-muted-foreground max-md:max-w-none">
+          <div
+            className={cn(
+              "mt-0.5 max-w-[360px] text-xs leading-relaxed text-muted-foreground max-md:max-w-none",
+              descriptionClassName,
+            )}
+          >
             {description}
           </div>
         )}
@@ -171,6 +182,11 @@ export function FolderOverridesDialog({
   const [proxyMode, setProxyMode] = useState<
     "inherit" | "proxy" | "direct" | undefined
   >(undefined);
+  const [badgeEnabled, setBadgeEnabled] = useState<AiChoice>("keep");
+  const [badgeScope, setBadgeScope] = useState<BadgeScopeChoice>("keep");
+  const [badgeVisibility, setBadgeVisibility] = useState<
+    Record<string, BadgeVisibilityChoice>
+  >({});
   const [error, setError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pluginFieldDrafts, setPluginFieldDrafts] = useState<
@@ -181,6 +197,10 @@ export function FolderOverridesDialog({
   const pluginsLoading = pluginCatalog.isLoading;
   const updateOverrides = useUpdateFeedsOverrides();
   const pending = updateOverrides.isPending;
+  const badgeCatalog = useMemo(
+    () => buildFeedBadgeCatalog(plugins, t),
+    [plugins, t],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -192,6 +212,9 @@ export function FolderOverridesDialog({
     setArticleMode("keep");
     setR18(undefined);
     setProxyMode(undefined);
+    setBadgeEnabled("keep");
+    setBadgeScope("keep");
+    setBadgeVisibility({});
     setPluginFieldDrafts({});
     setError(null);
     setConfirmOpen(false);
@@ -320,8 +343,21 @@ export function FolderOverridesDialog({
       articleMode,
       isR18: r18,
       proxyMode,
+      badgeEnabled,
+      badgeScope,
+      badgeVisibility,
     }),
-    [autoTranslate, autoSummary, qualityAutoScore, articleMode, r18, proxyMode],
+    [
+      autoTranslate,
+      autoSummary,
+      qualityAutoScore,
+      articleMode,
+      r18,
+      proxyMode,
+      badgeEnabled,
+      badgeScope,
+      badgeVisibility,
+    ],
   );
   const diff = useMemo(
     () => computeFolderOverridesDiff(feeds, selection, activePluginTargets),
@@ -357,6 +393,9 @@ export function FolderOverridesDialog({
         proxyMode,
         ...(diff.pluginUpdates.length > 0
           ? { pluginUpdates: diff.pluginUpdates }
+          : {}),
+        ...(diff.badgeUpdates.length > 0
+          ? { badgeUpdates: diff.badgeUpdates }
           : {}),
       });
       setConfirmOpen(false);
@@ -517,6 +556,84 @@ export function FolderOverridesDialog({
             ]}
           />
         </OverrideRow>
+      </section>
+      <section
+        className={cn(
+          cardClass,
+          "divide-y divide-border/50 px-3.5 py-1 md:px-4",
+        )}
+        data-testid="folder-overrides-badges"
+      >
+        <OverrideRow
+          label={t("feeds.feed_badge_override_title")}
+          description={t("feeds.feed_badge_override_hint")}
+          descriptionClassName="max-w-[288px]"
+        >
+          <PillChoiceGroup<AiChoice>
+            ariaLabel={t("feeds.feed_badge_override_title")}
+            value={badgeEnabled}
+            onChange={setBadgeEnabled}
+            options={[
+              { value: "keep", label: t("feeds.bulk_keep_unchanged") },
+              { value: "global", label: t("feeds.follow_global") },
+              { value: "on", label: t("feeds.on") },
+              { value: "off", label: t("feeds.off") },
+            ]}
+          />
+        </OverrideRow>
+        <OverrideRow label={t("feeds.feed_badge_scope_label")}>
+          <PillChoiceGroup<BadgeScopeChoice>
+            ariaLabel={t("feeds.feed_badge_scope_label")}
+            value={badgeScope}
+            onChange={setBadgeScope}
+            options={[
+              { value: "keep", label: t("feeds.bulk_keep_unchanged") },
+              { value: "global", label: t("feeds.follow_global") },
+              { value: "sidebar", label: t("feeds.feed_badge_scope_sidebar") },
+              { value: "entries", label: t("feeds.feed_badge_scope_entries") },
+              { value: "both", label: t("feeds.feed_badge_scope_both") },
+            ]}
+          />
+        </OverrideRow>
+        <div className="py-2.5">
+          <div className={rowLabelClass}>
+            {t("feeds.feed_badge_visibility_label")}
+          </div>
+          <div className="mt-2 flex flex-col gap-1.5">
+            {badgeCatalog.map((entry) => (
+              <div
+                key={entry.key}
+                data-badge-key={entry.key}
+                className="flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-secondary/70 text-muted-foreground">
+                    <FeedBadgeCatalogIcon entry={entry} />
+                  </span>
+                  <span className="truncate text-[12.5px] text-foreground">
+                    {entry.label}
+                  </span>
+                </div>
+                <PillChoiceGroup<BadgeVisibilityChoice>
+                  ariaLabel={entry.label}
+                  value={badgeVisibility[entry.key] ?? "keep"}
+                  onChange={(choice) =>
+                    setBadgeVisibility((prev) => ({
+                      ...prev,
+                      [entry.key]: choice,
+                    }))
+                  }
+                  options={[
+                    { value: "keep", label: t("feeds.bulk_keep_unchanged") },
+                    { value: "global", label: t("feeds.follow_global") },
+                    { value: "show", label: t("feeds.feed_badge_show") },
+                    { value: "hide", label: t("feeds.feed_badge_hide") },
+                  ]}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
       </section>
       <section className={cn(cardClass, "px-3.5 py-1 md:px-4")}>
         <OverrideRow label={t("proxy.override_label")}>
@@ -994,18 +1111,29 @@ export function FolderOverridesDialog({
                             ) : (
                               <>
                                 <span className="shrink-0 text-muted-foreground">
-                                  {t(fieldDiff.labelKey)}
+                                  {fieldDiff.labelKey === "feeds.feed_badge_change_visibility"
+                                    ? t(fieldDiff.labelKey, {
+                                        label:
+                                          badgeCatalog.find(
+                                            (entry) =>
+                                              entry.key ===
+                                              (fieldDiff.label ?? fieldDiff.field.replace(/^badgeVisibility:/, "")),
+                                          )?.label ??
+                                          fieldDiff.label ??
+                                          "",
+                                      })
+                                    : fieldDiff.label ?? t(fieldDiff.labelKey)}
                                   {t("feeds.folder_overrides_diff_colon")}
                                 </span>
                                 <span className="min-w-0 break-words text-muted-foreground">
-                                  {t(fieldDiff.beforeKey)}
+                                  {fieldDiff.beforeText ?? t(fieldDiff.beforeKey)}
                                 </span>
                                 <ArrowRight
                                   className="size-3 shrink-0 text-muted-foreground"
                                   aria-hidden="true"
                                 />
                                 <span className="min-w-0 break-words font-medium text-foreground">
-                                  {t(fieldDiff.afterKey)}
+                                  {fieldDiff.afterText ?? t(fieldDiff.afterKey)}
                                 </span>
                               </>
                             )}

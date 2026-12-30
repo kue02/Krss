@@ -51,6 +51,20 @@ export interface PluginCompatibility {
   issues?: PluginCompatIssue[];
 }
 
+/** 插件徽标的生命周期：persistent = 持续动态；oneshot = 一次性动态（被看过消费后沉底，有新变化再置顶） */
+export type PluginFeedBadgeLifecycle = "persistent" | "oneshot";
+
+/** 插件声明的一枚订阅图标角标（manifest badges） */
+export interface PluginFeedBadgeSpec {
+  id: string;
+  label: string;
+  description?: string;
+  /** 宿主解析后的徽标图标 URL（`/api/plugin-icons/<pluginId>/badges/<id>`）；缺省回落插件主图标 */
+  icon?: string;
+  /** 插件声明的生命周期；省略 = persistent */
+  lifecycle?: PluginFeedBadgeLifecycle;
+}
+
 export interface PluginMeta {
   id: string;
   name: string;
@@ -113,6 +127,8 @@ export interface PluginMeta {
    * 宿主只按声明做路由、渲染与约束，不写死任何具体同步源的字段名 / 语义。
    */
   sync?: SyncCapabilities;
+  /** 插件声明的订阅图标徽标（宿主按能力通用渲染） */
+  badges?: PluginFeedBadgeSpec[];
 }
 
 /** 同步源额外订阅字段的输入类型（与 SDK SyncFeedField.Type 对齐） */

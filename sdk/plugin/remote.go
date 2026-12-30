@@ -471,6 +471,8 @@ type remotePlugin struct {
 	manifestEvents []string
 	// manifestPublicRoutes 是 manifest 里声明的匿名公开路由前缀（宿主信任边界，以磁盘为准）。
 	manifestPublicRoutes []PublicRoute
+	// manifestBadges 是 manifest 里声明的通用订阅图标角标（SDK 0.1.9，以磁盘为准）。
+	manifestBadges []FeedBadgeSpec
 }
 
 // APIVersion 外部适配器自报的协议版本（供宿主注册时校验；不属于 plugin.Plugin 主契约）。
@@ -529,6 +531,12 @@ func (p *remotePlugin) WithPublicRoutes(routes []PublicRoute) *remotePlugin {
 	return p
 }
 
+// WithBadges 把 manifest 里声明的通用订阅图标角标挂到适配器上。
+func (p *remotePlugin) WithBadges(badges []FeedBadgeSpec) *remotePlugin {
+	p.manifestBadges = append([]FeedBadgeSpec(nil), badges...)
+	return p
+}
+
 // ServePublic 实现 PublicHTTPProvider：把宿主转发来的匿名公开请求送给插件进程的 /public。
 func (p *remotePlugin) ServePublic(ctx context.Context, req PublicHTTPRequest) (PublicHTTPResponse, error) {
 	return p.client.ServePublic(ctx, req)
@@ -580,6 +588,7 @@ func (p *remotePlugin) Meta() Meta {
 		Title:           p.manifestTitle,
 		PublicRoutes:    p.manifestPublicRoutes,
 		Events:          p.manifestEvents,
+		Badges:          p.manifestBadges,
 	}
 }
 
@@ -714,6 +723,34 @@ func (p *remotePlugin) FeedIconWithBadge(ctx context.Context, feed model.Feed) (
 	return FeedIconResult{Icon: out.Icon, BadgeIcon: out.BadgeIcon}, nil
 }
 
+// FeedBadges 实现 FeedBadgeProvider：把「这条订阅命中哪些 manifest.badges 徽标及其动态内容」转给插件进程。
+// 旧版插件没有 feed-badges 能力时直接返回空列表，不发 RPC。
+func (p *remotePlugin) FeedBadges(ctx context.Context, feed model.FeedBadgeContext) ([]FeedBadgeHit, error) {
+	if !p.hasCapability("feed-badges") {
+		return nil, nil
+	}
+	var out struct {
+		Badges []FeedBadgeHit `json:"badges"`
+		// 兼容旧 SDK 返回的 badgeIds：只有新版返回 badges 为空时才回落，防止混装老插件进程时丢徽标。
+		BadgeIDs []string `json:"badgeIds"`
+		Error    string   `json:"error"`
+	}
+	if err := p.client.do(ctx, http.MethodPost, RouteFeedBadges, map[string]any{"feed": feed}, &out); err != nil {
+		return nil, err
+	}
+	if out.Error != "" {
+		return nil, errors.New(out.Error)
+	}
+	if len(out.Badges) == 0 && len(out.BadgeIDs) > 0 {
+		hits := make([]FeedBadgeHit, 0, len(out.BadgeIDs))
+		for _, id := range out.BadgeIDs {
+			hits = append(hits, FeedBadgeHit{ID: id})
+		}
+		return hits, nil
+	}
+	return out.Badges, nil
+}
+
 // MatchReadability 实现 ReadabilityExtractor：命中判定走插件进程（未声明能力直接 false，不发 RPC）。
 func (p *remotePlugin) MatchReadability(ctx context.Context, u *url.URL) bool {
 	if !p.hasCapability("readability") {
@@ -840,6 +877,15 @@ func AttachEvents(p Plugin, events []string) Plugin {
 func AttachPublicRoutes(p Plugin, routes []PublicRoute) Plugin {
 	if remote, ok := p.(*remotePlugin); ok {
 		return remote.WithPublicRoutes(routes)
+	}
+	return p
+}
+
+// AttachBadges 给外部插件适配器挂上 manifest 里声明的通用订阅图标角标（宿主信任边界以磁盘为准）。
+// 非外部插件原样返回，不影响。
+func AttachBadges(p Plugin, badges []FeedBadgeSpec) Plugin {
+	if remote, ok := p.(*remotePlugin); ok {
+		return remote.WithBadges(badges)
 	}
 	return p
 }

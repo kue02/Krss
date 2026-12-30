@@ -30,6 +30,7 @@ ProxyDomainMemoryItem,
   FeedStats,
   SyncSourceAddPolicy,
   FeedArticleMode,
+  FeedIconBadgeOverrides,
 } from "@/types/api";
 import {
   LS_KEYS,
@@ -675,6 +676,17 @@ export async function updateFeedAI(
   return request<Feed>(`/api/feeds/${id}/ai`, {
     method: "PATCH",
     body: JSON.stringify(payload),
+  });
+}
+
+/** 订阅级图标角标覆盖（传 null 恢复跟随全局） */
+export async function updateFeedIconBadgeOverrides(
+  id: string,
+  overrides: FeedIconBadgeOverrides | null,
+): Promise<Feed> {
+  return request<Feed>(`/api/feeds/${id}/icon-badge-overrides`, {
+    method: "PATCH",
+    body: JSON.stringify({ overrides }),
   });
 }
 

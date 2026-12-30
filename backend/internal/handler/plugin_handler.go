@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -176,6 +178,7 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 // 不能带 Authorization 头。只暴露图标字节，不暴露插件数据 / 设置 / 动作。
 func (h *PluginHandler) RegisterPublicRoutes(g *echo.Group) {
 	g.GET("/plugin-icons/:id", h.GetPluginIcon)
+	g.GET("/plugin-icons/:id/badges/:badge", h.GetPluginBadgeIcon)
 }
 
 type pluginIconAssetProvider interface {
@@ -191,6 +194,53 @@ func pluginIconHeaders(contentType string, h *echo.Response) {
 		// 用 CSP 禁掉脚本 / 外链，避免恶意插件借图标页偷宿主登录态。
 		h.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
 	}
+}
+
+type pluginBadgeIconFileProvider interface {
+	PluginBadgeIconFile(id, badgeID string) (string, error)
+}
+
+var pluginIconTypes = map[string]string{
+	".svg":  "image/svg+xml",
+	".png":  "image/png",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".webp": "image/webp",
+	".gif":  "image/gif",
+	".ico":  "image/x-icon",
+	".avif": "image/avif",
+}
+
+// GetPluginBadgeIcon 通用订阅图标角标（manifest.badges[].icon）的公开只读图标资源。
+func (h *PluginHandler) GetPluginBadgeIcon(c echo.Context) error {
+	provider, ok := h.service.(pluginBadgeIconFileProvider)
+	if !ok {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	return servePluginIconFile(c, func() (string, error) {
+		return provider.PluginBadgeIconFile(c.Param("id"), c.Param("badge"))
+	})
+}
+
+func servePluginIconFile(c echo.Context, resolve func() (string, error)) error {
+	path, err := resolve()
+	if err != nil {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 2<<20 {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	contentType, ok := pluginIconTypes[strings.ToLower(filepath.Ext(path))]
+	if !ok {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	pluginIconHeaders(contentType, c.Response())
+	return c.Blob(http.StatusOK, contentType, data)
 }
 
 func (h *PluginHandler) GetPluginIcon(c echo.Context) error {
@@ -273,6 +323,8 @@ type pluginCatalogItem struct {
 	Permissions []string `json:"permissions,omitempty"`
 	// Sync 同步源通用订阅能力声明（manifest "sync" 段）：订阅写操作、额外字段、文件夹约束、新增路由。
 	Sync *plugin.SyncCapabilities `json:"sync,omitempty"`
+	// Badges 通用订阅图标角标声明（manifest "badges" 段）：设置页统一列表据此列出插件徽标。
+	Badges []plugin.FeedBadgeSpec `json:"badges,omitempty"`
 	// Size 外部插件目录静态占用（字节，不含 .home / tmp / 日志 / socket）；内置插件缺省。
 	Size int64 `json:"size,omitempty"`
 	// SDKVersion / MinHostVersion 插件声明的 SDK 与最低宿主版本要求（缺省 = 不限）。
@@ -307,6 +359,7 @@ func toCatalogItems(items []plugin.CatalogItem) []pluginCatalogItem {
 			Settings:        item.Settings,
 			Permissions:     item.Permissions,
 			Sync:            item.Sync,
+			Badges:          item.Badges,
 			SDKVersion:      item.SDKVersion,
 			MinHostVersion:  item.MinHostVersion,
 			Compatibility:   service.CheckPluginCompatibility(item.SDKVersion, item.MinHostVersion),
