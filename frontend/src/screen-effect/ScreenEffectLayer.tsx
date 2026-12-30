@@ -9,13 +9,16 @@
  *     无法与整页内容混合；
  *   - 各层 `position: fixed; inset: 0; pointer-events: none; aria-hidden: true`，
  *     不挡任何交互；
- *   - z-index 100020–100023，盖过 HeroUI Modal（100000）/ Toast（100010）/ 其它弹层（100003）；
+ *   - z-index 取 `HOST_LAYER_SLOTS`：灰度 100020 → 纸纹 100021 →（浮层槽 100022）→ 染色 100030 → 压暗 100031，
+ *     盖过 HeroUI Modal（100000）/ Toast（100010）/ 其它弹层（100003）；纸纹与染色之间留出的
+ *     通用浮层槽让插件模态框能保持本色（见 `@/lib/layer-slots`）；
  *   - 无任何可见效果时返回 null，不渲染节点。
  */
 import { useMemo } from "react";
 import { createPortal } from "react-dom";
 import type { CSSProperties, ReactNode } from "react";
 import { useUISettingKey } from "@/hooks/useUISettings";
+import { HOST_LAYER_SLOTS } from "@/lib/layer-slots";
 import { getGrainDataURL } from "./grain";
 import {
   isScreenEffectVisible,
@@ -65,7 +68,7 @@ export function ScreenEffectLayer(): ReactNode {
       <EffectLayer
         key="grayscale"
         name="grayscale"
-        zIndex={100020}
+        zIndex={HOST_LAYER_SLOTS.screenGrayscale}
         style={{
           backdropFilter: "grayscale(1)",
           WebkitBackdropFilter: "grayscale(1)",
@@ -81,7 +84,7 @@ export function ScreenEffectLayer(): ReactNode {
       <EffectLayer
         key="grain"
         name="grain"
-        zIndex={100021}
+        zIndex={HOST_LAYER_SLOTS.screenGrain}
         style={{
           backgroundImage: `url(${grainURL})`,
           backgroundRepeat: "repeat",
@@ -99,7 +102,7 @@ export function ScreenEffectLayer(): ReactNode {
       <EffectLayer
         key="tint"
         name="tint"
-        zIndex={100022}
+        zIndex={HOST_LAYER_SLOTS.screenTint}
         style={{
           backgroundColor: tintColor,
           mixBlendMode: "multiply",
@@ -115,7 +118,7 @@ export function ScreenEffectLayer(): ReactNode {
       <EffectLayer
         key="dim"
         name="dim"
-        zIndex={100023}
+        zIndex={HOST_LAYER_SLOTS.screenDim}
         style={{
           backgroundColor: "#000",
           opacity: dimOpacity,
