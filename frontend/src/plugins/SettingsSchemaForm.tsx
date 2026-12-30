@@ -25,6 +25,7 @@ import { CredentialField } from "./CredentialField";
 import { ActionResultView, parseActionResult } from "./action-result";
 import { QrLoginModal } from "./QrLoginModal";
 import { credentialSiteName } from "./credential-display";
+import { pluginHasCredentialAccess } from "./permissions";
 import { PLUGIN_MASKED_VALUE } from "./types";
 import type {
   ActionResponse,
@@ -99,15 +100,16 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
     const base = normalizeSettings({
       schema: plugin.schema,
       sections: plugin.sections,
-      credentialSites: (plugin.permissions ?? []).includes("credentials") ? plugin.credentialSites : [],
+      credentialSites: pluginHasCredentialAccess(plugin) ? plugin.credentialSites : [],
       credentialLabels: labels,
     });
     if (!plugin.schema) return base;
 
     // 新规则（统一站点凭证库）：宿主从 network.hosts / credentialSiteFrom 推导出的站点，
     // 即使插件没有在 schema 里手写 type:"credential" 字段，也要在设置页自动出现站点凭证区。
-    // 插件没申请 credentials 权限时既不能读也不能写凭证库，不生成空壳区域（显式 credential 字段仍按原逻辑报错）。
-    const hasCredentialPermission = (plugin.permissions ?? []).includes("credentials");
+    // 插件不能访问凭证库时（非内置且未申请 credentials 权限）不生成空壳区域
+    //（显式 credential 字段仍按原逻辑报错）。
+    const hasCredentialPermission = pluginHasCredentialAccess(plugin);
     const credentialSites = hasCredentialPermission ? plugin.credentialSites ?? [] : [];
     const coveredSites = new Set<string>();
     for (const group of base.groups) {
@@ -151,14 +153,14 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
     return { ...base, groups: [...base.groups, ...extraGroups] };
   }, [plugin, t]);
 
-  // 只有声明 credentials 权限，或 schema 里显式带 credential 字段（旧插件漏声明时需要展示
-  // 明确权限错误）才请求凭证接口；其余插件不碰 /credentials，避免每次打开设置都打 403。
+  // 只有可访问凭证库（内置或声明 credentials 权限），或 schema 里显式带 credential 字段
+  //（旧插件漏声明时需要展示明确权限错误）才请求凭证接口；其余插件不碰 /credentials，避免每次打开设置都打 403。
   const needsCredentialBundle = useMemo(() => {
-    if ((plugin.permissions ?? []).includes("credentials")) return true;
+    if (pluginHasCredentialAccess(plugin)) return true;
     return schema.groups.some((group) =>
       (group.fields ?? []).some((field) => field.type === "credential"),
     );
-  }, [plugin.permissions, schema]);
+  }, [plugin, schema]);
 
   const [values, setValues] = useState<Values>({});
   // 凭证输入框只存「本次新粘贴的值」：已保存的明文绝不在表单里回显，避免把凭证库 cookie 摊在 DOM。

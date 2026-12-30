@@ -68,6 +68,7 @@ import {
   resolveBundleMembers,
   type BundleMemberResolution,
 } from "@/plugins/bundle";
+import { pluginHasCredentialAccess } from "@/plugins/permissions";
 import {
   describePluginPermission,
   emptyGrants,
@@ -633,6 +634,7 @@ function CredentialSitesForm({ plugin }: { plugin: PluginMeta }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [initial, setInitial] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{
     kind: "ok" | "error";
@@ -642,6 +644,7 @@ function CredentialSitesForm({ plugin }: { plugin: PluginMeta }) {
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    setLoadError("");
     fetchPluginCredentials(plugin.id)
       .then((loaded) => {
         if (!alive) return;
@@ -650,8 +653,10 @@ function CredentialSitesForm({ plugin }: { plugin: PluginMeta }) {
         setValues(next);
         setInitial(next);
       })
-      .catch(() => {
-        // 读不出来就给空表单
+      .catch((error) => {
+        // 没权限 / 未授权时显示明确原因，而不是给用户一个看起来能填的空表单。
+        if (!alive) return;
+        setLoadError(error instanceof Error ? error.message : String(error));
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -677,6 +682,7 @@ function CredentialSitesForm({ plugin }: { plugin: PluginMeta }) {
       for (const site of sites) next[site] = latest?.[site]?.cookie ?? values[site] ?? "";
       setValues(next);
       setInitial(next);
+      setLoadError("");
       setMessage({ kind: "ok", text: t("plugins.settings_saved") });
     } catch (error) {
       setMessage({
@@ -699,6 +705,14 @@ function CredentialSitesForm({ plugin }: { plugin: PluginMeta }) {
       <p className="text-[11px] leading-relaxed text-muted-foreground">
         {t("plugins.credential_hint")}
       </p>
+      {loadError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs leading-relaxed text-destructive"
+        >
+          {loadError}
+        </div>
+      )}
       <div className="grid gap-2.5">
         {sites.map((site) => (
           <PluginFieldControl
@@ -970,11 +984,11 @@ function PluginSettingsPanel({ plugin }: { plugin: PluginMeta }) {
   const hasPanels = contributions.some(
     (item) => item.plugin === plugin.id && item.panel && item.action && !item.op,
   );
-  // 与 SettingsSchemaForm 同口径：未声明 credentials 权限的插件不能读写凭证库，
-  // 即使后端带了推导站点也不渲染站点凭证区，避免旧插件路径请求 /credentials 撞 403。
+  // 与 SettingsSchemaForm / 后端 requireCredentialAccess 同口径：内置插件视为已获全部能力，
+  // 外部插件必须声明 credentials 权限；不能访问凭证库的插件即使带了推导站点也不渲染站点凭证区，
+  // 避免旧插件路径请求 /credentials 撞 403。
   const hasCredentialSites =
-    (plugin.permissions ?? []).includes("credentials") &&
-    (plugin.credentialSites ?? []).length > 0;
+    pluginHasCredentialAccess(plugin) && (plugin.credentialSites ?? []).length > 0;
   if (!hasManifestSections && !hasPages && !hasPanels && !hasCredentialSites) return null;
 
   return (
