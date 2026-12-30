@@ -149,7 +149,7 @@ function PluginTierBadges({ tier, reviewed }: { tier?: string; reviewed?: boolea
         variant="tertiary"
         className="border border-border text-muted-foreground"
       >
-        {TierIcon ? <TierIcon aria-hidden className="h-3.5 w-3.5" /> : null}
+        {TierIcon ? <TierIcon aria-hidden className="h-3.5 w-3.5 shrink-0" /> : null}
         {t(meta.labelKey)}
       </Chip>
       {normalized === "community" && (
@@ -159,9 +159,9 @@ function PluginTierBadges({ tier, reviewed }: { tier?: string; reviewed?: boolea
           className="border border-border text-muted-foreground"
         >
           {reviewed ? (
-            <ShieldCheck aria-hidden className="h-3.5 w-3.5" />
+            <ShieldCheck aria-hidden className="h-3.5 w-3.5 shrink-0" />
           ) : (
-            <ShieldAlert aria-hidden className="h-3.5 w-3.5" />
+            <ShieldAlert aria-hidden className="h-3.5 w-3.5 shrink-0" />
           )}
           {t(reviewed ? "plugins.tier_reviewed" : "plugins.tier_unreviewed")}
         </Chip>
@@ -461,8 +461,24 @@ function bundleMemberKey(res: BundleMemberResolution): string {
 }
 
 /**
+ * 市场条目的可显示图标：本机已装图标优先；其次走宿主代理的市场图标（registry 的 iconUrl）；
+ * 最后才退回旧 icon 字段（PluginLogo 对非宿主 URL 会自动回落默认 Puzzle）。
+ * 插件包成员条目和后端解析出来的市场条目都带 iconUrl，不能直接拿 icon（那是包内相对文件名
+ * 如 icon.svg，PluginLogo 认不出会一律显示默认图标）。
+ */
+function marketEntryIcon(
+  item: MarketPlugin | null | undefined,
+  localIcon?: string,
+): string | undefined {
+  if (localIcon) return localIcon;
+  if (!item) return undefined;
+  return item.iconUrl ? marketPluginIconURL(item.id) : item.icon;
+}
+
+/**
  * 插件包卡片左侧：成员插件图标按 2×2 拼在一个 32px 图标位里（最多 4 个）—— 与插件行的图标位
  * 等宽对齐，像一叠插页而非溢出盖住标题；成员为空（例如加载失败）时回落 FolderOpen。
+ * 2×2 每枚 14px（与官方徽章图标同尺寸），整组 30px 在 32px 图标位里居中。
  */
 function BundleMemberStack({
   resolutions,
@@ -472,14 +488,14 @@ function BundleMemberStack({
   const icons = resolutions.filter((r) => r.plugin).slice(0, 4);
   if (icons.length === 0) {
     return (
-      <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
         <FolderOpen className="size-4" aria-hidden />
       </span>
     );
   }
   return (
     <span
-      className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
+      className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
       aria-hidden
     >
       <span
@@ -490,8 +506,8 @@ function BundleMemberStack({
         {icons.map((res) => (
           <PluginLogo
             key={bundleMemberKey(res)}
-            icon={res.plugin?.icon}
-            className={icons.length === 1 ? "size-4" : "size-3"}
+            icon={marketEntryIcon(res.plugin)}
+            className={icons.length === 1 ? "size-4 object-contain" : "size-3.5 object-contain"}
           />
         ))}
       </span>
@@ -1957,7 +1973,7 @@ export function PluginsSettings() {
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <BundleMemberStack resolutions={resolutions} />
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1">
                 <h3 className="text-sm font-medium text-foreground">
                   {item.error ? t("plugins.bundle_load_failed") : item.name}
                 </h3>
@@ -1986,7 +2002,7 @@ export function PluginsSettings() {
               )}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5 self-start pt-0.5 text-xs text-muted-foreground">
+          <div className="flex h-8 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
             {status}
             {expanded ? (
               <ChevronUp className="size-4" aria-hidden />
@@ -2107,8 +2123,8 @@ export function PluginsSettings() {
                         >
                           <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                             <PluginLogo
-                              icon={res.plugin?.icon}
-                              className="size-3.5"
+                              icon={marketEntryIcon(res.plugin)}
+                              className="size-4 object-contain"
                             />
                           </span>
                           <span className="block min-w-0 flex-1">
@@ -2674,9 +2690,7 @@ export function PluginsSettings() {
                         const localVersion = local?.version ?? item.installedVersion;
                         // 本机已装条目优先用本机图标；未安装/缺本机图标时回落到市场代理图标，
                         // 再退回旧的 icon 名；加载失败由 PluginLogo 统一回退 Puzzle。
-                        const icon =
-                          local?.icon ??
-                          (item.iconUrl ? marketPluginIconURL(item.id) : item.icon);
+                        const icon = marketEntryIcon(item, local?.icon);
                         const incompatIssues = item.compatibility?.compatible === false
                           ? item.compatibility.issues
                           : undefined;
@@ -3020,34 +3034,50 @@ export function PluginsSettings() {
           <Modal.Container>
             <Modal.Dialog className="max-w-2xl">
               <Modal.Header>
-                <Modal.Heading>{detailItem?.name}</Modal.Heading>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  {detailItem?.version && (
-                    <span className="tabular-nums">v{detailItem.version}</span>
-                  )}
-                  <PluginTierBadges tier={detailItem?.tier} reviewed={detailItem?.reviewed} />
-                  {detailItem?.author && <span>{detailItem.author}</span>}
-                  {isSafeHref(detailItem?.homepage) && (
-                    <a
-                      href={detailItem.homepage}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-primary hover:underline"
-                    >
-                      <ExternalLink className="size-3" aria-hidden />
-                      {t("plugins.detail_homepage")}
-                    </a>
-                  )}
+                <div className="flex items-start gap-2.5">
+                  <span
+                    data-testid="plugin-detail-icon"
+                    className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
+                  >
+                    <PluginLogo
+                      icon={marketEntryIcon(
+                        detailItem,
+                        plugins?.find((p) => p.id === detailItem?.id)?.icon,
+                      )}
+                      className="size-4 object-contain"
+                    />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <Modal.Heading>{detailItem?.name}</Modal.Heading>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      {detailItem?.version && (
+                        <span className="tabular-nums">v{detailItem.version}</span>
+                      )}
+                      <PluginTierBadges tier={detailItem?.tier} reviewed={detailItem?.reviewed} />
+                      {detailItem?.author && <span>{detailItem.author}</span>}
+                      {isSafeHref(detailItem?.homepage) && (
+                        <a
+                          href={detailItem.homepage}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-primary hover:underline"
+                        >
+                          <ExternalLink className="size-3" aria-hidden />
+                          {t("plugins.detail_homepage")}
+                        </a>
+                      )}
+                    </div>
+                    {detailItem && (
+                      <PluginSpecs
+                        size={detailItem.size}
+                        sdkVersion={detailItem.sdkVersion}
+                        minHostVersion={detailItem.minHostVersion}
+                        compatibility={detailItem.compatibility}
+                        className="mt-1"
+                      />
+                    )}
+                  </div>
                 </div>
-                {detailItem && (
-                  <PluginSpecs
-                    size={detailItem.size}
-                    sdkVersion={detailItem.sdkVersion}
-                    minHostVersion={detailItem.minHostVersion}
-                    compatibility={detailItem.compatibility}
-                    className="mt-1"
-                  />
-                )}
               </Modal.Header>
               <Modal.Body>
                 <div className="max-h-[52vh] overflow-y-auto rounded-xl border border-border/50 bg-card/40 px-3.5 py-3">

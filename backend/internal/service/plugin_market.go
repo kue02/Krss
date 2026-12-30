@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -598,10 +599,20 @@ func FetchPluginMarkets(ctx context.Context, client *http.Client, urls []string)
 	return out, nil
 }
 
+// 下载插件包的单候选 / 总预算：直连 GitHub 与不可用镜像经常「挂着不动」，
+// 不能让安装请求一直等到反向代理（Cloudflare Tunnel 等）100 秒先超时返回 502 HTML。
+var (
+	pluginDownloadAttemptTimeout = 25 * time.Second
+	pluginDownloadTotalTimeout   = 50 * time.Second
+)
+
 // downloadAndVerify 下载插件包并校验 sha256（纯函数：url/期望哈希/平台键 → 包字节）。
 //
 // requireChecksum=true 时索引里没有 sha256 直接判失败：官方包必须可校验，
 // 否则 registry 被替换（或中间人改写）就等于「远程直接执行任意二进制」。
+//
+// 失败时只返回可读的中文原因（尚未发布 / 超时 / 下载源 HTTP 错误 / 网络错误），
+// 不把上游响应体（可能是 Cloudflare 502 HTML 页）塞进错误文案。
 func downloadAndVerify(ctx context.Context, client *http.Client, platform MarketPlatform, requireChecksum bool) ([]byte, error) {
 	if strings.TrimSpace(platform.URL) == "" {
 		return nil, fmt.Errorf("%w: 该插件没有当前平台的包", ErrPluginMarketNoPlatform)
@@ -610,53 +621,120 @@ func downloadAndVerify(ctx context.Context, client *http.Client, platform Market
 	if want == "" && requireChecksum {
 		return nil, fmt.Errorf("%w: 索引里没有 sha256，拒绝安装未校验的包", ErrPluginMarketChecksum)
 	}
+	downloadCtx := ctx
+	if pluginDownloadTotalTimeout > 0 {
+		var cancelTotal context.CancelFunc
+		downloadCtx, cancelTotal = context.WithTimeout(ctx, pluginDownloadTotalTimeout)
+		defer cancelTotal()
+	}
 	// 官方地址在前，失败再按镜像前缀逐个重试；每个候选都要过 sha256（有的话）。
-	var lastErr error
-	for _, u := range githubURLCandidates(platform.URL) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	var (
+		sawNotFound bool
+		sawTimeout  bool
+		sawStatus   int
+		checksumErr string
+		tooLargeErr string
+		networkErr  string
+	)
+	for idx, u := range githubURLCandidates(platform.URL) {
+		if downloadCtx.Err() != nil {
+			if errors.Is(downloadCtx.Err(), context.DeadlineExceeded) {
+				sawTimeout = true
+			}
+			break
+		}
+		attemptCtx, cancel := context.WithTimeout(downloadCtx, pluginDownloadAttemptTimeout)
+		req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, u, nil)
 		if err != nil {
-			lastErr = err
+			cancel()
+			networkErr = "下载地址不合法"
 			continue
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			lastErr = fmt.Errorf("下载插件包失败: %v", err)
+			timedOut := isDownloadTimeout(attemptCtx, err)
+			cancel()
+			if timedOut {
+				sawTimeout = true
+			} else if ctx.Err() == nil {
+				networkErr = "无法连接下载服务器"
+			}
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {
-			lastErr = fmt.Errorf("下载插件包返回 %d", resp.StatusCode)
+			status := resp.StatusCode
 			_ = resp.Body.Close()
+			cancel()
+			if status == http.StatusNotFound || status == http.StatusGone {
+				sawNotFound = true
+				// 官方地址明确 404 = 发布包根本不存在，镜像只是代理同一个 GitHub 地址，
+				// 不必再等镜像（免得镜像挂住拖到反向代理超时）。
+				if idx == 0 {
+					return nil, fmt.Errorf("%w: 该插件尚未发布（安装包下载地址返回 404），等作者发布这个版本后才能安装", ErrPluginMarketUnavailable)
+				}
+			} else if status >= 500 {
+				sawStatus = status
+			} else {
+				networkErr = fmt.Sprintf("下载地址返回 HTTP %d", status)
+			}
 			continue
 		}
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, marketPlatformMaxBytes+1))
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, marketPlatformMaxBytes+1))
 		_ = resp.Body.Close()
-		if err != nil {
-			lastErr = fmt.Errorf("读插件包失败: %v", err)
+		readTimedOut := readErr != nil && isDownloadTimeout(attemptCtx, readErr)
+		cancel()
+		if readErr != nil {
+			if readTimedOut {
+				sawTimeout = true
+			} else if ctx.Err() == nil {
+				networkErr = "读取插件包失败"
+			}
 			continue
 		}
 		if int64(len(raw)) > marketPlatformMaxBytes {
-			lastErr = fmt.Errorf("插件包超过 %d MB", marketPlatformMaxBytes>>20)
+			tooLargeErr = fmt.Sprintf("插件包超过 %d MB", marketPlatformMaxBytes>>20)
 			continue
 		}
 		if want != "" {
 			sum := sha256.Sum256(raw)
 			if got := hex.EncodeToString(sum[:]); got != want {
-				lastErr = fmt.Errorf("插件包 sha256 不匹配（期望 %s，实际 %s）", want, got)
+				checksumErr = fmt.Sprintf("插件包 sha256 不匹配（期望 %s，实际 %s）", want, got)
 				continue
 			}
 		}
 		return raw, nil
 	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("没有可用下载地址")
+	if checksumErr != "" {
+		return nil, fmt.Errorf("%w: %s", ErrPluginMarketChecksum, checksumErr)
 	}
-	if strings.Contains(lastErr.Error(), "sha256") {
-		return nil, fmt.Errorf("%w: %v", ErrPluginMarketChecksum, lastErr)
+	if tooLargeErr != "" {
+		return nil, fmt.Errorf("%w: %s", ErrPluginPackageInvalid, tooLargeErr)
 	}
-	if strings.Contains(lastErr.Error(), "超过") {
-		return nil, fmt.Errorf("%w: %v", ErrPluginPackageInvalid, lastErr)
+	// 优先给出最有信息量的原因：404 = 作者还没发布这个版本；超时 / 5xx = 下载源不可用。
+	switch {
+	case sawNotFound:
+		return nil, fmt.Errorf("%w: 该插件尚未发布（安装包下载地址返回 404），等作者发布这个版本后才能安装", ErrPluginMarketUnavailable)
+	case sawTimeout:
+		return nil, fmt.Errorf("%w: 下载插件包超时，请检查网络或代理后重试", ErrPluginMarketUnavailable)
+	case sawStatus != 0:
+		return nil, fmt.Errorf("%w: 插件下载源暂时不可用（HTTP %d），请稍后重试", ErrPluginMarketUnavailable, sawStatus)
+	case networkErr != "":
+		return nil, fmt.Errorf("%w: %s，请稍后重试", ErrPluginMarketUnavailable, networkErr)
+	default:
+		return nil, fmt.Errorf("%w: 没有可用的下载地址，请稍后重试", ErrPluginMarketUnavailable)
 	}
-	return nil, fmt.Errorf("%w: %v", ErrPluginMarketUnavailable, lastErr)
+}
+
+// isDownloadTimeout 判断单次下载失败是否超时（请求超时或单候选预算用尽）。
+func isDownloadTimeout(attemptCtx context.Context, err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(attemptCtx.Err(), context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	return false
 }
 
 // renderReadme 把 README 的 Markdown 转成 HTML。

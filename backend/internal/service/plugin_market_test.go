@@ -111,6 +111,63 @@ func TestDownloadAndVerify_NoURL(t *testing.T) {
 	require.ErrorIs(t, err, ErrPluginMarketNoPlatform)
 }
 
+// 插件尚未发布：下载地址 404（可能还带着 Cloudflare HTML 错误页）时必须给出人话原因，不能把 HTML 塞给用户。
+func TestDownloadAndVerify_UnpublishedFriendlyError(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte("<!DOCTYPE html><html><head><title>Example | 404: Not Found</title></head><body>not found</body></html>"))
+	}))
+	defer ts.Close()
+	_, err := downloadAndVerify(context.Background(), ts.Client(), MarketPlatform{URL: ts.URL, SHA256: "deadbeef"}, true)
+	require.ErrorIs(t, err, ErrPluginMarketUnavailable)
+	require.Contains(t, err.Error(), "尚未发布")
+	require.Contains(t, err.Error(), "404")
+	require.NotContains(t, err.Error(), "<!DOCTYPE")
+	require.NotContains(t, err.Error(), "<html")
+}
+
+// 下载源自身返回 5xx（例如 Cloudflare 502 HTML 页）时只报状态码原因，不透传 HTML。
+func TestDownloadAndVerify_Upstream5xxFriendlyError(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("<!DOCTYPE html><html><head><title>example.com | 502: Bad gateway</title></head><body>bad gateway</body></html>"))
+	}))
+	defer ts.Close()
+	_, err := downloadAndVerify(context.Background(), ts.Client(), MarketPlatform{URL: ts.URL, SHA256: "deadbeef"}, true)
+	require.ErrorIs(t, err, ErrPluginMarketUnavailable)
+	require.Contains(t, err.Error(), "HTTP 502")
+	require.NotContains(t, err.Error(), "<!DOCTYPE")
+	require.NotContains(t, err.Error(), "Bad gateway")
+}
+
+// 下载源挂住不响应：单候选限时到点就报「超时」，不能一直拖到反向代理先 502。
+func TestDownloadAndVerify_TimeoutFriendlyError(t *testing.T) {
+	prevAttempt, prevTotal := pluginDownloadAttemptTimeout, pluginDownloadTotalTimeout
+	pluginDownloadAttemptTimeout = 80 * time.Millisecond
+	pluginDownloadTotalTimeout = 300 * time.Millisecond
+	t.Cleanup(func() {
+		pluginDownloadAttemptTimeout, pluginDownloadTotalTimeout = prevAttempt, prevTotal
+	})
+	release := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer func() {
+		close(release)
+		ts.Close()
+	}()
+	start := time.Now()
+	_, err := downloadAndVerify(context.Background(), ts.Client(), MarketPlatform{URL: ts.URL, SHA256: "deadbeef"}, true)
+	require.ErrorIs(t, err, ErrPluginMarketUnavailable)
+	require.Contains(t, err.Error(), "超时")
+	require.Less(t, time.Since(start), 2*time.Second)
+}
+
 func TestMarketState(t *testing.T) {
 	items := []MarketItem{{ID: "bark", Version: "1.1.0"}, {ID: "rsshub", Version: "1.0.0"}}
 	installed := []plugin.CatalogItem{
