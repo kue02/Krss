@@ -250,7 +250,7 @@ function FeedIconBadgesView({
     () =>
       globalOverride ?? {
         enabled: settingsEnabled ?? true,
-        scope: settingsScope ?? "sidebar",
+        scope: settingsScope ?? "both",
         hidden: settingsHidden ?? [],
       },
     [globalOverride, settingsEnabled, settingsScope, settingsHidden],

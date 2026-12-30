@@ -73,7 +73,7 @@
 | `selection` | `none` / `single` / `multi`，缺省 `none` |
 | `refresh` | 调用成功后前端失效哪些缓存 |
 | `page` | 富面板的 HTML 入口（相对 `/api/plugins/<id>/ui/`），只能配 `entry.detail.footer`、`settings.section`、`feed.edit`、`add-feed.source`、`reader.sidebar`、`entry.detail.sidebar` |
-| `panel` | 布尔值，仅 `settings.section`：声明为宿主声明式内嵌面板（配合 `action`，与 `page` 互斥、且不能带 `op`）；宿主调 `action` 取 `kind: "panel"` 的 `PanelSpec` 渲染 `form` / `linkList` / `info` 分段，不用 `ui:custom`、不渲染 iframe |
+| `panel` | 布尔值，仅 `settings.section`：声明为宿主声明式内嵌面板（配合 `action`，与 `page` 互斥、且不能带 `op`）；宿主调 `action` 取 `kind: "panel"` 的 `PanelSpec` 渲染 `form` / `linkList` / `info` / `tabs` 分段，不用 `ui:custom`、不渲染 iframe |
 | `order` | 可选排序；同一挂点内按升序排列（`settings.section` 的富面板用它定先后） |
 | `height` | 可选，仅 `settings.section` 富面板：建议 iframe 高度（px）；宿主收敛到 240–720，缺省 420 |
 | `match` | 主机后缀匹配（如 `bilibili.com`，可用逗号写多个 `youtube.com,youtu.be`）；前端取当前条目 URL 的 hostname，等于后缀或以 `.`+后缀结尾才命中（`evil-bilibili.com` 不算）；空 = 不限制。只对富面板有意义 |
@@ -83,7 +83,7 @@
 
 ### 宿主声明式 UI（不写 HTML 的首选路径）
 
-动作返回 `kind: "formModal"` / `"linkResult"` / `"panel"` 时，宿主用原生 HeroUI 控件渲染动态表单模态框、链接结果模态框和设置卡片内嵌面板；插件只交纯 JSON 声明（字段/选项/链接/动作/信息项），不传 HTML/JS/CSS。`panel` 的 `info` 分段用于展示只读连接信息 / 凭据 / 状态徽标：按组渲染 `dl` 行、等宽数字与带「已复制」反馈的复制按钮，支持段级确认动作。协议与字段见 [protocol.md](protocol.md) 的「声明式宿主 UI」一节。宿主声明式表单下拉使用 HeroUI 同款弹层/分组/多选控件，界面内不出现原生 `<select>`；可搜索多选把搜索框放在弹层顶部并随关闭重置，弹层按视口固定定位（移动端自动贴合视口），打开时 Esc 只关闭当前下拉、不关设置抽屉或插件弹框；`settings.section` 的 `panel: true` 贡献在设置卡片授权区下方内嵌渲染，整页只有设置抽屉一层滚动。
+动作返回 `kind: "formModal"` / `"linkResult"` / `"panel"` 时，宿主用原生 HeroUI 控件渲染动态表单模态框、链接结果模态框和设置卡片内嵌面板；插件只交纯 JSON 声明（字段/选项/链接/动作/信息项），不传 HTML/JS/CSS。`panel` 的 `info` 分段用于展示只读连接信息 / 凭据 / 状态徽标：按组渲染 `dl` 行、等宽数字与带「已复制」反馈的复制按钮，支持段级/组级确认动作；分组还可声明 `fields` + `submit` 在 `items` 下方直接编辑保存（`copyable` 字段在输入框旁提供复制当前值按钮），与组级 `toggle`（HeroUI Switch）共用折叠：关闭时只保留标题与开关并折叠该组描述、`items`、字段与动作。`panel` 的 `tabs` 分段渲染设置页同款分段切换式标签页（HeroUI Tabs，按插件声明顺序，切换不丢未保存输入），标签内可放 `form` / `linkList` / `info`（不能再嵌套 `tabs`）。协议与字段见 [protocol.md](protocol.md) 的「声明式宿主 UI」一节。宿主声明式表单下拉使用 HeroUI 同款弹层/分组/多选控件，界面内不出现原生 `<select>`；可搜索多选把搜索框放在弹层顶部并随关闭重置，弹层按视口固定定位（移动端自动贴合视口），打开时 Esc 只关闭当前下拉、不关设置抽屉或插件弹框；`settings.section` 的 `panel: true` 贡献在设置卡片授权区下方内嵌渲染，整页只有设置抽屉一层滚动。
 
 ## View
 

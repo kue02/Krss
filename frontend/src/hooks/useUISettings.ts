@@ -855,7 +855,7 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
       if (value === null || typeof value === "string") out[key] = value;
       continue;
     }
-    // 图标角标显示范围：只认 sidebar / entries / both，脏值丢弃回落默认 sidebar。
+    // 图标角标显示范围：只认 sidebar / entries / both，脏值丢弃回落默认 both。
     if (key === "feedIconBadgeScope") {
       if (value === "sidebar" || value === "entries" || value === "both") {
         out[key] = value;
@@ -1163,7 +1163,8 @@ export const defaultUISettings: UISettings = {
   reduceMotion: false,
   quoteStyle: "card",
   feedIconBadges: true,
-  feedIconBadgeScope: "sidebar",
+  // 角标默认「都显示」：侧栏与条目各视图都渲染；用户可在设置里收窄到仅侧栏 / 仅条目
+  feedIconBadgeScope: "both",
   feedIconBadgeHidden: [],
   unreadStyle: "badge",
   unreadBadge: DEFAULT_UNREAD_BADGE,

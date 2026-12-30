@@ -33,6 +33,19 @@ type PluginHandler struct {
 	// apiLimiter 需鉴权 API 路由限流器（所有声明 apiRoutes 的插件共用一套通用限流）。
 	apiLimiter     *pluginPublicRateLimiter
 	apiLimiterOnce sync.Once
+
+	// baseURL 解析可注入依赖（nil 走默认实现；测试替换以避免依赖真实网卡 / 插件 RPC）。
+	remoteAccessLister func(ctx context.Context) (service.RemoteAccessListResult, error)
+	lanIPResolver      func() string
+	// remoteAccessCache 远程访问清单短缓存：回环 origin 才查询，避免每个 reader API 请求都 RPC 插件。
+	remoteAccessCacheMu sync.Mutex
+	remoteAccessFetchMu sync.Mutex
+	remoteAccessCacheAt time.Time
+	remoteAccessCache   service.RemoteAccessListResult
+	// lanIPCache 本机局域网 IP 短缓存（与远程清单解耦）。
+	lanIPCacheMu    sync.Mutex
+	lanIPCacheAt    time.Time
+	lanIPCacheValue string
 }
 
 func NewPluginHandler(svc service.PluginService) *PluginHandler {
@@ -837,7 +850,7 @@ func (h *PluginHandler) InvokePluginAction(c echo.Context) error {
 		Query:     req.Query,
 		Payload:   req.Payload,
 		Lang:      req.Lang,
-		BaseURL:   publicBaseURL(c),
+		BaseURL:   h.baseURL(c),
 	})
 	if err != nil {
 		logger.Error("plugin action invoke failed", "module", "handler", "action", "invoke", "resource", "plugin", "result", "failed", "id", pluginID, "actionId", actionID, "error", err)

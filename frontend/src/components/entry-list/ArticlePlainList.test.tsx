@@ -146,7 +146,10 @@ describe("ArticlePlainListRow（文章「Inoreader列表」= inoreader）", () =
     const images = container.querySelectorAll("img");
     expect(images).toHaveLength(1);
     expect(images[0]?.getAttribute("width")).toBe("16");
-    expect(container.querySelector('[data-slot="feed-icon-badges"]')).not.toBeNull();
+    const badges = container.querySelector('[data-slot="feed-icon-badges"]');
+    expect(badges).not.toBeNull();
+    expect(badges?.getAttribute("data-badge-count")).toBe("0");
+    expect(container.querySelector('[data-badge-key="view"]')).toBeNull();
     expect(container.querySelector(".size-16")).toBeNull();
     expect(container.querySelector(".hover-img-thumbnail-wrapper")).toBeNull();
     expect(container.querySelector(".krss-hover-img")).toBeNull();

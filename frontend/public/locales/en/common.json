@@ -2680,6 +2680,9 @@
     "row_failed": "This post failed to load and was skipped."
   },
   "plugin_area": {
+    "tabs": {
+      "aria_label": "Panel tabs"
+    },
     "run": "Run",
     "open": "Open",
     "close": "Close",

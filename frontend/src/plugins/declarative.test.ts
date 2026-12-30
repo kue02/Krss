@@ -359,6 +359,97 @@ describe("声明式面板 info 分节", () => {
     });
   });
 
+  it("info 分组标题行开关与分组动作：解析 toggle/actions，校验必填与互斥", () => {
+    const toggle = {
+      key: "greaderEnabled",
+      label: "启用 Google Reader API",
+      checked: true,
+      action: { action: "saveSettings", surface: "settings.section" },
+    };
+    const groupAction = {
+      id: "rotateGReaderPassword",
+      action: "rotateGReaderPassword",
+      label: "重新生成密码",
+      style: "secondary",
+      surface: "settings.section",
+      confirm: "旧密码立即失效",
+    };
+    const spec = parsePanelSpec({
+      sections: [
+        infoSection({
+          groups: [
+            {
+              key: "greader",
+              title: "Google Reader API",
+              items: [{ key: "url", label: "服务器地址", value: "https://reader.example.com/api/greader.php" }],
+              toggle,
+              actions: [groupAction],
+            },
+          ],
+        }),
+      ],
+    });
+    expect(spec).not.toBeNull();
+    const section = spec?.sections[0];
+    expect(section?.type).toBe("info");
+    if (section?.type !== "info") return;
+    const group = section.groups[0];
+    expect(group?.toggle).toMatchObject({
+      key: "greaderEnabled",
+      label: "启用 Google Reader API",
+      checked: true,
+      action: { action: "saveSettings", surface: "settings.section" },
+    });
+    expect(group?.actions).toHaveLength(1);
+    expect(group?.actions[0]).toMatchObject({ id: "rotateGReaderPassword", action: "rotateGReaderPassword" });
+
+    // 非法 toggle：checked 非布尔 / key 非法 / 与 item key 重复 / action 缺失
+    const baseGroup = { key: "g", title: "G", items: [{ key: "row", label: "L", value: "v" }] };
+    for (const badToggle of [
+      { ...toggle, checked: "true" },
+      { ...toggle, key: "bad key" },
+      { ...toggle, key: "row" },
+      { ...toggle, action: undefined },
+      { ...toggle, action: { action: "" } },
+    ]) {
+      expect(
+        parsePanelSpec({ sections: [infoSection({ groups: [{ ...baseGroup, toggle: badToggle }] })] }),
+      ).toBeNull();
+    }
+    // 分组动作：数量上限、重复 id
+    expect(
+      parsePanelSpec({
+        sections: [
+          infoSection({
+            groups: [
+              {
+                ...baseGroup,
+                actions: Array.from({ length: 5 }, (_, i) => ({ id: `a${i}`, action: `act${i}`, label: "X" })),
+              },
+            ],
+          }),
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      parsePanelSpec({
+        sections: [
+          infoSection({
+            groups: [
+              {
+                ...baseGroup,
+                actions: [
+                  { id: "dup", action: "a", label: "X" },
+                  { id: "dup", action: "b", label: "Y" },
+                ],
+              },
+            ],
+          }),
+        ],
+      }),
+    ).toBeNull();
+  });
+
   it("info 分节从严校验：数量、长度、控制字符、重复 key、非法徽标/动作、类型", () => {
     const item = { key: "x", label: "值", value: "abc" };
     expect(parsePanelSpec({ sections: [infoSection({ groups: [] })] })).toBeNull();
@@ -426,6 +517,136 @@ describe("声明式面板 info 分节", () => {
         ],
       }),
     ).toBeNull();
+  });
+});
+
+describe("声明式面板 tabs 与分组可编辑字段", () => {
+  function tabsSection(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      type: "tabs",
+      tabs: [
+        {
+          key: "fever",
+          title: "Fever API",
+          sections: [
+            {
+              type: "info",
+              groups: [
+                {
+                  key: "fever",
+                  title: "Fever API 配置",
+                  items: [{ key: "url", label: "服务器地址", value: "https://reader.example.com/fever/" }],
+                  fields: [
+                    { key: "feverUsername", type: "text", label: "用户名", default: "krss", required: true, copyable: true },
+                    { key: "feverPassword", type: "text", label: "密码", default: "p1", required: true, copyable: true },
+                  ],
+                  submit: { action: "saveSettings", label: "保存 Fever API 设置", surface: "settings.section" },
+                  toggle: {
+                    key: "feverEnabled",
+                    checked: true,
+                    action: { action: "saveSettings", surface: "settings.section" },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          key: "greader",
+          title: "Google Reader API",
+          sections: [
+            {
+              type: "info",
+              groups: [{ key: "greader", title: "Google Reader API 配置", items: [{ label: "服务器地址", value: "u" }] }],
+            },
+          ],
+        },
+      ],
+      ...overrides,
+    };
+  }
+
+  it("解析 tabs：保留顺序、嵌套子段、分组 fields/submit 与 copyable", () => {
+    const spec = parsePanelSpec({ sections: [tabsSection()] });
+    expect(spec).not.toBeNull();
+    const section = spec?.sections[0];
+    expect(section?.type).toBe("tabs");
+    if (section?.type !== "tabs") return;
+    expect(section.tabs.map((tab) => tab.key)).toEqual(["fever", "greader"]);
+    expect(section.tabs[0]?.title).toBe("Fever API");
+    const info = section.tabs[0]?.sections[0];
+    expect(info?.type).toBe("info");
+    if (info?.type !== "info") return;
+    const group = info.groups[0];
+    expect(group?.fields).toHaveLength(2);
+    expect(group?.fields?.[0]).toMatchObject({ key: "feverUsername", copyable: true, defaultValue: "krss" });
+    expect(group?.submit).toMatchObject({ action: "saveSettings" });
+  });
+
+  it("tabs 从严校验：空标签/重复 key/非法标题/空子段/嵌套 tabs/超上限", () => {
+    const tab = (tabsSection().tabs as Record<string, unknown>[])[0]!;
+    expect(parsePanelSpec({ sections: [tabsSection({ tabs: [] })] })).toBeNull();
+    expect(parsePanelSpec({ sections: [tabsSection({ tabs: [{ ...tab, key: "bad key" }] })] })).toBeNull();
+    expect(parsePanelSpec({ sections: [tabsSection({ tabs: [{ ...tab, title: undefined }] })] })).toBeNull();
+    expect(parsePanelSpec({ sections: [tabsSection({ tabs: [{ ...tab, sections: [] }] })] })).toBeNull();
+    expect(parsePanelSpec({ sections: [tabsSection({ tabs: [tab, tab] })] })).toBeNull();
+    expect(
+      parsePanelSpec({
+        sections: [tabsSection({ tabs: [{ ...tab, sections: [{ type: "tabs", tabs: [tab] }] }] })],
+      }),
+    ).toBeNull();
+    expect(
+      parsePanelSpec({
+        sections: [tabsSection({ tabs: Array.from({ length: 9 }, (_, i) => ({ ...tab, key: `t${i}` })) })],
+      }),
+    ).toBeNull();
+    // 子段里 form 也可用（同样受严格校验）
+    expect(
+      parsePanelSpec({
+        sections: [tabsSection({ tabs: [{ ...tab, sections: [{ type: "form", fields: [] }] }] })],
+      }),
+    ).toBeNull();
+  });
+
+  it("分组 fields/submit 成对出现，校验重复 key 与 copyable 类型", () => {
+    const group = {
+      key: "fever",
+      title: "Fever API 配置",
+      items: [{ key: "url", label: "服务器地址", value: "u" }],
+      fields: [{ key: "feverUsername", type: "text", label: "用户名", default: "krss", copyable: true }],
+      submit: { action: "saveSettings", label: "保存" },
+    };
+    const parseGroup = (g: Record<string, unknown>) =>
+      parsePanelSpec({ sections: [{ type: "info", groups: [g] }] });
+    expect(parseGroup(group)).not.toBeNull();
+    expect(parseGroup({ ...group, submit: undefined })).toBeNull();
+    expect(parseGroup({ ...group, fields: undefined })).toBeNull();
+    expect(parseGroup({ ...group, fields: [] })).toBeNull();
+    expect(parseGroup({ ...group, fields: [{ ...group.fields[0], key: "url" }] })).toBeNull();
+    expect(
+      parseGroup({ ...group, fields: [...group.fields, { ...group.fields[0], key: "feverUsername" }] }),
+    ).toBeNull();
+    expect(
+      parseGroup({
+        ...group,
+        toggle: { key: "feverUsername", checked: true, action: { action: "saveSettings" } },
+      }),
+    ).toBeNull();
+    expect(
+      parseGroup({
+        ...group,
+        toggle: { key: "feverEnabled", checked: true, action: { action: "saveSettings" } },
+        fields: [{ ...group.fields[0], key: "feverEnabled" }],
+      }),
+    ).toBeNull();
+    expect(
+      parseGroup({ ...group, fields: [{ ...group.fields[0], copyable: "yes" }] }),
+    ).toBeNull();
+    expect(
+      parseGroup({ ...group, fields: [{ ...group.fields[0], type: "switch", default: true, copyable: true }] }),
+    ).toBeNull();
+    // 只有 fields 没有 items 也合法
+    expect(parseGroup({ title: "仅字段", fields: group.fields, submit: group.submit })).not.toBeNull();
   });
 });
 

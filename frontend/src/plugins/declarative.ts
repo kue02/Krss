@@ -26,6 +26,7 @@ const MAX_FORM_FIELDS = 64;
 const MAX_OPTIONS_PER_FIELD = 2000;
 const MAX_RULES = 32;
 const MAX_PANEL_SECTIONS = 16;
+const MAX_PANEL_TABS = 8;
 const MAX_LIST_ROWS = 500;
 const MAX_INFO_GROUPS = 16;
 const MAX_INFO_ITEMS = 24;
@@ -91,6 +92,7 @@ export interface FormFieldSpec {
   searchable?: boolean;
   exclusiveGroup?: string;
   rows?: number;
+  copyable?: boolean;
 }
 
 export interface FormRuleSpec {
@@ -177,12 +179,23 @@ export interface InfoItemSpec {
   copyable?: boolean;
 }
 
+export interface InfoGroupToggleSpec {
+  key: string;
+  label?: PluginText;
+  checked: boolean;
+  action: DeclarativeActionSpec;
+}
+
 export interface InfoGroupSpec {
   key?: string;
   title: PluginText;
   description?: PluginText;
   badges: PanelBadgeSpec[];
   items: InfoItemSpec[];
+  fields?: FormFieldSpec[];
+  submit?: DeclarativeActionSpec;
+  toggle?: InfoGroupToggleSpec;
+  actions: DeclarativeActionSpec[];
 }
 
 export interface PanelInfoSection {
@@ -193,7 +206,20 @@ export interface PanelInfoSection {
   actions: DeclarativeActionSpec[];
 }
 
-export type PanelSectionSpec = PanelFormSection | PanelListSection | PanelInfoSection;
+export interface PanelTabSpec {
+  key: string;
+  title: PluginText;
+  sections: PanelSectionSpec[];
+}
+
+export interface PanelTabsSection {
+  type: "tabs";
+  title?: PluginText;
+  description?: PluginText;
+  tabs: PanelTabSpec[];
+}
+
+export type PanelSectionSpec = PanelFormSection | PanelListSection | PanelInfoSection | PanelTabsSection;
 
 export interface PanelSpec {
   sections: PanelSectionSpec[];
@@ -346,6 +372,13 @@ function parseField(raw: unknown): FormFieldSpec | null {
     field.exclusiveGroup = group;
   }
   if (record.searchable === true && typeValue === "multiSelect") field.searchable = true;
+  if (record.copyable !== undefined) {
+    if (typeof record.copyable !== "boolean") return null;
+    if (record.copyable) {
+      if (typeValue !== "text" && typeValue !== "textarea" && typeValue !== "url") return null;
+      field.copyable = true;
+    }
+  }
 
   const hasOptions = record.options !== undefined && record.options !== null;
   const hasSections = record.sections !== undefined && record.sections !== null;
@@ -665,10 +698,16 @@ function parseInfoGroup(raw: unknown, keys: Set<string>): InfoGroupSpec | null {
   if (!record) return null;
   const title = asText(record.title);
   if (title === undefined) return null;
-  if (!Array.isArray(record.items) || record.items.length === 0 || record.items.length > MAX_INFO_ITEMS) {
+  const rawItems = record.items === undefined || record.items === null ? [] : record.items;
+  if (!Array.isArray(rawItems) || rawItems.length > MAX_INFO_ITEMS) return null;
+  const hasFields = record.fields !== undefined && record.fields !== null;
+  if (hasFields && (!Array.isArray(record.fields) || record.fields.length === 0 || record.fields.length > MAX_FORM_FIELDS)) {
     return null;
   }
-  const group: InfoGroupSpec = { title, badges: [], items: [] };
+  if (rawItems.length === 0 && !hasFields) return null;
+  if ((record.submit !== undefined && record.submit !== null) !== hasFields) return null;
+
+  const group: InfoGroupSpec = { title, badges: [], items: [], actions: [] };
   const key = asString(record.key);
   if (key !== undefined) {
     if (!key || !ROW_KEY_RE.test(key) || keys.has(key)) return null;
@@ -685,10 +724,51 @@ function parseInfoGroup(raw: unknown, keys: Set<string>): InfoGroupSpec | null {
       group.badges.push(badge);
     }
   }
-  for (const rawItem of record.items) {
+  if (record.toggle !== undefined && record.toggle !== null) {
+    const rawToggle = asRecord(record.toggle);
+    if (!rawToggle) return null;
+    const toggleKey = asString(rawToggle.key);
+    if (!toggleKey || !ROW_KEY_RE.test(toggleKey) || keys.has(toggleKey)) return null;
+    if (typeof rawToggle.checked !== "boolean") return null;
+    const action = parseAction(rawToggle.action);
+    if (!action) return null;
+    action.id = action.id ?? action.action;
+    const toggle: InfoGroupToggleSpec = { key: toggleKey, checked: rawToggle.checked, action };
+    const toggleLabel = asText(rawToggle.label);
+    if (toggleLabel !== undefined) toggle.label = toggleLabel;
+    keys.add(toggleKey);
+    group.toggle = toggle;
+  }
+  if (record.actions !== undefined && record.actions !== null) {
+    if (!Array.isArray(record.actions) || record.actions.length > MAX_INFO_ACTIONS) return null;
+    const actionIds = new Set<string>();
+    for (const rawAction of record.actions) {
+      const action = parseAction(rawAction);
+      if (!action) return null;
+      const id = action.id ?? action.action;
+      if (actionIds.has(id)) return null;
+      actionIds.add(id);
+      action.id = id;
+      group.actions.push(action);
+    }
+  }
+  for (const rawItem of rawItems) {
     const item = parseInfoItem(rawItem, keys);
     if (!item) return null;
     group.items.push(item);
+  }
+  if (hasFields) {
+    const fields: FormFieldSpec[] = [];
+    for (const rawField of record.fields as unknown[]) {
+      const field = parseField(rawField);
+      if (!field || keys.has(field.key)) return null;
+      keys.add(field.key);
+      fields.push(field);
+    }
+    const submit = parseAction(record.submit);
+    if (!submit) return null;
+    group.fields = fields;
+    group.submit = submit;
   }
   return group;
 }
@@ -725,7 +805,79 @@ function parseInfoSection(raw: Record<string, unknown>): PanelInfoSection | null
   return section;
 }
 
-/** 解析设置卡片内嵌面板规格（form / linkList / info 至少一段；所有数量与 URL 从严校验）。 */
+function parsePanelSection(raw: unknown, allowTabs: boolean): PanelSectionSpec | null {
+  const section = asRecord(raw);
+  if (!section) return null;
+  const type = asString(section.type);
+  if (type === "form") {
+    const form = parseFormObject(section);
+    if (!form) return null;
+    return { ...form, type: "form" };
+  }
+  if (type === "info") return parseInfoSection(section);
+  if (type === "tabs") {
+    if (!allowTabs) return null;
+    return parseTabsSection(section);
+  }
+  if (type !== "linkList") return null;
+  const rows: PanelRowSpec[] = [];
+  if (section.rows !== undefined && section.rows !== null) {
+    if (!Array.isArray(section.rows) || section.rows.length > MAX_LIST_ROWS) return null;
+    const keys = new Set<string>();
+    for (const rawRow of section.rows) {
+      const row = parseRow(rawRow, keys);
+      if (!row) return null;
+      keys.add(row.key);
+      rows.push(row);
+    }
+  }
+  const list: PanelListSection = { type: "linkList", rows };
+  const title = asText(section.title);
+  if (title !== undefined) list.title = title;
+  const count = asText(section.count);
+  if (count !== undefined) list.count = count;
+  const emptyTitle = asText(section.emptyTitle);
+  if (emptyTitle !== undefined) list.emptyTitle = emptyTitle;
+  const emptyDescription = asText(section.emptyDescription);
+  if (emptyDescription !== undefined) list.emptyDescription = emptyDescription;
+  return list;
+}
+
+function parseTabsSection(raw: Record<string, unknown>): PanelTabsSection | null {
+  if (!Array.isArray(raw.tabs) || raw.tabs.length === 0 || raw.tabs.length > MAX_PANEL_TABS) return null;
+  const keys = new Set<string>();
+  const tabs: PanelTabSpec[] = [];
+  for (const rawTab of raw.tabs) {
+    const tabRecord = asRecord(rawTab);
+    if (!tabRecord) return null;
+    const key = asString(tabRecord.key);
+    const title = asText(tabRecord.title);
+    if (!key || !ROW_KEY_RE.test(key) || keys.has(key) || title === undefined) return null;
+    if (
+      !Array.isArray(tabRecord.sections) ||
+      tabRecord.sections.length === 0 ||
+      tabRecord.sections.length > MAX_PANEL_SECTIONS
+    ) {
+      return null;
+    }
+    const sections: PanelSectionSpec[] = [];
+    for (const rawSection of tabRecord.sections) {
+      const section = parsePanelSection(rawSection, false);
+      if (!section) return null;
+      sections.push(section);
+    }
+    keys.add(key);
+    tabs.push({ key, title, sections });
+  }
+  const section: PanelTabsSection = { type: "tabs", tabs };
+  const title = asText(raw.title);
+  if (title !== undefined) section.title = title;
+  const description = asText(raw.description);
+  if (description !== undefined) section.description = description;
+  return section;
+}
+
+/** 解析设置卡片内嵌面板规格（form / linkList / info / tabs 至少一段；所有数量与 URL 从严校验）。 */
 export function parsePanelSpec(raw: unknown): PanelSpec | null {
   const record = asRecord(raw);
   if (!record) return null;
@@ -734,42 +886,9 @@ export function parsePanelSpec(raw: unknown): PanelSpec | null {
   }
   const sections: PanelSectionSpec[] = [];
   for (const rawSection of record.sections) {
-    const section = asRecord(rawSection);
+    const section = parsePanelSection(rawSection, true);
     if (!section) return null;
-    const type = asString(section.type);
-    if (type === "form") {
-      const form = parseFormObject(section);
-      if (!form) return null;
-      sections.push({ ...form, type: "form" });
-      continue;
-    }
-    if (type === "info") {
-      const info = parseInfoSection(section);
-      if (!info) return null;
-      sections.push(info);
-      continue;
-    }
-    if (type !== "linkList") return null;
-    const rows: PanelRowSpec[] = [];
-    if (section.rows !== undefined && section.rows !== null) {
-      if (!Array.isArray(section.rows) || section.rows.length > MAX_LIST_ROWS) return null;
-      const keys = new Set<string>();
-      for (const rawRow of section.rows) {
-        const row = parseRow(rawRow, keys);
-        if (!row) return null;
-        rows.push(row);
-      }
-    }
-    const list: PanelListSection = { type: "linkList", rows };
-    const title = asText(section.title);
-    if (title !== undefined) list.title = title;
-    const count = asText(section.count);
-    if (count !== undefined) list.count = count;
-    const emptyTitle = asText(section.emptyTitle);
-    if (emptyTitle !== undefined) list.emptyTitle = emptyTitle;
-    const emptyDescription = asText(section.emptyDescription);
-    if (emptyDescription !== undefined) list.emptyDescription = emptyDescription;
-    sections.push(list);
+    sections.push(section);
   }
   const spec: PanelSpec = { sections };
   if (record.refresh !== undefined && record.refresh !== null) {

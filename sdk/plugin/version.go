@@ -26,7 +26,8 @@ package plugin
 //     （Host.Credentials/SaveCredentials）与通用写操作（Host 条目标记、订阅/文件夹/规则增删改移）；
 //   - InvokeRequest 新增 BaseURL；Contribution 新增 Height 与声明式 Panel；Selection 新增 FolderID；
 //   - folder/filter contextmenu surface；新增 add-feed.source / reader.sidebar / entry.detail.sidebar surface；
-//     通用声明式宿主 UI 协议（formModal/linkResult/panel）；
+//     通用声明式宿主 UI 协议（formModal/linkResult/panel）；panel 支持 tabs 段（PanelTabSpec）、
+//     info 分组内可编辑字段（Fields/Submit）与 FormField.Copyable；
 //   - bridge 注入宿主 context，新增沙箱任务通道 tasks.submit/get/cancel/list（krss.tasks.*）；
 //   - 流水线 fetch.request / fetch.response / extract / rank 四阶段契约接线；
 //   - Provider 类别扩充：summary / quality / classify / asr / notify / theme（summary.generate、

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { PanelSpec } from "./declarative";
 import { PluginDeclarativePanel } from "./DeclarativePanel";
 import { resetPluginAreas } from "./useAreas";
@@ -450,6 +450,125 @@ describe("PluginDeclarativePanel · info 分节", () => {
     expect(screen.getAllByRole("button", { name: /plugin_area\.info\.copy_aria/i })).toHaveLength(1);
   });
 
+  it("分组标题行开关：关闭时折叠该组信息/字段，切换调用 action 并带 {key: next} 参数后重拉面板", async () => {
+    let enabled = true;
+    const panelWith = (checked: boolean): Record<string, unknown> => {
+      const base = infoPanelSpec() as { sections: unknown[] };
+      const info = base.sections[0] as { groups: Record<string, unknown>[] };
+      info.groups[0] = {
+        key: "greader",
+        title: "Google Reader API",
+        description: "适用于 Reeder、FeedMe 等客户端。",
+        toggle: {
+          key: "greaderEnabled",
+          label: "启用 Google Reader API",
+          checked,
+          action: { action: "saveSettings", surface: "settings.section" },
+        },
+        items: [
+          { key: "url", label: "服务器地址", value: "https://krss.example/api/greader.php", copyable: true },
+        ],
+        actions: [
+          {
+            id: "rotateGReaderPassword",
+            action: "rotateGReaderPassword",
+            label: "重新生成密码",
+            style: "secondary",
+            surface: "settings.section",
+            confirm: "旧密码立即失效",
+            confirmLabel: "确认重置",
+            cancelLabel: "取消",
+          },
+        ],
+      };
+      info.groups[1] = {
+        key: "fever",
+        title: "Fever API",
+        description: "适用于 Fluent Reader。",
+        items: [{ label: "服务器地址", value: "https://krss.example/fever/" }],
+      };
+      return base;
+    };
+    mocks.invokePluginAction.mockImplementation(async (_plugin: string, action: string, req?: { params?: Record<string, unknown> }) => {
+      if (action === "saveSettings") {
+        enabled = Boolean(req?.params?.greaderEnabled);
+        return { kind: "data", payload: {}, message: "设置已保存" };
+      }
+      return { kind: "panel", payload: panelWith(enabled) };
+    });
+    const { container } = render(
+      <PluginDeclarativePanel plugin="reader-api" loadAction="settingsPanel" surface="settings.section" />,
+    );
+    await screen.findByText("客户端接入");
+    const group = () => container.querySelector('[data-slot="plugin-info-group"][data-group-key="greader"]');
+    expect(group()?.getAttribute("data-collapsed")).toBe("false");
+    expect(screen.getByText("适用于 Reeder、FeedMe 等客户端。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重新生成密码" })).toBeTruthy();
+    // 未提供 toggle 的分组默认展开
+    expect(
+      container.querySelector('[data-slot="plugin-info-group"][data-group-key="fever"]')?.getAttribute("data-collapsed"),
+    ).toBe("false");
+
+    const sw = screen.getByRole("switch", { name: "启用 Google Reader API" }) as HTMLInputElement;
+    expect(sw.checked).toBe(true);
+    sw.click();
+    await waitFor(() => expect(group()?.getAttribute("data-collapsed")).toBe("true"));
+    expect(mocks.invokePluginAction).toHaveBeenCalledWith(
+      "reader-api",
+      "saveSettings",
+      expect.objectContaining({
+        surface: "settings.section",
+        params: { greaderEnabled: false },
+      }),
+    );
+    // 折叠后组内描述、字段与动作按钮都不渲染
+    expect(screen.queryByText("适用于 Reeder、FeedMe 等客户端。")).toBeNull();
+    expect(screen.queryByText("https://krss.example/api/greader.php")).toBeNull();
+    expect(screen.queryByRole("button", { name: "重新生成密码" })).toBeNull();
+    expect(mocks.showToast).toHaveBeenCalledWith("设置已保存");
+    const after = screen.getByRole("switch", { name: "启用 Google Reader API" }) as HTMLInputElement;
+    expect(after.checked).toBe(false);
+  });
+
+  it("分组动作失败后收起确认条并显示行内错误", async () => {
+    const base = infoPanelSpec() as { sections: { groups: Record<string, unknown>[] }[] };
+    base.sections[0]!.groups[0] = {
+      key: "greader",
+      title: "Google Reader API",
+      items: [{ key: "url", label: "服务器地址", value: "https://krss.example/api/greader.php" }],
+      actions: [
+        {
+          id: "rotateGReaderPassword",
+          action: "rotateGReaderPassword",
+          label: "重新生成密码",
+          style: "secondary",
+          surface: "settings.section",
+          confirm: "旧密码立即失效",
+          confirmLabel: "确认重置",
+          cancelLabel: "取消",
+        },
+      ],
+    };
+    mocks.invokePluginAction.mockImplementation(async (_plugin: string, action: string) => {
+      if (action === "rotateGReaderPassword") throw new Error("重置失败");
+      return { kind: "panel", payload: base };
+    });
+    const { container } = render(
+      <PluginDeclarativePanel plugin="reader-api" loadAction="settingsPanel" surface="settings.section" />,
+    );
+    await screen.findByText("客户端接入");
+    fireEvent.click(screen.getByRole("button", { name: "重新生成密码" }));
+    expect(container.querySelector('[data-slot="plugin-panel-confirm"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "确认重置" }));
+    expect(await screen.findByText("重置失败")).toBeTruthy();
+    expect(container.querySelector('[data-slot="plugin-panel-confirm"]')).toBeNull();
+    expect(mocks.invokePluginAction).toHaveBeenCalledWith(
+      "reader-api",
+      "rotateGReaderPassword",
+      expect.objectContaining({ surface: "settings.section" }),
+    );
+  });
+
   it("表单保存后等新 PanelSpec 到达再重置：开关显示刷新后的值而非旧默认值", async () => {
     let saved = false;
     const specWith = (greaderDefault: boolean) => {
@@ -545,5 +664,296 @@ describe("PluginDeclarativePanel · info 分节", () => {
       expect.objectContaining({ surface: "settings.section", selection: {}, lang: "zh" }),
     );
     expect(container.querySelector('[data-slot="plugin-panel-confirm"]')).toBeNull();
+  });
+});
+
+
+
+describe("PluginDeclarativePanel · 切换式标签页与分组可编辑字段", () => {
+  type ReaderState = {
+    feverEnabled: boolean;
+    greaderEnabled: boolean;
+    feverUsername: string;
+    feverPassword: string;
+    greaderUsername: string;
+    greaderPassword: string;
+  };
+
+  function tabsPanelSpec(state: ReaderState): Record<string, unknown> {
+    const makeTab = (kind: "fever" | "greader") => {
+      const isFever = kind === "fever";
+      const title = isFever ? "Fever API" : "Google Reader API";
+      return {
+        key: kind,
+        title,
+        sections: [
+          {
+            type: "info",
+            groups: [
+              {
+                key: kind,
+                title: `${title} 配置`,
+                description: isFever ? "适用于 Fluent Reader 等 Fever 客户端。" : "适用于 Reeder 等客户端。",
+                items: [
+                  {
+                    key: `${kind}-url`,
+                    label: "服务器地址",
+                    value: isFever ? "https://krss.example/fever/" : "https://krss.example/api/greader.php",
+                    copyable: true,
+                  },
+                ],
+                fields: [
+                  {
+                    key: `${kind}Username`,
+                    type: "text",
+                    label: "用户名",
+                    default: isFever ? state.feverUsername : state.greaderUsername,
+                    required: true,
+                    copyable: true,
+                  },
+                  {
+                    key: `${kind}Password`,
+                    type: "text",
+                    label: "密码",
+                    default: isFever ? state.feverPassword : state.greaderPassword,
+                    required: true,
+                    copyable: true,
+                  },
+                ],
+                submit: {
+                  action: "saveSettings",
+                  label: `保存 ${title} 设置`,
+                  surface: "settings.section",
+                },
+                toggle: {
+                  key: `${kind}Enabled`,
+                  label: `启用 ${title}`,
+                  checked: isFever ? state.feverEnabled : state.greaderEnabled,
+                  action: { action: "saveSettings", surface: "settings.section" },
+                },
+                actions: [
+                  {
+                    id: isFever ? "rotateFeverPassword" : "rotateGReaderPassword",
+                    action: isFever ? "rotateFeverPassword" : "rotateGReaderPassword",
+                    label: "重新生成密码",
+                    style: "secondary",
+                    surface: "settings.section",
+                    confirm: "旧密码立即失效",
+                    confirmLabel: "确认重置",
+                    cancelLabel: "取消",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      };
+    };
+    // 顺序固定 Fever → Google Reader API
+    return {
+      sections: [{ type: "tabs", tabs: [makeTab("fever"), makeTab("greader")] }],
+      refresh: { action: "settingsPanel", label: "刷新", surface: "settings.section" },
+    };
+  }
+
+  function initialState(): ReaderState {
+    return {
+      feverEnabled: true,
+      greaderEnabled: true,
+      feverUsername: "krss",
+      feverPassword: "f-pass",
+      greaderUsername: "krss",
+      greaderPassword: "g-pass",
+    };
+  }
+
+  it("默认展示 Fever 标签、按顺序切换标签且不创建 iframe", async () => {
+    mocks.invokePluginAction.mockResolvedValue({ kind: "panel", payload: tabsPanelSpec(initialState()) });
+    const { container } = render(
+      <PluginDeclarativePanel plugin="reader-api" loadAction="settingsPanel" surface="settings.section" />,
+    );
+    const tabs = await screen.findAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Fever API", "Google Reader API"]);
+    expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(container.querySelectorAll("iframe")).toHaveLength(0);
+
+    const feverPanel = container.querySelector('[data-slot="plugin-tab-panel"][data-tab-key="fever"]') as HTMLElement;
+    const greaderPanel = container.querySelector('[data-slot="plugin-tab-panel"][data-tab-key="greader"]') as HTMLElement;
+    expect(feverPanel.closest('[data-inert="true"]')).toBeNull();
+    expect(greaderPanel.closest('[data-inert="true"]')).not.toBeNull();
+    expect(greaderPanel.closest('[data-inert="true"]')?.className).toContain("data-[inert=true]:hidden");
+    expect(feverPanel.textContent).toContain("Fever API 配置");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Google Reader API" }));
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "Google Reader API" }).getAttribute("aria-selected")).toBe("true"),
+    );
+    expect(greaderPanel.closest('[data-inert="true"]')).toBeNull();
+    expect(feverPanel.closest('[data-inert="true"]')).not.toBeNull();
+    expect(greaderPanel.textContent).toContain("Google Reader API 配置");
+  });
+
+  it("标签内直接编辑并复制当前输入值；保存只提交该协议字段并刷新默认值", async () => {
+    let serverState = initialState();
+    mocks.invokePluginAction.mockImplementation(async (_plugin: string, action: string, req?: { params?: Record<string, unknown> }) => {
+      if (action === "saveSettings") {
+        if (typeof req?.params?.feverUsername === "string") {
+          serverState = { ...serverState, feverUsername: req.params.feverUsername.trim() };
+        }
+        if (typeof req?.params?.feverPassword === "string") {
+          serverState = { ...serverState, feverPassword: req.params.feverPassword };
+        }
+        return { kind: "data", payload: {}, message: "设置已保存" };
+      }
+      return { kind: "panel", payload: tabsPanelSpec(serverState) };
+    });
+
+    const { container } = render(
+      <PluginDeclarativePanel plugin="reader-api" loadAction="settingsPanel" surface="settings.section" />,
+    );
+    await screen.findByText("Fever API 配置");
+    const feverFields = () =>
+      container.querySelector(
+        '[data-slot="plugin-tab-panel"][data-tab-key="fever"] [data-slot="plugin-info-fields"]',
+      ) as HTMLElement;
+    const username = () => feverFields().querySelector('input[aria-label="用户名"]') as HTMLInputElement;
+    const password = () => feverFields().querySelector('input[aria-label="密码"]') as HTMLInputElement;
+    expect(username().value).toBe("krss");
+    expect(password().value).toBe("f-pass");
+
+    fireEvent.change(username(), { target: { value: "  kuee@example.com  " } });
+    fireEvent.change(password(), { target: { value: "new-f-pass" } });
+
+    // 编辑后的当前值可直接一键复制
+    const copyButtons = feverFields().querySelectorAll('button[aria-label="plugin_area.info.copy_aria"]');
+    expect(copyButtons).toHaveLength(2);
+    press(copyButtons[0] as Element);
+    await waitFor(() =>
+      expect(mocks.copyToClipboard).toHaveBeenCalledWith(
+        "  kuee@example.com  ",
+        "plugin_area.info.copied_toast",
+        "actions.copy_failed",
+      ),
+    );
+    await screen.findByText("plugin_area.info.copied");
+
+    press(screen.getByRole("button", { name: "保存 Fever API 设置" }));
+    await waitFor(() =>
+      expect(mocks.invokePluginAction).toHaveBeenCalledWith(
+        "reader-api",
+        "saveSettings",
+        expect.objectContaining({
+          surface: "settings.section",
+          params: { feverUsername: "  kuee@example.com  ", feverPassword: "new-f-pass" },
+        }),
+      ),
+    );
+    // 服务端去除首尾空格后的新默认值回填表单
+    await waitFor(() => expect(username().value).toBe("kuee@example.com"));
+    expect(password().value).toBe("new-f-pass");
+    expect(mocks.showToast).toHaveBeenCalledWith("设置已保存");
+    // GReader 字段未随 Fever 保存一起提交
+    const saveCall = mocks.invokePluginAction.mock.calls.find((call) => call[1] === "saveSettings");
+    expect(saveCall?.[2]?.params).not.toHaveProperty("greaderUsername");
+  });
+
+  it("跨标签复用相同 field.key 时输入框 DOM id 与 label htmlFor 仍各自唯一", async () => {
+    const spec = {
+      sections: [
+        {
+          type: "tabs",
+          tabs: ["left", "right"].map((tabKey) => ({
+            key: tabKey,
+            title: tabKey,
+            sections: [
+              {
+                type: "info",
+                groups: [
+                  {
+                    key: tabKey,
+                    title: `${tabKey} 配置`,
+                    fields: [
+                      {
+                        key: "username",
+                        type: "text",
+                        label: "用户名",
+                        default: tabKey,
+                        copyable: true,
+                      },
+                    ],
+                    submit: { action: "saveSettings", label: "保存" },
+                  },
+                ],
+              },
+            ],
+          })),
+        },
+      ],
+    };
+    mocks.invokePluginAction.mockResolvedValue({ kind: "panel", payload: spec });
+    const { container } = render(
+      <PluginDeclarativePanel plugin="reader-api" loadAction="settingsPanel" surface="settings.section" />,
+    );
+    await screen.findByText("left 配置");
+    const panels = Array.from(container.querySelectorAll<HTMLElement>('[data-slot="plugin-tab-panel"]'));
+    expect(panels).toHaveLength(2);
+    const ids = panels.map((panel) => panel.querySelector<HTMLInputElement>("input")?.id ?? "");
+    expect(ids.every(Boolean)).toBe(true);
+    expect(new Set(ids).size).toBe(2);
+    panels.forEach((panel, index) => {
+      const input = panel.querySelector<HTMLInputElement>("input");
+      const label = panel.querySelector<HTMLLabelElement>("label[for]");
+      expect(label?.htmlFor).toBe(input?.id);
+      expect(document.getElementById(ids[index] ?? "")).toBe(input);
+    });
+  });
+
+  it("启用开关折叠对应标签内容；重新生成密码后字段默认值随刷新更新", async () => {
+    let state = initialState();
+    mocks.invokePluginAction.mockImplementation(async (_plugin: string, action: string, req?: { params?: Record<string, unknown> }) => {
+      if (action === "saveSettings") {
+        if (typeof req?.params?.feverEnabled === "boolean") state = { ...state, feverEnabled: req.params.feverEnabled };
+        return { kind: "data", payload: {}, message: "已保存" };
+      }
+      if (action === "rotateFeverPassword") {
+        state = { ...state, feverPassword: "rotated-pass" };
+        return { kind: "data", payload: {}, message: "已重新生成专用密码" };
+      }
+      return { kind: "panel", payload: tabsPanelSpec(state) };
+    });
+    const { container } = render(
+      <PluginDeclarativePanel plugin="reader-api" loadAction="settingsPanel" surface="settings.section" />,
+    );
+    await screen.findByText("Fever API 配置");
+    const feverGroup = () =>
+      container.querySelector(
+        '[data-slot="plugin-tab-panel"][data-tab-key="fever"] [data-slot="plugin-info-group"]',
+      ) as HTMLElement;
+    expect(feverGroup().getAttribute("data-collapsed")).toBe("false");
+
+    // 关闭 Fever 开关：只提交 feverEnabled，随后折叠隐藏字段
+    press(screen.getByRole("switch", { name: "启用 Fever API" }));
+    await waitFor(() =>
+      expect(mocks.invokePluginAction).toHaveBeenCalledWith(
+        "reader-api",
+        "saveSettings",
+        expect.objectContaining({ params: { feverEnabled: false } }),
+      ),
+    );
+    await waitFor(() => expect(feverGroup().getAttribute("data-collapsed")).toBe("true"));
+    expect(feverGroup().querySelector('[data-slot="plugin-info-fields"]')).toBeNull();
+
+    // 重新开启并重新生成密码：字段默认值更新为重置后的密码
+    press(screen.getByRole("switch", { name: "启用 Fever API" }));
+    await waitFor(() => expect(feverGroup().getAttribute("data-collapsed")).toBe("false"));
+    press(within(feverGroup()).getByRole("button", { name: "重新生成密码" }));
+    expect(feverGroup().querySelector('[data-slot="plugin-panel-confirm"]')?.textContent).toContain("旧密码立即失效");
+    press(within(feverGroup()).getByRole("button", { name: "确认重置" }));
+    await waitFor(() => {
+      const password = container.querySelector(
+        '[data-slot="plugin-tab-panel"][data-tab-key="fever"] [data-slot="plugin-info-fields"] input[aria-label="密码"]',
+      ) as HTMLInputElement | null;
+      expect(password?.value).toBe("rotated-pass");
+    });
   });
 });
