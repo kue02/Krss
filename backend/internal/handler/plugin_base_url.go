@@ -290,6 +290,7 @@ func isVirtualNIC(name string) bool {
 	for _, prefix := range []string{
 		"veth", "docker", "br-", "bridge", "virbr", "vboxnet", "vmnet", "flannel", "cni",
 		"utun", "tap", "tun", "tailscale", "zt", "awdl", "llw", "anpi",
+		"vme", "pdvnet", "vnic",
 	} {
 		if strings.HasPrefix(lower, prefix) {
 			return true

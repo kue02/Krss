@@ -261,3 +261,12 @@ func TestNormalizeOrigin(t *testing.T) {
 		require.Empty(t, normalizeOrigin(in), in)
 	}
 }
+
+func TestIsVirtualNIC(t *testing.T) {
+	for _, name := range []string{"veth123", "docker0", "bridge100", "utun3", "tailscale0", "vmenet0", "vme0", "pdvnet0", "vnic0", "zt0"} {
+		require.True(t, isVirtualNIC(name), name)
+	}
+	for _, name := range []string{"en0", "en1", "eth0", "wlan0"} {
+		require.False(t, isVirtualNIC(name), name)
+	}
+}
