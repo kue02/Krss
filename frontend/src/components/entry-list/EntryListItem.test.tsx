@@ -629,6 +629,124 @@ describe("EntryListItem", () => {
       expect(onClick).toHaveBeenCalledWith("entry-1");
     });
 
+    it("社交长贴：点开正文再返回后，手动展开态自动收回折叠态", () => {
+      // jsdom 无布局引擎，scrollHeight 恒为 0 —— 强行造一条「长贴」，让 300px 折叠判定命中
+      const scrollHeightDescriptor = Object.getOwnPropertyDescriptor(
+        HTMLElement.prototype,
+        "scrollHeight",
+      );
+      Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+        configurable: true,
+        get: () => 500,
+      });
+      const longEntry = {
+        ...socialEntry,
+        content: "<p>长贴正文内容，足够被折叠限高</p>",
+      };
+      try {
+        const { rerender, container } = render(
+          <EntryListItem
+            entry={longEntry}
+            feed={feed}
+            isSelected={false}
+            onClick={vi.fn()}
+            social
+          />,
+        );
+
+        const body = () =>
+          container.querySelector<HTMLElement>(".relative.mt-1 .entry-content");
+        const showMore = () => screen.queryByText("entry.show_more");
+
+        // 初始折叠态：「显示更多」按钮在、正文限高 300px
+        expect(showMore()).not.toBeNull();
+        expect(body()?.style.maxHeight).toBe("300px");
+
+        // 手动展开：按钮消失、正文展开到实测高度
+        fireEvent.click(showMore()!.closest("button")!);
+        expect(showMore()).toBeNull();
+        expect(body()?.style.maxHeight).toBe("500px");
+
+        // 点开正文（选中）：保持展开，不收起
+        rerender(
+          <EntryListItem
+            entry={longEntry}
+            feed={feed}
+            isSelected={true}
+            onClick={vi.fn()}
+            social
+          />,
+        );
+        expect(showMore()).toBeNull();
+        expect(body()?.style.maxHeight).toBe("500px");
+
+        // 返回（取消选中）：自动收回 300px 折叠态，按钮回来
+        rerender(
+          <EntryListItem
+            entry={longEntry}
+            feed={feed}
+            isSelected={false}
+            onClick={vi.fn()}
+            social
+          />,
+        );
+        expect(showMore()).not.toBeNull();
+        expect(body()?.style.maxHeight).toBe("300px");
+
+        // 再次展开后停留在选中态：不应被收起
+        fireEvent.click(showMore()!.closest("button")!);
+        expect(showMore()).toBeNull();
+        rerender(
+          <EntryListItem
+            entry={longEntry}
+            feed={feed}
+            isSelected={true}
+            onClick={vi.fn()}
+            social
+          />,
+        );
+        expect(showMore()).toBeNull();
+        expect(body()?.style.maxHeight).toBe("500px");
+      } finally {
+        if (scrollHeightDescriptor) {
+          Object.defineProperty(
+            HTMLElement.prototype,
+            "scrollHeight",
+            scrollHeightDescriptor,
+          );
+        }
+      }
+    });
+
+    it("非社交视图：选中态往返不影响正文（无折叠按钮、行为不变）", () => {
+      const { rerender, container } = render(
+        <EntryListItem
+          entry={entry}
+          feed={feed}
+          isSelected={false}
+          onClick={vi.fn()}
+        />,
+      );
+      rerender(
+        <EntryListItem
+          entry={entry}
+          feed={feed}
+          isSelected={true}
+          onClick={vi.fn()}
+        />,
+      );
+      rerender(
+        <EntryListItem
+          entry={entry}
+          feed={feed}
+          isSelected={false}
+          onClick={vi.fn()}
+        />,
+      );
+      expect(screen.queryByText("entry.show_more")).toBeNull();
+      expect(container.textContent).toContain("Entry summary");
+    });
+
     it("星标条目在社交视图来源行也显示星标徽标（与文章视图同一套样式）", () => {
       const { container } = render(
         <EntryListItem
