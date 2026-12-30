@@ -47,19 +47,25 @@ func TestParseReviewedList(t *testing.T) {
 		{"repo":"alice/foo","id":"foo","versions":["1.0.0","1.1.0"]},
 		{"repo":"","id":"bar","versions":["1.0.0"]},
 		{"repo":"bob/empty","id":"","versions":["1.0.0"]}
+	],"bundles":[
+		{"repo":"alice/foo","id":"combo"},
+		{"repo":"","id":"x"},
+		{"repo":"bob/empty","id":""}
 	]}`)
-	entries, err := parseReviewedList(raw)
+	entries, bundles, err := parseReviewedList(raw)
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "repo 为空 / id 为空的条目被忽略")
 	require.Equal(t, "alice/foo", entries[0].Repo)
+	require.Len(t, bundles, 1, "包条目同样忽略空 repo / 空 id")
+	require.Equal(t, "combo", bundles[0].ID)
 
-	_, err = parseReviewedList([]byte("{not json"))
+	_, _, err = parseReviewedList([]byte("{not json"))
 	require.Error(t, err)
 
 	// version 非 1：按错误降级（fetch 层记 warn + 空清单），不接受未知版本。
-	_, err = parseReviewedList([]byte(`{"version":2,"plugins":[]}`))
+	_, _, err = parseReviewedList([]byte(`{"version":2,"plugins":[]}`))
 	require.ErrorIs(t, err, errUnsupportedReviewedVersion)
-	_, err = parseReviewedList([]byte(`{"version":0,"plugins":[]}`))
+	_, _, err = parseReviewedList([]byte(`{"version":0,"plugins":[]}`))
 	require.ErrorIs(t, err, errUnsupportedReviewedVersion)
 }
 
@@ -86,6 +92,20 @@ func TestReviewedMatches(t *testing.T) {
 	require.False(t, reviewedMatches(entries, "alice/foo", "", "1.0.0"))
 	// 空清单
 	require.False(t, reviewedMatches(nil, "alice/foo", "foo", "1.0.0"))
+}
+
+func TestReviewedMatchesBundle(t *testing.T) {
+	entries := []reviewedBundleEntry{
+		{Repo: "alice/foo", ID: "combo"},
+	}
+	require.True(t, reviewedMatchesBundle(entries, "alice/foo", "combo"))
+	// repo 大小写不敏感，id 精确匹配
+	require.True(t, reviewedMatchesBundle(entries, "Alice/Foo", "combo"))
+	require.False(t, reviewedMatchesBundle(entries, "alice/foo", "other"))
+	require.False(t, reviewedMatchesBundle(entries, "alice/bar", "combo"))
+	require.False(t, reviewedMatchesBundle(entries, "", "combo"))
+	require.False(t, reviewedMatchesBundle(entries, "alice/foo", ""))
+	require.False(t, reviewedMatchesBundle(nil, "alice/foo", "combo"))
 }
 
 // ---- 纯函数：repoFromSource ----
@@ -267,20 +287,31 @@ func TestLoadReviewed_DegradesOnFailure(t *testing.T) {
 	require.False(t, items[0].Reviewed, "清单不可用时按未审核降级")
 }
 
-// 市场条目审核回填：按条目自身版本比对清单。
+// 市场条目审核回填：插件按 repo+id+版本比对，包按 community + repo + 原始包 id 比对。
 func TestAnnotateMarketReviewed(t *testing.T) {
-	list := reviewedList{entries: []reviewedEntry{
-		{Repo: "alice/foo", ID: "demo", Versions: []string{"1.0.0"}},
-	}}
+	list := reviewedList{
+		entries: []reviewedEntry{
+			{Repo: "alice/foo", ID: "demo", Versions: []string{"1.0.0"}},
+		},
+		bundleEntries: []reviewedBundleEntry{
+			{Repo: "alice/foo", ID: "combo"},
+		},
+	}
 	items := []MarketItem{
 		{ID: "demo", Repo: "alice/foo", Version: "1.0.0"},
 		{ID: "demo-old", Repo: "alice/foo", Version: "0.9.0"},
 		{ID: "other", Repo: "bob/bar", Version: "1.0.0"},
+		{Kind: "bundle", ID: "thirdparty:abc123:combo", BundleID: "combo", Repo: "alice/foo", Tier: tierCommunity},
+		{Kind: "bundle", ID: "combo", BundleID: "combo", Repo: "alice/foo", Tier: tierOfficial},
+		{Kind: "bundle", ID: "combo", BundleID: "other", Repo: "alice/foo", Tier: tierCommunity},
 	}
 	annotateMarketReviewed(items, list)
 	require.True(t, items[0].Reviewed)
 	require.False(t, items[1].Reviewed)
 	require.False(t, items[2].Reviewed)
+	require.True(t, items[3].Reviewed, "community 包命中 repo + 原始 id")
+	require.False(t, items[4].Reviewed, "官方包不参与包审核")
+	require.False(t, items[5].Reviewed, "包原始 id 不匹配")
 }
 
 // ---- 纯函数：tier 判定口径（P2-4 空 tier 统一）----
