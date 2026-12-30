@@ -64,15 +64,15 @@ func main() {
 }
 `
 
-// parseProbeKV 解析 probe 输出的 KEY=VALUE 行。
-func parseProbeKV(out string) map[string]int64 {
-	got := make(map[string]int64)
+// parseProbeKV 解析 probe 输出的 KEY=VALUE 行（rlimit 值可能是 RLIM_INFINITY=MaxUint64）。
+func parseProbeKV(out string) map[string]uint64 {
+	got := make(map[string]uint64)
 	for _, line := range strings.Split(out, "\n") {
 		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
 			continue
 		}
-		n, err := strconv.ParseInt(v, 10, 64)
+		n, err := strconv.ParseUint(v, 10, 64)
 		if err == nil {
 			got[k] = n
 		}
@@ -98,11 +98,11 @@ func TestPluginWrapper_EnforcesLimitsOnLegacyPlugin(t *testing.T) {
 	require.NoError(t, err, "包装进程 exec 失败: %s", out)
 
 	got := parseProbeKV(string(out))
-	require.LessOrEqual(t, got["NOFILE"], int64(1024), "打开文件数被宿主压到 SDK 常量以内")
-	require.LessOrEqual(t, got["FSIZE"], int64(64<<20), "单文件大小被压住")
-	require.LessOrEqual(t, got["CPU"], int64(300), "CPU 时间被压住")
+	require.LessOrEqual(t, got["NOFILE"], uint64(1024), "打开文件数被宿主压到 SDK 常量以内")
+	require.LessOrEqual(t, got["FSIZE"], uint64(64<<20), "单文件大小被压住")
+	require.LessOrEqual(t, got["CPU"], uint64(300), "CPU 时间被压住")
 	if runtime.GOOS == "linux" {
-		require.LessOrEqual(t, got["AS"], int64(2<<30), "地址空间在 Linux 被压住")
+		require.LessOrEqual(t, got["AS"], uint64(2<<30), "地址空间在 Linux 被压住")
 	}
 }
 
@@ -442,11 +442,11 @@ func TestPluginWrapper_RemoteAccessSkipsCPUAndAS(t *testing.T) {
 	require.NoError(t, err, "包装进程 exec 失败: %s", out)
 
 	got := parseProbeKV(string(out))
-	require.LessOrEqual(t, got["NOFILE"], int64(1024), "打开文件数仍被收紧")
-	require.LessOrEqual(t, got["FSIZE"], int64(64<<20), "单文件大小仍被收紧")
-	require.Greater(t, got["CPU"], int64(300), "CPU 累计时间上限跳过（长驻隧道进程）")
+	require.LessOrEqual(t, got["NOFILE"], uint64(1024), "打开文件数仍被收紧")
+	require.LessOrEqual(t, got["FSIZE"], uint64(64<<20), "单文件大小仍被收紧")
+	require.Greater(t, got["CPU"], uint64(300), "CPU 累计时间上限跳过（长驻隧道进程）")
 	if runtime.GOOS == "linux" {
-		require.Greater(t, got["AS"], int64(2<<30), "地址空间上限跳过（Linux）")
+		require.Greater(t, got["AS"], uint64(2<<30), "地址空间上限跳过（Linux）")
 	}
 }
 
