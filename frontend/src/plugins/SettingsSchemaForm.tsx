@@ -151,6 +151,15 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
     return { ...base, groups: [...base.groups, ...extraGroups] };
   }, [plugin, t]);
 
+  // 只有声明 credentials 权限，或 schema 里显式带 credential 字段（旧插件漏声明时需要展示
+  // 明确权限错误）才请求凭证接口；其余插件不碰 /credentials，避免每次打开设置都打 403。
+  const needsCredentialBundle = useMemo(() => {
+    if ((plugin.permissions ?? []).includes("credentials")) return true;
+    return schema.groups.some((group) =>
+      (group.fields ?? []).some((field) => field.type === "credential"),
+    );
+  }, [plugin.permissions, schema]);
+
   const [values, setValues] = useState<Values>({});
   // 凭证输入框只存「本次新粘贴的值」：已保存的明文绝不在表单里回显，避免把凭证库 cookie 摊在 DOM。
   const [credentials, setCredentials] = useState<Credentials>({});
@@ -198,6 +207,12 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
     setValues(nextValues);
     setCredentials({});
     setSnapshot({ values: { ...nextValues }, credentials: {} });
+    if (!needsCredentialBundle) {
+      setCredentialAccounts({});
+      setCredentialSelection({});
+      setCredentialError("");
+      return;
+    }
     try {
       const bundle = await fetchPluginCredentialBundle(plugin.id);
       setCredentialAccounts(bundle.accounts);
@@ -209,7 +224,7 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
       setCredentialSelection({});
       setCredentialError(error instanceof Error ? error.message : String(error));
     }
-  }, [plugin.id, schema]);
+  }, [plugin.id, schema, needsCredentialBundle]);
 
   useEffect(() => {
     void load();
@@ -272,13 +287,15 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
       }
       setSnapshot({ values: { ...values }, credentials: {} });
       setCredentials({});
-      try {
-        const bundle = await fetchPluginCredentialBundle(plugin.id);
-        setCredentialAccounts(bundle.accounts);
-        setCredentialSelection(bundle.selection);
-        setCredentialError("");
-      } catch {
-        // 保存仍算成功；凭证账号刷新失败不阻塞表单收起，下次打开设置会重新拉取。
+      if (needsCredentialBundle) {
+        try {
+          const bundle = await fetchPluginCredentialBundle(plugin.id);
+          setCredentialAccounts(bundle.accounts);
+          setCredentialSelection(bundle.selection);
+          setCredentialError("");
+        } catch {
+          // 保存仍算成功；凭证账号刷新失败不阻塞表单收起，下次打开设置会重新拉取。
+        }
       }
       // 插件设置（含开关 / 凭证）变化会影响新增订阅路由策略，保存后失效策略缓存让新增页重拉。
       void queryClient.invalidateQueries({ queryKey: SYNC_ADD_POLICY_QUERY_KEY });
@@ -296,7 +313,7 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
     } finally {
       setSaving(false);
     }
-  }, [plugin.id, values, credentials, snapshot, schema, t, onSaved]);
+  }, [plugin.id, values, credentials, snapshot, schema, needsCredentialBundle, t, onSaved]);
 
   const handleReset = useCallback(() => {
     setValues({ ...snapshot.values });

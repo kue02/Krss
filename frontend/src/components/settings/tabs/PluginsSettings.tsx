@@ -970,7 +970,11 @@ function PluginSettingsPanel({ plugin }: { plugin: PluginMeta }) {
   const hasPanels = contributions.some(
     (item) => item.plugin === plugin.id && item.panel && item.action && !item.op,
   );
-  const hasCredentialSites = (plugin.credentialSites ?? []).length > 0;
+  // 与 SettingsSchemaForm 同口径：未声明 credentials 权限的插件不能读写凭证库，
+  // 即使后端带了推导站点也不渲染站点凭证区，避免旧插件路径请求 /credentials 撞 403。
+  const hasCredentialSites =
+    (plugin.permissions ?? []).includes("credentials") &&
+    (plugin.credentialSites ?? []).length > 0;
   if (!hasManifestSections && !hasPages && !hasPanels && !hasCredentialSites) return null;
 
   return (
