@@ -45,6 +45,7 @@ import { UnreadBadgeCustomizer } from "@/components/settings/tabs/UnreadBadgeCus
 import { FontManagerDialog } from "@/components/settings/FontManagerDialog";
 import { FontPairSelector } from "@/components/settings/FontPairSelector";
 import { ReadingAppearancePreviewCard } from "@/components/settings/ReadingAppearancePreviewCard";
+import { FeedIconBadgesSettings } from "@/components/settings/FeedIconBadgesSettings";
 import {
   InfoHint,
   SettingsSubTabsLayout,
@@ -1081,6 +1082,7 @@ export function AppearanceSettings() {
               {unreadStyle !== "dim" && <UnreadBadgeCustomizer />}
             </div>
           </SettingRow>
+          <FeedIconBadgesSettings />
           <SettingRow label={t("appearance_reading.quote_style")}>
             <SegmentedControl
               className="shrink-0"

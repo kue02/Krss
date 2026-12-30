@@ -1197,6 +1197,56 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/feeds/{id}/icon-badge-overrides": {
+            "patch": {
+                "description": "Set or clear per-feed overrides (enabled / scope / per-badge visibility) for the feed icon badge stack. Send overrides: null to follow global settings again.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "feeds"
+                ],
+                "summary": "Update feed icon badge overrides",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Feed ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Icon badge overrides (overrides: null clears)",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.updateFeedIconBadgeOverridesRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.feedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/feeds/{id}/mcp-config": {
             "patch": {
                 "description": "Update connection/tool-resource/arguments/mapping/pagination/title/folder of an MCP subscription (edit mode of the creation wizard)",
@@ -1614,58 +1664,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/plugins/market/bundles/install": {
-            "post": {
-                "description": "只允许官方内置默认插件包成员；安装后按默认包口径自动授权并启用，不弹逐插件权限确认。",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "plugins"
-                ],
-                "summary": "安装 / 更新默认插件包成员并自动启用",
-                "parameters": [
-                    {
-                        "description": "默认包 id、成员插件 id 与版本",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.pluginBundleMemberInstallRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.pluginCatalogResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "参数不合法或不是默认包成员",
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.errorResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "市场里没有这个插件",
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.errorResponse"
-                        }
-                    },
-                    "409": {
-                        "description": "自动启用失败",
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.errorResponse"
-                        }
-                    }
-                }
-            }
-        },
         "/api/plugins/market/bundles/installed": {
             "post": {
                 "description": "记录当前来源与成员清单快照；来源失效/移除后仍可在发现与已安装页查看管理。",
@@ -1791,7 +1789,7 @@ const docTemplate = `{
         },
         "/api/plugins/market/install": {
             "post": {
-                "description": "服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；非官方（community / local）来源不要求官方公钥签名，但仍校验 sha256。更新时先归档旧目录、失败回滚，插件数据与设置保留。\n包内 manifest.id 必须与索引 id 一致，否则拒绝并清理。",
+                "description": "服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘；非官方（community / local）来源不要求官方公钥签名，但仍校验 sha256。更新时先归档旧目录、失败回滚，插件数据与设置保留。\n包内 manifest.id 必须与索引 id 一致，否则拒绝并清理；可选 source 指定来源 registry 地址，跨仓库成员安装带其解析出的来源。",
                 "consumes": [
                     "application/json"
                 ],
@@ -1804,7 +1802,7 @@ const docTemplate = `{
                 "summary": "从插件市场安装或更新一个插件",
                 "parameters": [
                     {
-                        "description": "插件 id 与版本（version 留空 = 最新）",
+                        "description": "插件 id、版本（version 留空 = 最新）与可选来源 source",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -9445,6 +9443,13 @@ const docTemplate = `{
                 "autoTranslate": {
                     "type": "boolean"
                 },
+                "badgeStates": {
+                    "description": "BadgeStates 动态徽标状态（迁移 92）：动态文案 / 版本 / 最近变化时间；前端按 changedAt 排序与判断消费。",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/model.FeedBadgeState"
+                    }
+                },
                 "createdAt": {
                     "type": "string"
                 },
@@ -9459,6 +9464,14 @@ const docTemplate = `{
                 },
                 "folderId": {
                     "type": "string"
+                },
+                "iconBadgeOverrides": {
+                    "description": "IconBadgeOverrides 订阅级「订阅图标角标」覆盖（迁移 91）；缺省 = 全部跟随全局。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/model.FeedIconBadgeOverrides"
+                        }
+                    ]
                 },
                 "iconBadgePath": {
                     "type": "string"
@@ -9480,6 +9493,13 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "type": "integer"
+                    }
+                },
+                "pluginBadges": {
+                    "description": "PluginBadges 通用 FeedBadgeProvider 插件给这条订阅命中的徽标键（\"\u003cpluginId\u003e:\u003cbadgeId\u003e\"，迁移 91）。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
                     }
                 },
                 "proxyConfig": {
@@ -10703,20 +10723,6 @@ const docTemplate = `{
                 }
             }
         },
-        "internal_handler.pluginBundleMemberInstallRequest": {
-            "type": "object",
-            "properties": {
-                "bundleId": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "version": {
-                    "type": "string"
-                }
-            }
-        },
         "internal_handler.pluginBundleRemoveResponse": {
             "type": "object",
             "properties": {
@@ -10749,6 +10755,13 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/plugin.ActionMeta"
+                    }
+                },
+                "badges": {
+                    "description": "Badges 通用订阅图标角标声明（manifest \"badges\" 段）：设置页统一列表据此列出插件徽标。",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.FeedBadgeSpec"
                     }
                 },
                 "builtin": {
@@ -11022,6 +11035,10 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "id": {
+                    "type": "string"
+                },
+                "source": {
+                    "description": "Source 可选：来源 registry 基地址；非空时只从该源定位 id，tier 按官方源匹配实时判定。\n留空保持旧行为：在市场清单里按 id 查找。",
                     "type": "string"
                 },
                 "version": {
@@ -11961,6 +11978,17 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.updateFeedIconBadgeOverridesRequest": {
+            "type": "object",
+            "properties": {
+                "overrides": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
         "internal_handler.updateFeedRequest": {
             "type": "object",
             "properties": {
@@ -12333,10 +12361,16 @@ const docTemplate = `{
         "krss_backend_internal_service.BundleMember": {
             "type": "object",
             "properties": {
-                "id": {
+                "error": {
                     "type": "string"
                 },
                 "minVersion": {
+                    "type": "string"
+                },
+                "plugin": {
+                    "$ref": "#/definitions/krss_backend_internal_service.MarketItem"
+                },
+                "url": {
                     "type": "string"
                 }
             }
@@ -12884,16 +12918,16 @@ const docTemplate = `{
                 "author": {
                     "type": "string"
                 },
+                "bundleId": {
+                    "description": "BundleID 清单自报的插件包原始 id（命名空间化前）；命名空间后的 id 在 ID 字段。\n审核清单按原始 BundleID 匹配，记录里也保留原始 id。",
+                    "type": "string"
+                },
                 "bundleInstalled": {
                     "description": "BundleInstalled 本地已有这个插件包的安装记录（记录与来源解耦，来源失效仍保留）。",
                     "type": "boolean"
                 },
                 "compatibility": {
                     "$ref": "#/definitions/krss_backend_internal_service.PluginCompatibility"
-                },
-                "default": {
-                    "description": "Default 内置默认插件包（随 Krss 版本内置、固定排最前、新实例自动装并自动启用）。",
-                    "type": "boolean"
                 },
                 "description": {
                     "type": "string"
@@ -12931,10 +12965,6 @@ const docTemplate = `{
                 "installedVersion": {
                     "type": "string"
                 },
-                "installing": {
-                    "description": "Installing 后台/批量安装进行中（界面显示安装中 x/y，并禁止重复触发）。",
-                    "type": "boolean"
-                },
                 "kind": {
                     "description": "Kind 条目类型：plugin（缺省，省略不写）或 bundle（插件包）。\n插件包与插件同在发现列表里混排，但点开是「文件夹」：成员是 Plugins 里的插件引用。",
                     "type": "string"
@@ -12959,7 +12989,7 @@ const docTemplate = `{
                     }
                 },
                 "plugins": {
-                    "description": "Plugins 插件包的成员引用（仅 kind=bundle）；只含插件 id 与可选 minVersion，\n不含下载地址 / 权限 / 凭证，解析与安装都走成员插件自己的市场条目。",
+                    "description": "Plugins 插件包的成员引用（仅 kind=bundle）：成员是指向某个 registry 条目的链接，\n不含下载地址 / 权限 / 凭证，解析与安装都走成员插件自己的市场条目。",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/krss_backend_internal_service.BundleMember"
@@ -14118,6 +14148,40 @@ const docTemplate = `{
                 }
             }
         },
+        "model.FeedBadgeState": {
+            "type": "object",
+            "properties": {
+                "changedAt": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "revision": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.FeedIconBadgeOverrides": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "visibility": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "model.FilterCondition": {
             "type": "object",
             "properties": {
@@ -14861,6 +14925,26 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "mime": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.FeedBadgeSpec": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "icon": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "lifecycle": {
                     "type": "string"
                 }
             }

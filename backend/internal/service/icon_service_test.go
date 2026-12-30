@@ -33,13 +33,23 @@ import (
 type feedRepoStub struct {
 	mu sync.Mutex
 	// 14 批：代理覆盖的最后一次写入（供断言）
-	proxyFeedID         int64
-	proxyMode           *model.ProxyMode
-	proxyConfig         *model.ProxyOverrideConfig
-	listWithoutIconFn   func(context.Context) ([]model.Feed, error)
-	listFn              func(context.Context, *int64) ([]model.Feed, error)
-	updateIconPathFn    func(context.Context, int64, string) error
-	updateBadgePathFn   func(context.Context, int64, string) error
+	proxyFeedID          int64
+	proxyMode            *model.ProxyMode
+	proxyConfig          *model.ProxyOverrideConfig
+	listWithoutIconFn    func(context.Context) ([]model.Feed, error)
+	listFn               func(context.Context, *int64) ([]model.Feed, error)
+	updateIconPathFn     func(context.Context, int64, string) error
+	updateBadgePathFn    func(context.Context, int64, string) error
+	updatePluginBadgesFn func(context.Context, int64, []string) error
+	updateBadgeStatesFn  func(context.Context, int64, map[string]model.FeedBadgeState) error
+	// badgeStates 内存态：默认 MergePluginBadgeStates 在其上模拟仓库层合并；测试可直接种子。
+	badgeStates map[string]model.FeedBadgeState
+	// mergeFn / updateSyncFn 可选覆盖；nil 时走下面的内存模拟实现。
+	mergeFn      func(context.Context, int64, map[string]model.FeedBadgeState, string) (map[string]model.FeedBadgeState, bool, error)
+	updateSyncFn func(context.Context, int64, string, string) error
+	// lastMergeStates / lastMergeNow 记录最近一次合并入参（供断言）。
+	lastMergeStates     map[string]model.FeedBadgeState
+	lastMergeNow        string
 	getByIDFn           func(context.Context, int64) (model.Feed, error)
 	clearAllIconPathsFn func(context.Context) (int64, error)
 	clearAllCondGetFn   func(context.Context) (int64, error)
@@ -94,6 +104,74 @@ func (f *feedRepoStub) UpdateIconBadgePath(ctx context.Context, id int64, badgeP
 		return nil
 	}
 	return f.updateBadgePathFn(ctx, id, badgePath)
+}
+
+func (f *feedRepoStub) UpdateIconBadgeOverrides(context.Context, int64, *model.FeedIconBadgeOverrides) error {
+	return nil
+}
+
+func (f *feedRepoStub) UpdatePluginBadges(ctx context.Context, id int64, keys []string) error {
+	if f.updatePluginBadgesFn == nil {
+		return nil
+	}
+	return f.updatePluginBadgesFn(ctx, id, keys)
+}
+
+func (f *feedRepoStub) UpdateBadgeStates(ctx context.Context, id int64, states map[string]model.FeedBadgeState) error {
+	if f.updateBadgeStatesFn == nil {
+		return nil
+	}
+	return f.updateBadgeStatesFn(ctx, id, states)
+}
+
+// MergePluginBadgeStates 默认按仓库层语义在内存态上合并：保留 sync:* 记录、替换其余插件键、不变沿用旧 ChangedAt。
+func (f *feedRepoStub) MergePluginBadgeStates(ctx context.Context, id int64, pluginStates map[string]model.FeedBadgeState, now string) (map[string]model.FeedBadgeState, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.mergeFn != nil {
+		return f.mergeFn(ctx, id, pluginStates, now)
+	}
+	current := make(map[string]model.FeedBadgeState, len(f.badgeStates))
+	for k, v := range f.badgeStates {
+		current[k] = v
+	}
+	merged := make(map[string]model.FeedBadgeState, len(current)+len(pluginStates))
+	for k, v := range current {
+		if strings.HasPrefix(k, "sync:") {
+			merged[k] = v
+		}
+	}
+	for k, st := range pluginStates {
+		out := model.FeedBadgeState{Label: st.Label, Description: st.Description, Revision: st.Revision, ChangedAt: now}
+		if prev, ok := current[k]; ok && prev.ChangedAt != "" &&
+			prev.Label == st.Label && prev.Description == st.Description && prev.Revision == st.Revision {
+			out.ChangedAt = prev.ChangedAt
+		}
+		merged[k] = out
+	}
+	f.badgeStates = merged
+	f.lastMergeStates = make(map[string]model.FeedBadgeState, len(pluginStates))
+	for k, v := range pluginStates {
+		f.lastMergeStates[k] = v
+	}
+	f.lastMergeNow = now
+	return merged, true, nil
+}
+
+// UpdateSyncBadgeChangedAt 默认在内存态上补丁单个 sync:* 键的 ChangedAt，保留其它字段。
+func (f *feedRepoStub) UpdateSyncBadgeChangedAt(ctx context.Context, id int64, key, changedAt string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.updateSyncFn != nil {
+		return f.updateSyncFn(ctx, id, key, changedAt)
+	}
+	if f.badgeStates == nil {
+		f.badgeStates = map[string]model.FeedBadgeState{}
+	}
+	state := f.badgeStates[key]
+	state.ChangedAt = changedAt
+	f.badgeStates[key] = state
+	return nil
 }
 
 func (f *feedRepoStub) UpdateErrorMessage(context.Context, int64, *string) error {

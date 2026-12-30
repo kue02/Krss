@@ -25,6 +25,7 @@
 | POST | `/fetch-classifiers/<id>` | 抓取失败归类 |
 | POST | `/decorate` | 正文装饰 |
 | POST | `/feed-icon` | 订阅源图标（`{feed}` → `{icon}` / `{error}`；插件声明 `feed-icon` 能力时宿主才问） |
+| POST | `/feed-badges` | 订阅图标角标（`{feed: FeedBadgeContext}` → `{badges: [{id,label?,description?,revision?}]}`；插件实现 `FeedBadgeProvider` / 自报 `feed-badges` 能力时宿主才问；id 必须已在 manifest `badges` 声明，label/description/revision 可随订阅动态返回，省略时回落到 manifest 文案；宿主远程客户端兼容旧 SDK/插件返回的 `{badgeIds: [...]}`，等价于仅返回 id 的命中列表） |
 | POST | `/readability/match` | 这份原文 URL 是否由本插件抽正文（`{url}` → `{match}`） |
 | POST | `/readability/extract` | 抽正文（`{url, body(base64)}` → `{html}` / `{error}`） |
 | POST | `/original-site/match` | 这个站点是否由本插件接管（`{url}` → `{match}`） |
@@ -35,7 +36,7 @@
 | GET | `/ui/<path>` | 插件自带界面资源 |
 | GET | `/remote-access` | 远程访问状态快照（`RemoteAccessProvider`；宿主只在插件声明并获授权 `remote.access` 时问） |
 
-`/feed-icon`、`/readability/*`、`/original-site/*`、`/public`、`/api`、`/remote-access` 等扩展点端点是**按能力门控**的：`/meta` 的 `capabilities` 没声明对应项，宿主根本不会发这些 RPC（`remote.go` 先查自报能力 / `CapabilityReporter` 再连 socket），所以没实现这些接口的插件不受影响。`/decorate` 与 `/ui/` 不走这套门控：前者未实现时回空数组，后者由 `ui:custom` 权限和 `UIAssets` 接口共同决定。
+`/feed-icon`、`/feed-badges`、`/readability/*`、`/original-site/*`、`/public`、`/api`、`/remote-access` 等扩展点端点是**按能力门控**的：`/meta` 的 `capabilities` 没声明对应项，宿主根本不会发这些 RPC（`remote.go` 先查自报能力 / `CapabilityReporter` 再连 socket），所以没实现这些接口的插件不受影响。`/decorate` 与 `/ui/` 不走这套门控：前者未实现时回空数组，后者由 `ui:custom` 权限和 `UIAssets` 接口共同决定。
 
 SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实现 Go 接口。下面给出协议报文，便于非 Go 实现或调试。
 
@@ -67,7 +68,9 @@ SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实�
 }
 ```
 
-`capabilities` 由 SDK 按插件实际实现的接口自动推导，取值有 `ui`（`UIAssets`）、`decorator`（`RenderDecorator`）、`feed-icon`（`FeedIconProvider`）、`readability`（`ReadabilityExtractor`）、`original-site`（`OriginalSiteRenderer`）、`remote-access`（`RemoteAccessProvider`）、`public-http`（`PublicHTTPProvider`）、`api-http`（`APIHTTPProvider`）、`comments-provider`（`CommentProvider`）等，插件不用手写。
+`capabilities` 由 SDK 按插件实际实现的接口自动推导，取值有 `ui`（`UIAssets`）、`decorator`（`RenderDecorator`）、`feed-icon`（`FeedIconProvider`）、`feed-badges`（`FeedBadgeProvider`）、`readability`（`ReadabilityExtractor`）、`original-site`（`OriginalSiteRenderer`）、`remote-access`（`RemoteAccessProvider`）、`public-http`（`PublicHTTPProvider`）、`api-http`（`APIHTTPProvider`）、`comments-provider`（`CommentProvider`）等，插件不用手写。
+
+订阅图标角标在 manifest 的 `badges` 段声明，每项为 `{id,label,description,icon?,lifecycle?}`：`label` 与 `description` 必填（悬浮提示的标题与解释，上限 64 / 280 字符）；`lifecycle` 取 `persistent`（默认，持续显示、不消费）或 `oneshot`（一次性：悬浮看过说明后沉底，有新变化再置顶），非法值会被宿主拒绝。动态内容通过 `FeedBadgeProvider.FeedBadges` 返回的 `[]FeedBadgeHit{id,label?,description?,revision?}` 覆盖，宿主按 `label`/`description`/`revision` 或新出现判定新变化并刷新 `badges[].changedAt` 排序；`sync` 角标固定 `oneshot`，`icon`/`view` 固定 `persistent`。
 
 ### 收藏来源 / MCP 工具 / 搜索扩展（能力派发）
 

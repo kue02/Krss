@@ -11,14 +11,16 @@ const ProtocolVersion = 1
 // （remote.go 发请求）共用这一份常量与路径构造函数 —— 两边不再各写一遍字符串，
 // 改路由时只改这里一处，服务端与客户端不可能走偏。
 const (
-	RouteReady              = "/ready"
-	RouteMeta               = "/meta"
-	RouteSettings           = "/settings"
-	RouteActions            = "/actions/"
-	RouteEntryProcessors    = "/entry-processors/"
-	RouteFetchClassifiers   = "/fetch-classifiers/"
-	RouteDecorate           = "/decorate"
-	RouteFeedIcon           = "/feed-icon"
+	RouteReady            = "/ready"
+	RouteMeta             = "/meta"
+	RouteSettings         = "/settings"
+	RouteActions          = "/actions/"
+	RouteEntryProcessors  = "/entry-processors/"
+	RouteFetchClassifiers = "/fetch-classifiers/"
+	RouteDecorate         = "/decorate"
+	RouteFeedIcon         = "/feed-icon"
+	// RouteFeedBadges 通用插件徽标：查询某条订阅命中的 manifest.badges 徽标 id 列表（SDK 0.1.9）。
+	RouteFeedBadges         = "/feed-badges"
 	RouteReadabilityMatch   = "/readability/match"
 	RouteReadabilityExtract = "/readability/extract"
 	RouteOriginalSiteMatch  = "/original-site/match"
@@ -75,6 +77,7 @@ var ProtocolRoutes = []string{
 	RouteFetchClassifiers,
 	RouteDecorate,
 	RouteFeedIcon,
+	RouteFeedBadges,
 	RouteReadabilityMatch,
 	RouteReadabilityExtract,
 	RouteOriginalSiteMatch,

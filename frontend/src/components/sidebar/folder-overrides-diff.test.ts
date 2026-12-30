@@ -320,4 +320,58 @@ describe("folder-overrides-diff", () => {
       "plugin:miniflux:scraper_rules",
     ]);
   });
+  it("图标角标：开关 / 范围 / 逐徽标显隐按订阅覆盖计算差异，并生成 badgeUpdates", () => {
+    const feeds = [
+      feed({ id: "plain" }),
+      feed({
+        id: "custom",
+        iconBadgeOverrides: {
+          enabled: false,
+          scope: "sidebar",
+          visibility: { "gh:repo": "hide", view: "show" },
+        },
+      }),
+      feed({ id: "already", iconBadgeOverrides: { scope: "entries" } }),
+    ];
+    const selection: FolderOverrideSelection = {
+      ...keepAll,
+      badgeEnabled: "global",
+      badgeScope: "entries",
+      badgeVisibility: { "gh:repo": "global", view: "hide" },
+    };
+    expect(hasOverrideSelection(selection)).toBe(true);
+    const diff = computeFolderOverridesDiff(feeds, selection);
+    expect(diff.changedIds).toEqual(["plain", "custom", "already"]);
+    expect(diff.standardChangedIds).toEqual([]);
+    expect(diff.hasCustom.map((item) => item.feed.id)).toEqual(["custom"]);
+    expect(diff.other.map((item) => item.feed.id)).toEqual(["plain", "already"]);
+    expect(diff.changed[0]!.diffs.map((item) => item.field)).toEqual([
+      "badgeScope",
+      "badgeVisibility:view",
+    ]);
+    expect(diff.changed[1]!.diffs.map((item) => item.field)).toEqual([
+      "badgeEnabled",
+      "badgeScope",
+      "badgeVisibility:gh:repo",
+      "badgeVisibility:view",
+    ]);
+    expect(diff.badgeUpdates).toEqual([
+      { id: "plain", overrides: { scope: "entries", visibility: { view: "hide" } } },
+      {
+        id: "custom",
+        overrides: { scope: "entries", visibility: { view: "hide" } },
+      },
+      { id: "already", overrides: { scope: "entries", visibility: { view: "hide" } } },
+    ]);
+  });
+
+  it("图标角标清除全部覆盖时 badgeUpdates 传 null；keep 不进入选择", () => {
+    const diff = computeFolderOverridesDiff(
+      [feed({ id: "f1", iconBadgeOverrides: { enabled: false, visibility: { view: "hide" } } })],
+      { ...keepAll, badgeEnabled: "global", badgeVisibility: { view: "global" } },
+    );
+    expect(diff.badgeUpdates).toEqual([{ id: "f1", overrides: null }]);
+    expect(diff.changed[0]!.hasCustom).toBe(true);
+  });
+
 });

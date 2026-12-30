@@ -518,3 +518,7 @@ func (s *feedServiceStub) UpdateAIOverrides(ctx context.Context, id int64, autoT
 func (s *feedServiceStub) UpdateProxyOverride(ctx context.Context, id int64, update service.ProxyOverrideUpdate) (model.Feed, error) {
 	return model.Feed{ID: id}, nil
 }
+
+func (s *feedServiceStub) UpdateIconBadgeOverrides(context.Context, int64, *model.FeedIconBadgeOverrides) (model.Feed, error) {
+	return model.Feed{}, nil
+}

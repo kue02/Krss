@@ -351,6 +351,7 @@ func catalogHas(items []plugin.CatalogItem, id string) bool {
 type marketInstaller interface {
 	Market(ctx context.Context) ([]service.MarketItem, error)
 	InstallFromMarket(ctx context.Context, id, version string) ([]plugin.CatalogItem, error)
+	InstallFromMarketSource(ctx context.Context, id, version, source string) ([]plugin.CatalogItem, error)
 	MigrateLegacyExternal(ctx context.Context)
 	SearchMarket(ctx context.Context, query string) ([]service.MarketItem, error)
 }
@@ -1308,14 +1309,12 @@ func TestMarket_CommunityDiscoveryFailureKeepsOfficial(t *testing.T) {
 	env := newMarketTestEnvWithTopic(t, official, badTopic.URL)
 	items, err := asMarket(t, env.svc).Market(context.Background())
 	require.NoError(t, err)
-	// 内置默认插件包固定排最前；社区发现失败不应影响官方插件照常返回。
+	// 社区发现失败不应影响官方插件照常返回。
 	var bark *service.MarketItem
 	for i := range items {
-		if items[i].ID == service.BuiltinDefaultBundleID {
-			continue
+		if items[i].ID == "bark" {
+			bark = &items[i]
 		}
-		require.Equal(t, "bark", items[i].ID)
-		bark = &items[i]
 	}
 	require.NotNil(t, bark)
 	require.Equal(t, "official", bark.Tier)
