@@ -25,6 +25,7 @@ import { CredentialField } from "./CredentialField";
 import { ActionResultView, parseActionResult } from "./action-result";
 import { QrLoginModal } from "./QrLoginModal";
 import { credentialSiteName } from "./credential-display";
+import { PLUGIN_MASKED_VALUE } from "./types";
 import type {
   ActionResponse,
   PluginMeta,
@@ -92,15 +93,62 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
 
   const schema = useMemo<SettingsSchema>(() => {
     const labels: CredentialSiteLabels = {
-      groupTitle: (site) => t("plugins.schema_credential_group_title", { site }),
-      fieldLabel: (site) => t("plugins.credential_cookie_label", { site }),
+      groupTitle: (site) => t("plugins.schema_credential_group_title", { site: credentialSiteName(site, t) }),
+      fieldLabel: (site) => t("plugins.credential_cookie_label", { site: credentialSiteName(site, t) }),
     };
-    return normalizeSettings({
+    const base = normalizeSettings({
       schema: plugin.schema,
       sections: plugin.sections,
-      credentialSites: plugin.credentialSites,
+      credentialSites: (plugin.permissions ?? []).includes("credentials") ? plugin.credentialSites : [],
       credentialLabels: labels,
     });
+    if (!plugin.schema) return base;
+
+    // 新规则（统一站点凭证库）：宿主从 network.hosts / credentialSiteFrom 推导出的站点，
+    // 即使插件没有在 schema 里手写 type:"credential" 字段，也要在设置页自动出现站点凭证区。
+    // 插件没申请 credentials 权限时既不能读也不能写凭证库，不生成空壳区域（显式 credential 字段仍按原逻辑报错）。
+    const hasCredentialPermission = (plugin.permissions ?? []).includes("credentials");
+    const credentialSites = hasCredentialPermission ? plugin.credentialSites ?? [] : [];
+    const coveredSites = new Set<string>();
+    for (const group of base.groups) {
+      for (const field of group.fields ?? []) {
+        if (field.type === "credential" && field.site?.trim()) {
+          coveredSites.add(field.site.trim());
+        }
+      }
+    }
+    const missingSites = Array.from(new Set(credentialSites.map((site) => site.trim()).filter((site) => site && !coveredSites.has(site))));
+    if (missingSites.length === 0) return base;
+
+    const hasSecretSetting = base.groups.some((group) =>
+      (group.fields ?? []).some(
+        (field) => field.type !== "credential" && (field.secret === true || field.type === "password"),
+      ),
+    );
+    // 单站点且 schema 已有 password/secret 输入框（如 DeepL 的 API Key、Miniflux 的 Token）：
+    // 凭证区只放账号列表与选择，输入框继续用原设置字段，避免同一份 Key 出现两个输入框。
+    const accountsOnly = hasSecretSetting && missingSites.length === 1;
+    const extraGroups: SettingsGroup[] = missingSites.map((site) => ({
+      id: `credential.${site}`,
+      title: t("plugins.schema_credential_group_title", { site: credentialSiteName(site, t) }),
+      layout: "stack",
+      fields: [
+        {
+          type: "credential",
+          key: "cookie",
+          site,
+          field: "cookie",
+          label: accountsOnly
+            ? t("plugins.credential_accounts_only_label")
+            : t("plugins.credential_cookie_label", { site: credentialSiteName(site, t) }),
+          secret: true,
+          multiline: !accountsOnly,
+          accountsOnly,
+          help: accountsOnly ? t("plugins.credential_accounts_only_help") : undefined,
+        },
+      ],
+    }));
+    return { ...base, groups: [...base.groups, ...extraGroups] };
   }, [plugin, t]);
 
   const [values, setValues] = useState<Values>({});
@@ -118,6 +166,7 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
   const [actionResults, setActionResults] = useState<Record<string, ActionResponse>>({});
   const [runningAction, setRunningAction] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<SettingsAction | null>(null);
+  const [pendingSecretClear, setPendingSecretClear] = useState<string[] | null>(null);
   const [clearCredentialTarget, setClearCredentialTarget] = useState<{
     site: string;
     field: string;
@@ -171,7 +220,7 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
     return JSON.stringify(credentials) !== JSON.stringify(snapshot.credentials);
   }, [values, credentials, snapshot]);
 
-  const handleSave = useCallback(async (): Promise<boolean> => {
+  const handleSave = useCallback(async (skipSecretClearCheck = false): Promise<boolean> => {
     // 必填校验（仅可见字段）
     const invalid = new Set<string>();
     for (const group of schema.groups) {
@@ -189,6 +238,25 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
       return false;
     }
     setInvalidKeys(new Set());
+    // 已保存的 secret/password 字段被清空并准备保存：先确认，避免悄悄清掉共享账号里
+    // 可能被其它插件/收藏使用的字段。
+    if (!skipSecretClearCheck) {
+      const clearedSecretKeys: string[] = [];
+      for (const group of schema.groups) {
+        for (const field of group.fields ?? []) {
+          if (field.type === "credential" || !(field.secret === true || field.type === "password")) {
+            continue;
+          }
+          if (snapshot.values[field.key] === PLUGIN_MASKED_VALUE && (values[field.key] ?? "") === "") {
+            clearedSecretKeys.push(field.label || field.key);
+          }
+        }
+      }
+      if (clearedSecretKeys.length > 0) {
+        setPendingSecretClear(clearedSecretKeys);
+        return false;
+      }
+    }
     setSaving(true);
     try {
       await savePluginSettings(plugin.id, values);
@@ -287,7 +355,7 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
           setActionResults((prev) => ({ ...prev, [action.id]: parsed }));
         }
         // 清除凭证类动作（如「清除 Cookie」）：成功后把该站点在 schema 里声明的 credential 字段
-        // 以空串写回，后端 SiteCredentialService.Set 遇空串会 Delete 掉，再重载一次让界面同步。
+        // 以空串写回，后端让本插件退出该站点登录（保留共享账号池），再重载一次让界面同步。
         // 放在动作成功之后执行；接口抛错由下面的 catch 显示错误，不静默。
         if (action.clearsCredential) {
           const site = action.clearsCredential;
@@ -371,6 +439,34 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
         setCredentialAccounts(bundle.accounts);
         setCredentialSelection(bundle.selection);
         setCredentialError("");
+        // 后端已按所选账号把 secret 设置字段回写为对应账号的值；这里同步刷新表单里的掩码值，
+        // 避免用户接下来保存其它设置时把旧值（或空串）带回去覆盖新账号的凭证。
+        const secretKeys: string[] = [];
+        const sites = new Set((plugin.credentialSites ?? []).map((item) => item.trim()));
+        for (const group of schema.groups) {
+          for (const field of group.fields ?? []) {
+            if (field.type === "credential" || (field.secret !== true && field.type !== "password")) continue;
+            const fieldSite = field.site?.trim();
+            if (fieldSite ? fieldSite === site : sites.size === 1 && sites.has(site)) {
+              secretKeys.push(field.key);
+            }
+          }
+        }
+        if (secretKeys.length > 0) {
+          try {
+            const latest = await fetchPluginSettings(plugin.id);
+            const patch: Values = {};
+            for (const key of secretKeys) {
+              if (key in latest) patch[key] = latest[key] ?? "";
+            }
+            if (Object.keys(patch).length > 0) {
+              setValues((prev) => ({ ...prev, ...patch }));
+              setSnapshot((prev) => ({ ...prev, values: { ...prev.values, ...patch } }));
+            }
+          } catch {
+            // 刷新失败不影响选择结果；下次打开设置会重新读取。
+          }
+        }
         showToast(t("plugins.credential_account_switched"));
       } catch (error) {
         showToast(
@@ -382,7 +478,7 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
         setSelectingAccountSite(null);
       }
     },
-    [plugin.id, t],
+    [plugin.id, plugin.credentialSites, schema.groups, t],
   );
 
   const renderField = (group: SettingsGroup, field: SettingsField, usedActions: Set<string>): ReactNode => {
@@ -442,8 +538,13 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
             onSelectAccount={(accountId) => void selectCredentialAccount(site, accountId)}
             selectingAccount={selectingAccountSite === site}
             credentialError={credentialError || undefined}
-            onClear={() => setClearCredentialTarget({ site, field: fieldKey })}
+            onClear={
+              field.accountsOnly
+                ? undefined
+                : () => setClearCredentialTarget({ site, field: fieldKey })
+            }
             clearing={clearingCredential}
+            accountsOnly={field.accountsOnly}
           />
         </div>
       );
@@ -793,6 +894,43 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
             void runAction(action);
           }}
         />
+      )}
+
+      {pendingSecretClear && (
+        <AlertDialog isOpen onOpenChange={(next) => !next && setPendingSecretClear(null)}>
+          <AlertDialog.Backdrop isDismissable isKeyboardDismissDisabled={false}>
+            <AlertDialog.Container>
+              <AlertDialog.Dialog className="max-w-md">
+                <AlertDialog.Header>
+                  <AlertDialog.Heading>
+                    {t("plugins.secret_clear_confirm_title")}
+                  </AlertDialog.Heading>
+                </AlertDialog.Header>
+                <AlertDialog.Body>
+                  <p className="text-sm text-destructive">
+                    {t("plugins.secret_clear_confirm_body", {
+                      fields: pendingSecretClear.join("、"),
+                    })}
+                  </p>
+                </AlertDialog.Body>
+                <AlertDialog.Footer>
+                  <Button variant="ghost" onPress={() => setPendingSecretClear(null)}>
+                    {t("actions.cancel")}
+                  </Button>
+                  <Button
+                    variant="danger"
+                    onPress={() => {
+                      setPendingSecretClear(null);
+                      void handleSave(true);
+                    }}
+                  >
+                    {t("plugins.secret_clear_confirm")}
+                  </Button>
+                </AlertDialog.Footer>
+              </AlertDialog.Dialog>
+            </AlertDialog.Container>
+          </AlertDialog.Backdrop>
+        </AlertDialog>
       )}
     </div>
   );

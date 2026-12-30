@@ -34,6 +34,8 @@ func (s *favoriteService) pluginExtStatus(ctx context.Context, counts map[string
 		sourceKey := pluginFavoriteSourceKey(entry.PluginID, entry.Desc.ID)
 		out = append(out, FavoriteSourceStatus{
 			Source:      sourceKey,
+			PluginID:    entry.PluginID,
+			SourceID:    entry.Desc.ID,
 			Name:        entry.Desc.Label,
 			Configured:  true,
 			Count:       counts[sourceKey],

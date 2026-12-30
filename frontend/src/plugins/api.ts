@@ -195,6 +195,8 @@ export interface PluginCredentialAccount {
   avatar?: string;
   source?: string;
   primary?: boolean;
+  /** 已保存字段的掩码视图（字段名 → ••••••••），仅用于展示，不含明文。 */
+  fields?: Record<string, string>;
 }
 
 /** 插件可见的凭证完整视图：真值字段 + 该站点已保存账号列表 + 当前插件选择。 */

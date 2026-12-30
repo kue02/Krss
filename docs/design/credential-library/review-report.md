@@ -211,3 +211,18 @@
 - **回归门禁（集合树 `7904bdb5` + 本报告提交）**：后端 `make test` EXIT=0、`make lint` `0 issues`；前端 `bunx tsc -b` EXIT=0、`bun run test` **363 文件 / 3831 用例通过**；SDK `go test ./...` EXIT=0；两插件 `go test` EXIT=0；`node --check app.js` 通过。
 
 **修订结论：P0=0；代码侧 P1=0（仅剩 `sdk/v0.1.7` tag/插件发布顺序前置受「不推 GitHub」约束）；P2 阻断项全部关闭；可合并主树，等待 k 验收后执行合并与发版（本批未主动合 main、未 push）。**
+
+---
+
+## 七、独立复核整改（2026-12-30）
+
+> 对应本轮独立复核提出的剩余项；两仓均只改本地分支/worktree，未合并主树、未 push、未发版。
+
+- **P1 registry 生成器**：`krss-plugins/scripts/gen-registry.py` 输出 `credentialSiteFrom`；6 个受影响插件（bark/rsshub/miniflux/deepl/cloudflare-tunnel/tailscale）bump 版本并把 `minHostVersion` 对齐 `1.4.9`，Miniflux 二进制版本常量同步；本地重建 registry 后 `python3 scripts/gen-registry.py --check` 通过。注意：本地未签名的 6 个新版本 + githubavatar 0.1.0（其 manifest 版本原本就领先已发布 registry）只是本地校验产物，发版签名/标签仍按发布流程另行处理。
+- **域名审计（新增）**：`krss-plugins/scripts/audit_hosts.py` 提供 `--check` 静态扫描（源码字符串字面量域名 vs `network.hosts`，白名单例外必须写原因）与 `--observe` 运行时观察代理（不解密 TLS，记录 CONNECT 主机/明文 Host；`--run` 可套在命令前，已用真实 curl HTTPS 请求验证）。`audit_hosts_exceptions.json` 记录不进插件进程的徽章/前端拼接域名；13 个插件静态审计全过，CI 加审计步骤，README 说明 Monitor→固化 allowlist 流程及 QUIC/UDP、tsnet/cloudflared 嵌入式栈、macOS 沙箱限制。方案参考 Figma `networkAccess.allowedDomains`（显式声明+理由）、Chrome/Firefox host permissions、GitHub Actions 2026 egress 防火墙思路与 Granite/Qpoint/capyshield 的观察/代理审计做法。
+- **cloudflare-tunnel / tailscale 清单修正**：cloudflare-tunnel 按嵌入依赖源码补全 `network.hosts` 为 `cloudflare.com`/`trycloudflare.com`/`argotunnel.com`，显式 `credentialSites: ["cloudflare.com"]`；tailscale 显式 `credentialSites: ["tailscale.com"]`；两个 secret 字段写 `"site"`。宿主侧语义调整为**显式 `credentialSites` 优先，否则从 `network.hosts` / `credentialSiteFrom` 推导**，避免基础设施出口域名被当成共享凭证站点；`docs/plugins/manifest.md` 和 SDK 注释同步。
+- **清空插件 Cookie 误删全站账号（语义修正）**：插件仅清空 Cookie 时不再调用凭证库 `ClearAccounts`/删账号，而是保存该插件站点选择哨兵 `__none__` 并反向清空自身设置；凭证库账号、共享 Cookie 和收藏来源均保留。哨兵状态下写入其它非 Cookie 字段会回落到站点默认账号，不产生重复账号。凭证库删除/清除仍保留确认，清空已保存 secret 前新增确认弹窗与中英文案。
+- **收藏插件来源元数据**：后端 `FavoriteSourceStatus` 直接下发 `pluginId`/`sourceId`，前端不再靠拆 `source` 字符串猜插件 ID（helper 保留兼容回退并新增单测）；后端补充 `Status` 字段断言。
+- **schema 默认值兜底**：`credentialSiteFrom` 设置未落盘时读取 schema `default`；补齐显式 `credentialSites` 优先级/多站点字段绑定/默认值/Catalog 首扫与清理等待测试。
+- **测试与静态检查**：后端 `internal/service` 全量 `go test -race` 通过（1437 个顶层测试，820s）+ 其余全部后端包 `go test -race` 通过 + SDK `go test ./...` 通过，`golangci-lint run` 0 issues；前端 `tsc -b`、`bun run lint` 0 errors、全量 vitest 389 文件通过；插件仓全部插件 `go test ./...` 通过、`audit_hosts.py --check` 与 `gen-registry.py --check` 通过。
+- **仍待观察（非本次阻断）**：SDK `0.1.7` tag 与插件仓库 SDK 副本 `0.1.9` 的发布顺序仍受「不推 GitHub / 暂缓发 SDK」约束；本轮未新增真实浏览器截图（新增行为由组件/服务测试与代理烟测覆盖）。

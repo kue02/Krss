@@ -322,6 +322,8 @@ func TestExt_FavoriteServiceChain_SyncListCountRemove(t *testing.T) {
 		if st.Source == sourceKey {
 			found = true
 			require.Equal(t, "探针收藏", st.Name)
+			require.Equal(t, extPluginID, st.PluginID, "后端直接下发 pluginId，前端不靠拆 source 猜")
+			require.Equal(t, "self", st.SourceID)
 		}
 	}
 	require.True(t, found)

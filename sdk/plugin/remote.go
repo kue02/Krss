@@ -466,6 +466,8 @@ type remotePlugin struct {
 	manifestPermissions     []string
 	manifestNetwork         *NetworkConfig
 	manifestCredentialSites []string
+	// manifestCredentialSiteFrom 自托管实例 URL 的设置项 key（manifest 的 credentialSiteFrom）。
+	manifestCredentialSiteFrom string
 	// 设置分区同样属于「宿主信任边界」：以 plugin.json 为准，插件进程 /meta 自报仅作过渡兜底。
 	manifestSections []SettingsSection
 	// manifestSettings 是 plugin.json 声明的 settings.schema；宿主信任边界以磁盘为准。
@@ -515,6 +517,12 @@ func (p *remotePlugin) WithManifest(contributions []Contribution, views []View, 
 	p.manifestCredentialSites = credentialSites
 	p.manifestSections = sections
 	p.manifestSettings = settings
+	return p
+}
+
+// WithCredentialSiteFrom 挂上自托管实例 URL 对应的设置项 key（宿主信任边界在 manifest）。
+func (p *remotePlugin) WithCredentialSiteFrom(settingKey string) *remotePlugin {
+	p.manifestCredentialSiteFrom = settingKey
 	return p
 }
 
@@ -610,25 +618,26 @@ func (p *remotePlugin) Meta() Meta {
 		i18n = p.meta.I18n
 	}
 	return Meta{
-		ID:              p.meta.ID,
-		Name:            p.meta.Name,
-		Description:     p.meta.Description,
-		Version:         p.meta.Version,
-		Icon:            p.manifestIcon,
-		Builtin:         false,
-		Transport:       TransportHTTP,
-		Permissions:     p.manifestPermissions,
-		Network:         p.manifestNetwork,
-		CredentialSites: p.manifestCredentialSites,
-		Settings:        settings,
-		Sync:            p.manifestSync,
-		I18n:            i18n,
-		Title:           p.manifestTitle,
-		PublicRoutes:    p.manifestPublicRoutes,
-		APIRoutes:       p.manifestAPIRoutes,
-		Events:          p.manifestEvents,
-		Dependencies:    p.manifestDependencies,
-		Badges:          p.manifestBadges,
+		ID:                 p.meta.ID,
+		Name:               p.meta.Name,
+		Description:        p.meta.Description,
+		Version:            p.meta.Version,
+		Icon:               p.manifestIcon,
+		Builtin:            false,
+		Transport:          TransportHTTP,
+		Permissions:        p.manifestPermissions,
+		Network:            p.manifestNetwork,
+		CredentialSites:    p.manifestCredentialSites,
+		CredentialSiteFrom: p.manifestCredentialSiteFrom,
+		Settings:           settings,
+		Sync:               p.manifestSync,
+		I18n:               i18n,
+		Title:              p.manifestTitle,
+		PublicRoutes:       p.manifestPublicRoutes,
+		APIRoutes:          p.manifestAPIRoutes,
+		Events:             p.manifestEvents,
+		Dependencies:       p.manifestDependencies,
+		Badges:             p.manifestBadges,
 	}
 }
 
@@ -855,6 +864,15 @@ func (p *remotePlugin) RenderOriginalSite(ctx context.Context, u *url.URL, body 
 		return "", errors.New(out.Error)
 	}
 	return out.HTML, nil
+}
+
+// AttachCredentialSiteFrom 将 manifest 的自托管站点来源设置项 key 挂到远端适配器。
+// 单独提供 helper 而不扩 AttachManifest 签名，避免既有调用点与测试被迫改动。
+func AttachCredentialSiteFrom(p Plugin, settingKey string) Plugin {
+	if rp, ok := p.(*remotePlugin); ok {
+		rp.WithCredentialSiteFrom(settingKey)
+	}
+	return p
 }
 
 // AttachManifest 给外部插件适配器挂上 manifest 声明（界面贡献 / 视图 / 权限 / 出网策略 / 站点凭证）。

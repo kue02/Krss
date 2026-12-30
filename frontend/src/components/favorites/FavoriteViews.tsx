@@ -22,7 +22,7 @@ import { PluginSidebar } from "@/plugins/PluginSidebar";
 import { EntryCommentSlot } from "@/components/comments/EntryComments";
 import type { Entry } from "@/types/api";
 import type { FavoriteItem } from "@/types/favorites";
-import { favoriteSourceMeta, formatFavoriteDate } from "./favorites-meta";
+import { getFavoriteSourceMeta, formatFavoriteDate } from "./favorites-meta";
 
 interface FavoriteViewProps {
   item: FavoriteItem;
@@ -81,7 +81,7 @@ function favoriteVideoHost(item: FavoriteItem): EntryVideoHost {
 
 /** 与现有正文/视频/播客详情一致的署名行：来源徽标 · 作者 · 发布日期。 */
 function FavoriteByline({ item }: { item: FavoriteItem }) {
-  const meta = favoriteSourceMeta[item.source];
+  const meta = getFavoriteSourceMeta(item.source);
   const publishedLabel = formatFavoriteDate(item.publishedAt);
   const fields: { key: string; node: ReactNode }[] = [
     {

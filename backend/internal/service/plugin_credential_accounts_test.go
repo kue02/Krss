@@ -120,11 +120,24 @@ func TestPluginCredentials_AccountSelectionAndFallback(t *testing.T) {
 	require.NotEmpty(t, selection["bilibili"])
 	require.NotEqual(t, second.ID, selection["bilibili"])
 
-	// 清空 cookie：该插件选择清掉。
+	// 清空 cookie：只让本插件退出登录，不删除站点凭证库账号/默认账号。
+	before := f.creds.ListAccounts(ctx, "bilibili")
 	got, err = provider.PutPluginCredentials(ctx, "comments", "bilibili", map[string]string{"cookie": ""})
 	require.NoError(t, err)
 	require.Empty(t, got["bilibili"]["cookie"])
 	_, selection, err = provider.PluginCredentialAccounts(ctx, "comments")
 	require.NoError(t, err)
-	require.Empty(t, selection["bilibili"])
+	require.Equal(t, "__none__", selection["bilibili"])
+	require.Equal(t, len(before), len(f.creds.ListAccounts(ctx, "bilibili")), "清空插件 Cookie 不能删除凭证库账号")
+	require.NotEmpty(t, f.creds.GetCookie(ctx, "bilibili"))
+
+	// 哨兵状态下写入其它非 Cookie 字段：按未选择处理，更新站点默认账号而不是新建重复账号。
+	got, err = provider.PutPluginCredentials(ctx, "comments", "bilibili", map[string]string{"apiKey": "key-1"})
+	require.NoError(t, err)
+	require.Equal(t, "key-1", got["bilibili"]["apiKey"])
+	require.Equal(t, "SESSDATA=three", got["bilibili"]["cookie"], "写入字段后重新跟站点默认账号建立选择")
+	require.Equal(t, len(before), len(f.creds.ListAccounts(ctx, "bilibili")), "非 Cookie 字段不应新建重复账号")
+	_, selection, err = provider.PluginCredentialAccounts(ctx, "comments")
+	require.NoError(t, err)
+	require.NotEqual(t, second.ID, selection["bilibili"], "重新关联的是当前默认账号（three）")
 }

@@ -16,6 +16,10 @@ type siteCredentialRequest struct {
 	Label  string `json:"label"`
 }
 
+type siteCredentialFieldsRequest struct {
+	Values map[string]string `json:"values"`
+}
+
 // favoriteCredentialAccounts 站点凭证库的账号视图（收藏弹窗 / 设置→凭证库 / 插件共用）。
 // 路由沿用旧 /api/site-credentials/:site，前端收藏弹窗接口形状不变。
 type favoriteCredentialAccounts interface {
@@ -25,6 +29,7 @@ type favoriteCredentialAccounts interface {
 	LogoutSiteCookieAccounts(ctx context.Context, site string) error
 	ListCredentialLibrary(ctx context.Context) (service.CredentialLibraryView, error)
 	SetPrimaryCredentialAccount(ctx context.Context, site, accountID string) error
+	UpdateSiteCredentialAccountFields(ctx context.Context, site, accountID string, values map[string]string) (service.FavoriteCookieAccount, error)
 }
 
 // SiteCredentialHandler 站点凭证库的账号接口：
@@ -43,6 +48,7 @@ func (h *SiteCredentialHandler) RegisterRoutes(g *echo.Group) {
 	g.PUT("/site-credentials/:site", h.Set)
 	g.DELETE("/site-credentials/:site/accounts/:accountId", h.DeleteAccount)
 	g.PUT("/site-credentials/:site/accounts/:accountId/primary", h.SetPrimaryAccount)
+	g.PUT("/site-credentials/:site/accounts/:accountId/fields", h.UpdateAccountFields)
 	g.GET("/credential-library", h.Library)
 }
 
@@ -111,6 +117,32 @@ func (h *SiteCredentialHandler) SetPrimaryAccount(c echo.Context) error {
 		return Error(c, http.StatusInternalServerError, "读取站点凭证失败")
 	}
 	return c.JSON(http.StatusOK, cred)
+}
+
+// UpdateAccountFields 凭证库页替换/清除某个账号的字段（PUT /api/site-credentials/:site/accounts/:accountId/fields）。
+// 空字符串 = 清除该字段；清除最后一个字段会删除账号。响应不回传任何明文值。
+func (h *SiteCredentialHandler) UpdateAccountFields(c echo.Context) error {
+	ctx := c.Request().Context()
+	site := strings.TrimSpace(c.Param("site"))
+	accountID := strings.TrimSpace(c.Param("accountId"))
+	if site == "" || accountID == "" {
+		return Error(c, http.StatusBadRequest, "账号 id 不合法")
+	}
+	var req siteCredentialFieldsRequest
+	if err := c.Bind(&req); err != nil || len(req.Values) == 0 {
+		return Error(c, http.StatusBadRequest, "请求格式不正确")
+	}
+	if _, err := h.service.UpdateSiteCredentialAccountFields(ctx, site, accountID, req.Values); err != nil {
+		return Error(c, http.StatusBadRequest, err.Error())
+	}
+	view, err := h.service.ListCredentialLibrary(ctx)
+	if err != nil {
+		return Error(c, http.StatusInternalServerError, "读取凭证库失败")
+	}
+	if view.Sites == nil {
+		view.Sites = []service.CredentialLibrarySite{}
+	}
+	return c.JSON(http.StatusOK, view)
 }
 
 // Library 设置 → 凭证库页：按站点分组的全部已保存账号（不含明文 cookie）。

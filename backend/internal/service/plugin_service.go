@@ -140,9 +140,11 @@ type pluginService struct {
 	// memberRegistryMu 保护 memberRegistryCache：成员链接指向的来源 registry 解析缓存。
 	memberRegistryMu    sync.Mutex
 	memberRegistryCache map[string]memberRegistryCacheEntry
-	// sites 站点共享凭证（契约 v2）：插件按 manifest.credentialSites 声明要读哪些站点。
+	// sites 站点共享凭证：显式 credentialSites 优先，否则从 network.hosts / credentialSiteFrom 推导。
 	// nil = 没装（该部署不返回站点凭证）。
 	sites SiteCredentialService
+	// credentialReconcileOnce 启动后首次 Catalog 时补扫一次插件 secret 设置进账号池（幂等）。
+	credentialReconcileOnce sync.Once
 	// sitesProvider 延迟取站点凭证：main 装配时 PluginService 先于 SiteCredentialService 创建，
 	// 而凭证服务又依赖本服务当插件设置写入口，用闭包破环。nil = 直接用 sites。
 	sitesProvider func() SiteCredentialService
@@ -423,8 +425,8 @@ func netDeclaredHosts(meta plugin.Meta) []string {
 	return meta.Network.Hosts
 }
 
-// PutPluginCredentials 写一个站点凭证，仅限该插件 manifest.credentialSites 声明过的站点；
-// 未声明 → ErrPluginCredentialSiteUndeclared（handler 回 403）。写后返回全部声明站点的真值。
+// PutPluginCredentials 写一个站点凭证，仅限该插件推导/声明的站点；
+// 未声明 → ErrPluginCredentialSiteUndeclared（handler 回 403）。写后返回全部站点的真值。
 func (s *pluginService) PutPluginCredentials(ctx context.Context, pluginID, site string, values map[string]string) (map[string]map[string]string, error) {
 	meta, err := s.pluginMeta(ctx, pluginID)
 	if err != nil {
@@ -433,19 +435,20 @@ func (s *pluginService) PutPluginCredentials(ctx context.Context, pluginID, site
 	if err := s.requireCredentialAccess(ctx, meta); err != nil {
 		return nil, err
 	}
-	site = strings.TrimSpace(site)
-	if !credentialSiteDeclared(meta.CredentialSites, site) {
-		return nil, ErrPluginCredentialSiteUndeclared
+	site, err = s.pluginCredentialSite(ctx, meta, site)
+	if err != nil {
+		return nil, err
 	}
 	creds := s.siteCredentials()
 	if creds == nil {
 		return nil, ErrPluginCredentialStoreUnavailable
 	}
-	// 契约 v2 里插件凭证按字段 map 传：任意字段名（cookie / token / apiKey …）都通用读写。
-	// 掩码回传 = 用户没改这一项，跳过；空值字段由凭证层删除。
+	// 契约里插件凭证按字段 map 传：任意字段名（cookie / token / apiKey …）通用读写。
+	// 掩码回传 = 用户没改这一项，跳过；空值字段表示清除该字段。
 	clean := make(map[string]string, len(values))
 	for field, value := range values {
-		if IsMaskedPluginValue(value) {
+		field = strings.TrimSpace(field)
+		if field == "" || IsMaskedPluginValue(value) {
 			continue
 		}
 		clean[field] = value
@@ -453,30 +456,84 @@ func (s *pluginService) PutPluginCredentials(ctx context.Context, pluginID, site
 	if len(clean) == 0 {
 		return s.siteCredentialValues(ctx, meta)
 	}
-	if err := creds.SetFields(ctx, site, clean); err != nil {
-		if errors.Is(err, ErrUnsupportedCredentialSite) {
-			return nil, ErrPluginCredentialSiteUndeclared
-		}
-		return nil, err
-	}
-	// 写入的 cookie 非空时，自动把该插件在该站点使用的账号切到刚保存的这个账号；
-	// cookie 被清空时一并清掉该插件的选择。其它字段不动选择。
-	if rawCookie, ok := clean["cookie"]; ok && !IsMaskedPluginValue(rawCookie) {
-		selection := s.pluginCredentialSelection(ctx, pluginID)
-		cookie := normalizeCookie(rawCookie)
-		if cookie == "" {
+	// 账号写入期间先跳过「账号变更 → 回写插件设置」钩子：此时插件选择还没切到新账号，
+	// 若让钩子先跑，会把旧默认账号的值写回插件设置，盖掉用户刚保存的新值。
+	rctx := withCredentialSettingsSyncSkipped(ctx)
+	selection := s.pluginCredentialSelection(ctx, pluginID)
+	saveSelection := func(accountID string) error {
+		if accountID == "" {
 			delete(selection, site)
 		} else {
-			for _, account := range creds.ListAccounts(ctx, site) {
-				if account.Cookie == cookie {
-					selection[site] = account.ID
-					break
-				}
-			}
+			selection[site] = accountID
 		}
-		if err := s.savePluginCredentialSelection(ctx, pluginID, selection); err != nil {
+		return s.savePluginCredentialSelection(ctx, pluginID, selection)
+	}
+
+	rawCookie, hasCookie := clean["cookie"]
+	if hasCookie && normalizeCookie(rawCookie) == "" {
+		if len(clean) == 1 {
+			// 插件清空自己的 Cookie 只表示「本插件退出该站点登录」：绝不删除站点凭证库的
+			// 账号、默认账号或共享 Cookie（收藏登录、其它插件可能仍在用）。写入内部哨兵选择，
+			// 让本插件读到空凭证，同时保留凭证库数据完整。
+			if err := saveSelection(pluginCredentialSelectionNone); err != nil {
+				return nil, err
+			}
+			s.SyncPluginSettingsFromSiteCredentials(ctx, site)
+			return s.siteCredentialValues(ctx, meta)
+		}
+		delete(clean, "cookie")
+		// 其它字段连同清空 cookie 一起落到当前账号；没有账号时退化为保存非空字段。
+	}
+	if hasCookie && normalizeCookie(rawCookie) != "" {
+		// 保存 Cookie 登录态：按 Cookie 去重更新账号，并切换该插件选择到这个账号。
+		account, err := creds.SaveAccountFields(rctx, site, "", "plugin:"+pluginID, clean, true)
+		if err != nil {
 			return nil, err
 		}
+		if err := saveSelection(account.ID); err != nil {
+			return nil, err
+		}
+		s.SyncPluginSettingsFromSiteCredentials(ctx, site)
+		return s.siteCredentialValues(ctx, meta)
+	}
+
+	// 非 Cookie 字段（如 API Key）：优先更新插件当前选择的账号（无选择则站点默认账号），
+	// 不新建重复账号；没有账号时才新建，且不抢占站点默认账号。
+	accountID := selection[site]
+	if accountID == pluginCredentialSelectionNone {
+		// 之前清空了本插件 Cookie（哨兵选择）：写入其它非 Cookie 字段时按未选择处理，
+		// 落到站点默认账号，而不是拿哨兵 ID 去撞账号更新。
+		accountID = ""
+	}
+	if accountID == "" {
+		if accounts := creds.ListAccounts(ctx, site); len(accounts) > 0 {
+			accountID = accounts[0].ID
+		}
+	}
+	if accountID != "" {
+		if _, err := creds.UpdateAccountFields(rctx, site, accountID, clean); err == nil {
+			if err := saveSelection(accountID); err != nil {
+				return nil, err
+			}
+			s.SyncPluginSettingsFromSiteCredentials(ctx, site)
+			return s.siteCredentialValues(ctx, meta)
+		}
+	}
+	nonEmpty := make(map[string]string, len(clean))
+	for k, v := range clean {
+		if normalizeCredentialValue(k, v) != "" {
+			nonEmpty[k] = v
+		}
+	}
+	if len(nonEmpty) > 0 {
+		account, err := creds.SaveAccountFields(rctx, site, "", "plugin:"+pluginID, nonEmpty, false)
+		if err != nil {
+			return nil, err
+		}
+		if err := saveSelection(account.ID); err != nil {
+			return nil, err
+		}
+		s.SyncPluginSettingsFromSiteCredentials(ctx, site)
 	}
 	return s.siteCredentialValues(ctx, meta)
 }
@@ -503,29 +560,22 @@ func (s *pluginService) pluginMeta(ctx context.Context, pluginID string) (plugin
 func (s *pluginService) siteCredentialValues(ctx context.Context, meta plugin.Meta) (map[string]map[string]string, error) {
 	out := map[string]map[string]string{}
 	creds := s.siteCredentials()
-	if len(meta.CredentialSites) == 0 || creds == nil {
+	sites := s.pluginCredentialSites(ctx, meta)
+	if len(sites) == 0 || creds == nil {
 		return out, nil
 	}
 	selection := s.pluginCredentialSelection(ctx, meta.ID)
-	for _, site := range meta.CredentialSites {
-		// 统一凭证库按站点一对多存账号，共享 cookie 跟随该站点默认账号；
-		// 插件若挑过账号，则用所选账号的 cookie 覆盖（其余字段仍来自站点共享凭证）。
+	for _, site := range sites {
+		if selection[site] == pluginCredentialSelectionNone {
+			out[site] = map[string]string{}
+			continue
+		}
+		// 统一凭证库按站点一对多存账号：默认账号的字段已由 GetFields 合并；
+		// 插件若挑过账号，则用所选账号的全部字段覆盖（cookie / apiKey / token …）。
 		fields := creds.GetFields(ctx, site)
 		out[site] = applyPluginSelection(ctx, fields, site, selection[site], creds)
 	}
 	return out, nil
-}
-
-func credentialSiteDeclared(declared []string, site string) bool {
-	if site == "" {
-		return false
-	}
-	for _, item := range declared {
-		if item == site {
-			return true
-		}
-	}
-	return false
 }
 
 // ensureBuiltin 把表里没有的内置插件补进行（默认启用 ⇒ 老实例升级后行为零变化）。
@@ -725,6 +775,15 @@ func (s *pluginService) Catalog(ctx context.Context) ([]plugin.CatalogItem, erro
 			items[i].Reviewed = reviewedMatches(reviewedList.entries, items[i].Repo, items[i].ID, items[i].Version)
 		}
 	}
+	// 站点身份统一从这里出：显式 credentialSites 优先，否则 network.hosts 归一 + 自托管 URL 设置项推导。
+	// 前端设置页据此自动渲染站点凭证区，插件无需再逐个声明站点别名。
+	for i := range items {
+		items[i].CredentialSites = s.pluginCredentialSites(ctx, items[i].Meta)
+	}
+	// 启动/打开插件清单时补扫一次：已有插件设置里的 secret 字段（API Key 等）自动进入账号池。
+	s.credentialReconcileOnce.Do(func() {
+		s.ReconcilePluginCredentials(ctx)
+	})
 	return items, nil
 }
 
@@ -802,6 +861,9 @@ func (s *pluginService) SetEnabled(ctx context.Context, id string, enabled bool)
 		// 钩子失败只记 warning，不影响启用结果；重复启用同一版本不再重复派发。
 		if !wasEnabled {
 			s.dispatchLifecycleOnEnable(ctx, id)
+		}
+		if meta, err := s.pluginMeta(ctx, id); err == nil {
+			s.reconcilePluginCredentialSettings(ctx, meta)
 		}
 		return s.Catalog(ctx)
 	}
@@ -1101,6 +1163,9 @@ func (s *pluginService) PutSettings(ctx context.Context, id string, values map[s
 		}
 		// 插件里扫码/保存 Cookie → 同步到系统级站点凭证（收藏视图/播放器共用）。
 		syncSiteCredentialFromPluginValues(ctx, s.settings, id, values)
+		if meta, err := s.pluginMeta(ctx, id); err == nil {
+			s.reconcilePluginCredentialSettings(ctx, meta)
+		}
 		if s.onSettingsChanged != nil {
 			s.onSettingsChanged(ctx, id)
 		}
@@ -1121,6 +1186,9 @@ func (s *pluginService) PutSettings(ctx context.Context, id string, values map[s
 		}
 		// 内置插件的 Cookie 也同步到系统级站点凭证（空值 = 清掉）。
 		syncSiteCredentialFromPluginValues(ctx, s.settings, id, map[string]string{key: value})
+	}
+	if meta, err := s.pluginMeta(ctx, id); err == nil {
+		s.reconcilePluginCredentialSettings(ctx, meta)
 	}
 	if s.onSettingsChanged != nil {
 		s.onSettingsChanged(ctx, id)

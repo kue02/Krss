@@ -7,6 +7,13 @@ export function credentialSiteName(site: string, t: TFunction): string {
   return label || site;
 }
 
+/** 凭证字段显示名：cookie / apiKey 走 i18n，其它自定义字段名原样显示。 */
+export function credentialFieldLabel(field: string, t: TFunction): string {
+  if (field === "cookie") return t("credentials.field_cookie");
+  if (/^api[_-]?key$/i.test(field)) return t("credentials.field_api_key");
+  return field;
+}
+
 /** 账号显示名：平台昵称 > 用户备注 > 兜底文案。 */
 export function credentialAccountName(
   account: PluginCredentialAccount,
@@ -21,7 +28,7 @@ export function credentialAccountInitials(name: string): string {
   if (!trimmed) return "?";
   const chars = Array.from(trimmed);
   // 中文等非 ASCII 名字取首字（「主号」→「主」），英文取前两位缩写
-  if (/^[\x00-\x7F]+$/.test(trimmed)) return chars.slice(0, 2).join("").toUpperCase();
+  if (chars.every((ch) => (ch.codePointAt(0) ?? 0) <= 0x7f)) return chars.slice(0, 2).join("").toUpperCase();
   return chars.slice(0, 1).join("");
 }
 

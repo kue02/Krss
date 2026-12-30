@@ -97,6 +97,14 @@ func (s *favoriteService) SetPrimaryCredentialAccount(ctx context.Context, site,
 	return s.creds.SetPrimaryAccount(ctx, site, strings.TrimSpace(accountID))
 }
 
+// UpdateSiteCredentialAccountFields 凭证库页按字段替换/清除：非空覆盖，空值清除，清空最后一个字段删除账号。
+func (s *favoriteService) UpdateSiteCredentialAccountFields(ctx context.Context, site, accountID string, values map[string]string) (FavoriteCookieAccount, error) {
+	if s.creds == nil {
+		return FavoriteCookieAccount{}, fmt.Errorf("设置存储不可用")
+	}
+	return s.creds.UpdateAccountFields(ctx, site, strings.TrimSpace(accountID), values)
+}
+
 // listCookieAccounts 列出某站点的登录账号（主账号在最前）。
 func (s *favoriteService) listCookieAccounts(ctx context.Context, site string) []FavoriteCookieAccount {
 	if s.creds == nil {

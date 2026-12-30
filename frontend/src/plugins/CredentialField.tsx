@@ -39,6 +39,8 @@ export interface CredentialFieldProps {
   onClear?: () => void;
   /** 正在清除凭证 */
   clearing?: boolean;
+  /** 只显示已保存账号与选择（同页已有 password/secret 字段负责输入，不重复放粘贴框）。 */
+  accountsOnly?: boolean;
 }
 
 export function CredentialField({
@@ -58,6 +60,7 @@ export function CredentialField({
   credentialError,
   onClear,
   clearing = false,
+  accountsOnly = false,
 }: CredentialFieldProps) {
   const { t } = useTranslation();
   const fieldId = useId();
@@ -65,10 +68,13 @@ export function CredentialField({
     "w-full rounded-field border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none transition-colors duration-200 focus:border-accent disabled:opacity-60",
     invalid && "border-destructive",
   );
+  // 后端用 __none__ 表示插件明确退出该站点登录（不回退默认账号）；此时单选列表不高亮任何账号。
   const selectedId =
-    selectedAccountId && accounts.some((account) => account.id === selectedAccountId)
-      ? selectedAccountId
-      : accounts.find((account) => account.primary)?.id ?? "";
+    selectedAccountId === "__none__"
+      ? ""
+      : selectedAccountId && accounts.some((account) => account.id === selectedAccountId)
+        ? selectedAccountId
+        : accounts.find((account) => account.primary)?.id ?? "";
 
   return (
     <div className="space-y-3">
@@ -82,7 +88,7 @@ export function CredentialField({
               </span>
             )}
           </label>
-          {onClear && (
+          {onClear && !accountsOnly && (
             <Button
               size="sm"
               variant="ghost"
@@ -130,6 +136,7 @@ export function CredentialField({
         </div>
       )}
 
+      {!accountsOnly && (
       <div>
         {multiline ? (
           <textarea
@@ -160,6 +167,12 @@ export function CredentialField({
           {t("plugins.credential_paste_hint")}
         </p>
       </div>
+      )}
+      {accountsOnly && accounts.length === 0 && !credentialError && (
+        <p className="text-[11px] leading-relaxed text-muted-foreground">
+          {t("plugins.credential_accounts_only_empty")}
+        </p>
+      )}
     </div>
   );
 }

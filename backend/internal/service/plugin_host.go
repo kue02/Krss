@@ -85,8 +85,11 @@ type pluginManifest struct {
 	Views         []plugin.View         `json:"views"`
 	// Network 出网策略（inherit/direct/proxy/smart）；未知值按 inherit 处理。
 	Network *plugin.NetworkConfig `json:"network,omitempty"`
-	// CredentialSites 该插件使用哪些站点的共享凭证（如 ["bilibili"]）。
+	// CredentialSites 显式凭证站点声明（如 ["cloudflare.com"]、["bilibili"]）；
+	// 声明后只使用这里列出的站点，不再从 network.hosts 自动推导。
 	CredentialSites []string `json:"credentialSites,omitempty"`
+	// CredentialSiteFrom 自托管插件填写实例地址的设置项 key（如 "serverUrl"）。
+	CredentialSiteFrom string `json:"credentialSiteFrom,omitempty"`
 	// PublicRoutes 匿名公开只读路由前缀（声明后仍需 public:http 授权；宿主会校验合法性/保留前缀/冲突）。
 	PublicRoutes []plugin.PublicRoute `json:"publicRoutes,omitempty"`
 	// APIRoutes 需鉴权的对外 API 路由前缀（声明后仍需 api:http 授权；宿主会校验合法性/保留前缀/冲突）。
@@ -1015,6 +1018,7 @@ func (h *PluginHost) registerLocked(p *externalPluginProcess) error {
 		return fmt.Errorf("%w：需要 v%d，插件报 v%d（插件需用新 SDK 重新编译）", ErrPluginProtocolIncompatible, plugin.ProtocolVersion, got)
 	}
 	remote = plugin.AttachManifest(remote, p.manifest.Contributions, p.manifest.Views, p.manifest.Permissions, p.manifest.Network, p.manifest.CredentialSites, p.manifest.Sections, p.manifest.Settings)
+	remote = plugin.AttachCredentialSiteFrom(remote, p.manifest.CredentialSiteFrom)
 	remote = plugin.AttachSyncManifest(remote, p.manifest.Sync)
 	remote = plugin.AttachAreaManifest(remote, p.manifest.Areas, p.manifest.I18n)
 	remote = plugin.AttachTitle(remote, p.manifest.Title)
@@ -1546,18 +1550,19 @@ type placeholderPlugin struct {
 
 func (p placeholderPlugin) Meta() plugin.Meta {
 	return plugin.Meta{
-		ID:              p.manifest.ID,
-		Name:            p.manifest.Name,
-		Description:     "外部插件（未能启动，详见 lastError）",
-		Version:         p.manifest.Version,
-		Icon:            p.manifest.Icon,
-		SDKVersion:      p.manifest.SDKVersion,
-		MinHostVersion:  p.manifest.MinHostVersion,
-		Builtin:         false,
-		Transport:       plugin.TransportHTTP,
-		Permissions:     p.manifest.Permissions,
-		Network:         p.manifest.Network,
-		CredentialSites: p.manifest.CredentialSites,
+		ID:                 p.manifest.ID,
+		Name:               p.manifest.Name,
+		Description:        "外部插件（未能启动，详见 lastError）",
+		Version:            p.manifest.Version,
+		Icon:               p.manifest.Icon,
+		SDKVersion:         p.manifest.SDKVersion,
+		MinHostVersion:     p.manifest.MinHostVersion,
+		Builtin:            false,
+		Transport:          plugin.TransportHTTP,
+		Permissions:        p.manifest.Permissions,
+		Network:            p.manifest.Network,
+		CredentialSites:    p.manifest.CredentialSites,
+		CredentialSiteFrom: p.manifest.CredentialSiteFrom,
 		// 与停用壳同理：起不来的插件也保留 manifest 设置 schema，排障时能看到并修改配置。
 		Settings:     p.manifest.Settings,
 		I18n:         p.manifest.I18n,
@@ -1667,6 +1672,28 @@ func (h *PluginHost) PutSettings(ctx context.Context, id string, values map[stri
 		return nil, err
 	}
 	return client.PutSettings(ctx, values)
+}
+
+// writeSettingsFile 在插件进程不可用/未启动时直接落盘 settings.json（原子替换）。
+// 仅宿主内部的凭证反向同步使用；正常设置保存仍走插件 RPC，让插件进程自己感知变更。
+func (h *PluginHost) writeSettingsFile(id string, values map[string]string) error {
+	if h == nil || strings.TrimSpace(id) == "" {
+		return errors.New("plugin host unavailable")
+	}
+	dir := filepath.Join(h.dir, id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(values, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "settings.json")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 // TestAction 让外部插件的动作自己发一条测试。

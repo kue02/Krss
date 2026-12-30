@@ -52,10 +52,11 @@ func (s *pluginService) PluginHostCredentials(ctx context.Context, pluginID, sit
 		}
 		return out, nil
 	}
-	if !credentialSiteDeclared(meta.CredentialSites, site) {
+	resolved, ok := pluginCredentialSiteAllowed(s.pluginCredentialSites(ctx, meta), site)
+	if !ok {
 		return nil, ErrPluginCredentialSiteUndeclared
 	}
-	if fields := all[site]; fields != nil {
+	if fields := all[resolved]; fields != nil {
 		return fields, nil
 	}
 	return map[string]string{}, nil
@@ -71,9 +72,10 @@ func (s *pluginService) PluginHostSaveCredentials(ctx context.Context, pluginID,
 	if site == "" {
 		return ErrInvalid
 	}
-	if !credentialSiteDeclared(meta.CredentialSites, site) {
+	resolved, ok := pluginCredentialSiteAllowed(s.pluginCredentialSites(ctx, meta), site)
+	if !ok {
 		return ErrPluginCredentialSiteUndeclared
 	}
-	_, err = s.PutPluginCredentials(ctx, pluginID, site, values)
+	_, err = s.PutPluginCredentials(ctx, pluginID, resolved, values)
 	return err
 }

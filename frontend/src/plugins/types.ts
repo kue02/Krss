@@ -604,6 +604,11 @@ export interface SettingsField {
   /** credential 类：站点 + 该站点下字段名 */
   site?: string;
   field?: string;
+  /**
+   * 宿主自动补齐的站点凭证区：该站点的敏感值已由同页面的 password/secret 设置字段负责输入，
+   * 这里只显示已保存账号与切换选择，不再重复放第二个粘贴框。
+   */
+  accountsOnly?: boolean;
 }
 
 /** 动作执行前确认（AlertDialog） */
