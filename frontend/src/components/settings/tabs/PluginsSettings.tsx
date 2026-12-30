@@ -469,10 +469,15 @@ function bundleMemberKey(res: BundleMemberResolution): string {
 function marketEntryIcon(
   item: MarketPlugin | null | undefined,
   localIcon?: string,
+  source?: string,
 ): string | undefined {
   if (localIcon) return localIcon;
   if (!item) return undefined;
-  return item.iconUrl ? marketPluginIconURL(item.id) : item.icon;
+  if (!item.iconUrl) return item.icon;
+  // 官方条目沿用旧的无 source 路由；社区/导入来源的成员带上 registry 地址，
+  // 后端按「source + id」找该成员自己的 iconUrl，避免第三方成员 404 或与官方 id 撞图。
+  const iconSource = item.tier === "official" ? undefined : source;
+  return marketPluginIconURL(item.id, iconSource);
 }
 
 /**
@@ -503,7 +508,7 @@ function BundleMemberStack({
         {icons.map((res) => (
           <PluginLogo
             key={bundleMemberKey(res)}
-            icon={marketEntryIcon(res.plugin)}
+            icon={marketEntryIcon(res.plugin, undefined, res.source)}
             className={
               icons.length === 1
                 ? "size-3.5 object-contain"
@@ -1184,6 +1189,8 @@ export function PluginsSettings() {
   // 详情弹窗：存整条市场项而不是 id —— 弹窗要读 readmeHtml / homepage，
   // 只存 id 的话市场清单刷新一次（如安装完重拉）弹窗内容就跟着变空了。
   const [detailItem, setDetailItem] = useState<MarketPlugin | null>(null);
+  // 成员行打开详情时记下来源 registry：第三方/社区成员图标按 source 解析，顶层市场项保持旧路由。
+  const [detailSource, setDetailSource] = useState<string | undefined>(undefined);
   // 详情 README 按需拉：readmeUrl 拉回来的 HTML + 加载/失败态（清单里不再塞全文）。
   const [detailHtml, setDetailHtml] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
@@ -1244,8 +1251,9 @@ export function PluginsSettings() {
     return describePluginPermission(word, descriptions?.[word], lang, t);
   };
 
-  const openDetail = (item: MarketPlugin) => {
+  const openDetail = (item: MarketPlugin, source?: string) => {
     setDetailItem(item);
+    setDetailSource(source);
     setDetailHtml(item.readmeHtml ?? "");
     setDetailFailed(false);
     if (!item.readmeUrl) {
@@ -2118,13 +2126,13 @@ export function PluginsSettings() {
                         <button
                           type="button"
                           onClick={() => {
-                            if (res.plugin) openDetail(res.plugin);
+                            if (res.plugin) openDetail(res.plugin, res.source);
                           }}
                           className="flex min-w-0 flex-1 items-start gap-2.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
                         >
                           <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                             <PluginLogo
-                              icon={marketEntryIcon(res.plugin)}
+                              icon={marketEntryIcon(res.plugin, undefined, res.source)}
                               className="size-4 object-contain"
                             />
                           </span>
@@ -2149,7 +2157,7 @@ export function PluginsSettings() {
                         <div className="flex min-w-0 flex-1 items-start gap-2.5">
                           <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                             <PluginLogo
-                              icon={marketEntryIcon(res.plugin)}
+                              icon={marketEntryIcon(res.plugin, undefined, res.source)}
                               className="size-4 object-contain"
                             />
                           </span>
@@ -3029,7 +3037,10 @@ export function PluginsSettings() {
         <Modal.Backdrop
           isOpen={detailItem !== null}
           onOpenChange={(open) => {
-            if (!open) setDetailItem(null);
+            if (!open) {
+              setDetailItem(null);
+              setDetailSource(undefined);
+            }
           }}
         >
           <Modal.Container>
@@ -3044,6 +3055,7 @@ export function PluginsSettings() {
                       icon={marketEntryIcon(
                         detailItem,
                         plugins?.find((p) => p.id === detailItem?.id)?.icon,
+                        detailSource,
                       )}
                       className="size-4 object-contain"
                     />

@@ -43,6 +43,36 @@ describe("request 对 HTML 错误页兜底", () => {
     expect(message).not.toContain("<html");
   });
 
+  it("英文界面下 502 HTML 兜底文案也走英文 i18n", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => (key === "krss-lang" ? "en" : null),
+      setItem: () => {},
+      removeItem: () => {},
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          '<!DOCTYPE html><html><head><title>example | 502: Bad gateway</title></head><body>cloudflare</body></html>',
+          { status: 502, headers: { "Content-Type": "text/html" } },
+        ),
+      ),
+    );
+
+    let caught: unknown;
+    try {
+      await request("/api/plugins/market/install", { method: "POST", body: "{}" });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ApiError);
+    const message = (caught as ApiError).message;
+    expect(message).toContain("HTTP 502");
+    expect(message).toContain("Service unavailable");
+    expect(message).not.toContain("服务暂时不可用");
+    expect(message).not.toContain("<!DOCTYPE");
+  });
+
   it("后端 JSON error 与普通文本错误保持原样", async () => {
     vi.stubGlobal(
       "fetch",

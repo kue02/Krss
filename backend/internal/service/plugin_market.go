@@ -607,10 +607,24 @@ func FetchPluginMarkets(ctx context.Context, client *http.Client, urls []string)
 // 单候选超时只看有没有进展（建连 / 等响应头 / 等下一段 body 字节），body 持续有数据就续期，
 // 大包在慢速链路上只要总耗时不超过 50s 仍可装完；连续 12s 完全没进展才放弃该候选，
 // 这样直连挂住时还能把剩余约 38s 留给镜像。
-var (
+const (
 	pluginDownloadAttemptTimeout = 12 * time.Second
 	pluginDownloadTotalTimeout   = 50 * time.Second
 )
+
+// pluginDownloadTimeouts 单次下载的超时配置：默认值走包级常量，测试传短值注入，
+// 避免改写包级可变状态在并行测试 / -race 下产生竞争。
+type pluginDownloadTimeouts struct {
+	Attempt time.Duration
+	Total   time.Duration
+}
+
+func defaultPluginDownloadTimeouts() pluginDownloadTimeouts {
+	return pluginDownloadTimeouts{
+		Attempt: pluginDownloadAttemptTimeout,
+		Total:   pluginDownloadTotalTimeout,
+	}
+}
 
 // downloadAndVerify 下载插件包并校验 sha256（纯函数：url/期望哈希/平台键 → 包字节）。
 //
@@ -620,6 +634,10 @@ var (
 // 失败时只返回可读的中文原因（尚未发布 / 超时 / 下载源 HTTP 错误 / 网络错误），
 // 不把上游响应体（可能是 Cloudflare 502 HTML 页）塞进错误文案。
 func downloadAndVerify(ctx context.Context, client *http.Client, platform MarketPlatform, requireChecksum bool) ([]byte, error) {
+	return downloadAndVerifyWithTimeouts(ctx, client, platform, requireChecksum, defaultPluginDownloadTimeouts())
+}
+
+func downloadAndVerifyWithTimeouts(ctx context.Context, client *http.Client, platform MarketPlatform, requireChecksum bool, timeouts pluginDownloadTimeouts) ([]byte, error) {
 	if strings.TrimSpace(platform.URL) == "" {
 		return nil, fmt.Errorf("%w: 该插件没有当前平台的包", ErrPluginMarketNoPlatform)
 	}
@@ -628,9 +646,9 @@ func downloadAndVerify(ctx context.Context, client *http.Client, platform Market
 		return nil, fmt.Errorf("%w: 索引里没有 sha256，拒绝安装未校验的包", ErrPluginMarketChecksum)
 	}
 	downloadCtx := ctx
-	if pluginDownloadTotalTimeout > 0 {
+	if timeouts.Total > 0 {
 		var cancelTotal context.CancelFunc
-		downloadCtx, cancelTotal = context.WithTimeout(ctx, pluginDownloadTotalTimeout)
+		downloadCtx, cancelTotal = context.WithTimeout(ctx, timeouts.Total)
 		defer cancelTotal()
 	}
 	// 官方地址在前，失败再按镜像前缀逐个重试；每个候选都要过 sha256（有的话）。
@@ -651,8 +669,8 @@ func downloadAndVerify(ctx context.Context, client *http.Client, platform Market
 		// 单候选预算用「无进展超时」：timer 到点取消 attemptCtx；body 每次读到字节就重置 timer。
 		attemptCtx, cancelAttempt := context.WithCancelCause(downloadCtx)
 		var idleTimer *time.Timer
-		if pluginDownloadAttemptTimeout > 0 {
-			idleTimer = time.AfterFunc(pluginDownloadAttemptTimeout, func() {
+		if timeouts.Attempt > 0 {
+			idleTimer = time.AfterFunc(timeouts.Attempt, func() {
 				cancelAttempt(context.DeadlineExceeded)
 			})
 		}
@@ -704,7 +722,7 @@ func downloadAndVerify(ctx context.Context, client *http.Client, platform Market
 			body = &resetOnReadReader{
 				r:       body,
 				timer:   idleTimer,
-				timeout: pluginDownloadAttemptTimeout,
+				timeout: timeouts.Attempt,
 			}
 		}
 		raw, readErr := io.ReadAll(body)
@@ -900,6 +918,31 @@ func (s *pluginService) FetchPluginMarketIcon(ctx context.Context, id string) (I
 			}
 			return s.FetchRemotePluginIcon(ctx, it.IconURL)
 		}
+	}
+	return IconAsset{}, errPluginIconNotFound
+}
+
+// FetchPluginMarketIconFromSource 按成员来源 registry 的插件条目 id 取其 iconUrl。
+// 用于第三方 / 导入插件包成员：成员 id 可能不在顶层市场清单，或与官方插件撞名。
+// source 为空时退回旧的无来源查找，保持既有 /api/plugins/market/icon/:id 行为不变。
+func (s *pluginService) FetchPluginMarketIconFromSource(ctx context.Context, id, source string) (IconAsset, error) {
+	source = strings.TrimSpace(source)
+	if source == "" {
+		return s.FetchPluginMarketIcon(ctx, id)
+	}
+	id = strings.TrimSpace(id)
+	items, err := s.fetchMemberRegistry(ctx, source)
+	if err != nil {
+		return IconAsset{}, errPluginIconNotFound
+	}
+	for _, it := range items {
+		if it.ID != id || it.Kind == "bundle" {
+			continue
+		}
+		if strings.TrimSpace(it.IconURL) == "" {
+			return IconAsset{}, errPluginIconNotFound
+		}
+		return s.FetchRemotePluginIcon(ctx, it.IconURL)
 	}
 	return IconAsset{}, errPluginIconNotFound
 }

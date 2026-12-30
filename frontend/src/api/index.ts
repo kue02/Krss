@@ -39,6 +39,7 @@ import {
   removeLocalValue,
 } from "@/lib/settings-storage";
 import { queryClient } from "@/lib/queryClient";
+import { apiErrorMessage } from "@/i18n/api-errors";
 import { API_BASE_URL } from "@/lib/server-url";
 import { clearAuthedImageCache } from "@/lib/use-authed-image";
 import { enqueueOp, flushOfflineQueue } from "@/lib/offline-queue";
@@ -201,16 +202,21 @@ function looksLikeHTMLDocument(text: string): boolean {
 function friendlyHTTPStatusMessage(status: number, statusText: string): string {
   switch (status) {
     case 500:
-      return "服务器内部错误（HTTP 500），请稍后重试";
+      return apiErrorMessage("http_500");
     case 502:
-      return "服务暂时不可用（HTTP 502）：反向代理或隧道没等到后端响应，请稍后重试";
+      return apiErrorMessage("http_502");
     case 503:
-      return "服务暂时不可用（HTTP 503），请稍后重试";
+      return apiErrorMessage("http_503");
     case 504:
-      return "网关超时（HTTP 504），请稍后重试";
+      return apiErrorMessage("http_504");
   }
   const cleanStatus = statusText.trim();
-  return cleanStatus ? `${cleanStatus}（HTTP ${status}）` : `请求失败（HTTP ${status}）`;
+  return cleanStatus
+    ? apiErrorMessage("http_status_with_text", {
+        status,
+        statusText: cleanStatus,
+      })
+    : apiErrorMessage("http_status", { status });
 }
 
 /**

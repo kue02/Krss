@@ -147,12 +147,7 @@ func TestDownloadAndVerify_Upstream5xxFriendlyError(t *testing.T) {
 
 // 下载源挂住不响应：单候选限时到点就报「超时」，不能一直拖到反向代理先 502。
 func TestDownloadAndVerify_TimeoutFriendlyError(t *testing.T) {
-	prevAttempt, prevTotal := pluginDownloadAttemptTimeout, pluginDownloadTotalTimeout
-	pluginDownloadAttemptTimeout = 80 * time.Millisecond
-	pluginDownloadTotalTimeout = 300 * time.Millisecond
-	t.Cleanup(func() {
-		pluginDownloadAttemptTimeout, pluginDownloadTotalTimeout = prevAttempt, prevTotal
-	})
+	timeouts := pluginDownloadTimeouts{Attempt: 80 * time.Millisecond, Total: 300 * time.Millisecond}
 	release := make(chan struct{})
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -165,7 +160,7 @@ func TestDownloadAndVerify_TimeoutFriendlyError(t *testing.T) {
 		ts.Close()
 	}()
 	start := time.Now()
-	_, err := downloadAndVerify(context.Background(), ts.Client(), MarketPlatform{URL: ts.URL, SHA256: "deadbeef"}, true)
+	_, err := downloadAndVerifyWithTimeouts(context.Background(), ts.Client(), MarketPlatform{URL: ts.URL, SHA256: "deadbeef"}, true, timeouts)
 	require.ErrorIs(t, err, ErrPluginMarketUnavailable)
 	require.Contains(t, err.Error(), "超时")
 	require.Less(t, time.Since(start), 2*time.Second)
@@ -173,12 +168,7 @@ func TestDownloadAndVerify_TimeoutFriendlyError(t *testing.T) {
 
 // 慢速但持续有字节的大包不能被单候选固定 25s 总时长误杀：每次读到数据就续期，超过单候选超时仍成功。
 func TestDownloadAndVerify_SlowButProgressingSucceeds(t *testing.T) {
-	prevAttempt, prevTotal := pluginDownloadAttemptTimeout, pluginDownloadTotalTimeout
-	pluginDownloadAttemptTimeout = 80 * time.Millisecond
-	pluginDownloadTotalTimeout = 2 * time.Second
-	t.Cleanup(func() {
-		pluginDownloadAttemptTimeout, pluginDownloadTotalTimeout = prevAttempt, prevTotal
-	})
+	timeouts := pluginDownloadTimeouts{Attempt: 80 * time.Millisecond, Total: 2 * time.Second}
 	payload := make([]byte, 0, 20*1024)
 	for i := 0; i < 20; i++ {
 		payload = append(payload, []byte(fmt.Sprintf("chunk-%02d-%s\n", i, strings.Repeat("x", 1000)))...)
@@ -197,7 +187,7 @@ func TestDownloadAndVerify_SlowButProgressingSucceeds(t *testing.T) {
 		}
 	}))
 	defer ts.Close()
-	raw, err := downloadAndVerify(context.Background(), ts.Client(), MarketPlatform{URL: ts.URL, SHA256: want}, true)
+	raw, err := downloadAndVerifyWithTimeouts(context.Background(), ts.Client(), MarketPlatform{URL: ts.URL, SHA256: want}, true, timeouts)
 	require.NoError(t, err)
 	require.Equal(t, payload, raw)
 }
@@ -210,13 +200,10 @@ func (f downloadTestTransport) RoundTrip(req *http.Request) (*http.Response, err
 
 // 官方直连挂住超时、镜像返回 404 时不能误报「尚未发布」（镜像 404 不代表作者没发这个版本）。
 func TestDownloadAndVerify_Mirror404AfterOfficialTimeoutDoesNotSayUnpublished(t *testing.T) {
-	prevAttempt, prevTotal := pluginDownloadAttemptTimeout, pluginDownloadTotalTimeout
-	pluginDownloadAttemptTimeout = 40 * time.Millisecond
-	pluginDownloadTotalTimeout = 300 * time.Millisecond
+	timeouts := pluginDownloadTimeouts{Attempt: 40 * time.Millisecond, Total: 300 * time.Millisecond}
 	prevMirrors := runtimeMirrorPrefixes.Load()
 	setRuntimeMirrorPrefixes([]string{"https://mirror.test"})
 	t.Cleanup(func() {
-		pluginDownloadAttemptTimeout, pluginDownloadTotalTimeout = prevAttempt, prevTotal
 		runtimeMirrorPrefixes.Store(prevMirrors)
 	})
 	client := &http.Client{Transport: downloadTestTransport(func(req *http.Request) (*http.Response, error) {
@@ -231,10 +218,10 @@ func TestDownloadAndVerify_Mirror404AfterOfficialTimeoutDoesNotSayUnpublished(t 
 			Request:    req,
 		}, nil
 	})}
-	_, err := downloadAndVerify(context.Background(), client, MarketPlatform{
+	_, err := downloadAndVerifyWithTimeouts(context.Background(), client, MarketPlatform{
 		URL:    "https://github.com/kue02/krss-plugins/releases/download/x/missing.zip",
 		SHA256: "deadbeef",
-	}, true)
+	}, true, timeouts)
 	require.ErrorIs(t, err, ErrPluginMarketUnavailable)
 	require.Contains(t, err.Error(), "超时")
 	require.NotContains(t, err.Error(), "尚未发布")
