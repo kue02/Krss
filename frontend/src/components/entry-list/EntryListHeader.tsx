@@ -302,7 +302,12 @@ export function EntryListHeader({
                   }
                 : entryView === "video"
                   ? { current: videoLayout ?? "grid", order: videoOrder }
-                  : { current: "", order: [] as readonly string[] }),
+                  : entryView === "recommended" || entryView === "allview"
+                    ? {
+                        current: "mixed",
+                        order: ["mixed"] as readonly string[],
+                      }
+                    : { current: "", order: [] as readonly string[] }),
         }
       : null;
 

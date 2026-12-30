@@ -62,6 +62,8 @@ interface PodcastEpisodeRowProps {
   mediaInlineHeader?: boolean;
   /** 推荐视图头像未读数（「未读数」未读样式用） */
   feedUnreadCount?: number;
+  /** 是否显示「感兴趣 / 不感兴趣」反馈按钮；默认显示（推荐流外可整体关闭） */
+  showFeedback?: boolean;
 }
 
 function episodeDescription(entry: Entry): string {
@@ -95,6 +97,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
   avatarAside = false,
   mediaInlineHeader = false,
   feedUnreadCount,
+  showFeedback = true,
 }: PodcastEpisodeRowProps) {
   const { t } = useTranslation();
   const [thumbError, setThumbError] = useState(false);
@@ -429,6 +432,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
         onSelectFeedFromEntry={onSelectFeedFromEntry}
         timeLabel={relativeTime || null}
         showContentTypeBadge={showContentTypeBadge}
+        showFeedback={showFeedback}
         inlineHeader={mediaInlineHeader}
         mediaSlot={
           mediaInlineHeader ? (
@@ -501,10 +505,12 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
             <h3 className="line-clamp-2 min-w-0 flex-1 text-[15px] font-semibold leading-snug text-foreground transition-colors group-hover:text-primary">
               {title}
             </h3>
-            <EntryFeedbackButtons
-              entry={entry}
-              className={cn("-mt-0.5 shrink-0", entryFeedbackHoverClass)}
-            />
+            {showFeedback && (
+              <EntryFeedbackButtons
+                entry={entry}
+                className={cn("-mt-0.5 shrink-0", entryFeedbackHoverClass)}
+              />
+            )}
           </div>
 
           {hasMeta && (

@@ -248,9 +248,11 @@ function SidebarImpl({
     [visibleViewTypes],
   );
 
-  // 订阅/文件夹侧的操作只认真实类型；推荐视图回落 article（新增/归类/保存视图过滤）。
+  // 订阅/文件夹侧的操作只认真实类型；推荐 / 全部视图回落 article（新增/归类/保存视图过滤）。
   const feedContentType: ContentType =
-    contentType === "recommended" ? "article" : contentType;
+    contentType === "recommended" || contentType === "allview"
+      ? "article"
+      : contentType;
 
   // Animation direction tracking:
   // 1. direction is a state (set synchronously in effect, BEFORE setTimeout)
@@ -335,10 +337,16 @@ function SidebarImpl({
         ? allFeeds.filter(
             (f) => recommendedFeedCounts.has(f.id) || f.id === selectedFeedId,
           )
-        : allFeeds.filter((f) => f.type === animatedContentType),
+        : animatedContentType === "allview"
+          ? allFeeds
+          : allFeeds.filter((f) => f.type === animatedContentType),
     [allFeeds, animatedContentType, recommendedFeedCounts, selectedFeedId],
   );
   const folders = useMemo(() => {
+    if (animatedContentType === "allview") {
+      // 全部视图：完整文件夹层级，全部展示。
+      return allFolders;
+    }
     if (animatedContentType !== "recommended") {
       return allFolders.filter((f) => f.type === animatedContentType);
     }
@@ -1127,9 +1135,11 @@ function SidebarImpl({
       (filterList ?? []).filter(
         (item) =>
           item.kind === "view" &&
-          (!item.contentTypes?.length || item.contentTypes.includes(feedContentType)),
+          (animatedContentType === "allview" ||
+            !item.contentTypes?.length ||
+            item.contentTypes.includes(feedContentType)),
       ),
-    [filterList, contentType],
+    [filterList, feedContentType, animatedContentType],
   );
   const activeViewId = useFilterViewStore((state) => state.viewId);
   const activeViewName = useFilterViewStore((state) => state.viewName);
@@ -1314,7 +1324,11 @@ function SidebarImpl({
                         count={viewCountOf(viewCounts, view.id)}
                         isActive={activeViewId === view.id}
                         isMobile={isMobile}
-                        contentType={feedContentType}
+                        contentType={
+                          animatedContentType === "allview"
+                            ? "allview"
+                            : feedContentType
+                        }
                         feeds={feeds}
                         folders={folders}
                         isFeedSelected={isFeedSelected}
@@ -1361,14 +1375,19 @@ function SidebarImpl({
                       node={node}
                       depth={0}
                       listBoxMode={listBoxMode}
-                      showTypeBadge={animatedContentType === "recommended"}
+                      showTypeBadge={
+                        animatedContentType === "recommended" ||
+                        animatedContentType === "allview"
+                      }
                       selectedFeedKeys={selectedFeedKeys}
                       folderUnreadCounts={folderUnreadCounts}
                       isFolderSelected={isFolderSelected}
                       onSelectFolder={
                         animatedContentType === "recommended"
                           ? (folderId) => onSelectFolder(folderId, "recommended")
-                          : onSelectFolder
+                          : animatedContentType === "allview"
+                            ? (folderId) => onSelectFolder(folderId, "allview")
+                            : onSelectFolder
                       }
                       onSelectFeed={onSelectFeed}
                       handleRenameFolder={handleRenameFolder}
@@ -1403,7 +1422,7 @@ function SidebarImpl({
                     asListBoxItem
                       key={feed.id}
                       feedId={feed.id}
-                      showTypeBadge={animatedContentType === "recommended"}
+                      showTypeBadge={animatedContentType === "recommended" || animatedContentType === "allview"}
                       name={feed.title}
                       feedUrl={feed.url}
                               siteUrl={feed.siteUrl}
@@ -1437,7 +1456,7 @@ function SidebarImpl({
                     feedId={feed.id}
                     name={feed.title}
                     feedUrl={feed.url}
-                    showTypeBadge={animatedContentType === "recommended"}
+                    showTypeBadge={animatedContentType === "recommended" || animatedContentType === "allview"}
                             siteUrl={feed.siteUrl}
                     onRefresh={handleRefreshFeed}
                     iconPath={feed.iconPath}

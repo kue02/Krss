@@ -313,6 +313,13 @@ interface UISettings {
   /** 通知视图排布：timeline = 时间轴（默认）；cards = 卡片流。 */
   notificationLayout: NotificationLayout;
   /**
+   * 收藏视图的排布：
+   *  list（默认）= 现有收藏列表（缩略图 + 标题行）；
+   *  mixed = 混合布局（与推荐 / 全部视图混排流同款节奏的卡片流）。
+   * 仅存前端 UI 设置，无需后端字段。
+   */
+  favoritesLayout: "list" | "mixed";
+  /**
    * 文章视图第二栏的排布：
    *  list = 传统三栏（默认）；inoreader = 列表（图片悬停大图去掉悬停，静态行）；
    *  rows = 缩略图列表（实验）。
@@ -651,6 +658,7 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "pictureLayout",
   "articleLayout",
   "notificationLayout",
+  "favoritesLayout",
   "articlePushDirection",
   "articleCoverList",
   // 正文字体颜色 / 加粗色 / 字重：改动在阅读区当场可见，不必弹「已保存」
@@ -1108,6 +1116,8 @@ export const defaultUISettings: UISettings = {
   hoverMultiImage: { rowWheel: true, floatWheel: false, hSwipe: false },
   notificationBodyOnHover: false,
   notificationLayout: "timeline",
+  // 收藏视图排布：默认保持现有列表（list），可切「混合布局」
+  favoritesLayout: "list",
   articleLayout: "list",
   articlePushDirection: "right",
   articleCoverList: false,

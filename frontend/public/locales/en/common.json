@@ -46,7 +46,8 @@
     "nav_label": "Content types",
     "podcast": "Podcasts",
     "favorites": "Favorites",
-    "recommended": "Recommended"
+    "recommended": "Recommended",
+    "allview": "All"
   },
   "recommended": {
     "empty": "No recommendations",
@@ -1351,6 +1352,7 @@
     "feed": "Feed",
     "folder": "Folder",
     "no_articles": "No articles",
+    "no_entries": "No entries",
     "no_videos": "No videos",
     "no_pictures": "No pictures",
     "no_notifications": "No notifications",
@@ -1751,7 +1753,7 @@
   },
   "appearance_view": {
     "title": "Per-view settings",
-    "description": "Recommended / article / picture / notification / social / video / podcast are separate views",
+    "description": "Recommended / all / article / picture / notification / social / video / podcast / favorites are separate views",
     "mark_read_action_hint": "The right-click menu always offers the other action. Applies to all views.",
     "fetch_readable": "Fetch full text when missing",
     "expand_long": "Auto-expand long posts",
@@ -1795,6 +1797,9 @@
     "notification_layout_timeline": "Timeline",
     "notification_layout_cards": "Card feed",
     "notification_layout_hint": "Timeline keeps the original axis; Card feed groups entries by date into light cards",
+    "layout_list": "List",
+    "layout_mixed": "Mixed layout",
+    "layout": "Layout",
     "article_push_direction": "Content push direction",
     "article_push_direction_hint": "Direction the reading pane enters from. \"Down\" merges the entry list and the article into one column: the article is appended after the last row, so you keep scrolling down to read it. \"None\" shows instantly with no transition.",
     "article_push_direction_right": "From right",
@@ -1871,7 +1876,9 @@
     "view_tab_notification": "Notifications",
     "view_tab_social": "Social",
     "view_tab_video": "Videos",
-    "view_tab_podcast": "Podcasts"
+    "view_tab_podcast": "Podcasts",
+    "view_tab_allview": "All",
+    "view_tab_favorites": "Favorites"
   },
   "folder": {
     "create": "New folder",

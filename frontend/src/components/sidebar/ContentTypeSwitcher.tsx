@@ -15,7 +15,11 @@ import { ChevronLeft, ChevronRight, ChevronsUpDown } from "lucide-react";
 import { Ripple } from "m3-ripple";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { cn } from "@/lib/utils";
-import { contentTypeMeta, recommendedMeta } from "@/lib/content-type-meta";
+import {
+  allViewMeta,
+  contentTypeMeta,
+  recommendedMeta,
+} from "@/lib/content-type-meta";
 import { ViewIcon } from "@/components/automation/ViewIcon";
 import { BookmarkIcon } from "@/components/ui/icons";
 import { pluginViewKey, sortPluginViews } from "@/plugins/usePluginViews";
@@ -154,14 +158,26 @@ export function ContentTypeSwitcher({
   );
   const visibleCount = visibleItems.length;
   const favoriteLabel = t("favorites.title");
+  // 全部视图：聚合混排全类型，计数用各类型未读之和（与侧栏未读口径一致）。
+  const allViewCount =
+    counts.article +
+    counts.picture +
+    counts.notification +
+    counts.social +
+    counts.video +
+    counts.podcast;
   // 收藏是独立一级视图：选中收藏时即使路由仍保留上次的内容类型（可能是 recommended），
   // 推荐也不能再算「当前」，否则推荐 + 收藏会同时高亮。
   const recommendedActive = !favoritesActive && contentType === "recommended";
+  const allviewActive = !favoritesActive && contentType === "allview";
   const RecommendedIcon = recommendedMeta.icon;
+  const AllViewIcon = allViewMeta.icon;
   const activeMeta =
     !favoritesActive && recommendedActive
       ? recommendedMeta
-      : (contentTypeMeta[contentType as ContentType] ?? contentTypeMeta.article);
+      : !favoritesActive && allviewActive
+        ? allViewMeta
+        : (contentTypeMeta[contentType as ContentType] ?? contentTypeMeta.article);
   const ActiveTypeIcon = activeMeta.icon;
   const activeIcon = favoritesActive ? (
     <BookmarkIcon className="size-[1.125rem]" />
@@ -175,8 +191,11 @@ export function ContentTypeSwitcher({
     ? favoritesCount
     : recommendedActive
       ? recommendedCount
-      : (counts[contentType as ContentType] ?? 0);
-  const contentActive = !pluginActive && !favoritesActive && !recommendedActive;
+      : allviewActive
+        ? allViewCount
+        : (counts[contentType as ContentType] ?? 0);
+  const contentActive =
+    !pluginActive && !favoritesActive && !recommendedActive && !allviewActive;
   const switchable = visibleCount > 1 || pluginActive;
   // 经典样式的分段胶囊：排布方式取「视图切换滑动方式」设置。
   // wrap（默认）= 自动换行多行；squeeze = 挤压（单行等分、不滑动不换行）；
@@ -329,6 +348,17 @@ export function ContentTypeSwitcher({
         onPick: handlePickFavorites,
         testId: "view-switcher-favorites",
         dataActive: favoritesActive,
+      };
+    }
+    if (type === "allview") {
+      return {
+        Icon: AllViewIcon,
+        label: t(allViewMeta.labelKey),
+        count: allViewCount,
+        active: !pluginActive && allviewActive,
+        onPick: () => handlePick("allview"),
+        testId: "view-switcher-classic-item",
+        dataActive: undefined as boolean | undefined,
       };
     }
     const ct = type as ContentType;

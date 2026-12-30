@@ -7,7 +7,8 @@ import {
   SparklesIcon,
   VideoIcon,
 } from "@/components/ui/icons";
-import type { ContentType, RecommendedType } from "@/types/api";
+import { Layers } from "lucide-react";
+import type { AllViewType, ContentType, RecommendedType } from "@/types/api";
 
 /**
  * 内容类型 → 图标 + 文案键。
@@ -46,4 +47,16 @@ export const recommendedMeta: {
   type: "recommended",
   icon: SparklesIcon,
   labelKey: "content_type.recommended",
+};
+
+/** 全部视图：聚合混排全类型（不是订阅类型），单独一份图标 + 文案键。 */
+export const allViewMeta: {
+  type: AllViewType;
+  icon: typeof FileTextIcon;
+  labelKey: string;
+} = {
+  type: "allview",
+  // lucide 图标的返回类型比项目自绘图标（Element）宽（ReactNode），这里按现有 meta 的签名对齐。
+  icon: Layers as unknown as typeof FileTextIcon,
+  labelKey: "content_type.allview",
 };

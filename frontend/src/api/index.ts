@@ -2164,7 +2164,7 @@ export async function listFilterMatches(
  */
 export async function getViewMatchedFeeds(
   viewId: string,
-  contentType?: ContentType,
+  contentType?: ListViewType,
 ): Promise<ViewMatchedFeedsResponse> {
   const params = new URLSearchParams();
   if (contentType) params.set("contentType", contentType);

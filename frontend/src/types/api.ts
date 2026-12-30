@@ -12,8 +12,11 @@ export type ContentType =
 /** 推荐视图（混排全类型，不是订阅/文件夹类型）；不进订阅类型、规则范围选项 */
 export type RecommendedType = "recommended";
 
-/** 列表/切换器/路由层的视图标识：普通内容类型 + 推荐视图 */
-export type ListViewType = ContentType | RecommendedType;
+/** 全部视图（混排全类型聚合视图，不是订阅/文件夹类型）；同样不进订阅类型、规则范围选项 */
+export type AllViewType = "allview";
+
+/** 列表/切换器/路由层的视图标识：普通内容类型 + 推荐视图 + 全部视图 */
+export type ListViewType = ContentType | RecommendedType | AllViewType;
 
 /** 推荐理由（后端模板生成，≤3 条，不带数字分数；时间/新鲜度只参与打分，不生成理由） */
 export interface RecommendationReason {
