@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Puzzle } from "lucide-react";
 import { apiUrl } from "@/lib/server-url";
 
@@ -30,10 +30,8 @@ export function PluginLogo({
   className?: string;
   strokeWidth?: number;
 }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    setFailed(false);
-  }, [icon]);
+  const [failedIcon, setFailedIcon] = useState<string>();
+  const failed = icon !== undefined && failedIcon === icon;
 
   if (isPluginIconURL(icon) && !failed) {
     return (
@@ -41,7 +39,7 @@ export function PluginLogo({
         src={apiUrl(icon)}
         alt=""
         className={className}
-        onError={() => setFailed(true)}
+        onError={() => setFailedIcon(icon)}
         aria-hidden="true"
       />
     );

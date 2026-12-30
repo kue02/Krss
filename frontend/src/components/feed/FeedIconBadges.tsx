@@ -493,7 +493,7 @@ function FeedIconBadgesView({
   const handleFocus = useCallback(
     (event: React.FocusEvent<HTMLSpanElement>) => {
       if (!multi) return;
-      let visible = false;
+      let visible: boolean;
       try {
         visible = event.currentTarget.matches(":focus-visible");
       } catch {
