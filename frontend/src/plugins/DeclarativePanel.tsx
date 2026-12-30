@@ -447,6 +447,7 @@ function PanelInfoGroupView({
         onReload();
       } catch (err) {
         setPendingKey(null);
+        setConfirmKey(null);
         setError(panelErrorMessage(err, t("plugin_area.error.generic")));
       }
     },

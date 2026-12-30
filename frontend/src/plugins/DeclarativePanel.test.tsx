@@ -530,6 +530,45 @@ describe("PluginDeclarativePanel · info 分节", () => {
     expect(after.checked).toBe(false);
   });
 
+  it("分组动作失败后收起确认条并显示行内错误", async () => {
+    const base = infoPanelSpec() as { sections: { groups: Record<string, unknown>[] }[] };
+    base.sections[0]!.groups[0] = {
+      key: "greader",
+      title: "Google Reader API",
+      items: [{ key: "url", label: "服务器地址", value: "https://krss.example/api/greader.php" }],
+      actions: [
+        {
+          id: "rotateGReaderPassword",
+          action: "rotateGReaderPassword",
+          label: "重新生成密码",
+          style: "secondary",
+          surface: "settings.section",
+          confirm: "旧密码立即失效",
+          confirmLabel: "确认重置",
+          cancelLabel: "取消",
+        },
+      ],
+    };
+    mocks.invokePluginAction.mockImplementation(async (_plugin: string, action: string) => {
+      if (action === "rotateGReaderPassword") throw new Error("重置失败");
+      return { kind: "panel", payload: base };
+    });
+    const { container } = render(
+      <PluginDeclarativePanel plugin="reader-api" loadAction="settingsPanel" surface="settings.section" />,
+    );
+    await screen.findByText("客户端接入");
+    fireEvent.click(screen.getByRole("button", { name: "重新生成密码" }));
+    expect(container.querySelector('[data-slot="plugin-panel-confirm"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "确认重置" }));
+    expect(await screen.findByText("重置失败")).toBeTruthy();
+    expect(container.querySelector('[data-slot="plugin-panel-confirm"]')).toBeNull();
+    expect(mocks.invokePluginAction).toHaveBeenCalledWith(
+      "reader-api",
+      "rotateGReaderPassword",
+      expect.objectContaining({ surface: "settings.section" }),
+    );
+  });
+
   it("表单保存后等新 PanelSpec 到达再重置：开关显示刷新后的值而非旧默认值", async () => {
     let saved = false;
     const specWith = (greaderDefault: boolean) => {
