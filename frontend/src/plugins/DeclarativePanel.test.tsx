@@ -450,6 +450,86 @@ describe("PluginDeclarativePanel · info 分节", () => {
     expect(screen.getAllByRole("button", { name: /plugin_area\.info\.copy_aria/i })).toHaveLength(1);
   });
 
+  it("分组标题行开关：关闭时折叠该组信息/字段，切换调用 action 并带 {key: next} 参数后重拉面板", async () => {
+    let enabled = true;
+    const panelWith = (checked: boolean): Record<string, unknown> => {
+      const base = infoPanelSpec() as { sections: unknown[] };
+      const info = base.sections[0] as { groups: Record<string, unknown>[] };
+      info.groups[0] = {
+        key: "greader",
+        title: "Google Reader API",
+        description: "适用于 Reeder、FeedMe 等客户端。",
+        toggle: {
+          key: "greaderEnabled",
+          label: "启用 Google Reader API",
+          checked,
+          action: { action: "saveSettings", surface: "settings.section" },
+        },
+        items: [
+          { key: "url", label: "服务器地址", value: "https://krss.example/api/greader.php", copyable: true },
+        ],
+        actions: [
+          {
+            id: "rotateGReaderPassword",
+            action: "rotateGReaderPassword",
+            label: "重新生成密码",
+            style: "secondary",
+            surface: "settings.section",
+            confirm: "旧密码立即失效",
+            confirmLabel: "确认重置",
+            cancelLabel: "取消",
+          },
+        ],
+      };
+      info.groups[1] = {
+        key: "fever",
+        title: "Fever API",
+        description: "适用于 Fluent Reader。",
+        items: [{ label: "服务器地址", value: "https://krss.example/fever/" }],
+      };
+      return base;
+    };
+    mocks.invokePluginAction.mockImplementation(async (_plugin: string, action: string, req?: { params?: Record<string, unknown> }) => {
+      if (action === "saveSettings") {
+        enabled = Boolean(req?.params?.greaderEnabled);
+        return { kind: "data", payload: {}, message: "设置已保存" };
+      }
+      return { kind: "panel", payload: panelWith(enabled) };
+    });
+    const { container } = render(
+      <PluginDeclarativePanel plugin="reader-api" loadAction="settingsPanel" surface="settings.section" />,
+    );
+    await screen.findByText("客户端接入");
+    const group = () => container.querySelector('[data-slot="plugin-info-group"][data-group-key="greader"]');
+    expect(group()?.getAttribute("data-collapsed")).toBe("false");
+    expect(screen.getByText("适用于 Reeder、FeedMe 等客户端。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重新生成密码" })).toBeTruthy();
+    // 未提供 toggle 的分组默认展开
+    expect(
+      container.querySelector('[data-slot="plugin-info-group"][data-group-key="fever"]')?.getAttribute("data-collapsed"),
+    ).toBe("false");
+
+    const sw = screen.getByRole("switch", { name: "启用 Google Reader API" }) as HTMLInputElement;
+    expect(sw.checked).toBe(true);
+    sw.click();
+    await waitFor(() => expect(group()?.getAttribute("data-collapsed")).toBe("true"));
+    expect(mocks.invokePluginAction).toHaveBeenCalledWith(
+      "reader-api",
+      "saveSettings",
+      expect.objectContaining({
+        surface: "settings.section",
+        params: { greaderEnabled: false },
+      }),
+    );
+    // 折叠后组内描述、字段与动作按钮都不渲染
+    expect(screen.queryByText("适用于 Reeder、FeedMe 等客户端。")).toBeNull();
+    expect(screen.queryByText("https://krss.example/api/greader.php")).toBeNull();
+    expect(screen.queryByRole("button", { name: "重新生成密码" })).toBeNull();
+    expect(mocks.showToast).toHaveBeenCalledWith("设置已保存");
+    const after = screen.getByRole("switch", { name: "启用 Google Reader API" }) as HTMLInputElement;
+    expect(after.checked).toBe(false);
+  });
+
   it("表单保存后等新 PanelSpec 到达再重置：开关显示刷新后的值而非旧默认值", async () => {
     let saved = false;
     const specWith = (greaderDefault: boolean) => {

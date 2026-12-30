@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button, Chip, EmptyState, Skeleton } from "@heroui/react";
 import { Check, Copy, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { HeroSwitch } from "@/components/ui/hero-switch";
 import { useDeclarativeForm } from "./useDeclarativeForm";
 import { copyToClipboard, showToast } from "@/stores/toast-store";
 import { invokePluginAction } from "./api";
@@ -10,6 +11,7 @@ import { pluginLang, type ChipTone } from "./areas";
 import {
   parsePanelSpec,
   type DeclarativeActionSpec,
+  type InfoGroupSpec,
   type InfoItemSpec,
   type PanelFormSection,
   type PanelInfoSection,
@@ -400,6 +402,178 @@ function InfoValueRow({
   );
 }
 
+function PanelInfoGroupView({
+  group,
+  groupIndex,
+  plugin,
+  surface,
+  selection,
+  lang,
+  resolve,
+  onReload,
+}: {
+  group: InfoGroupSpec;
+  groupIndex: number;
+  plugin: string;
+  surface: string;
+  selection: PluginSelection;
+  lang: string;
+  resolve: ResolveText;
+  onReload: () => void;
+}) {
+  const { t } = useTranslation();
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [confirmKey, setConfirmKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const expanded = group.toggle ? group.toggle.checked : true;
+
+  const runAction = useCallback(
+    async (action: DeclarativeActionSpec, extraParams?: Record<string, unknown>, pendingId?: string) => {
+      if (pendingKey) return;
+      const id = pendingId ?? action.id ?? action.action;
+      setPendingKey(id);
+      setError(undefined);
+      try {
+        const params = extraParams ? { ...(action.params ?? {}), ...extraParams } : action.params;
+        const result = await invokePluginAction(plugin, action.action, {
+          surface: action.surface ?? surface,
+          selection: action.surface && action.surface !== surface ? {} : selection,
+          params,
+          lang,
+        });
+        if (result.message) showToast(result.message);
+        setConfirmKey(null);
+        setPendingKey(null);
+        onReload();
+      } catch (err) {
+        setPendingKey(null);
+        setError(panelErrorMessage(err, t("plugin_area.error.generic")));
+      }
+    },
+    [lang, onReload, pendingKey, plugin, selection, surface, t],
+  );
+
+  const toggle = group.toggle;
+  const toggleLabel = toggle
+    ? resolve(toggle.label !== undefined ? toggle.label : group.title)
+    : "";
+  const title = resolve(group.title);
+
+  return (
+    <div
+      className="space-y-2.5 py-3 first:pt-2.5 last:pb-2.5"
+      data-slot="plugin-info-group"
+      data-group-key={group.key}
+      data-collapsed={expanded ? "false" : "true"}
+    >
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <h4 className="min-w-0 break-words text-sm font-medium text-foreground">{title}</h4>
+          {group.badges.map((badge, index) => (
+            <Chip key={`${groupIndex}-${index}-${resolve(badge.label)}`} size="sm" variant="soft" color={chipColor(badge.tone)}>
+              {resolve(badge.label)}
+            </Chip>
+          ))}
+        </div>
+        {toggle && (
+          <div className="flex shrink-0 items-center" data-slot="plugin-info-group-toggle">
+            <HeroSwitch
+              isSelected={toggle.checked}
+              isDisabled={pendingKey !== null}
+              aria-label={toggleLabel}
+              onChange={(next) => {
+                void runAction(toggle.action, { [toggle.key]: next }, "__toggle__");
+              }}
+            />
+          </div>
+        )}
+      </div>
+      {error && <HostInlineError message={error} />}
+      {expanded && (
+        <>
+          {group.description !== undefined && (
+            <p className="text-xs leading-relaxed text-muted-foreground">{resolve(group.description)}</p>
+          )}
+          <dl className="divide-y divide-border/30">
+            {group.items.map((item, itemIndex) => (
+              <InfoValueRow key={item.key ?? `item-${itemIndex}`} item={item} resolve={resolve} />
+            ))}
+          </dl>
+          {group.actions.length > 0 && (
+            <div className="space-y-2 border-t border-border/40 pt-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                {group.actions.map((action) => {
+                  const key = `group:${group.key ?? groupIndex}:${action.id ?? action.action}`;
+                  const busy = pendingKey === key;
+                  return (
+                    <Button
+                      key={key}
+                      size="sm"
+                      variant={actionButtonVariant(action.style)}
+                      className="h-9 shrink-0 gap-1.5 px-3 text-xs"
+                      isDisabled={pendingKey !== null}
+                      isPending={busy}
+                      onPress={() => {
+                        setError(undefined);
+                        if (action.confirm !== undefined) setConfirmKey(key);
+                        else void runAction(action, undefined, key);
+                      }}
+                    >
+                      {!busy && action.icon && <PluginIcon name={action.icon} className="size-3.5" />}
+                      {action.label !== undefined ? resolve(action.label) : action.action}
+                    </Button>
+                  );
+                })}
+              </div>
+              {group.actions.map((action) => {
+                const key = `group:${group.key ?? groupIndex}:${action.id ?? action.action}`;
+                if (confirmKey !== key || action.confirm === undefined) return null;
+                const busy = pendingKey === key;
+                return (
+                  <div
+                    key={`confirm-${key}`}
+                    className="flex flex-col gap-2.5 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                    data-slot="plugin-panel-confirm"
+                  >
+                    <p className="min-w-0 flex-1 text-xs leading-relaxed text-foreground">
+                      {resolve(action.confirm)}
+                    </p>
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-9 px-2.5 text-xs sm:h-8"
+                        isDisabled={busy}
+                        onPress={() => setConfirmKey(null)}
+                      >
+                        {action.cancelLabel !== undefined
+                          ? resolve(action.cancelLabel)
+                          : t("plugin_area.confirm.cancel")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={action.style === "danger" ? "danger" : "primary"}
+                        className="h-9 px-3 text-xs sm:h-8"
+                        isDisabled={pendingKey !== null}
+                        isPending={busy}
+                        onPress={() => void runAction(action, undefined, key)}
+                      >
+                        {action.confirmLabel !== undefined
+                          ? resolve(action.confirmLabel)
+                          : t("plugin_area.confirm.ok")}
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function PanelInfoSectionView({
   info,
   plugin,
@@ -460,28 +634,17 @@ function PanelInfoSectionView({
       )}
       <div className="divide-y divide-border/40 border-y border-border/40" data-slot="plugin-info-groups">
         {info.groups.map((group, groupIndex) => (
-          <div
+          <PanelInfoGroupView
             key={group.key ?? `group-${groupIndex}`}
-            className="space-y-2.5 py-3 first:pt-2.5 last:pb-2.5"
-            data-slot="plugin-info-group"
-          >
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <h4 className="min-w-0 break-words text-sm font-medium text-foreground">{resolve(group.title)}</h4>
-              {group.badges.map((badge, index) => (
-                <Chip key={`${groupIndex}-${index}-${resolve(badge.label)}`} size="sm" variant="soft" color={chipColor(badge.tone)}>
-                  {resolve(badge.label)}
-                </Chip>
-              ))}
-            </div>
-            {group.description !== undefined && (
-              <p className="text-xs leading-relaxed text-muted-foreground">{resolve(group.description)}</p>
-            )}
-            <dl className="divide-y divide-border/30">
-              {group.items.map((item, itemIndex) => (
-                <InfoValueRow key={item.key ?? `item-${itemIndex}`} item={item} resolve={resolve} />
-              ))}
-            </dl>
-          </div>
+            group={group}
+            groupIndex={groupIndex}
+            plugin={plugin}
+            surface={surface}
+            selection={selection}
+            lang={lang}
+            resolve={resolve}
+            onReload={onReload}
+          />
         ))}
       </div>
 

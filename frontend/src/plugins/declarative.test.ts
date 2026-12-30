@@ -359,6 +359,97 @@ describe("声明式面板 info 分节", () => {
     });
   });
 
+  it("info 分组标题行开关与分组动作：解析 toggle/actions，校验必填与互斥", () => {
+    const toggle = {
+      key: "greaderEnabled",
+      label: "启用 Google Reader API",
+      checked: true,
+      action: { action: "saveSettings", surface: "settings.section" },
+    };
+    const groupAction = {
+      id: "rotateGReaderPassword",
+      action: "rotateGReaderPassword",
+      label: "重新生成密码",
+      style: "secondary",
+      surface: "settings.section",
+      confirm: "旧密码立即失效",
+    };
+    const spec = parsePanelSpec({
+      sections: [
+        infoSection({
+          groups: [
+            {
+              key: "greader",
+              title: "Google Reader API",
+              items: [{ key: "url", label: "服务器地址", value: "https://reader.example.com/api/greader.php" }],
+              toggle,
+              actions: [groupAction],
+            },
+          ],
+        }),
+      ],
+    });
+    expect(spec).not.toBeNull();
+    const section = spec?.sections[0];
+    expect(section?.type).toBe("info");
+    if (section?.type !== "info") return;
+    const group = section.groups[0];
+    expect(group?.toggle).toMatchObject({
+      key: "greaderEnabled",
+      label: "启用 Google Reader API",
+      checked: true,
+      action: { action: "saveSettings", surface: "settings.section" },
+    });
+    expect(group?.actions).toHaveLength(1);
+    expect(group?.actions[0]).toMatchObject({ id: "rotateGReaderPassword", action: "rotateGReaderPassword" });
+
+    // 非法 toggle：checked 非布尔 / key 非法 / 与 item key 重复 / action 缺失
+    const baseGroup = { key: "g", title: "G", items: [{ key: "row", label: "L", value: "v" }] };
+    for (const badToggle of [
+      { ...toggle, checked: "true" },
+      { ...toggle, key: "bad key" },
+      { ...toggle, key: "row" },
+      { ...toggle, action: undefined },
+      { ...toggle, action: { action: "" } },
+    ]) {
+      expect(
+        parsePanelSpec({ sections: [infoSection({ groups: [{ ...baseGroup, toggle: badToggle }] })] }),
+      ).toBeNull();
+    }
+    // 分组动作：数量上限、重复 id
+    expect(
+      parsePanelSpec({
+        sections: [
+          infoSection({
+            groups: [
+              {
+                ...baseGroup,
+                actions: Array.from({ length: 5 }, (_, i) => ({ id: `a${i}`, action: `act${i}`, label: "X" })),
+              },
+            ],
+          }),
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      parsePanelSpec({
+        sections: [
+          infoSection({
+            groups: [
+              {
+                ...baseGroup,
+                actions: [
+                  { id: "dup", action: "a", label: "X" },
+                  { id: "dup", action: "b", label: "Y" },
+                ],
+              },
+            ],
+          }),
+        ],
+      }),
+    ).toBeNull();
+  });
+
   it("info 分节从严校验：数量、长度、控制字符、重复 key、非法徽标/动作、类型", () => {
     const item = { key: "x", label: "值", value: "abc" };
     expect(parsePanelSpec({ sections: [infoSection({ groups: [] })] })).toBeNull();

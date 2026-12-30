@@ -473,8 +473,8 @@ PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manif
 
 - 面板首次挂载调贡献的 `action` 拉 `PanelSpec`（`kind` 必须为 `panel`）；加载中显示骨架，失败给行内错误 + 重试；`refresh` 缺省回退贡献 `action`，表单提交成功 / 行内动作成功 / 点刷新都按 `refresh` 重拉面板并刷新表单初值。`refresh.params` 可带固定参数。
 - `linkList.rows` 的 `badges[].tone` 仅 `neutral` / `info` / `success` / `warning` / `danger`；`links` 与 `linkResult.items` 同 URL 校验/复制/打开规则；`actions` 走同一 `invoke` 门禁，声明 `confirm` 时宿主先显示两段式确认条（取消/确认），失败保留列表并给行内错误。
-- `info` 段用于连接地址、凭据、运行状态等只读信息：`groups` 最多 16 组、每组 `items` 最多 24 条，`value` ≤ 4096 字符（纯文本，不解析 HTML / 链接）、`hint` ≤ 512 字符，`key` 整段全局唯一；`mono` 用等宽数字排版，`copyable` 显示复制按钮并带已复制反馈；组级 `badges` 复用 `linkList.rows.badges` 的 tone；段级 `actions` 最多 4 条，走与 `linkList.rows.actions` 相同的 invoke 门禁与两段式确认，可带 `confirm` / `confirmLabel` / `cancelLabel`。文本禁止 C0/C1 控制字符。
-- 数量与安全边界（超出整份判非法）：表单最多 64 字段、选项最多 2000、规则最多 32；面板最多 16 段、列表行最多 500、每行链接/动作各 8 条、info 每组最多 24 项 / 段级动作最多 4 条、每份链接结果最多 20 条；`params` 仅纯 JSON（深度 ≤ 8、数组 ≤ 200、字符串 ≤ 4096）。动作/图标/表面标识仅收安全字符，禁止 HTML/脚本/内联样式。
+- `info` 段用于连接地址、凭据、运行状态等只读信息：`groups` 最多 16 组、每组 `items` 最多 24 条，`value` ≤ 4096 字符（纯文本，不解析 HTML / 链接）、`hint` ≤ 512 字符，`key` 整段全局唯一；`mono` 用等宽数字排版，`copyable` 显示复制按钮并带已复制反馈；组级 `badges` 复用 `linkList.rows.badges` 的 tone；组级 `toggle`（`key`、`checked`、`action`、可选 `label`）在分组标题行右侧渲染开关，切换时调用 `action` 并把 `{ [toggle.key]: 新状态 }` 合并进 `action.params`（开关 `key` 同样占用整段唯一 `key`）；`checked=false` 时该组只渲染标题与开关，其下描述、`items` 与动作全部折叠隐藏。组级 `actions` 与段级 `actions` 各自最多 4 条，走与 `linkList.rows.actions` 相同的 invoke 门禁与两段式确认，可带 `confirm` / `confirmLabel` / `cancelLabel`，组级动作只在分组展开时显示。文本禁止 C0/C1 控制字符。
+- 数量与安全边界（超出整份判非法）：表单最多 64 字段、选项最多 2000、规则最多 32；面板最多 16 段、列表行最多 500、每行链接/动作各 8 条、info 每组最多 24 项 / 组级与段级动作各最多 4 条，分组开关最多 1 个、每份链接结果最多 20 条；`params` 仅纯 JSON（深度 ≤ 8、数组 ≤ 200、字符串 ≤ 4096）。动作/图标/表面标识仅收安全字符，禁止 HTML/脚本/内联样式。
 
 > `pageModal` 仍保留兼容（见上）；新插件优先用上述声明式能力，不再为配置/结果弹框或设置面板交付自绘 iframe。`pageModal` 的兼容路径不要求 `ui:custom` 之外的额外开关，但新建插件不再需要 `ui:custom`。
 ## 扫码登录（qr 动作）

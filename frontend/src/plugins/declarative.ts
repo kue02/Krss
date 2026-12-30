@@ -177,12 +177,21 @@ export interface InfoItemSpec {
   copyable?: boolean;
 }
 
+export interface InfoGroupToggleSpec {
+  key: string;
+  label?: PluginText;
+  checked: boolean;
+  action: DeclarativeActionSpec;
+}
+
 export interface InfoGroupSpec {
   key?: string;
   title: PluginText;
   description?: PluginText;
   badges: PanelBadgeSpec[];
   items: InfoItemSpec[];
+  toggle?: InfoGroupToggleSpec;
+  actions: DeclarativeActionSpec[];
 }
 
 export interface PanelInfoSection {
@@ -668,7 +677,7 @@ function parseInfoGroup(raw: unknown, keys: Set<string>): InfoGroupSpec | null {
   if (!Array.isArray(record.items) || record.items.length === 0 || record.items.length > MAX_INFO_ITEMS) {
     return null;
   }
-  const group: InfoGroupSpec = { title, badges: [], items: [] };
+  const group: InfoGroupSpec = { title, badges: [], items: [], actions: [] };
   const key = asString(record.key);
   if (key !== undefined) {
     if (!key || !ROW_KEY_RE.test(key) || keys.has(key)) return null;
@@ -683,6 +692,34 @@ function parseInfoGroup(raw: unknown, keys: Set<string>): InfoGroupSpec | null {
       const badge = parseBadge(rawBadge);
       if (!badge) return null;
       group.badges.push(badge);
+    }
+  }
+  if (record.toggle !== undefined && record.toggle !== null) {
+    const rawToggle = asRecord(record.toggle);
+    if (!rawToggle) return null;
+    const toggleKey = asString(rawToggle.key);
+    if (!toggleKey || !ROW_KEY_RE.test(toggleKey) || keys.has(toggleKey)) return null;
+    if (typeof rawToggle.checked !== "boolean") return null;
+    const action = parseAction(rawToggle.action);
+    if (!action) return null;
+    action.id = action.id ?? action.action;
+    const toggle: InfoGroupToggleSpec = { key: toggleKey, checked: rawToggle.checked, action };
+    const toggleLabel = asText(rawToggle.label);
+    if (toggleLabel !== undefined) toggle.label = toggleLabel;
+    keys.add(toggleKey);
+    group.toggle = toggle;
+  }
+  if (record.actions !== undefined && record.actions !== null) {
+    if (!Array.isArray(record.actions) || record.actions.length > MAX_INFO_ACTIONS) return null;
+    const actionIds = new Set<string>();
+    for (const rawAction of record.actions) {
+      const action = parseAction(rawAction);
+      if (!action) return null;
+      const id = action.id ?? action.action;
+      if (actionIds.has(id)) return null;
+      actionIds.add(id);
+      action.id = id;
+      group.actions.push(action);
     }
   }
   for (const rawItem of record.items) {
