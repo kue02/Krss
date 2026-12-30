@@ -71,6 +71,7 @@ function makePlugin(schema: PluginMeta["schema"]): PluginMeta {
     builtin: false,
     transport: "http",
     enabled: true,
+    permissions: ["credentials"],
     actions: [],
     sections: [],
     schema,
@@ -246,17 +247,20 @@ describe("SettingsSchemaForm（§3.2 通用渲染）", () => {
     );
     render(
       <SettingsSchemaForm
-        plugin={makePlugin({
-          groups: [
-            {
-              id: "cred",
-              title: "凭证",
-              fields: [
-                { type: "credential", key: "cookie", label: "B 站 Cookie", site: "bilibili", field: "cookie" },
-              ],
-            },
-          ],
-        })}
+        plugin={{
+          ...makePlugin({
+            groups: [
+              {
+                id: "cred",
+                title: "凭证",
+                fields: [
+                  { type: "credential", key: "cookie", label: "B 站 Cookie", site: "bilibili", field: "cookie" },
+                ],
+              },
+            ],
+          }),
+          permissions: [],
+        }}
       />,
     );
     expect((await screen.findByRole("alert")).textContent).toContain(
@@ -571,7 +575,7 @@ describe("SettingsSchemaForm（§3.2 通用渲染）", () => {
     expect(screen.getAllByLabelText("API Key")).toHaveLength(1);
   });
 
-  it("未声明 credentials 权限的插件不自动生成站点凭证组", async () => {
+  it("未声明 credentials 权限的插件不自动生成站点凭证组，也不请求凭证接口", async () => {
     const plugin: PluginMeta = {
       ...makePlugin({
         groups: [{
@@ -584,8 +588,10 @@ describe("SettingsSchemaForm（§3.2 通用渲染）", () => {
       credentialSites: ["deepl.com"],
     };
     render(<SettingsSchemaForm plugin={plugin} />);
-    await flushLoad();
+    await screen.findByLabelText("API Key");
+    await waitFor(() => expect(mocks.fetchPluginSettings).toHaveBeenCalledWith("no-perm"));
     expect(screen.queryByText(/plugins.schema_credential_group_title/)).toBeNull();
+    expect(mocks.fetchPluginCredentialBundle).not.toHaveBeenCalled();
   });
 
   it("凭证选择为 __none__ 时不回退高亮默认账号", async () => {
