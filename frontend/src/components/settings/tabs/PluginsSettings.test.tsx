@@ -2730,4 +2730,89 @@ describe("设置 → 插件 · 诊断弹窗竞态与复制下载", () => {
     expect(downloads).toEqual(["krss-plugin-demo-diagnostics.json"]);
     click.mockRestore();
   });
+
+  it("未声明 credentials 权限的外部旧插件不显示站点凭证区、不请求凭证接口，其它设置照常渲染", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({
+        id: "githubavatar",
+        name: "GitHub 头像",
+        builtin: false,
+        transport: "http",
+        enabled: true,
+        permissions: ["network"],
+        credentialSites: ["github.com"],
+        sections: [
+          {
+            id: "basic",
+            title: "基本",
+            fields: [{ key: "token", label: "令牌", type: "text" }],
+          },
+        ],
+      }),
+    ]);
+    render(<PluginsSettings />);
+    await screen.findByTestId("plugin-item-githubavatar");
+    fireEvent.click(screen.getByTestId("plugin-group-toggle-githubavatar"));
+    expect(screen.queryByText("plugins.credential_title")).toBeNull();
+    expect(mocks.fetchPluginCredentials).not.toHaveBeenCalled();
+    expect(screen.getByText("令牌")).toBeTruthy();
+  });
+
+  it("声明 credentials 权限的旧插件仍显示站点凭证区并加载凭证", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({
+        id: "legacy-cred",
+        name: "旧凭证插件",
+        builtin: false,
+        transport: "http",
+        enabled: true,
+        permissions: ["network", "credentials"],
+        credentialSites: ["bilibili"],
+      }),
+    ]);
+    render(<PluginsSettings />);
+    await screen.findByTestId("plugin-item-legacy-cred");
+    fireEvent.click(screen.getByTestId("plugin-group-toggle-legacy-cred"));
+    expect(await screen.findByText("plugins.credential_title")).toBeTruthy();
+    await waitFor(() => expect(mocks.fetchPluginCredentials).toHaveBeenCalledWith("legacy-cred"));
+  });
+
+  it("内置插件即使未写 credentials 权限也显示站点凭证区（与后端 requireCredentialAccess 同口径）", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({
+        id: "builtin-cred",
+        name: "内置凭证插件",
+        builtin: true,
+        transport: "builtin",
+        enabled: true,
+        permissions: ["network"],
+        credentialSites: ["bilibili"],
+      }),
+    ]);
+    render(<PluginsSettings />);
+    await screen.findByTestId("plugin-item-builtin-cred");
+    fireEvent.click(screen.getByTestId("plugin-group-toggle-builtin-cred"));
+    expect(await screen.findByText("plugins.credential_title")).toBeTruthy();
+    await waitFor(() => expect(mocks.fetchPluginCredentials).toHaveBeenCalledWith("builtin-cred"));
+  });
+
+  it("旧凭证插件读取凭证失败时显示明确错误，而不是静默空表单", async () => {
+    mocks.fetchPluginCredentials.mockRejectedValueOnce(new Error("插件没有声明 credentials 权限"));
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({
+        id: "legacy-denied",
+        name: "旧凭证插件",
+        builtin: false,
+        transport: "http",
+        enabled: true,
+        permissions: ["network", "credentials"],
+        credentialSites: ["bilibili"],
+      }),
+    ]);
+    render(<PluginsSettings />);
+    await screen.findByTestId("plugin-item-legacy-denied");
+    fireEvent.click(screen.getByTestId("plugin-group-toggle-legacy-denied"));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("插件没有声明 credentials 权限");
+  });
 });

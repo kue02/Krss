@@ -777,7 +777,14 @@ func (s *pluginService) Catalog(ctx context.Context) ([]plugin.CatalogItem, erro
 	}
 	// 站点身份统一从这里出：显式 credentialSites 优先，否则 network.hosts 归一 + 自托管 URL 设置项推导。
 	// 前端设置页据此自动渲染站点凭证区，插件无需再逐个声明站点别名。
+	// 只有可访问凭证库的插件（内置插件随宿主视为已获全部能力，与 requireCredentialAccess 同口径；
+	// 外部插件必须声明 credentials 权限）才返回推导站点：仅用 network 出网、不读写凭证库的插件
+	// 不应在设置页出现「站点凭证」区（旧版前端还会据此请求凭证接口拿到 403）。
 	for i := range items {
+		if !items[i].Builtin && !plugin.DeclaresPermission(items[i].Meta, plugin.PermissionCredentials) {
+			items[i].CredentialSites = nil
+			continue
+		}
 		items[i].CredentialSites = s.pluginCredentialSites(ctx, items[i].Meta)
 	}
 	// 启动/打开插件清单时补扫一次：已有插件设置里的 secret 字段（API Key 等）自动进入账号池。
