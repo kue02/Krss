@@ -20,7 +20,7 @@
  *   plugin→host  plugin:ready | plugin:data.get|set|list|remove | plugin:settings.get|set
  *                | plugin:credentials.get {id, site} | plugin:credentials.set {id, site, values}
  *                | plugin:entries.get | plugin:ui.toast | plugin:ui.confirm | plugin:ui.close | plugin:navigate
- *                | plugin:net.get | plugin:export
+ *                | plugin:net.get | plugin:export | plugin:clipboard.write | plugin:external.open | plugin:file.save
  *
  * 三条硬规矩：
  *   1. **只认自己那个 iframe**：`event.source === frameWindow`，否则整条丢掉（连回执都不发 ——
@@ -585,6 +585,115 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
     const entryId = str(payload.entryId);
     if (viewId) navigate({ viewId });
     else if (entryId) navigate({ entryId });
+  }
+
+  /** 文本写剪贴板（plugin:clipboard.write）：最多 1 MiB；navigator.clipboard 被拒时用 execCommand 回退。 */
+  async function handleClipboardWrite(
+    payload: Record<string, unknown>,
+    id: string,
+  ): Promise<void> {
+    const reply = (body: { value?: unknown; error?: string }) =>
+      post("host:data.result", { id, ...body });
+    const text = typeof payload.text === "string" ? payload.text : "";
+    if (text.length > 1024 * 1024) {
+      reply({ error: "text too large (max 1 MiB)" });
+      return;
+    }
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          reply({ value: true });
+          return;
+        } catch {
+          // 权限被拒 / 非安全上下文：落到下面的 execCommand 回退
+        }
+      }
+      if (typeof document === "undefined") throw new Error("clipboard is not available");
+      // 回退用临时 textarea 会抢焦点：记下原焦点并在 finally 恢复，避免破坏插件/设置弹窗焦点陷阱。
+      const previousFocus =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const area = document.createElement("textarea");
+      let copied = false;
+      try {
+        area.value = text;
+        area.setAttribute("readonly", "");
+        area.style.position = "fixed";
+        area.style.top = "-1000px";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        copied = typeof document.execCommand === "function" && document.execCommand("copy");
+      } finally {
+        area.remove();
+        previousFocus?.focus({ preventScroll: true });
+      }
+      if (!copied) throw new Error("clipboard write was rejected");
+      reply({ value: true });
+    } catch (error) {
+      reply({ error: errorMessage(error) });
+    }
+  }
+
+  /** 系统浏览器打开外链（plugin:external.open）：只认 http/https，noopener,noreferrer。 */
+  function handleExternalOpen(payload: Record<string, unknown>, id: string): void {
+    const reply = (body: { value?: unknown; error?: string }) =>
+      post("host:data.result", { id, ...body });
+    const raw = str(payload.url);
+    if (!isHttpUrl(raw)) {
+      reply({ error: "invalid url: only absolute http/https url is allowed" });
+      return;
+    }
+    try {
+      // 规范：带 noopener 时 window.open 无论成功与否都返回 null，不能拿返回值判断是否被拦截
+      // （现代浏览器一律返回 null）。这里只负责发起打开，拦截与否交给浏览器 UI；
+      // 抛异常（如环境不支持）才回错误。
+      if (typeof window !== "undefined") {
+        window.open(raw, "_blank", "noopener,noreferrer");
+      }
+      reply({ value: true });
+    } catch (error) {
+      reply({ error: errorMessage(error) });
+    }
+  }
+
+  /** 文本存文件（plugin:file.save）：Blob 下载；文件名清洗限长 200，内容上限 10 MiB。 */
+  function handleFileSave(payload: Record<string, unknown>, id: string): void {
+    const reply = (body: { value?: unknown; error?: string }) =>
+      post("host:data.result", { id, ...body });
+    const rawName = typeof payload.filename === "string" ? payload.filename : "";
+    const base = (rawName.split(/[\\/]/).pop() ?? "").trim();
+    // eslint-disable-next-line no-control-regex
+    const cleaned = base.replace(/[\u0000-\u001f\u007f<>:"|?*]/g, "_").replace(/^\.+/, "");
+    const filename = cleaned.slice(0, 200) || "download.txt";
+    const content = typeof payload.content === "string" ? payload.content : "";
+    const rawMime = typeof payload.mime === "string" ? payload.mime.trim() : "";
+    const mime = /^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:\s*;.*)?$/.test(rawMime)
+      ? rawMime
+      : "text/plain;charset=utf-8";
+    try {
+      const blob = new Blob([content], { type: mime });
+      if (blob.size > 10 * 1024 * 1024) {
+        reply({ error: "file too large (max 10 MiB)" });
+        return;
+      }
+      if (typeof document === "undefined" || typeof URL === "undefined" || !URL.createObjectURL) {
+        throw new Error("file download is not available");
+      }
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = filename;
+      link.rel = "noopener";
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(href), 0);
+      reply({ value: true });
+    } catch (error) {
+      reply({ error: errorMessage(error) });
+    }
   }
 
   /**
@@ -1250,6 +1359,15 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
         return;
       case "plugin:ui.close":
         onRequestClose?.();
+        return;
+      case "plugin:clipboard.write":
+        void handleClipboardWrite(payload, id);
+        return;
+      case "plugin:external.open":
+        handleExternalOpen(payload, id);
+        return;
+      case "plugin:file.save":
+        handleFileSave(payload, id);
         return;
       case "plugin:navigate":
         handleNavigate(payload);

@@ -39,6 +39,8 @@ const (
 	RouteAPI = "/api"
 	// RouteEvents 宿主事件投递入口：POST /events，宿主把已订阅的事件推给插件进程。
 	RouteEvents = "/events"
+	// RouteLifecycle 生命周期钩子入口：POST /lifecycle，宿主在 install/upgrade/enable/disable/uninstall 时投递。
+	RouteLifecycle = "/lifecycle"
 )
 
 // 动作路由的第三段（/actions/<actionId>/<mode>）。
@@ -89,4 +91,5 @@ var ProtocolRoutes = []string{
 	RoutePublic,
 	RouteAPI,
 	RouteEvents,
+	RouteLifecycle,
 }

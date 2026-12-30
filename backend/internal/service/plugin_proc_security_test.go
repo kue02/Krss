@@ -360,6 +360,33 @@ func TestSandboxProfile_StrictNetworkLocked(t *testing.T) {
 	require.Contains(t, profile, fmt.Sprintf("%q", filepath.Join(realPluginDir, "plugin.sock")))
 }
 
+// TestSandboxProfile_DataDirAllowsOnlyOwnPluginData 持久数据目录：只放行本插件自己的
+// <dataDir>/plugin-data/<id>，同一根下的其它插件数据目录仍被 deny 拦住。
+func TestSandboxProfile_DataDirAllowsOnlyOwnPluginData(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("profile 仅 Darwin 生成")
+	}
+	root := shortTempDir(t)
+	pluginDir := filepath.Join(root, "plugins", "sb-data")
+	require.NoError(t, os.MkdirAll(pluginDir, 0o755))
+	ownData := filepath.Join(root, "plugin-data", "sb-data")
+	otherData := filepath.Join(root, "plugin-data", "other")
+	require.NoError(t, os.MkdirAll(ownData, 0o700))
+	require.NoError(t, os.MkdirAll(otherData, 0o700))
+
+	profile := readProfileForTest(t, pluginDir, root, false)
+	realOwn, err := filepath.EvalSymlinks(ownData)
+	require.NoError(t, err)
+	realOther, err := filepath.EvalSymlinks(otherData)
+	require.NoError(t, err)
+	require.Contains(t, profile, fmt.Sprintf("(allow file-read* file-write* (subpath %q))", realOwn))
+	require.NotContains(t, profile, fmt.Sprintf("(allow file-read* file-write* (subpath %q))", realOther))
+	// 宿主数据目录整体仍被 deny（放行规则只是追加在 deny 之后的例外）。
+	realRoot, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	require.Contains(t, profile, fmt.Sprintf("(deny file-read* file-write* (subpath %q))", realRoot))
+}
+
 // TestSandboxProfile_RemoteAccessRelaxedNetworkKeepsForkAndFileDeny 远程访问插件 profile：
 // 回环出站 / 入站 / 本地绑定放行，但 fork 拒绝、家目录与数据目录读写拒绝保持不变。
 func TestSandboxProfile_RemoteAccessRelaxedNetworkKeepsForkAndFileDeny(t *testing.T) {

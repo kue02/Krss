@@ -14,6 +14,7 @@
   "autostart": false,
   "capabilities": ["decorator", "ui"],
   "permissions": ["entries:read", "data", "ui:custom"],
+  "dependencies": [{ "id": "krss.core", "minVersion": "1.0.0" }],
   "replaces": ["core.readability"],
   "network": { "proxy": "inherit" },
   "publicRoutes": [{ "prefix": "/share" }],
@@ -36,6 +37,7 @@
 | `autostart` | 否 | 仅作为首次登记时的默认启用建议；当前安全策略下**所有新发现外部插件一律先停用**，需要在界面手动打开。 |
 | `capabilities` | 否 | 能力标签，供展示/排障用。宿主不读它——`feed-icon` / `readability` / `original-site` 这几类 RPC 发不发，由插件进程 `/meta` 自报的 `capabilities` 决定（见 [protocol.md](protocol.md)）。 |
 | `permissions` | 否 | 向宿主申请的数据能力，见下表。 |
+| `dependencies` | 否 | 插件依赖的其他插件：`[{"id":"core","minVersion":"1.2.0","optional":false}]`。必选依赖必须已安装、已启用、版本 ≥ `minVersion` 才能启用本插件；被其他已启用插件必选依赖时禁止停用/卸载（409）。`minVersion` 必须为空或严格 SemVer；不能依赖自己或重复。见下文 [dependencies](#dependencies)。 |
 | `replaces` | 否 | 声明本插件要接管（替换）的宿主核心设施，见下文 [replaces](#replaces)。 |
 | `network` | 否 | 出网策略，见下文 [network](#network)。缺省等价于 `{"proxy":"inherit"}`。 |
 | `publicRoutes` | 否 | 匿名公开只读路由前缀列表 `[{"prefix":"/share"}]`，见下文 [publicRoutes](#publicroutes)。声明后仍需用户授予 `public:http` 才对外生效；宿主在 JWT 与静态兜底之前按最长前缀转发 GET/HEAD。 |
@@ -106,10 +108,36 @@
 | 值 | 触发点 |
 | --- | --- |
 | `entry.created` | 新条目入库后（RSS 刷新与新建订阅两条路径）。 |
+| `entry.updated` | 已有条目刷新后标题 / 链接 / 正文 / 缩略图 / 作者内容发生变化。 |
+| `entry.read` / `entry.unread` | 条目被标为已读 / 未读（单条 `MarkAsRead`、批量 `MarkManyAsRead`）。 |
+| `entry.starred` / `entry.unstarred` | 条目被星标 / 取消星标。 |
+| `feed.created` / `feed.updated` / `feed.deleted` | 订阅新增 / 修改（改名、移动文件夹、代理、MCP 配置、AI 覆盖、URL、类型、合并补分类）/ 删除（含文件夹级联与合并删除）。 |
+| `folder.created` / `folder.updated` / `folder.deleted` | 文件夹新增 / 修改（改名、移动、类型、代理覆盖）/ 删除。 |
+| `filter.created` / `filter.updated` / `filter.deleted` | 过滤规则新增 / 修改 / 删除。 |
 | `refresh.done` | 一轮刷新结束（携带新 / 更新 / 失败摘要）。 |
 | `filter.matched` | 过滤规则命中一条条目并记账后。 |
 
+「全部已读」这类按范围操作会发 `entry.read`，载荷 `all=true` 且 `entryIds` 为空，范围由 `feedId` / `folderId` 表示（0 = 不限定）；`entryIds` 自动去重。单条星标事件若未查订阅则 `feedId` 可能为 0。宿主不提供单条 `entry.deleted` 事件（没有单条删除入口，删除订阅/文件夹带来的级联删除见 `feed.deleted` / `folder.deleted`）。
+
+**覆盖边界**：事件覆盖用户/服务层 API 触发的变更（含新建订阅首抓失败分支，且 `feed.created` 先于首批 `entry.created`）；OPML 导入、备份恢复、规则引擎派生动作、MCP/同步源拉取回写等批量/派生路径不逐条发事件；文件夹批量改类型只发 `folder.updated`，不逐个子订阅发 `feed.updated`。事件载荷统一脱敏：不含代理用户名/密码、MCP 配置、同步字段、抓取错误详情、webhook 地址、插件动作私有配置与规则 lastError。
+
 事件载荷结构与 `EventHandler` 接口见 [go-api.md](go-api.md) 的「宿主事件订阅」。
+
+## dependencies
+
+```json
+"dependencies": [
+  { "id": "krss.core", "minVersion": "1.2.0" },
+  { "id": "optional-helper", "optional": true }
+]
+```
+
+- 依赖只来自磁盘 manifest（宿主信任边界），在安装包校验与读取清单时校验并归一化：`id` 必须匹配插件 id 字符集、不能指向自己、不能重复；`minVersion` 为空或严格 SemVer（`1.2.0`，不带 `v`）。
+- 状态解析（`GET /api/plugins` 每项的 `dependencies[]`）：`code` 为 `ok` / `missing`（未安装）/ `disabled`（已安装未启用）/ `version`（版本低于 `minVersion`）；`name` / `version` 来自已安装目标。
+- 启用门禁：必选依赖必须全部 `ok`，且必选依赖链不能成环（409 `ErrPluginDependencyUnsatisfied` / `ErrPluginDependencyCycle`）。可选依赖不会阻塞启用（`satisfied=true` 但 `code` 保留真实原因）。
+- 停用 / 卸载门禁：仍被其他已启用插件必选依赖时返回 409 `ErrPluginRequiredByDependents`；可选依赖不阻塞。
+- 宿主启动（`syncLocked`）按必选依赖拓扑序拉起启用插件；依赖未启用 / 成环时按 id 兜底启动，不阻断其他插件。
+- 生命周期钩子（`plugin.LifecycleHandler`）与依赖共同构成插件的安装 / 升级 / 停用通知：见 [go-api.md](go-api.md#生命周期钩子-lifecyclehandler)。
 
 ## replaces
 

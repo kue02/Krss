@@ -128,6 +128,11 @@ func writeServiceError(c echo.Context, err error) error {
 	// 卸载内置插件：409 + 一句能给用户看的中文口径（只能停用）。
 	case errors.Is(err, service.ErrPluginBuiltinCannotUninstall):
 		return c.JSON(http.StatusConflict, errorResponse{Error: err.Error()})
+	// 插件依赖门禁：缺必选依赖 / 依赖成环 / 仍被其它已启用插件依赖 → 409，透出中文原因。
+	case errors.Is(err, service.ErrPluginDependencyUnsatisfied),
+		errors.Is(err, service.ErrPluginDependencyCycle),
+		errors.Is(err, service.ErrPluginRequiredByDependents):
+		return c.JSON(http.StatusConflict, errorResponse{Error: err.Error()})
 	// 插件包上传：包结构/manifest 不合法回 400，同名已安装回 409（透出具体原因，用户能照着改）。
 	case errors.Is(err, service.ErrPluginPackageInvalid):
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})

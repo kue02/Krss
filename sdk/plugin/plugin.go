@@ -76,6 +76,8 @@ type Meta struct {
 	PublicRoutes []PublicRoute `json:"publicRoutes,omitempty"`
 	// APIRoutes 需鉴权的对外 API 路由前缀（manifest 的 apiRoutes；声明后还需 api:http 授权）。
 	APIRoutes []APIRoute `json:"apiRoutes,omitempty"`
+	// Dependencies 插件声明的依赖（manifest 的 dependencies；宿主按声明校验启停 / 卸载门禁）。
+	Dependencies []PluginDependency `json:"dependencies,omitempty"`
 }
 
 // NetworkConfig 插件 manifest 的网络策略。插件只能声明「怎么走」（模式），

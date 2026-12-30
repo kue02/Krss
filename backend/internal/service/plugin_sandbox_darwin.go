@@ -41,7 +41,7 @@ func sandboxExecAvailable() bool {
 // 全部内容读写），最后重新放行插件自身目录（含 .home / tmp / socket / settings.json）。
 // 子进程派生由 deny process-fork 封死。
 //
-// remoteAccess=false（普通插件，既有口径，profile 逐字节保持不变）：
+// remoteAccess=false（普通插件）：
 // 网络封死回环出站与 TCP 入站，只放行自身 plugin.sock 的 Unix socket 供宿主 RPC；
 // 公网直连保留（官方 bark 推送 / B 站扫码登录直接用 net/http，不走宿主 /net）。
 //
@@ -79,6 +79,12 @@ func (h *PluginHost) writeSandboxProfile(pluginDir string, remoteAccess bool) (s
 	}
 	b.WriteString("; 重新放行插件自身目录（含 .home / tmp / socket / settings.json）\n")
 	fmt.Fprintf(&b, "(allow file-read* file-write* (subpath %q))\n", realPluginDir)
+	// 持久数据目录（<dataDir>/plugin-data/<id>）：位于被拒的数据目录内，只放行本插件自己的目录
+	// （KRSS_PLUGIN_DATA_DIR，跨更新保留）；其它插件 / 宿主数据仍被上面的 deny 拦住。
+	if dataDir := h.DataDir(filepath.Base(realPluginDir)); dataDir != "" {
+		b.WriteString("; 放行本插件持久数据目录（KRSS_PLUGIN_DATA_DIR，跨更新保留）\n")
+		fmt.Fprintf(&b, "(allow file-read* file-write* (subpath %q))\n", evalRealPath(dataDir))
+	}
 
 	// 网络：普通插件封回环出站（仅精确放行宿主自身 HTTP API 端口）与任意 TCP 入站；
 	// 远程访问隧道插件不封回环出站（KRSS_PLUGIN_API / 本地 metrics / 本地监听都要用）；

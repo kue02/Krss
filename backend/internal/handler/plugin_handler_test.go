@@ -896,3 +896,113 @@ func TestPluginHandler_ListOriginalSiteMatch_Unavailable(t *testing.T) {
 	require.NoError(t, h.ListOriginalSiteMatch(c))
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
 }
+
+// ---- 宿主能力补齐：依赖状态投影 / 诊断端点 ----
+
+func TestPluginHandler_ListIncludesResolvedDependencies(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	items := []plugin.CatalogItem{
+		{
+			Meta: plugin.Meta{
+				ID: "app", Name: "App", Version: "1.0.0",
+				Dependencies: []plugin.PluginDependency{{ID: "core", MinVersion: "1.2.0"}, {ID: "off"}, {ID: "ghost"}},
+			},
+		},
+		{Meta: plugin.Meta{ID: "core", Name: "Core", Version: "1.2.0"}, Enabled: true},
+		{Meta: plugin.Meta{ID: "off", Name: "Off", Version: "1.0.0"}, Enabled: false},
+	}
+	svc := mock.NewMockPluginService(ctrl)
+	svc.EXPECT().Catalog(gomock.Any()).Return(items, nil)
+
+	h := handler.NewPluginHandler(svc)
+	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins", nil)
+	require.NoError(t, h.List(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp struct {
+		Plugins []struct {
+			ID           string                           `json:"id"`
+			Dependencies []service.PluginDependencyStatus `json:"dependencies"`
+		} `json:"plugins"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp.Plugins, 3)
+	deps := resp.Plugins[0].Dependencies
+	require.Len(t, deps, 3)
+	require.Equal(t, service.PluginDependencyOK, deps[0].Code)
+	require.True(t, deps[0].Satisfied)
+	require.Equal(t, "Core", deps[0].Name)
+	require.Equal(t, service.PluginDependencyDisabled, deps[1].Code)
+	require.False(t, deps[1].Satisfied)
+	require.Equal(t, service.PluginDependencyMissing, deps[2].Code)
+	require.Empty(t, resp.Plugins[1].Dependencies)
+}
+
+type pluginDiagnosticsStubService struct {
+	*mock.MockPluginService
+	diag *service.PluginDiagnostics
+	err  error
+}
+
+func (s pluginDiagnosticsStubService) PluginDiagnostics(context.Context, string) (*service.PluginDiagnostics, error) {
+	return s.diag, s.err
+}
+
+func TestPluginHandler_Diagnostics(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	diag := &service.PluginDiagnostics{
+		GeneratedAt: "2026-12-30T00:00:00Z",
+		HostVersion: "1.5.0",
+		SDKVersion:  plugin.SDKVersion,
+		Plugin: service.PluginDiagnosticsPlugin{
+			ID: "demo", Name: "Demo", Version: "1.0.0", Builtin: false, Enabled: true, Transport: "http",
+		},
+		Runtime:      service.PluginDiagnosticsRuntime{Running: true, PID: 1234},
+		Dependencies: []service.PluginDependencyStatus{},
+		Storage:      service.PluginDiagnosticsStorage{InstallSizeBytes: 2048, DataDirBytes: 512},
+		LogTail:      "line\n",
+	}
+	svc := mock.NewMockPluginService(ctrl)
+	h := handler.NewPluginHandler(pluginDiagnosticsStubService{MockPluginService: svc, diag: diag})
+	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins/demo/diagnostics", nil, "id")
+	c.SetParamNames("id")
+	c.SetParamValues("demo")
+	require.NoError(t, h.Diagnostics(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var got service.PluginDiagnostics
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, "demo", got.Plugin.ID)
+	require.Equal(t, "1.5.0", got.HostVersion)
+	require.True(t, got.Runtime.Running)
+	require.Equal(t, int64(512), got.Storage.DataDirBytes)
+	require.Equal(t, "line\n", got.LogTail)
+	require.NotContains(t, rec.Body.String(), "settings")
+}
+
+func TestPluginHandler_DiagnosticsErrors(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	// 不存在 → 404
+	svc := mock.NewMockPluginService(ctrl)
+	h := handler.NewPluginHandler(pluginDiagnosticsStubService{MockPluginService: svc, err: service.ErrPluginNotFound})
+	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins/missing/diagnostics", nil, "id")
+	c.SetParamNames("id")
+	c.SetParamValues("missing")
+	require.NoError(t, h.Diagnostics(c))
+	require.Equal(t, http.StatusNotFound, rec.Code)
+
+	// 旧 service 未实现诊断能力 → 501
+	plain := mock.NewMockPluginService(ctrl)
+	h2 := handler.NewPluginHandler(plain)
+	c2, rec2 := newPluginTestContext(http.MethodGet, "/api/plugins/demo/diagnostics", nil, "id")
+	c2.SetParamNames("id")
+	c2.SetParamValues("demo")
+	require.NoError(t, h2.Diagnostics(c2))
+	require.Equal(t, http.StatusNotImplemented, rec2.Code)
+}

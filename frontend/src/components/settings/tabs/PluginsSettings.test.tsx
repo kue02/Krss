@@ -14,6 +14,7 @@ import type { PluginMeta, PluginSection } from "@/plugins/types";
 
 const mocks = vi.hoisted(() => ({
   fetchPlugins: vi.fn(),
+  fetchPluginDiagnostics: vi.fn(),
   setPluginEnabled: vi.fn(),
   rescanPlugins: vi.fn(),
   uninstallPlugin: vi.fn(),
@@ -68,6 +69,7 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("@/plugins/api", () => ({
   fetchPlugins: mocks.fetchPlugins,
+  fetchPluginDiagnostics: mocks.fetchPluginDiagnostics,
   setPluginEnabled: mocks.setPluginEnabled,
   rescanPlugins: mocks.rescanPlugins,
   uninstallPlugin: mocks.uninstallPlugin,
@@ -2376,5 +2378,356 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
         ),
       );
     });
+  });
+});
+
+describe("设置 → 插件 · 依赖与诊断（宿主能力补齐）", () => {
+  it("有依赖时展开区显示依赖区块，必选未满足在头部给警示行；无依赖整块不渲染", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({
+        id: "demo",
+        name: "Demo 插件",
+        enabled: false,
+        dependencies: [
+          {
+            id: "core",
+            name: "Core",
+            minVersion: "1.2.0",
+            installed: true,
+            enabled: true,
+            version: "1.2.0",
+            satisfied: true,
+            code: "ok",
+          },
+          {
+            id: "off",
+            name: "Off",
+            installed: true,
+            enabled: false,
+            version: "1.0.0",
+            satisfied: false,
+            code: "disabled",
+          },
+          {
+            id: "opt-missing",
+            optional: true,
+            installed: false,
+            enabled: false,
+            satisfied: true,
+            code: "missing",
+          },
+        ],
+      }),
+      plugin({ id: "plain", name: "Plain 插件", enabled: true }),
+    ]);
+
+    render(<PluginsSettings />);
+    const demoCard = await screen.findByTestId("plugin-item-demo");
+    // 折叠时正文保留在 DOM（hidden）里，但不可见
+    expect(
+      demoCard.querySelector('[data-slot="plugin-group-body"]')?.hasAttribute("hidden"),
+    ).toBe(true);
+    expect(
+      within(demoCard).getByTestId("plugin-missing-deps-demo").textContent,
+    ).toContain("plugins.dep_missing_header(names=Off)");
+    expect(screen.queryByTestId("plugin-missing-deps-plain")).toBeNull();
+    expect(screen.queryByTestId("plugin-deps-plain")).toBeNull();
+
+    fireEvent.click(within(demoCard).getByTestId("plugin-group-toggle-demo"));
+    const deps = await within(demoCard).findByTestId("plugin-deps-demo");
+    expect(within(deps).getByText("plugins.dep_title")).toBeTruthy();
+    expect(within(deps).getByTestId("plugin-dependency-core").textContent).toContain(
+      "plugins.dep_ok",
+    );
+    expect(within(deps).getByTestId("plugin-dependency-core").textContent).toContain("≥ v1.2.0");
+    const offRow = within(deps).getByTestId("plugin-dependency-off");
+    expect(offRow.getAttribute("data-dep-code")).toBe("disabled");
+    expect(offRow.textContent).toContain("plugins.dep_disabled");
+    // 行整体保持常规前景色，仅图标与状态文案用 destructive（设计文档口径）
+    expect(offRow.className).not.toContain("text-destructive");
+    expect(within(offRow).getByText("plugins.dep_disabled").className).toContain(
+      "text-destructive",
+    );
+    const optRow = within(deps).getByTestId("plugin-dependency-opt-missing");
+    expect(optRow.textContent).toContain("plugins.dep_optional");
+    expect(optRow.textContent).toContain("plugins.dep_missing");
+  });
+
+  it("诊断按钮打开弹窗并拉取诊断：显示概览/权限/依赖/日志，关闭后再次打开重新拉取", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ id: "demo", name: "Demo 插件", version: "1.0.0", enabled: true }),
+    ]);
+    mocks.fetchPluginDiagnostics.mockResolvedValue({
+      generatedAt: "2026-12-30T00:00:00Z",
+      hostVersion: "1.5.0",
+      sdkVersion: "0.1.7",
+      plugin: {
+        id: "demo",
+        name: "Demo 插件",
+        version: "1.0.0",
+        sdkVersion: "0.1.7",
+        builtin: true,
+        enabled: true,
+        transport: "builtin",
+        tier: "builtin",
+        reviewed: false,
+      },
+      runtime: { running: true, restarts: 0, crashed: false },
+      compatibility: { compatible: true },
+      permissions: {
+        declared: ["data"],
+        granted: ["data"],
+        missing: [],
+        unknown: [],
+        hostsDeclared: [],
+        hostsGranted: [],
+        hostsMissing: [],
+      },
+      replaces: {
+        declared: ["entry.detail.footer"],
+        granted: ["entry.detail.footer"],
+        unknown: ["legacy-unknown"],
+      },
+      dependencies: [
+        {
+          id: "core",
+          name: "Core",
+          installed: true,
+          enabled: true,
+          satisfied: true,
+          code: "ok",
+        },
+      ],
+      storage: { installSizeBytes: 0, dataDirBytes: 2048 },
+      lifecycleVersion: "1.0.0",
+      logTail: "boom log line",
+      logTruncated: true,
+    });
+
+    render(<PluginsSettings />);
+    const button = await screen.findByTestId("plugin-diagnostics-button-demo");
+    fireEvent.click(button);
+    await waitFor(() => expect(mocks.fetchPluginDiagnostics).toHaveBeenCalledWith("demo"));
+    expect(await screen.findByTestId("plugin-diagnostics-content")).toBeTruthy();
+    expect(screen.getByText("plugins.diag_title(name=Demo 插件)")).toBeTruthy();
+    expect(screen.getByText("plugins.diag_overview")).toBeTruthy();
+    expect(screen.getByText("plugins.diag_permissions")).toBeTruthy();
+    expect(screen.getByText("plugins.diag_dependencies")).toBeTruthy();
+    expect(screen.getByText("boom log line")).toBeTruthy();
+    expect(screen.getByText("plugins.diag_logs_truncated")).toBeTruthy();
+    expect(screen.getByText("plugins.dep_ok")).toBeTruthy();
+    // 内置插件来源不重复显示「内置 · 内置」；安装占用显示「随宿主」而非 0 B。
+    const sourceRow = screen.getByText("plugins.diag_source").closest("div");
+    expect(sourceRow?.textContent).toBe(
+      "plugins.diag_sourceplugins.diag_transport_builtin",
+    );
+    const installRow = screen.getByText("plugins.diag_install_size").closest("div");
+    expect(installRow?.textContent).toContain("plugins.diag_bundled");
+    expect(installRow?.textContent).not.toContain("0 B");
+    // 插件声明 SDK 与宿主 SDK 分开展示。
+    expect(screen.getByText("plugins.diag_plugin_sdk_version")).toBeTruthy();
+    expect(screen.getByText("plugins.diag_sdk_version")).toBeTruthy();
+    // 接管的宿主能力（含未知项）也展示出来。
+    expect(screen.getByText("entry.detail.footer")).toBeTruthy();
+    expect(screen.getByText(/legacy-unknown/)).toBeTruthy();
+  });
+
+  it("外部本地插件来源显示「本地」而非空占位；3 个以上缺失依赖汇总为「等 N 个」", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({
+        id: "ext-local",
+        name: "本地插件",
+        builtin: false,
+        transport: "http",
+        enabled: false,
+        dependencies: [
+          { id: "a", name: "A", installed: false, enabled: false, satisfied: false, code: "missing" },
+          { id: "b", name: "B", installed: false, enabled: false, satisfied: false, code: "missing" },
+          { id: "c", name: "C", installed: false, enabled: false, satisfied: false, code: "missing" },
+        ],
+      }),
+    ]);
+    mocks.fetchPluginDiagnostics.mockResolvedValue({
+      generatedAt: "2026-12-30T00:00:00Z",
+      hostVersion: "1.5.0",
+      sdkVersion: "0.1.7",
+      plugin: {
+        id: "ext-local",
+        name: "本地插件",
+        version: "0.2.0",
+        builtin: false,
+        enabled: false,
+        transport: "http",
+        tier: "local",
+        reviewed: false,
+      },
+      runtime: { running: false, restarts: 0, crashed: false },
+      compatibility: { compatible: true },
+      permissions: {
+        declared: [],
+        granted: [],
+        missing: [],
+        unknown: [],
+        hostsDeclared: [],
+        hostsGranted: [],
+        hostsMissing: [],
+      },
+      replaces: { declared: [], granted: [], unknown: [] },
+      dependencies: [],
+      storage: { installSizeBytes: 470, dataDirBytes: 0 },
+      logTail: "",
+      logTruncated: false,
+    });
+
+    render(<PluginsSettings />);
+    const card = await screen.findByTestId("plugin-item-ext-local");
+    expect(
+      within(card).getByTestId("plugin-missing-deps-ext-local").textContent,
+    ).toBe("plugins.dep_missing_header_more(names=Aplugins.dep_list_sepB,count=1)");
+    fireEvent.click(within(card).getByTestId("plugin-diagnostics-button-ext-local"));
+    expect(await screen.findByTestId("plugin-diagnostics-content")).toBeTruthy();
+    const sourceRow = screen.getByText("plugins.diag_source").closest("div");
+    expect(sourceRow?.textContent).toBe("plugins.diag_sourceplugins.tier_local");
+  });
+
+  it("诊断加载失败显示错误与重试按钮，重试成功后展示内容", async () => {
+    mocks.fetchPlugins.mockResolvedValue([plugin({ id: "demo", name: "Demo 插件" })]);
+    mocks.fetchPluginDiagnostics
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce({
+        generatedAt: "2026-12-30T00:00:00Z",
+        hostVersion: "1.5.0",
+        sdkVersion: "0.1.7",
+        plugin: {
+          id: "demo",
+          name: "Demo 插件",
+          version: "0.1.0",
+          builtin: true,
+          enabled: false,
+          transport: "builtin",
+          reviewed: false,
+        },
+        runtime: { running: false, restarts: 0, crashed: false },
+        compatibility: { compatible: true },
+        permissions: {
+          declared: [],
+          granted: [],
+          missing: [],
+          unknown: [],
+          hostsDeclared: [],
+          hostsGranted: [],
+          hostsMissing: [],
+        },
+        replaces: { declared: [], granted: [], unknown: [] },
+        dependencies: [],
+        storage: { installSizeBytes: 0, dataDirBytes: 0 },
+        logTail: "",
+        logTruncated: false,
+      });
+
+    render(<PluginsSettings />);
+    fireEvent.click(await screen.findByTestId("plugin-diagnostics-button-demo"));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("plugins.diag_load_failed");
+    fireEvent.click(screen.getByText("plugins.diag_retry"));
+    await waitFor(() => expect(mocks.fetchPluginDiagnostics).toHaveBeenCalledTimes(2));
+    expect(await screen.findByTestId("plugin-diagnostics-content")).toBeTruthy();
+    expect(screen.getByText("plugins.diag_logs_empty")).toBeTruthy();
+    expect(screen.getByText("plugins.diag_perm_none")).toBeTruthy();
+  });
+});
+
+describe("设置 → 插件 · 诊断弹窗竞态与复制下载", () => {
+  function diagFor(id: string, hostVersion: string) {
+    return {
+      generatedAt: "2026-12-30T00:00:00Z",
+      hostVersion,
+      sdkVersion: "0.1.7",
+      plugin: {
+        id,
+        name: id.toUpperCase(),
+        version: "0.1.0",
+        sdkVersion: "0.1.5",
+        builtin: false,
+        enabled: true,
+        transport: "http",
+        tier: "external",
+        source: "local",
+        reviewed: false,
+      },
+      runtime: { running: true, restarts: 0, crashed: false },
+      compatibility: { compatible: true },
+      permissions: {
+        declared: [],
+        granted: [],
+        missing: [],
+        unknown: [],
+        hostsDeclared: [],
+        hostsGranted: [],
+        hostsMissing: [],
+      },
+      replaces: { declared: [], granted: [], unknown: [] },
+      dependencies: [],
+      storage: { installSizeBytes: 100, dataDirBytes: 0 },
+      logTail: "",
+      logTruncated: false,
+    };
+  }
+
+  it("快速切换插件时丢弃晚到的旧响应（标题 B、内容不变成 A）", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ id: "pa", name: "A 插件" }),
+      plugin({ id: "pb", name: "B 插件" }),
+    ]);
+    let resolveA!: (v: unknown) => void;
+    let resolveB!: (v: unknown) => void;
+    mocks.fetchPluginDiagnostics.mockImplementation((id: string) =>
+      id === "pa"
+        ? new Promise((r) => (resolveA = r))
+        : new Promise((r) => (resolveB = r)),
+    );
+    render(<PluginsSettings />);
+    fireEvent.click(await screen.findByTestId("plugin-diagnostics-button-pa"));
+    await waitFor(() => expect(mocks.fetchPluginDiagnostics).toHaveBeenCalledWith("pa"));
+    fireEvent.click(screen.getByTestId("plugin-diagnostics-button-pb"));
+    await waitFor(() => expect(mocks.fetchPluginDiagnostics).toHaveBeenCalledWith("pb"));
+
+    resolveB(diagFor("pb", "2.0.0"));
+    expect(await screen.findByText("2.0.0")).toBeTruthy();
+    resolveA(diagFor("pa", "1.0.0"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText("2.0.0")).toBeTruthy();
+    expect(screen.queryByText("1.0.0")).toBeNull();
+  });
+
+  it("复制诊断走剪贴板并显示已复制；下载 JSON 触发文件下载", async () => {
+    mocks.fetchPlugins.mockResolvedValue([plugin({ id: "demo", name: "Demo 插件" })]);
+    mocks.fetchPluginDiagnostics.mockResolvedValue(diagFor("demo", "1.5.0"));
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const createObjectURL = vi.fn(() => "blob:diag");
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", { value: createObjectURL, configurable: true });
+    Object.defineProperty(URL, "revokeObjectURL", { value: revokeObjectURL, configurable: true });
+    const downloads: string[] = [];
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        downloads.push(this.download);
+      });
+
+    render(<PluginsSettings />);
+    fireEvent.click(await screen.findByTestId("plugin-diagnostics-button-demo"));
+    expect(await screen.findByTestId("plugin-diagnostics-content")).toBeTruthy();
+    fireEvent.click(screen.getByText("plugins.diag_copy"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copiedText = String(writeText.mock.calls[0]?.[0] ?? "");
+    expect(copiedText).toContain('"hostVersion": "1.5.0"');
+    await waitFor(() => expect(screen.getByText("plugins.diag_copied")).toBeTruthy());
+
+    fireEvent.click(screen.getByText("plugins.diag_download"));
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(downloads).toEqual(["krss-plugin-demo-diagnostics.json"]);
+    click.mockRestore();
   });
 });

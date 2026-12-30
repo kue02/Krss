@@ -533,6 +533,38 @@
       post("plugin:ui.close", {});
     },
 
+    /**
+     * 把文本写进系统剪贴板：Promise<true>。优先 navigator.clipboard，被拒时宿主用
+     * execCommand("copy") 回退；文本上限 1 MiB，超限或宿主拒绝时 reject。
+     */
+    copyText: function (text) {
+      return request("plugin:clipboard.write", {
+        text: text === undefined || text === null ? "" : String(text)
+      });
+    },
+
+    /**
+     * 用系统浏览器打开外部链接：Promise<true>。只接受 http/https 绝对地址，
+     * 宿主以 noopener,noreferrer 打开新标签；非法 scheme 时 reject（浏览器拦截弹窗不报错）。
+     */
+    openExternal: function (url) {
+      return request("plugin:external.open", { url: requireText("url", url) });
+    },
+
+    /**
+     * 让宿主把文本存成文件（触发浏览器下载）：Promise<true>。
+     *   saveFile(filename, content, mime?)
+     * 文件名由宿主清洗（去路径/控制字符、限长 200），内容上限 10 MiB，mime 缺省 text/plain。
+     */
+    saveFile: function (filename, content, mime) {
+      var payload = {
+        filename: filename === undefined || filename === null ? "" : String(filename),
+        content: content === undefined || content === null ? "" : String(content)
+      };
+      if (mime) payload.mime = String(mime);
+      return request("plugin:file.save", payload);
+    },
+
     /** 只允许「切视图 / 打开条目」两种，其余键丢掉（沙箱不能揣任意 URL 进宿主路由） */
     navigate: function (target) {
       var options = target || {};

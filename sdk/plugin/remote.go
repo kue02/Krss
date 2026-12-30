@@ -492,6 +492,8 @@ type remotePlugin struct {
 	manifestAPIRoutes []APIRoute
 	// manifestBadges 是 manifest 里声明的通用订阅图标角标（SDK 0.1.9，以磁盘为准）。
 	manifestBadges []FeedBadgeSpec
+	// manifestDependencies 是 manifest 里声明的插件依赖（宿主信任边界，以磁盘为准）。
+	manifestDependencies []PluginDependency
 }
 
 // APIVersion 外部适配器自报的协议版本（供宿主注册时校验；不属于 plugin.Plugin 主契约）。
@@ -547,6 +549,12 @@ func (p *remotePlugin) WithEvents(events []string) *remotePlugin {
 // WithPublicRoutes 把 manifest 里声明的匿名公开路由前缀挂到适配器上（宿主信任边界，以磁盘为准）。
 func (p *remotePlugin) WithPublicRoutes(routes []PublicRoute) *remotePlugin {
 	p.manifestPublicRoutes = append([]PublicRoute(nil), routes...)
+	return p
+}
+
+// WithDependencies 把 manifest 里声明的插件依赖挂到适配器上（宿主信任边界，以磁盘为准）。
+func (p *remotePlugin) WithDependencies(deps []PluginDependency) *remotePlugin {
+	p.manifestDependencies = append([]PluginDependency(nil), deps...)
 	return p
 }
 
@@ -619,6 +627,7 @@ func (p *remotePlugin) Meta() Meta {
 		PublicRoutes:    p.manifestPublicRoutes,
 		APIRoutes:       p.manifestAPIRoutes,
 		Events:          p.manifestEvents,
+		Dependencies:    p.manifestDependencies,
 		Badges:          p.manifestBadges,
 	}
 }
@@ -926,6 +935,15 @@ func AttachAPIRoutes(p Plugin, routes []APIRoute) Plugin {
 func AttachBadges(p Plugin, badges []FeedBadgeSpec) Plugin {
 	if remote, ok := p.(*remotePlugin); ok {
 		return remote.WithBadges(badges)
+	}
+	return p
+}
+
+// AttachDependencies 给外部插件适配器挂上 manifest 里声明的插件依赖（宿主信任边界，以磁盘为准）。
+// 非外部插件原样返回，不影响。
+func AttachDependencies(p Plugin, deps []PluginDependency) Plugin {
+	if remote, ok := p.(*remotePlugin); ok {
+		return remote.WithDependencies(deps)
 	}
 	return p
 }

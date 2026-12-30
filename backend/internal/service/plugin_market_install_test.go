@@ -33,6 +33,7 @@ type marketTestEnv struct {
 	reg        *plugin.Registry
 	host       *service.PluginHost
 	pluginsDir string
+	dataDir    string
 	settings   *settingsStub
 	repo       repository.PluginRepository
 	data       repository.PluginDataRepository
@@ -62,10 +63,13 @@ func newMarketTestEnvWithSources(t *testing.T, ts *httptest.Server, topicURL, ra
 	reg := plugin.NewRegistry()
 	// 用短路径临时目录：Unix socket 路径有 104 字节上限，t.TempDir() 在 macOS 上容易超。
 	pluginsDir := shortTempDir(t)
+	// 独立的数据目录（不与 /tmp/plugin-data 共享），用于验证跨更新保留 / 卸载清理。
+	dataDir := shortTempDir(t)
 	host := service.NewPluginHost(reg, pluginRepo, pluginsDir,
 		service.WithPluginReadyTimeout(2*time.Second),
 		service.WithPluginBackoff(10*time.Millisecond, 50*time.Millisecond),
 		service.WithPluginStopGrace(50*time.Millisecond),
+		service.WithPluginDataDir(dataDir),
 	)
 	t.Cleanup(host.Stop)
 	opts := []service.PluginServiceOption{
@@ -80,7 +84,7 @@ func newMarketTestEnvWithSources(t *testing.T, ts *httptest.Server, topicURL, ra
 		opts = append(opts, service.WithPluginRawBase(rawBase))
 	}
 	svc := service.NewPluginService(reg, pluginRepo, settingsRepo, opts...)
-	return &marketTestEnv{svc: svc, reg: reg, host: host, pluginsDir: pluginsDir, settings: settingsRepo, repo: pluginRepo, data: dataRepo, grantRepo: grantRepo}
+	return &marketTestEnv{svc: svc, reg: reg, host: host, pluginsDir: pluginsDir, dataDir: dataDir, settings: settingsRepo, repo: pluginRepo, data: dataRepo, grantRepo: grantRepo}
 }
 
 // marketServer 造一个市场源：pkg 是插件包，entry 是该插件在 registry 里的条目（platforms 由本函数补 URL/sha256）。

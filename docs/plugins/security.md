@@ -48,7 +48,8 @@
   `XDG_CACHE_HOME` **一律指到插件目录内的专属子目录**（`.home`、`tmp`，`0700`），
   不继承真实用户 HOME / 临时目录；插件凭环境变量定位到用户配置 / 缓存目录的路径被切断。
 - 代理 URL 里内嵌的 `user:pass@` 会被**剥掉**再下发，避免把宿主代理凭据泄漏给插件。
-- 宿主注入四个 `KRSS_PLUGIN_SOCKET / TOKEN / ID / API`，其余宿主变量（数据库口令、第三方 key 等）不进插件环境。
+- 宿主注入四个 `KRSS_PLUGIN_SOCKET / TOKEN / ID / API`，以及可选的 `KRSS_PLUGIN_DATA_DIR`（插件持久数据目录，见下条），其余宿主变量（数据库口令、第三方 key 等）不进插件环境。
+- **持久数据目录**：宿主为每个外部插件准备 `<dataDir>/plugin-data/<id>/`（`0700`，spawn 前建好），经 `KRSS_PLUGIN_DATA_DIR` 注入（SDK `plugin.DataDir()`）。它位于插件安装目录之外，市场更新归档重装安装目录时原样保留，卸载时 `os.RemoveAll` best-effort 清理。Darwin 沙箱 profile 在拒绝数据目录 / 家目录后，只追加放行**本插件自己**的数据目录（`(allow file-read* file-write* (subpath ...))`），其他插件与宿主数据仍被拒。
 - 仅 `KRSS_BILICOMMENTS_API_BASE` / `KRSS_ZHIHUCOMMENTS_API_BASE` / `KRSS_YOUTUBECOMMENTS_API_BASE` 三个**本地预览调试变量**按白名单透传（默认未设置；设置后评论插件直连该上游 base 替代官方地址，不携带任何宿主机密，正常生产链路不设置、仍走宿主 `/net` 代抓）。
 
 ### 2.4 资源限制（宿主侧强制，覆盖旧 SDK 插件）

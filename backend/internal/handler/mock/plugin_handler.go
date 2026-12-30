@@ -385,6 +385,45 @@ func (mr *MockpluginCredentialAccountWriterMockRecorder) SetPluginCredentialAcco
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetPluginCredentialAccount", reflect.TypeOf((*MockpluginCredentialAccountWriter)(nil).SetPluginCredentialAccount), ctx, pluginID, site, accountID)
 }
 
+// MockpluginDiagnosticsProvider is a mock of pluginDiagnosticsProvider interface.
+type MockpluginDiagnosticsProvider struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginDiagnosticsProviderMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginDiagnosticsProviderMockRecorder is the mock recorder for MockpluginDiagnosticsProvider.
+type MockpluginDiagnosticsProviderMockRecorder struct {
+	mock *MockpluginDiagnosticsProvider
+}
+
+// NewMockpluginDiagnosticsProvider creates a new mock instance.
+func NewMockpluginDiagnosticsProvider(ctrl *gomock.Controller) *MockpluginDiagnosticsProvider {
+	mock := &MockpluginDiagnosticsProvider{ctrl: ctrl}
+	mock.recorder = &MockpluginDiagnosticsProviderMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginDiagnosticsProvider) EXPECT() *MockpluginDiagnosticsProviderMockRecorder {
+	return m.recorder
+}
+
+// PluginDiagnostics mocks base method.
+func (m *MockpluginDiagnosticsProvider) PluginDiagnostics(ctx context.Context, id string) (*service.PluginDiagnostics, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PluginDiagnostics", ctx, id)
+	ret0, _ := ret[0].(*service.PluginDiagnostics)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PluginDiagnostics indicates an expected call of PluginDiagnostics.
+func (mr *MockpluginDiagnosticsProviderMockRecorder) PluginDiagnostics(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PluginDiagnostics", reflect.TypeOf((*MockpluginDiagnosticsProvider)(nil).PluginDiagnostics), ctx, id)
+}
+
 // MockpluginNetRequester is a mock of pluginNetRequester interface.
 type MockpluginNetRequester struct {
 	ctrl     *gomock.Controller
