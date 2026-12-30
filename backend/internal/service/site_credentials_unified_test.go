@@ -72,6 +72,78 @@ func TestUnifiedCredentials_AutoPoolRequiresDeclaredPermission(t *testing.T) {
 	require.Empty(t, f.creds.GetFields(ctx, "deepl.com")["api_key"])
 }
 
+// TestUnifiedCredentials_CatalogOnlyExposesSitesForCredentialPlugins Catalog 只给可访问凭证库的
+// 插件返回站点：内置插件随宿主视为已获全部能力（与 requireCredentialAccess 同口径），外部插件
+// 必须声明 credentials 权限；只有 network 出网、不读写凭证库的外部插件不能露出「站点凭证」区。
+func TestUnifiedCredentials_CatalogOnlyExposesSitesForCredentialPlugins(t *testing.T) {
+	ctx := context.Background()
+	catalogSites := func(t *testing.T, f *pluginCredentialFixture, id string) []string {
+		t.Helper()
+		items, err := f.svc.Catalog(ctx)
+		require.NoError(t, err)
+		for i := range items {
+			if items[i].ID == id {
+				return items[i].CredentialSites
+			}
+		}
+		t.Fatalf("plugin %q not found in catalog", id)
+		return nil
+	}
+	serverURLSchema := &plugin.SettingsSchema{Groups: []plugin.SchemaGroup{{
+		ID: "general", Title: "General",
+		Fields: []plugin.SchemaField{{Key: "serverUrl", Type: "text", Default: "https://reader.example.org/"}},
+	}}}
+
+	// 外部插件仅用 network 出网：network.hosts / 显式 credentialSites / 自托管 URL 推导一律不露出。
+	withoutCredentials := newPluginCredentialFixture(t, plugin.Meta{
+		ID: "githubavatar", Name: "GitHub Avatar", Builtin: false,
+		Permissions: []string{plugin.PermissionNetwork},
+		Network:     &plugin.NetworkConfig{Hosts: []string{"github.com", "avatars.githubusercontent.com"}},
+	})
+	require.Empty(t, catalogSites(t, withoutCredentials, "githubavatar"))
+
+	explicitWithoutCredentials := newPluginCredentialFixture(t, plugin.Meta{
+		ID: "explicit-no-perm", Name: "Explicit NoPerm",
+		Permissions:     []string{plugin.PermissionNetwork},
+		CredentialSites: []string{"bilibili"},
+	})
+	require.Empty(t, catalogSites(t, explicitWithoutCredentials, "explicit-no-perm"))
+
+	selfHostedWithoutCredentials := newPluginCredentialFixture(t, plugin.Meta{
+		ID: "selfhosted-no-perm", Name: "SelfHosted NoPerm",
+		Permissions:        []string{plugin.PermissionNetwork},
+		Network:            &plugin.NetworkConfig{Hosts: []string{"*"}},
+		CredentialSiteFrom: "serverUrl",
+		Settings:           serverURLSchema,
+	})
+	require.Empty(t, catalogSites(t, selfHostedWithoutCredentials, "selfhosted-no-perm"))
+
+	// 内置插件随宿主分发，不走外部权限声明，站点凭证区仍应展示。
+	builtinWithoutDeclared := newPluginCredentialFixture(t, plugin.Meta{
+		ID: "builtin-no-declared", Name: "Builtin NoDeclared", Builtin: true,
+		Permissions: []string{plugin.PermissionNetwork},
+		Network:     &plugin.NetworkConfig{Hosts: []string{"api.bilibili.com"}},
+	})
+	require.Equal(t, []string{"bilibili"}, catalogSites(t, builtinWithoutDeclared, "builtin-no-declared"))
+
+	// 外部插件声明 credentials：network.hosts 与自托管 URL 推导照常返回。
+	withCredentials := newPluginCredentialFixture(t, plugin.Meta{
+		ID: "bilicomments", Name: "Bili Comments",
+		Permissions: []string{plugin.PermissionNetwork, plugin.PermissionCredentials},
+		Network:     &plugin.NetworkConfig{Hosts: []string{"api.bilibili.com"}},
+	})
+	require.Equal(t, []string{"bilibili"}, catalogSites(t, withCredentials, "bilicomments"))
+
+	selfHostedWithCredentials := newPluginCredentialFixture(t, plugin.Meta{
+		ID: "selfhosted-cred", Name: "SelfHosted Cred",
+		Permissions:        []string{plugin.PermissionNetwork, plugin.PermissionCredentials},
+		Network:            &plugin.NetworkConfig{Hosts: []string{"*"}},
+		CredentialSiteFrom: "serverUrl",
+		Settings:           serverURLSchema,
+	})
+	require.Equal(t, []string{"reader.example.org"}, catalogSites(t, selfHostedWithCredentials, "selfhosted-cred"))
+}
+
 // TestUnifiedCredentials_SelfHostedURLAcrossSubdomains 自托管插件通过 credentialSiteFrom 设置项
 // 推导站点（保留端口），不同实例之间不共享账号。
 func TestUnifiedCredentials_SelfHostedURLAcrossSubdomains(t *testing.T) {

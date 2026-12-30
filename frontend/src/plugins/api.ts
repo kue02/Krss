@@ -40,6 +40,10 @@ import {
 export function normalize(item: PluginMeta): PluginMeta {
   return {
     ...item,
+    // 权限词按后端 DeclaresPermission 口径裁剪两侧空白并去重，避免 " credentials " 这类写法前后端判定不一致。
+    permissions: item.permissions
+      ? Array.from(new Set(item.permissions.map((permission) => permission.trim()).filter(Boolean)))
+      : undefined,
     actions: item.actions ?? [],
     sections: item.sections ?? [],
     schema: item.schema ?? item.settings,
