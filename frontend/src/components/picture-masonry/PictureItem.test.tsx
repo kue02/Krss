@@ -461,3 +461,12 @@ describe("PictureItem 页脚元信息顺序（反馈按钮布局回归）", () =
     expect(feedback.className).toContain("shrink-0");
   });
 });
+
+describe("PictureItem 订阅图标角标", () => {
+  it("默认 both 下源名行渲染角标组件", () => {
+    const { container } = render(<PictureItem entry={entry} feed={feed} />);
+    expect(
+      container.querySelector('[data-slot="feed-icon-badges"]'),
+    ).not.toBeNull();
+  });
+});

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  coversPlacement,
   feedBadgeOverridesEqual,
   orderFeedBadgeLayers,
   parseFeedBadgeChangedAt,
@@ -21,6 +22,17 @@ const plugin = (badges: PluginMeta["badges"]): PluginMeta => ({
   actions: [],
   sections: [],
   badges,
+});
+
+describe("coversPlacement", () => {
+  it("both 同时覆盖侧栏与条目；sidebar / entries 各管一档", () => {
+    expect(coversPlacement("both", "sidebar")).toBe(true);
+    expect(coversPlacement("both", "entry")).toBe(true);
+    expect(coversPlacement("sidebar", "sidebar")).toBe(true);
+    expect(coversPlacement("sidebar", "entry")).toBe(false);
+    expect(coversPlacement("entries", "sidebar")).toBe(false);
+    expect(coversPlacement("entries", "entry")).toBe(true);
+  });
 });
 
 describe("feedBadgeOverridesEqual", () => {
