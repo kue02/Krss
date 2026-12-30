@@ -52,6 +52,27 @@ type HostFilterInput struct {
 	Actions      model.FilterActions     `json:"actions,omitempty"`
 }
 
+// HostEntryStateUpdate 批量修改条目已读 / 星标状态（entries:write）。
+// IDs 为 1..500 个正整数（字符串化）；Read / Starred 至少一个非空。
+type HostEntryStateUpdate struct {
+	IDs     []string `json:"ids"`
+	Read    *bool    `json:"read,omitempty"`
+	Starred *bool    `json:"starred,omitempty"`
+}
+
+// HostEntryStateResult 批量状态修改结果：Updated 为请求去重后的条目数量。
+type HostEntryStateResult struct {
+	Updated int `json:"updated"`
+}
+
+// HostMarkAllReadRequest 按范围把未读标为已读（entries:write）。
+// FeedID / FolderID 不能同时给；均为空 = 全部订阅。Before 为可选 RFC3339 时间上界。
+type HostMarkAllReadRequest struct {
+	FeedID   string `json:"feedId,omitempty"`
+	FolderID string `json:"folderId,omitempty"`
+	Before   string `json:"before,omitempty"`
+}
+
 // HostWriteReceipt 一条写操作完成后的回包：返回被改动实体的 id（字符串化）。
 type HostWriteReceipt struct {
 	ID string `json:"id"`

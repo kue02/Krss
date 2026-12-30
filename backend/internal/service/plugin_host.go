@@ -89,6 +89,8 @@ type pluginManifest struct {
 	CredentialSites []string `json:"credentialSites,omitempty"`
 	// PublicRoutes 匿名公开只读路由前缀（声明后仍需 public:http 授权；宿主会校验合法性/保留前缀/冲突）。
 	PublicRoutes []plugin.PublicRoute `json:"publicRoutes,omitempty"`
+	// APIRoutes 需鉴权的对外 API 路由前缀（声明后仍需 api:http 授权；宿主会校验合法性/保留前缀/冲突）。
+	APIRoutes []plugin.APIRoute `json:"apiRoutes,omitempty"`
 	// Sections 设置弹窗里渲染的设置分区（label/options 等 UI 文案以此为准，
 	// 不信插件进程 /meta 自报，避免插件往宿主设置界面注入任意字段）。
 	Sections []plugin.SettingsSection `json:"sections,omitempty"`
@@ -469,6 +471,25 @@ func (h *PluginHost) readManifestLocked(dirName string) (pluginManifest, error) 
 	if len(manifest.PublicRoutes) > 0 && !manifestHasPermission(manifest.Permissions, plugin.PermissionPublicHTTP) {
 		return pluginManifest{}, fmt.Errorf("插件 %s 的 publicRoutes 无效: 声明 publicRoutes 必须同时声明 public:http 权限", manifest.ID)
 	}
+	for i := range manifest.APIRoutes {
+		prefix, err := plugin.NormalizeAPIPrefix(manifest.APIRoutes[i].Prefix)
+		if err != nil {
+			return pluginManifest{}, fmt.Errorf("插件 %s 的 apiRoutes 无效: %w", manifest.ID, err)
+		}
+		manifest.APIRoutes[i].Prefix = prefix
+	}
+	if err := plugin.ValidateAPIRoutes(manifest.APIRoutes); err != nil {
+		return pluginManifest{}, fmt.Errorf("插件 %s 的 apiRoutes 无效: %w", manifest.ID, err)
+	}
+	if len(manifest.APIRoutes) > 0 && !manifestHasPermission(manifest.Permissions, plugin.PermissionAPIHTTP) {
+		return pluginManifest{}, fmt.Errorf("插件 %s 的 apiRoutes 无效: 声明 apiRoutes 必须同时声明 api:http 权限", manifest.ID)
+	}
+	if err := plugin.ValidatePublicAPIRouteSet(
+		map[string][]plugin.PublicRoute{manifest.ID: manifest.PublicRoutes},
+		map[string][]plugin.APIRoute{manifest.ID: manifest.APIRoutes},
+	); err != nil {
+		return pluginManifest{}, fmt.Errorf("插件 %s 的路由声明无效: %w", manifest.ID, err)
+	}
 	return manifest, nil
 }
 
@@ -593,6 +614,7 @@ func newShellPlugin(manifest pluginManifest) plugin.Plugin {
 		Sync:         manifest.Sync,
 		Badges:       manifest.Badges,
 		PublicRoutes: manifest.PublicRoutes,
+		APIRoutes:    manifest.APIRoutes,
 	}}
 }
 
@@ -904,6 +926,7 @@ func (h *PluginHost) registerLocked(p *externalPluginProcess) error {
 	remote = plugin.AttachTitle(remote, p.manifest.Title)
 	remote = plugin.AttachIcon(remote, p.manifest.Icon)
 	remote = plugin.AttachPublicRoutes(remote, p.manifest.PublicRoutes)
+	remote = plugin.AttachAPIRoutes(remote, p.manifest.APIRoutes)
 	remote = plugin.AttachEvents(remote, p.manifest.Events)
 	remote = plugin.AttachBadges(remote, p.manifest.Badges)
 	h.registry.Unregister(p.id) // 幂等：换一份适配器（旧 client 可能已死）
@@ -1277,6 +1300,25 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	if len(manifest.PublicRoutes) > 0 && !manifestHasPermission(manifest.Permissions, plugin.PermissionPublicHTTP) {
 		return "", fmt.Errorf("%w：声明 publicRoutes 必须同时声明 public:http 权限", ErrPluginPackageInvalid)
 	}
+	for i := range manifest.APIRoutes {
+		prefix, err := plugin.NormalizeAPIPrefix(manifest.APIRoutes[i].Prefix)
+		if err != nil {
+			return "", fmt.Errorf("%w：apiRoutes 无效：%v", ErrPluginPackageInvalid, err)
+		}
+		manifest.APIRoutes[i].Prefix = prefix
+	}
+	if err := plugin.ValidateAPIRoutes(manifest.APIRoutes); err != nil {
+		return "", fmt.Errorf("%w：apiRoutes 无效：%v", ErrPluginPackageInvalid, err)
+	}
+	if len(manifest.APIRoutes) > 0 && !manifestHasPermission(manifest.Permissions, plugin.PermissionAPIHTTP) {
+		return "", fmt.Errorf("%w：声明 apiRoutes 必须同时声明 api:http 权限", ErrPluginPackageInvalid)
+	}
+	if err := plugin.ValidatePublicAPIRouteSet(
+		map[string][]plugin.PublicRoute{manifest.ID: manifest.PublicRoutes},
+		map[string][]plugin.APIRoute{manifest.ID: manifest.APIRoutes},
+	); err != nil {
+		return "", fmt.Errorf("%w：%v", ErrPluginPackageInvalid, err)
+	}
 	if meta, ok := h.registry.Meta(manifest.ID); ok && meta.Builtin {
 		return "", fmt.Errorf("%w：id %s 是内置插件，不能覆盖", ErrPluginPackageExists, manifest.ID)
 	}
@@ -1303,12 +1345,20 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	targetDir := filepath.Join(h.dir, manifest.ID)
 	if manifests, err := h.scanLocked(); err == nil {
 		existingRoutes := make(map[string][]plugin.PublicRoute, len(manifests))
+		existingAPIRoutes := make(map[string][]plugin.APIRoute, len(manifests))
 		for id, existing := range manifests {
 			if id != manifest.ID {
 				existingRoutes[id] = existing.PublicRoutes
+				existingAPIRoutes[id] = existing.APIRoutes
 			}
 		}
 		if err := plugin.PublicRouteConflictWith(manifest.ID, existingRoutes, manifest.PublicRoutes); err != nil {
+			return "", fmt.Errorf("%w：%v", ErrPluginPackageInvalid, err)
+		}
+		if err := plugin.APIRouteConflictWith(manifest.ID, existingAPIRoutes, manifest.APIRoutes); err != nil {
+			return "", fmt.Errorf("%w：%v", ErrPluginPackageInvalid, err)
+		}
+		if err := plugin.APIRouteCrossConflictWith(manifest.ID, existingRoutes, existingAPIRoutes, manifest.PublicRoutes, manifest.APIRoutes); err != nil {
 			return "", fmt.Errorf("%w：%v", ErrPluginPackageInvalid, err)
 		}
 	}
@@ -1414,6 +1464,7 @@ func (p placeholderPlugin) Meta() plugin.Meta {
 		Title:        p.manifest.Title,
 		Badges:       p.manifest.Badges,
 		PublicRoutes: p.manifest.PublicRoutes,
+		APIRoutes:    p.manifest.APIRoutes,
 	}
 }
 func (placeholderPlugin) Actions() []plugin.Action                   { return nil }

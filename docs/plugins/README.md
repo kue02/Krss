@@ -242,6 +242,7 @@ replace github.com/kue02/krss/sdk v0.1.3 => ../krss/sdk
 | 查看原文网站 | `plugin.OriginalSiteRenderer` | 原站拒绝被 iframe 内嵌时，由插件抓页清洗成可内嵌 HTML |
 | 界面贡献 | `plugin.ContributionsProvider` | 右键菜单、工具栏、正文浮动条等 10 个挂点（含详情页富面板） |
 | 界面直调 | `plugin.Invoker` | 界面点按钮直接调用插件动作 |
+| 需鉴权对外 API | `plugin.APIHTTPProvider` + manifest `apiRoutes` | 把 `/reader` 等前缀的读写请求交给插件自行鉴权（如 Google Reader API / Fever API 服务端） |
 | 自定义视图 | `plugin.ViewProvider` + `plugin.UIAssets` | 视图切换器里的沙箱 iframe 页面 |
 | 正文装饰 | `plugin.RenderDecorator` | 高亮/下划线/批注区间，DOM 由宿主画 |
 | 订阅源图标 | `plugin.FeedIconProvider` | 为订阅源提供头像/图标 URL |

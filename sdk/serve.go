@@ -139,6 +139,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc(plugin.RouteTasks, s.task)
 	mux.HandleFunc(plugin.RouteRemoteAccess, s.remoteAccess)
 	mux.HandleFunc(plugin.RoutePublic, s.publicHTTP)
+	mux.HandleFunc(plugin.RouteAPI, s.apiHTTP)
 	mux.HandleFunc(plugin.RouteEvents, s.event)
 	return mux
 }
@@ -286,6 +287,8 @@ type metaResponse struct {
 	I18n map[string]map[string]string `json:"i18n,omitempty"`
 	// RemoteAccess 插件实现了 RemoteAccessProvider（远程访问状态可查）。
 	RemoteAccess bool `json:"remoteAccess,omitempty"`
+	// APIRoutes 插件声明的需鉴权 API 路由前缀（manifest 的 apiRoutes；宿主侧仍以磁盘 manifest 为准）。
+	APIRoutes []plugin.APIRoute `json:"apiRoutes,omitempty"`
 }
 
 type actionMetaJSON struct {
@@ -321,6 +324,7 @@ func (s *server) meta(w http.ResponseWriter, _ *http.Request) {
 		Capabilities:   s.capabilities(),
 		CapabilityKeys: s.caps.Keys(),
 		I18n:           meta.I18n,
+		APIRoutes:      meta.APIRoutes,
 	}
 	if _, ok := s.plugin.(plugin.RemoteAccessProvider); ok {
 		out.RemoteAccess = true
@@ -678,6 +682,9 @@ func (s *server) capabilities() []string {
 	if _, ok := s.plugin.(plugin.PublicHTTPProvider); ok {
 		caps = append(caps, plugin.CapabilityPublicHTTP)
 	}
+	if _, ok := s.plugin.(plugin.APIHTTPProvider); ok {
+		caps = append(caps, plugin.CapabilityAPIHTTP)
+	}
 	if _, ok := s.plugin.(plugin.CommentProvider); ok {
 		caps = append(caps, "comments-provider")
 	}
@@ -717,6 +724,31 @@ func (s *server) publicHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp, err := provider.ServePublic(r.Context(), req)
+	if err != nil {
+		writeJSON(w, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, resp)
+}
+
+// apiHTTP POST /api：需鉴权的对外 API 请求（宿主按 manifest.apiRoutes 匹配并完成限流/安全头后转发）。
+// 插件实现 APIHTTPProvider 才会注册可用；未实现 / 非 POST 分别回 404 / 405。
+func (s *server) apiHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	provider, ok := s.plugin.(plugin.APIHTTPProvider)
+	if !ok {
+		writeError(w, http.StatusNotFound, errors.New("API 路由未实现（插件没有实现 APIHTTPProvider）"))
+		return
+	}
+	var req plugin.APIHTTPRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	resp, err := provider.ServeAPI(r.Context(), req)
 	if err != nil {
 		writeJSON(w, map[string]string{"error": err.Error()})
 		return

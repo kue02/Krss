@@ -29,6 +29,8 @@ type Meta struct {
     DefaultEnabled *bool    `json:"defaultEnabled,omitempty"` // nil = 默认启用
     Permissions    []string `json:"permissions,omitempty"`
     Replaces       []string `json:"replaces,omitempty"`       // 申请接管的核心设施，见下
+    PublicRoutes   []PublicRoute `json:"publicRoutes,omitempty"` // 匿名公开只读前缀，需 public:http
+    APIRoutes      []APIRoute    `json:"apiRoutes,omitempty"`    // 需鉴权 API 前缀，需 api:http
     Network        *NetworkConfig `json:"network,omitempty"`   // 出网策略，见下
 }
 
@@ -157,15 +159,26 @@ unread := true
 feeds, _  := host.HostFeeds(ctx)                                  // feeds:read
 folders, _:= host.HostFolders(ctx)                                // feeds:read
 filters, _:= host.HostFilters(ctx)                                // filters:read
-entries, _:= host.HostEntries(ctx, plugin.HostEntriesQuery{
-    View:       "article",                                        // 目标四选一：View / FolderID / FilterID / FeedIDs
-    UnreadOnly: &unread,                                          // nil 不限 / true 未读 / false 已读
+page, _ := host.HostEntriesPage(ctx, plugin.HostEntriesQuery{
+    FeedIDs:     []string{"1"},                                   // 目标六选一：View / FolderID / FilterID / FeedIDs / All / EntryIDs
+    UnreadOnly:  &unread,                                         // nil 不限 / true 未读 / false 已读
     StarredOnly: true,                                            // 仅星标
-    Keyword:    "关键词",                                         // 仅全局视图或单订阅范围
-    Before:     "2026-12-29T00:00:00Z",
-    After:      "2026-12-01T00:00:00Z",
-    Offset:     0,
-    Limit:      50,
+    Keyword:     "关键词",                                        // 仅全局视图或单订阅范围
+    Before:      "2026-12-29T00:00:00Z",
+    After:       "2026-12-01T00:00:00Z",
+    BeforeID:    "900",                                           // 可选：条目 ID 范围 / 排序
+    AfterID:     "100",
+    Sort:        "id_asc",                                        // id_asc | id_desc（缺省按发布时间倒序）
+    FullContent: true,                                            // 需 entries:full，返回不截断正文
+    Offset:      0,
+    Limit:       50,                                              // 默认 50，上限 100
+})
+// page.Entries []HostEntry；page.Total 为与筛选同口径的命中总数
+
+stats, _ := host.HostStats(ctx)                                   // TotalUnread / FeedUnread / FolderUnread / Starred
+readAndStarred, _ := host.HostEntryIDs(ctx, plugin.HostEntryIDsQuery{ // 按条目 ID 升序
+    UnreadOnly:  ptr(true),                                       // nil 不限
+    StarredOnly: true,
 })
 ```
 
@@ -182,6 +195,10 @@ _ = host.SaveCredentials(ctx, "bilibili", map[string]string{"cookie": "..."})
 // entries:write
 _ = host.MarkEntryRead(ctx, "7", true)
 _ = host.MarkEntryStarred(ctx, "7", true)
+res, _ := host.UpdateEntriesState(ctx, plugin.HostEntryStateUpdate{
+    IDs: []string{"7", "8"}, Read: ptr(true), Starred: ptr(false), // 批量去重 1..500；read / starred 至少给一个
+})
+_ = host.MarkAllRead(ctx, plugin.HostMarkAllReadRequest{FeedID: "1"}) // 或 FolderID / 均为空=全部；Before RFC3339 可选
 
 // feeds:write
 feed, _ := host.CreateFeed(ctx, plugin.HostFeedInput{URL: "https://...", FolderID: "3"})
@@ -204,7 +221,36 @@ _ = host.ToggleFilter(ctx, "9", true)
 _ = host.DeleteFilter(ctx, "9", false)                           // revert=true 撤销已施加动作
 ```
 
-入参类型：`HostFeedInput` / `HostFeedUpdate` / `HostFolderInput` / `HostFolderUpdate` / `HostFilterInput`；`*Update` 中 nil 指针字段表示不修改。错误映射：未声明 / 未授权 403、实体不存在 404、参数非法 400，包装为 `*HostError`（带 `Status` / `Reason`）；宿主写服务暂不可用 503。
+入参类型：`HostFeedInput` / `HostFeedUpdate` / `HostFolderInput` / `HostFolderUpdate` / `HostFilterInput` / `HostEntryStateUpdate` / `HostMarkAllReadRequest`；`*Update` 中 nil 指针字段表示不修改。错误映射：未声明 / 未授权 403、实体不存在 404、参数非法 400，包装为 `*HostError`（带 `Status` / `Reason`）；宿主写服务暂不可用 503。
+
+## 需鉴权 API 路由 APIHTTPProvider
+
+在 manifest `apiRoutes` 声明前缀并授予 `api:http` 后，插件实现可选接口即可对外提供读取/写入 API（例如 Google Reader API / Fever API 服务端）。SDK 自动托管 `POST /api` 并在 `/meta` 自报 `api-http`；请求 `Path` 为命中前缀剥离后的相对路径，鉴权、业务限流与协议语义由插件自行实现。
+
+```go
+type APIHTTPProvider interface {
+    ServeAPI(ctx context.Context, req plugin.APIHTTPRequest) (plugin.APIHTTPResponse, error)
+}
+
+type APIHTTPRequest struct {
+    Prefix  string            `json:"prefix"`  // 命中的规范化声明前缀
+    Method  string            `json:"method"`  // GET/HEAD/POST/PUT/PATCH/DELETE/OPTIONS
+    Path    string            `json:"path"`    // 去掉声明前缀后的相对路径（恒以 / 开头）
+    Query   string            `json:"query"`   // 原始查询串（不含 ?）
+    Headers map[string]string `json:"headers"` // 已合并同名多值（Cookie 用 "; "，其余 ", "）
+    Body    []byte            `json:"body"`    // 最多 2MiB
+    BaseURL string            `json:"baseUrl"` // 对外 origin
+}
+
+type APIHTTPResponse struct {
+    Status      int               `json:"status"`
+    ContentType string            `json:"contentType,omitempty"`
+    Headers     map[string]string `json:"headers,omitempty"` // 仅白名单头会被宿主透传
+    Body        []byte            `json:"body"`              // 最多 16MiB
+}
+```
+
+协议细节、响应头白名单、限流与错误状态见 [protocol.md](protocol.md) 的「需鉴权的 API 路由」。
 
 ## 替换核心设施 Replaces
 

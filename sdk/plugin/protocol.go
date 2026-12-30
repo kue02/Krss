@@ -35,6 +35,8 @@ const (
 	RouteRemoteAccess = "/remote-access"
 	// RoutePublic 匿名公开只读请求入口：POST /public（PublicHTTPRequest → PublicHTTPResponse）。
 	RoutePublic = "/public"
+	// RouteAPI 需鉴权的对外 API 请求入口：POST /api（APIHTTPRequest → APIHTTPResponse）。
+	RouteAPI = "/api"
 	// RouteEvents 宿主事件投递入口：POST /events，宿主把已订阅的事件推给插件进程。
 	RouteEvents = "/events"
 )
@@ -85,5 +87,6 @@ var ProtocolRoutes = []string{
 	RouteTasks,
 	RouteRemoteAccess,
 	RoutePublic,
+	RouteAPI,
 	RouteEvents,
 }

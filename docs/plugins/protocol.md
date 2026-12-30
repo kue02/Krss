@@ -31,11 +31,12 @@
 | POST | `/original-site/match` | 这个站点是否由本插件接管（`{url}` → `{match}`） |
 | POST | `/original-site/render` | 原文整页转可内嵌文档（`{url, body(base64)}` → `{html}` / `{error}`） |
 | POST | `/public` | 匿名公开只读路由转发（`PublicHTTPProvider`；宿主只在插件已启用、已授权 `public:http` 且 `/meta.capabilities` 自报 `public-http` 时调用） |
+| POST | `/api` | 需鉴权的对外 API 路由转发（`APIHTTPProvider`；宿主只在插件已启用、已授权 `api:http` 且 `/meta.capabilities` 自报 `api-http` 时调用） |
 | POST | `/events` | 宿主事件投递（`EventHandler`；插件在 manifest `events` 订阅后才收到）。请求体 `Event{name, pluginId, payload, occurredAt}`；回 `{}` 或 `{"error": ...}` |
 | GET | `/ui/<path>` | 插件自带界面资源 |
 | GET | `/remote-access` | 远程访问状态快照（`RemoteAccessProvider`；宿主只在插件声明并获授权 `remote.access` 时问） |
 
-`/feed-icon`、`/feed-badges`、`/readability/*`、`/original-site/*`、`/public`、`/remote-access` 等扩展点端点是**按能力门控**的：`/meta` 的 `capabilities` 没声明对应项，宿主根本不会发这些 RPC（`remote.go` 先查自报能力 / `CapabilityReporter` 再连 socket），所以没实现这些接口的插件不受影响。`/decorate` 与 `/ui/` 不走这套门控：前者未实现时回空数组，后者由 `ui:custom` 权限和 `UIAssets` 接口共同决定。
+`/feed-icon`、`/feed-badges`、`/readability/*`、`/original-site/*`、`/public`、`/api`、`/remote-access` 等扩展点端点是**按能力门控**的：`/meta` 的 `capabilities` 没声明对应项，宿主根本不会发这些 RPC（`remote.go` 先查自报能力 / `CapabilityReporter` 再连 socket），所以没实现这些接口的插件不受影响。`/decorate` 与 `/ui/` 不走这套门控：前者未实现时回空数组，后者由 `ui:custom` 权限和 `UIAssets` 接口共同决定。
 
 SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实现 Go 接口。下面给出协议报文，便于非 Go 实现或调试。
 
@@ -67,7 +68,7 @@ SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实�
 }
 ```
 
-`capabilities` 由 SDK 按插件实际实现的接口自动推导，取值有 `ui`（`UIAssets`）、`decorator`（`RenderDecorator`）、`feed-icon`（`FeedIconProvider`）、`feed-badges`（`FeedBadgeProvider`）、`readability`（`ReadabilityExtractor`）、`original-site`（`OriginalSiteRenderer`）、`remote-access`（`RemoteAccessProvider`）、`public-http`（`PublicHTTPProvider`）、`comments-provider`（`CommentProvider`）等，插件不用手写。
+`capabilities` 由 SDK 按插件实际实现的接口自动推导，取值有 `ui`（`UIAssets`）、`decorator`（`RenderDecorator`）、`feed-icon`（`FeedIconProvider`）、`feed-badges`（`FeedBadgeProvider`）、`readability`（`ReadabilityExtractor`）、`original-site`（`OriginalSiteRenderer`）、`remote-access`（`RemoteAccessProvider`）、`public-http`（`PublicHTTPProvider`）、`api-http`（`APIHTTPProvider`）、`comments-provider`（`CommentProvider`）等，插件不用手写。
 
 订阅图标角标在 manifest 的 `badges` 段声明，每项为 `{id,label,description,icon?,lifecycle?}`：`label` 与 `description` 必填（悬浮提示的标题与解释，上限 64 / 280 字符）；`lifecycle` 取 `persistent`（默认，持续显示、不消费）或 `oneshot`（一次性：悬浮看过说明后沉底，有新变化再置顶），非法值会被宿主拒绝。动态内容通过 `FeedBadgeProvider.FeedBadges` 返回的 `[]FeedBadgeHit{id,label?,description?,revision?}` 覆盖，宿主按 `label`/`description`/`revision` 或新出现判定新变化并刷新 `badges[].changedAt` 排序；`sync` 角标固定 `oneshot`，`icon`/`view` 固定 `persistent`。
 
@@ -154,6 +155,40 @@ POST /public
 
 SDK 的 `sdk.Host` 提供只读数据 helper（见下），外部插件用 `sdk.NewHost()` 读取宿主数据；`ServePublic` 的请求/响应结构与 `plugin.PublicHTTPRequest` / `PublicHTTPResponse` 一致。
 
+## 需鉴权的 API 路由（api.http）
+
+插件在 manifest 声明 `api:http` 权限与 `apiRoutes`（见 [manifest.md](manifest.md#apiroutes)），并实现 `plugin.APIHTTPProvider` 后，SDK 自动提供 `POST /api` 并在 `/meta.capabilities` 自报 `"api-http"`。用于 Google Reader API、Fever API 等第三方客户端协议；与 `public:http` 的区别是放行全部 HTTP 方法、透传 `Authorization` / `Cookie` 等请求头，鉴权由插件自行完成。
+
+```json
+POST /api
+← {
+    "prefix": "/api/greader.php",
+    "method": "POST",
+    "path": "/accounts/ClientLogin",
+    "query": "x=1",
+    "headers": {"Authorization": "Basic ...", "Content-Type": "application/x-www-form-urlencoded", "Cookie": "a=b; c=d"},
+    "body": "<base64 或 JSON 数组字节>",
+    "baseUrl": "https://krss.example"
+  }
+→ {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "headers": {"WWW-Authenticate": "Basic realm=\"Krss\""},
+    "body": "<base64 或 JSON 数组字节>"
+  }
+→ {"error": "..."}
+```
+
+字段说明：
+
+- `prefix`：命中的规范化 API 前缀（最长前缀匹配）；`path` 是去掉该前缀后的相对路径（以 `/` 开头；前缀本身为 `/`）。
+- `method`：`GET` / `HEAD` / `POST` / `PUT` / `PATCH` / `DELETE` / `OPTIONS`；其它方法 404。
+- `headers`：除逐跳头、`Host`、`Content-Length` 外全部端到端转发（同名多值用 `, ` 拼接，Cookie 用 `; ` 拼接）；最多 48 个头 / 总 16KiB / 单值 4KiB，超限 431。
+- `body`：最多 2MiB，超限 413。`baseUrl` 同 `public` 请求。
+- 响应：`status` 为空/0 按 200；`contentType` 为空回落 `text/plain; charset=utf-8`；响应头只透传白名单 `Content-Type` / `Content-Language` / `WWW-Authenticate` / `X-Reader-Google-Bad-Token` / `Location` / `Retry-After`（单值 ≤ 2KiB，不含 CR/LF）；`body` ≤ 16MiB，超限或插件报错 / 超时 502；`HEAD` 返回同头不写 body。安全头由宿主强制覆盖（同 `public`：CSP `default-src 'none'`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`X-Robots-Tag: noindex, nofollow`、`Cache-Control: no-store`）。
+- 限额与错误：单次超时 30s；令牌桶限流按「插件 id + 客户端 host（只认 RemoteAddr）」1200 次/分钟、突发 240，超限 429 + `Retry-After`；插件不存在 404，停用 404，未授权 `api:http` 403，未实现 `APIHTTPProvider` / 自报无 `api-http` 501，非法路径 400。
+
+
 ## 插件自有数据（回调宿主）
 
 插件进程通过 `KRSS_PLUGIN_API` 基址回调宿主读写自己的键值；注入的 token 只放行 `/api/plugins/<自己>/data/*`，别人的 collection 连路径都拼不出来。
@@ -176,20 +211,30 @@ SDK 的 `sdk.Host` 提供只读数据 helper（见下），外部插件用 `sdk.
 
 | 方法 | 路径 | 所需权限 | 返回 |
 | --- | --- | --- | --- |
-| GET | `/api/plugins/:id/host/feeds` | `feeds:read` | `{"feeds":[{"id","title","url","siteUrl","folderId","type","sourceType"}]}` |
+| GET | `/api/plugins/:id/host/feeds` | `feeds:read` | `{"feeds":[{"id","title","url","siteUrl","folderId","type","sourceType","iconPath?","lastFetchedAt?"}]}` |
 | GET | `/api/plugins/:id/host/folders` | `feeds:read` | `{"folders":[{"id","name","parentId"}]}` |
 | GET | `/api/plugins/:id/host/filters` | `filters:read` | `{"filters":[{"id","name","kind","enabled"}]}`（`kind`: `view` 智能文件夹 / `rule` 规则） |
-| GET | `/api/plugins/:id/host/entries` | `entries:read`（`content` 需 `entries:full`） | `{"entries":[{"id","feedId","feedTitle","title","url","author","publishedAt","summary","content?"}]}` |
+| GET | `/api/plugins/:id/host/entries` | `entries:read`（`content` / `fullContent` 需 `entries:full`） | `{"entries":[{"id","feedId","feedTitle","title","url","author","publishedAt","createdAt","updatedAt","summary","content?"}],"total":123}` |
+| GET | `/api/plugins/:id/host/stats` | `entries:read` | `{"totalUnread":123,"feedUnread":{"<feedId>":1},"folderUnread":{"<folderId>":2},"starred":4}`（文件夹含子孙子树递归计数） |
+| GET | `/api/plugins/:id/host/entry-ids?unread=true|false&starred=true` | `entries:read` | `{"ids":["1","2"]}`，按条目 ID 升序；`unread` 缺省不限已读状态，`starred=true` 仅星标 |
 | GET | `/api/plugins/:id/host/themes` | `theme:read` | `{"themes":[{"id","name","mode","builtin"}]}` |
 | GET | `/api/plugins/:id/host/themes/:themeId` | `theme:read` | 主题详情 `{id,name,mode,builtin,detail}` |
 | DELETE | `/api/plugins/:id/host/themes/:themeId` | `theme.write` | 204；内置主题删除 403 |
 
-`host/entries` 的查询参数（四个目标必须且只能给一个）：
+`host/entries` 的查询参数（六个目标必须且只能给一个）：
 
 - `view=article|picture|notification|social|video|podcast|recommended`：与宿主内容视图同口径；`recommended` 走推荐服务，推荐服务不可用时明确返回 503。
 - `folderId=<id>`：范围 = 该文件夹整棵子树（含自身与后代文件夹）。
 - `filterId=<id>`：只接受 `filters.kind = view` 的智能文件夹；规则 id 返回 404。
 - `feedIds=1,2,3`：可重复或逗号分隔，最多 100 个；已删除 / 查不到的订阅跳过；结果跨订阅去重后按发布时间倒序（同刻按 id 倒序，无时间排最后）。
+- `all=true`：全部条目（按后续筛选条件过滤，默认发布时间倒序）。
+- `entryIds=1,2,3`：按条目 ID 精确取（可重复或逗号分隔，最多 100 个，保持请求顺序，缺失忽略）；与 `q` / `unread` / `starred` / `before` / `after` / `beforeId` / `afterId` / `sort` 互斥。
+
+额外筛选与排序：
+
+- `fullContent=true`：`entries:full` 时返回不截断正文（含可读正文优先）；未授权时忽略并保持摘要截断口径。
+- `beforeId=<id>` / `afterId=<id>`：按条目 ID 范围过滤（不含边界）；`sort=id_asc|id_desc`：按条目 ID 升序 / 降序；缺省仍按发布时间倒序。
+- `total`：与筛选条件同口径的命中总数（不随 `offset` / `limit` 变化；`recommended` 视图总数为 0）。
 
 可叠加的组合筛选（缺省 = 不限；与上面的目标条件 AND 组合）：
 
@@ -224,6 +269,8 @@ SDK 的 `sdk.Host` 提供只读数据 helper（见下），外部插件用 `sdk.
 | --- | --- | --- |
 | POST | `/api/plugins/:id/host/entries/:entryId/read` | `entries:write`（body `{"read":bool}`） |
 | POST | `/api/plugins/:id/host/entries/:entryId/starred` | `entries:write`（body `{"starred":bool}`） |
+| POST | `/api/plugins/:id/host/entries/state` | `entries:write`（body `{"ids":["1","2"],"read":true,"starred":false}`；`read` / `starred` 至少给一个，IDs 去重后 1..500 个，缺失 ID 忽略；返回 `{"updated":2}`） |
+| POST | `/api/plugins/:id/host/entries/mark-all-read` | `entries:write`（body `{"feedId?":"1","folderId?":"2","before?":"RFC3339"}`；`feedId` / `folderId` 不能同时给，均为空 = 全部订阅；`before` 按发布时间上界；默认排除 muted / folded） |
 | POST | `/api/plugins/:id/host/feeds` | `feeds:write`（body `HostFeedInput`，返回创建后的订阅） |
 | PUT | `/api/plugins/:id/host/feeds/:feedId` | `feeds:write`（body `HostFeedUpdate`，nil 字段不改） |
 | POST | `/api/plugins/:id/host/feeds/:feedId/move` | `feeds:write`（body `{"folderId":""}`，空串 = 根目录） |
@@ -371,6 +418,25 @@ PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manif
       "submit": {"action": "createLink", "label": "生成链接", "surface": "settings.section"}
     },
     {
+      "type": "info",
+      "title": "连接信息",
+      "description": "在第三方阅读器中填入下面地址与密码",
+      "groups": [
+        {
+          "title": "Google Reader API",
+          "description": "支持 Reeder / NetNewsWire 等",
+          "badges": [{"label": "已启用", "tone": "success"}],
+          "items": [
+            {"key": "url", "label": "服务器地址", "value": "https://krss.example/reader", "mono": true, "copyable": true, "hint": "可选说明"},
+            {"key": "password", "label": "专用密码", "value": "abcd...", "mono": true, "copyable": true}
+          ]
+        }
+      ],
+      "actions": [
+        {"id": "rotate", "action": "rotatePassword", "label": "重新生成密码", "style": "danger", "surface": "settings.section", "confirm": "旧密码会立即失效。", "confirmLabel": "重新生成", "cancelLabel": "取消"}
+      ]
+    },
+    {
       "type": "linkList",
       "title": "已有链接",
       "count": "2 条",
@@ -406,7 +472,8 @@ PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manif
 
 - 面板首次挂载调贡献的 `action` 拉 `PanelSpec`（`kind` 必须为 `panel`）；加载中显示骨架，失败给行内错误 + 重试；`refresh` 缺省回退贡献 `action`，表单提交成功 / 行内动作成功 / 点刷新都按 `refresh` 重拉面板并刷新表单初值。`refresh.params` 可带固定参数。
 - `linkList.rows` 的 `badges[].tone` 仅 `neutral` / `info` / `success` / `warning` / `danger`；`links` 与 `linkResult.items` 同 URL 校验/复制/打开规则；`actions` 走同一 `invoke` 门禁，声明 `confirm` 时宿主先显示两段式确认条（取消/确认），失败保留列表并给行内错误。
-- 数量与安全边界（超出整份判非法）：表单最多 64 字段、选项最多 2000、规则最多 32；面板最多 16 段、列表行最多 500、每行链接/动作各 8 条、每份链接结果最多 20 条；`params` 仅纯 JSON（深度 ≤ 8、数组 ≤ 200、字符串 ≤ 4096）。动作/图标/表面标识仅收安全字符，禁止 HTML/脚本/内联样式。
+- `info` 段用于连接地址、凭据、运行状态等只读信息：`groups` 最多 16 组、每组 `items` 最多 24 条，`value` ≤ 4096 字符（纯文本，不解析 HTML / 链接）、`hint` ≤ 512 字符，`key` 整段全局唯一；`mono` 用等宽数字排版，`copyable` 显示复制按钮并带已复制反馈；组级 `badges` 复用 `linkList.rows.badges` 的 tone；段级 `actions` 最多 4 条，走与 `linkList.rows.actions` 相同的 invoke 门禁与两段式确认，可带 `confirm` / `confirmLabel` / `cancelLabel`。文本禁止 C0/C1 控制字符。
+- 数量与安全边界（超出整份判非法）：表单最多 64 字段、选项最多 2000、规则最多 32；面板最多 16 段、列表行最多 500、每行链接/动作各 8 条、info 每组最多 24 项 / 段级动作最多 4 条、每份链接结果最多 20 条；`params` 仅纯 JSON（深度 ≤ 8、数组 ≤ 200、字符串 ≤ 4096）。动作/图标/表面标识仅收安全字符，禁止 HTML/脚本/内联样式。
 
 > `pageModal` 仍保留兼容（见上）；新插件优先用上述声明式能力，不再为配置/结果弹框或设置面板交付自绘 iframe。`pageModal` 的兼容路径不要求 `ui:custom` 之外的额外开关，但新建插件不再需要 `ui:custom`。
 ## 扫码登录（qr 动作）

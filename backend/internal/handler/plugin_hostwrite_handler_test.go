@@ -33,6 +33,9 @@ type fakeHostWriteAPI struct {
 	gotCredentialsSite                              string
 	gotCredentialsValues                            map[string]string
 	credentials                                     map[string]string
+	gotState                                        plugin.HostEntryStateUpdate
+	gotMarkAll                                      plugin.HostMarkAllReadRequest
+	stateResult                                     plugin.HostEntryStateResult
 }
 
 func (f *fakeHostWriteAPI) PluginHostEntrySetRead(_ context.Context, _, entryID string, read bool) error {
@@ -41,6 +44,14 @@ func (f *fakeHostWriteAPI) PluginHostEntrySetRead(_ context.Context, _, entryID 
 }
 func (f *fakeHostWriteAPI) PluginHostEntrySetStarred(_ context.Context, _, entryID string, starred bool) error {
 	f.gotEntryID = entryID
+	return f.err
+}
+func (f *fakeHostWriteAPI) PluginHostUpdateEntriesState(_ context.Context, _ string, in plugin.HostEntryStateUpdate) (plugin.HostEntryStateResult, error) {
+	f.gotState = in
+	return f.stateResult, f.err
+}
+func (f *fakeHostWriteAPI) PluginHostMarkAllRead(_ context.Context, _ string, in plugin.HostMarkAllReadRequest) error {
+	f.gotMarkAll = in
 	return f.err
 }
 func (f *fakeHostWriteAPI) PluginHostCreateFeed(_ context.Context, _ string, in plugin.HostFeedInput) (plugin.HostFeed, error) {
@@ -128,6 +139,32 @@ func TestPluginHostWriteHandler_SuccessRoundTrip(t *testing.T) {
 	e.ServeHTTP(rec, jsonRequest(http.MethodPost, "/api/plugins/p/host/entries/8/starred", `{"starred":true}`))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, "8", fake.gotEntryID)
+
+	// 批量状态修改 / 全部标为已读。
+	fake.stateResult = plugin.HostEntryStateResult{Updated: 2}
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, jsonRequest(http.MethodPost, "/api/plugins/p/host/entries/state", `{"ids":["7","8","7"],"read":true,"starred":false}`))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, []string{"7", "8", "7"}, fake.gotState.IDs)
+	require.NotNil(t, fake.gotState.Read)
+	require.True(t, *fake.gotState.Read)
+	require.NotNil(t, fake.gotState.Starred)
+	require.False(t, *fake.gotState.Starred)
+	require.JSONEq(t, `{"updated":2}`, rec.Body.String())
+
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, jsonRequest(http.MethodPost, "/api/plugins/p/host/entries/mark-all-read", `{"folderId":"11","before":"2026-12-30T00:00:00Z"}`))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "11", fake.gotMarkAll.FolderID)
+	require.Equal(t, "2026-12-30T00:00:00Z", fake.gotMarkAll.Before)
+
+	// 非法 JSON → 400。
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, jsonRequest(http.MethodPost, "/api/plugins/p/host/entries/state", `{`))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, jsonRequest(http.MethodPost, "/api/plugins/p/host/entries/mark-all-read", `{`))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
 
 	// 新建订阅 / 修改 / 移动 / 删除。
 	rec = httptest.NewRecorder()
@@ -217,6 +254,8 @@ func TestPluginHostWriteHandler_ErrorMapping(t *testing.T) {
 				{http.MethodPost, "/api/plugins/p/host/folders", `{"name":"Tech"}`},
 				{http.MethodPost, "/api/plugins/p/host/filters", `{"name":"R"}`},
 				{http.MethodPost, "/api/plugins/p/host/entries/7/read", `{"read":true}`},
+				{http.MethodPost, "/api/plugins/p/host/entries/state", `{"ids":["7"],"read":true}`},
+				{http.MethodPost, "/api/plugins/p/host/entries/mark-all-read", `{"feedId":"1"}`},
 				{http.MethodGet, "/api/plugins/p/host/credentials?site=bilibili", ""},
 			}
 			for _, target := range targets {

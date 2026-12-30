@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kue02/krss/sdk/model"
 	"github.com/kue02/krss/sdk/plugin"
@@ -103,6 +105,92 @@ func (s *pluginService) PluginHostEntrySetStarred(ctx context.Context, pluginID,
 		return err
 	}
 	return deps.Entries.MarkAsStarred(ctx, id, starred)
+}
+
+// PluginHostUpdateEntriesState 批量修改条目已读 / 星标状态（entries:write）。
+// ids 去重后 1..500 个正整数；read / starred 至少一个非空；缺失 ID 忽略且计入 Updated（= 去重后数量）。
+func (s *pluginService) PluginHostUpdateEntriesState(ctx context.Context, pluginID string, in plugin.HostEntryStateUpdate) (plugin.HostEntryStateResult, error) {
+	if _, _, err := s.hostPermission(ctx, pluginID, permEntriesWrite); err != nil {
+		return plugin.HostEntryStateResult{}, err
+	}
+	deps, err := s.hostWriteDeps()
+	if err != nil {
+		return plugin.HostEntryStateResult{}, err
+	}
+	if in.Read == nil && in.Starred == nil {
+		return plugin.HostEntryStateResult{}, fmt.Errorf("%w: read / starred 至少提供一个", ErrInvalid)
+	}
+	if len(in.IDs) == 0 {
+		return plugin.HostEntryStateResult{}, fmt.Errorf("%w: ids 不能为空", ErrInvalid)
+	}
+	seen := make(map[int64]struct{}, len(in.IDs))
+	ids := make([]int64, 0, len(in.IDs))
+	for _, raw := range in.IDs {
+		id, err := parseHostID(raw)
+		if err != nil || id <= 0 {
+			return plugin.HostEntryStateResult{}, fmt.Errorf("%w: ids 含非法条目 id", ErrInvalid)
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) > 500 {
+		return plugin.HostEntryStateResult{}, fmt.Errorf("%w: ids 最多 500 个", ErrInvalid)
+	}
+	if in.Read != nil {
+		if err := deps.Entries.MarkManyAsRead(ctx, ids, *in.Read); err != nil {
+			return plugin.HostEntryStateResult{}, err
+		}
+	}
+	if in.Starred != nil {
+		if err := deps.Entries.MarkManyAsStarred(ctx, ids, *in.Starred); err != nil {
+			return plugin.HostEntryStateResult{}, err
+		}
+	}
+	return plugin.HostEntryStateResult{Updated: len(ids)}, nil
+}
+
+// PluginHostMarkAllRead 按范围把未读标为已读（entries:write）。
+// feedId / folderId 不能同时给；均为空 = 全部订阅；before 为可选 RFC3339 时间上界。
+// 复用 MarkAllAsReadScoped（默认排除 muted/folded，与列表同口径），outbox 正常入队。
+func (s *pluginService) PluginHostMarkAllRead(ctx context.Context, pluginID string, in plugin.HostMarkAllReadRequest) error {
+	if _, _, err := s.hostPermission(ctx, pluginID, permEntriesWrite); err != nil {
+		return err
+	}
+	deps, err := s.hostWriteDeps()
+	if err != nil {
+		return err
+	}
+	feedRaw := strings.TrimSpace(in.FeedID)
+	folderRaw := strings.TrimSpace(in.FolderID)
+	if feedRaw != "" && folderRaw != "" {
+		return fmt.Errorf("%w: feedId 与 folderId 不能同时指定", ErrInvalid)
+	}
+	params := EntryListParams{}
+	if feedRaw != "" {
+		id, err := parseHostID(feedRaw)
+		if err != nil || id <= 0 {
+			return fmt.Errorf("%w: feedId 非法", ErrInvalid)
+		}
+		params.FeedID = &id
+	}
+	if folderRaw != "" {
+		id, err := parseHostID(folderRaw)
+		if err != nil || id <= 0 {
+			return fmt.Errorf("%w: folderId 非法", ErrInvalid)
+		}
+		params.FolderID = &id
+	}
+	if beforeRaw := strings.TrimSpace(in.Before); beforeRaw != "" {
+		t, err := time.Parse(time.RFC3339, beforeRaw)
+		if err != nil {
+			return fmt.Errorf("%w: before 时间非法", ErrInvalid)
+		}
+		params.PublishedBefore = &t
+	}
+	return deps.Entries.MarkAllAsReadScoped(ctx, params)
 }
 
 // ---------------------------------------------------------------------------
@@ -436,6 +524,12 @@ func hostFeedOut(feed model.Feed) plugin.HostFeed {
 	}
 	if feed.FolderID != nil {
 		item.FolderID = strconv.FormatInt(*feed.FolderID, 10)
+	}
+	if feed.IconPath != nil {
+		item.IconPath = *feed.IconPath
+	}
+	if feed.LastFetchedAt != nil {
+		item.LastFetchedAt = feed.LastFetchedAt.UTC().Format(time.RFC3339)
 	}
 	return item
 }
