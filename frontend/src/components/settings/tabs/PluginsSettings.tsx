@@ -46,7 +46,6 @@ import {
   addInstalledPluginBundle,
   fetchPlugins,
   importPluginBundle,
-  installDefaultBundleMember,
   installFromMarket,
   removeImportedPluginBundle,
   removeInstalledPluginBundle,
@@ -125,6 +124,7 @@ const TIER_META: Record<string, { labelKey: string; icon?: LucideIcon }> = {
   community: { labelKey: "plugins.tier_community", icon: Users },
   local: { labelKey: "plugins.tier_local" },
   builtin: { labelKey: "plugins.builtin" },
+  imported: { labelKey: "plugins.tier_imported" },
 };
 
 /** 旧口径 thirdparty 归一为 community；空值 / 未知来源返回 undefined（不显示徽章）。 */
@@ -208,30 +208,6 @@ function compatIssueText(issue: PluginCompatIssue, t: Translate): string {
  * 插件规格行：大小 · SDK 要求 · Krss 要求（已安装 / 发现 / 详情共用同一套口径）。
  * 不满足的那一项标红；未声明写「不限」，内置插件大小写「随宿主」。
  */
-const TIER_LABEL_KEY: Record<string, string> = {
-  official: "plugins.tier_official",
-  community: "plugins.tier_community",
-  thirdparty: "plugins.tier_community",
-  local: "plugins.tier_local",
-  imported: "plugins.tier_imported",
-};
-
-function PluginTierChip({ tier }: { tier?: string }) {
-  const { t } = useTranslation();
-  // 未知来源（后端未给 tier/source）不显示徽章，避免把来历不明的插件误标成「官方」。
-  const key = tier ? TIER_LABEL_KEY[tier] : undefined;
-  if (!key) return null;
-  return (
-    <Chip
-      size="sm"
-      variant="tertiary"
-      className="border border-border text-muted-foreground"
-    >
-      {t(key)}
-    </Chip>
-  );
-}
-
 function PluginSpecs({
   size,
   builtin,
@@ -478,6 +454,11 @@ function PluginBundleChip() {
   );
 }
 
+/** 同一包内跨来源可出现同 id 成员：key / busy / error 都必须带来源，避免串状态。 */
+function bundleMemberKey(res: BundleMemberResolution): string {
+  return `${res.source ?? res.plugin?.source ?? ""}#${res.id}`;
+}
+
 /**
  * 插件包卡片左侧：成员插件图标按 2×2 拼在一个 32px 图标位里（最多 4 个）—— 与插件行的图标位
  * 等宽对齐，像一叠插页而非溢出盖住标题；成员为空（例如加载失败）时回落 FolderOpen。
@@ -507,7 +488,7 @@ function BundleMemberStack({
       >
         {icons.map((res) => (
           <PluginLogo
-            key={res.member.id}
+            key={bundleMemberKey(res)}
             icon={res.plugin?.icon}
             className={icons.length === 1 ? "size-4" : "size-3"}
           />
@@ -1149,9 +1130,8 @@ export function PluginsSettings() {
   const [diagnosticsPlugin, setDiagnosticsPlugin] = useState<PluginMeta | null>(
     null,
   );
-  // 发现页：当前展示的市场清单（搜索时是过滤结果）、完整市场索引（插件包成员解析始终用完整索引）、搜索词、正在安装的插件 id
+  // 发现页：当前展示的市场清单（搜索时是过滤结果）、搜索词、正在安装的插件 id
   const [market, setMarket] = useState<MarketPlugin[] | null>(null);
-  const [marketIndex, setMarketIndex] = useState<MarketPlugin[]>([]);
   const [marketQuery, setMarketQuery] = useState("");
   // 发现页默认忽略已安装（留着的只有可更新项）；关掉后市场全量列出，方便用户翻看。
   const [hideInstalled, setHideInstalled] = useState(true);
@@ -1268,13 +1248,11 @@ export function PluginsSettings() {
       .then((list) => {
         if (alive) {
           setMarket(list);
-          setMarketIndex(list);
         }
       })
       .catch((e: unknown) => {
         if (alive) {
           setMarket([]);
-          setMarketIndex([]);
           setMarketError(e instanceof Error ? e.message : String(e));
         }
       });
@@ -1312,23 +1290,10 @@ export function PluginsSettings() {
     const q = marketQuery.trim();
     if (!q) {
       const list = await fetchPluginMarket();
-      setMarketIndex(list);
       setMarket(list);
       return;
     }
-    // 搜索只过滤展示列表：完整市场索引单独拉，否则命中包名但成员插件被过滤掉时，
-    // 打开插件包会把成员误判成「来源未配置」。
-    const [searchResult, indexResult] = await Promise.allSettled([
-      searchPluginMarket(q),
-      fetchPluginMarket(),
-    ]);
-    if (indexResult.status === "fulfilled") {
-      setMarketIndex(indexResult.value);
-    }
-    if (searchResult.status === "rejected") {
-      throw searchResult.reason;
-    }
-    setMarket(searchResult.value);
+    setMarket(await searchPluginMarket(q));
   }, [marketQuery]);
 
   // 选包后先挂起，等确认弹窗点头（本地上传未经过签名校验，需要显式确认）。
@@ -1372,7 +1337,9 @@ export function PluginsSettings() {
       setInstallingId(item.id);
       setMarketError(null);
       try {
-        const list = await installFromMarket(item.id, item.version);
+        const list = item.source
+          ? await installFromMarket(item.id, item.version, item.source)
+          : await installFromMarket(item.id, item.version);
         setPlugins(list);
         void queryClient.invalidateQueries({
           queryKey: PLUGIN_CONTRIBUTIONS_QUERY_KEY,
@@ -1573,8 +1540,8 @@ export function PluginsSettings() {
     [],
   );
 
-  // 逐个安装成员：先写安装记录（安装全部/补装时），默认包成员走自动启用接口，
-  // 其他来源走现有单插件安装（新装默认停用）；单个失败只记在该成员行，不中断其余成员。
+  // 逐个安装成员：先写安装记录（安装全部/补装时），成员走普通单插件安装并带上解析出的
+  // 来源 registry（新装默认停用）；单个失败只记在该成员行，不中断其余成员。
   const runBundleInstall = useCallback(
     async (
       bundle: MarketPlugin,
@@ -1615,25 +1582,23 @@ export function PluginsSettings() {
         for (const res of members) {
           const plugin = res.plugin;
           if (!plugin) continue;
+          const memberKey = bundleMemberKey(res) || plugin.id;
           setBundleBusy((prev) => ({
             ...prev,
-            [bundleId]: { memberId: plugin.id },
+            [bundleId]: { memberId: memberKey },
           }));
           try {
-            const list = bundle.default
-              ? await installDefaultBundleMember(
-                  bundleId,
-                  plugin.id,
-                  plugin.version,
-                )
+            const memberSource = res.source ?? plugin.source;
+            const list = memberSource
+              ? await installFromMarket(plugin.id, plugin.version, memberSource)
               : await installFromMarket(plugin.id, plugin.version);
             setPlugins(list);
             installedAny = true;
-            setBundleMemberError(bundleId, plugin.id);
+            setBundleMemberError(bundleId, memberKey);
           } catch (e: unknown) {
             setBundleMemberError(
               bundleId,
-              plugin.id,
+              memberKey,
               e instanceof Error ? e.message : String(e),
             );
           }
@@ -1775,16 +1740,11 @@ export function PluginsSettings() {
       let next: MarketPlugin[];
       try {
         next = await fetchPluginMarket();
-        setMarketIndex(next);
       } catch {
         next = [
           imported,
           ...(market ?? []).filter((it) => it.id !== imported.id),
         ];
-        setMarketIndex((prev) => [
-          imported,
-          ...prev.filter((it) => it.id !== imported.id),
-        ]);
       }
       setMarket(next);
       setBundleErrors((prev) => {
@@ -1816,65 +1776,14 @@ export function PluginsSettings() {
 
   const installedCount = plugins?.length ?? 0;
 
-  // 插件包成员按 id 在完整市场索引里解析（kind=plugin 的条目；插件包本身不参与解析）。
-  // 不能用当前展示列表：搜索过滤后成员插件可能不在展示列表里。
-  const marketPluginsById = useMemo(() => {
-    const map = new Map<string, MarketPlugin>();
-    for (const item of marketIndex) {
-      if (item.kind !== "bundle" && !map.has(item.id)) map.set(item.id, item);
-    }
-    return map;
-  }, [marketIndex]);
-
-  // 已安装页的插件包区：只列本地有安装记录（或后台正在装）的包；顺序沿用市场清单（默认包最前）。
+  // 已安装页的插件包区：只列本地有安装记录的包；顺序沿用市场清单。
   const installedBundles = useMemo(
     () =>
       (market ?? []).filter(
-        (item) =>
-          item.kind === "bundle" && (item.bundleInstalled || item.installing),
+        (item) => item.kind === "bundle" && item.bundleInstalled,
       ),
     [market],
   );
-
-  // 默认包后台安装中（任一来源标了 installing）：轮询市场与本地清单，实时刷新进度与已装列表。
-  const anyBundleInstalling = useMemo(() => {
-    const seen = new Map<string, MarketPlugin>();
-    for (const item of [...(market ?? []), ...marketIndex]) {
-      if (item.kind === "bundle" && item.installing) seen.set(item.id, item);
-    }
-    return seen.size > 0;
-  }, [market, marketIndex]);
-  useEffect(() => {
-    if (!anyBundleInstalling) return;
-    let alive = true;
-    let inFlight = false;
-    let attempts = 0;
-    const maxAttempts = 120;
-    let timer = 0;
-    const tick = () => {
-      if (!alive || inFlight) return;
-      if (attempts >= maxAttempts) {
-        window.clearInterval(timer);
-        return;
-      }
-      attempts += 1;
-      inFlight = true;
-      void Promise.allSettled([fetchPlugins(), refreshMarket()])
-        .then(([pluginsResult]) => {
-          if (alive && pluginsResult.status === "fulfilled") {
-            setPlugins(pluginsResult.value);
-          }
-        })
-        .finally(() => {
-          inFlight = false;
-        });
-    };
-    timer = window.setInterval(tick, 1500);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, [anyBundleInstalling, refreshMarket]);
 
   // 发现页只列「还能装或能更新」的（已装且最新的一律不列，避免一屏都是已安装），
   // 搜索时例外：用户主动搜某个名字，已装的也要能搜到、看到版本。
@@ -1883,7 +1792,7 @@ export function PluginsSettings() {
   // 插件包卡片：发现页与已安装页共用；点击头部原位内联展开，成员行点开现有插件详情 Modal。
   const renderBundleCard = (item: MarketPlugin) => {
     const expanded = expandedBundles.has(item.id);
-    const resolutions = resolveBundleMembers(item, marketPluginsById, installed);
+    const resolutions = resolveBundleMembers(item, installed);
     const progress = bundleProgress(resolutions);
     const errors = bundleErrors[item.id] ?? {};
     const memberErrorCount = Object.keys(errors).filter(
@@ -1891,7 +1800,7 @@ export function PluginsSettings() {
     ).length;
     const hasRecord = Boolean(item.bundleInstalled);
     const busyHere = bundleBusy[item.id] !== undefined;
-    const installing = Boolean(item.installing) || busyHere;
+    const installing = busyHere;
     const recordBusy = bundleRecordBusyId === item.id;
     const actionsDisabled = installing || recordBusy;
     const removingSource = Boolean(
@@ -1933,18 +1842,18 @@ export function PluginsSettings() {
     const installedMembersForUninstall = resolutions
       .filter(
         (res) =>
-          res.installed && installed.get(res.member.id)?.transport === "http",
+          res.installed && installed.get(res.id)?.transport === "http",
       )
       .map((res) => ({
-        id: res.member.id,
+        id: res.id,
         name:
-          installed.get(res.member.id)?.name ||
+          installed.get(res.id)?.name ||
           res.plugin?.name ||
-          res.member.id,
+          res.id,
       }));
+    // 仅手动 URL 导入的包保留「移除来源」；官方 / 社区发现包不提供该入口。
     const canRemoveSource = Boolean(
-      (item.sourceRemovable || item.imported || item.tier === "imported") &&
-      item.source,
+      (item.imported || item.tier === "imported") && item.source,
     );
     const showBundleKindBadge = tab === "discover";
     const hasFooterLeft =
@@ -2035,16 +1944,9 @@ export function PluginsSettings() {
                   {item.error ? t("plugins.bundle_load_failed") : item.name}
                 </h3>
                 {showBundleKindBadge && !item.error && <PluginBundleChip />}
-                {item.default && !item.error && (
-                  <Chip
-                    size="sm"
-                    variant="tertiary"
-                    className="border border-border text-foreground"
-                  >
-                    {t("plugins.bundle_default_badge")}
-                  </Chip>
+                {!item.error && (
+                  <PluginTierBadges tier={item.tier} reviewed={item.reviewed} />
                 )}
-                {!item.error && <PluginTierChip tier={item.tier} />}
                 {!item.error && (
                   <span className="text-[11px] text-muted-foreground/75">
                     {t("plugins.bundle_members_count", {
@@ -2126,15 +2028,53 @@ export function PluginsSettings() {
             ) : (
               <ul className="divide-y divide-border/40">
                 {resolutions.map((res) => {
-                  const name = res.plugin?.name || res.member.id;
+                  const name = res.plugin?.name || res.id;
+                  const memberKey = bundleMemberKey(res);
                   const memberInstalling =
-                    busyHere && bundleBusy[item.id]?.memberId === res.member.id;
-                  const error = errors[res.member.id];
+                    busyHere && bundleBusy[item.id]?.memberId === memberKey;
+                  const error = errors[memberKey];
                   const clickable = Boolean(res.plugin);
+                  const reasonDesc = (() => {
+                    switch (res.unavailable) {
+                      case "sourceFailed":
+                        return (
+                          res.member.error ||
+                          t("plugins.bundle_member_source_failed")
+                        );
+                      case "missing":
+                        return t("plugins.bundle_member_missing_desc");
+                      case "incompatible":
+                        return t("plugins.bundle_member_incompatible_desc");
+                      case "notInstallable":
+                        return t("plugins.bundle_member_not_installable_desc");
+                      case "minVersion":
+                        return t("plugins.bundle_member_min_version", {
+                          version: res.member.minVersion ?? "",
+                        });
+                      default:
+                        return res.plugin?.description || res.id;
+                    }
+                  })();
+                  const reasonLabel =
+                    res.unavailable === "sourceFailed" ||
+                    res.unavailable === "missing"
+                      ? "plugins.bundle_member_unavailable"
+                      : "plugins.market_unavailable";
+                  const badges = res.plugin && (
+                    <PluginTierBadges
+                      tier={res.plugin.tier}
+                      reviewed={res.plugin.reviewed}
+                    />
+                  );
+                  const versionText = res.installedVersion
+                    ? `v${res.installedVersion}`
+                    : res.plugin?.version
+                      ? `v${res.plugin.version}`
+                      : null;
                   return (
                     <li
-                      key={res.member.id}
-                      data-testid={`bundle-member-${res.member.id}`}
+                      key={bundleMemberKey(res)}
+                      data-testid={`bundle-member-${res.id}`}
                       className={`group flex flex-wrap items-start justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-default/30${
                         res.unavailable ? " opacity-60" : ""
                       }`}
@@ -2158,29 +2098,15 @@ export function PluginsSettings() {
                               <span className="text-sm font-medium text-foreground">
                                 {name}
                               </span>
-                              {res.plugin && (
-                                <PluginTierChip tier={res.plugin.tier} />
+                              {badges}
+                              {versionText && (
+                                <span className="text-[11px] tabular-nums text-muted-foreground/70">
+                                  {versionText}
+                                </span>
                               )}
-                              {res.installedVersion ? (
-                                <span className="text-[11px] tabular-nums text-muted-foreground/70">
-                                  v{res.installedVersion}
-                                </span>
-                              ) : res.plugin?.version ? (
-                                <span className="text-[11px] tabular-nums text-muted-foreground/70">
-                                  v{res.plugin.version}
-                                </span>
-                              ) : null}
                             </span>
                             <span className="mt-0.5 block truncate text-xs leading-relaxed text-muted-foreground">
-                              {res.unavailable === "missing"
-                                ? t("plugins.bundle_member_missing_desc")
-                                : res.unavailable === "minVersion"
-                                  ? t("plugins.bundle_member_min_version", {
-                                      version: res.member.minVersion ?? "",
-                                    })
-                                  : res.unavailable === "notInstallable"
-                                    ? t("plugins.bundle_member_not_installable_desc")
-                                    : res.plugin?.description || res.member.id}
+                              {reasonDesc}
                             </span>
                           </span>
                         </button>
@@ -2197,29 +2123,15 @@ export function PluginsSettings() {
                               <span className="text-sm font-medium text-foreground">
                                 {name}
                               </span>
-                              {res.plugin && (
-                                <PluginTierChip tier={res.plugin.tier} />
+                              {badges}
+                              {versionText && (
+                                <span className="text-[11px] tabular-nums text-muted-foreground/70">
+                                  {versionText}
+                                </span>
                               )}
-                              {res.installedVersion ? (
-                                <span className="text-[11px] tabular-nums text-muted-foreground/70">
-                                  v{res.installedVersion}
-                                </span>
-                              ) : res.plugin?.version ? (
-                                <span className="text-[11px] tabular-nums text-muted-foreground/70">
-                                  v{res.plugin.version}
-                                </span>
-                              ) : null}
                             </div>
                             <p className="mt-0.5 truncate text-xs leading-relaxed text-muted-foreground">
-                              {res.unavailable === "missing"
-                                ? t("plugins.bundle_member_missing_desc")
-                                : res.unavailable === "minVersion"
-                                  ? t("plugins.bundle_member_min_version", {
-                                      version: res.member.minVersion ?? "",
-                                    })
-                                  : res.unavailable === "notInstallable"
-                                    ? t("plugins.bundle_member_not_installable_desc")
-                                    : res.plugin?.description || res.member.id}
+                              {reasonDesc}
                             </p>
                           </div>
                         </div>
@@ -2229,13 +2141,9 @@ export function PluginsSettings() {
                         onClick={(event) => event.stopPropagation()}
                         onKeyDown={(event) => event.stopPropagation()}
                       >
-                        {res.unavailable === "missing" ? (
+                        {res.unavailable ? (
                           <span className="text-xs text-muted-foreground">
-                            {t("plugins.bundle_member_unavailable")}
-                          </span>
-                        ) : res.unavailable ? (
-                          <span className="text-xs text-muted-foreground">
-                            {t("plugins.market_unavailable")}
+                            {t(reasonLabel)}
                           </span>
                         ) : res.installable ? (
                           <Button
@@ -3241,9 +3149,7 @@ export function PluginsSettings() {
               <AlertDialog.Body>
                 <div className="space-y-3 text-sm text-muted-foreground">
                   <p className="text-xs leading-relaxed">
-                    {pendingBundleInstall?.bundle.default
-                      ? t("plugins.bundle_install_confirm_intro_default")
-                      : t("plugins.bundle_install_confirm_intro")}
+                    {t("plugins.bundle_install_confirm_intro")}
                   </p>
                   <div className="max-h-[38vh] overflow-y-auto rounded-xl border border-border/50 bg-card/40">
                     <ul className="divide-y divide-border/40">
@@ -3267,7 +3173,7 @@ export function PluginsSettings() {
                           .join("、");
                         return (
                           <li
-                            key={res.member.id}
+                            key={bundleMemberKey(res)}
                             className="px-3.5 py-2.5"
                           >
                             <div className="text-xs font-medium text-foreground">

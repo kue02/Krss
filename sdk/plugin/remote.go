@@ -237,6 +237,21 @@ func (c *RemoteClient) ServePublic(ctx context.Context, req PublicHTTPRequest) (
 	return out.PublicHTTPResponse, nil
 }
 
+// ServeAPI 调插件进程的 POST /api（需鉴权的对外 API 请求），超时由调用方 ctx 控制。
+func (c *RemoteClient) ServeAPI(ctx context.Context, req APIHTTPRequest) (APIHTTPResponse, error) {
+	var out struct {
+		APIHTTPResponse
+		Error string `json:"error,omitempty"`
+	}
+	if err := c.do(ctx, http.MethodPost, RouteAPI, req, &out); err != nil {
+		return APIHTTPResponse{}, err
+	}
+	if out.Error != "" {
+		return APIHTTPResponse{}, errors.New(out.Error)
+	}
+	return out.APIHTTPResponse, nil
+}
+
 // metaResponse 与 sdk 的 /meta 响应对齐（字段名以 sdk/serve.go 为准）。
 type metaResponse struct {
 	ID               string             `json:"id"`
@@ -267,6 +282,8 @@ type metaResponse struct {
 	SearchProviders []SearchProviderInfo `json:"searchProviders,omitempty"`
 	// CommentProviders 评论来源清单（comments.provider 扩展点）。
 	CommentProviders []CommentProviderInfo `json:"commentProviders,omitempty"`
+	// APIRoutes 插件声明的需鉴权 API 路由前缀（manifest 的 apiRoutes）。
+	APIRoutes []APIRoute `json:"apiRoutes,omitempty"`
 	// I18n 插件自报的字典（K0 · F1）；宿主 manifest 里有则以 manifest 为准。
 	I18n map[string]map[string]string `json:"i18n,omitempty"`
 	// RemoteAccess 插件实现了 RemoteAccessProvider（/meta.capabilities 含 "remote-access"）。
@@ -471,6 +488,10 @@ type remotePlugin struct {
 	manifestEvents []string
 	// manifestPublicRoutes 是 manifest 里声明的匿名公开路由前缀（宿主信任边界，以磁盘为准）。
 	manifestPublicRoutes []PublicRoute
+	// manifestAPIRoutes 是 manifest 里声明的需鉴权 API 路由前缀（宿主信任边界，以磁盘为准）。
+	manifestAPIRoutes []APIRoute
+	// manifestBadges 是 manifest 里声明的通用订阅图标角标（SDK 0.1.9，以磁盘为准）。
+	manifestBadges []FeedBadgeSpec
 	// manifestDependencies 是 manifest 里声明的插件依赖（宿主信任边界，以磁盘为准）。
 	manifestDependencies []PluginDependency
 }
@@ -537,9 +558,26 @@ func (p *remotePlugin) WithDependencies(deps []PluginDependency) *remotePlugin {
 	return p
 }
 
+// WithBadges 把 manifest 里声明的通用订阅图标角标挂到适配器上。
+func (p *remotePlugin) WithBadges(badges []FeedBadgeSpec) *remotePlugin {
+	p.manifestBadges = append([]FeedBadgeSpec(nil), badges...)
+	return p
+}
+
 // ServePublic 实现 PublicHTTPProvider：把宿主转发来的匿名公开请求送给插件进程的 /public。
 func (p *remotePlugin) ServePublic(ctx context.Context, req PublicHTTPRequest) (PublicHTTPResponse, error) {
 	return p.client.ServePublic(ctx, req)
+}
+
+// WithAPIRoutes 把 manifest 里声明的需鉴权 API 路由前缀挂到适配器上（宿主信任边界，以磁盘为准）。
+func (p *remotePlugin) WithAPIRoutes(routes []APIRoute) *remotePlugin {
+	p.manifestAPIRoutes = append([]APIRoute(nil), routes...)
+	return p
+}
+
+// ServeAPI 实现 APIHTTPProvider：把宿主转发来的 API 请求送给插件进程的 /api。
+func (p *remotePlugin) ServeAPI(ctx context.Context, req APIHTTPRequest) (APIHTTPResponse, error) {
+	return p.client.ServeAPI(ctx, req)
 }
 
 // ReportsCapability 实现 CapabilityReporter：转达插件 /meta.capabilities 的自报结果。
@@ -587,8 +625,10 @@ func (p *remotePlugin) Meta() Meta {
 		I18n:            i18n,
 		Title:           p.manifestTitle,
 		PublicRoutes:    p.manifestPublicRoutes,
+		APIRoutes:       p.manifestAPIRoutes,
 		Events:          p.manifestEvents,
 		Dependencies:    p.manifestDependencies,
+		Badges:          p.manifestBadges,
 	}
 }
 
@@ -723,6 +763,34 @@ func (p *remotePlugin) FeedIconWithBadge(ctx context.Context, feed model.Feed) (
 	return FeedIconResult{Icon: out.Icon, BadgeIcon: out.BadgeIcon}, nil
 }
 
+// FeedBadges 实现 FeedBadgeProvider：把「这条订阅命中哪些 manifest.badges 徽标及其动态内容」转给插件进程。
+// 旧版插件没有 feed-badges 能力时直接返回空列表，不发 RPC。
+func (p *remotePlugin) FeedBadges(ctx context.Context, feed model.FeedBadgeContext) ([]FeedBadgeHit, error) {
+	if !p.hasCapability("feed-badges") {
+		return nil, nil
+	}
+	var out struct {
+		Badges []FeedBadgeHit `json:"badges"`
+		// 兼容旧 SDK 返回的 badgeIds：只有新版返回 badges 为空时才回落，防止混装老插件进程时丢徽标。
+		BadgeIDs []string `json:"badgeIds"`
+		Error    string   `json:"error"`
+	}
+	if err := p.client.do(ctx, http.MethodPost, RouteFeedBadges, map[string]any{"feed": feed}, &out); err != nil {
+		return nil, err
+	}
+	if out.Error != "" {
+		return nil, errors.New(out.Error)
+	}
+	if len(out.Badges) == 0 && len(out.BadgeIDs) > 0 {
+		hits := make([]FeedBadgeHit, 0, len(out.BadgeIDs))
+		for _, id := range out.BadgeIDs {
+			hits = append(hits, FeedBadgeHit{ID: id})
+		}
+		return hits, nil
+	}
+	return out.Badges, nil
+}
+
 // MatchReadability 实现 ReadabilityExtractor：命中判定走插件进程（未声明能力直接 false，不发 RPC）。
 func (p *remotePlugin) MatchReadability(ctx context.Context, u *url.URL) bool {
 	if !p.hasCapability("readability") {
@@ -849,6 +917,24 @@ func AttachEvents(p Plugin, events []string) Plugin {
 func AttachPublicRoutes(p Plugin, routes []PublicRoute) Plugin {
 	if remote, ok := p.(*remotePlugin); ok {
 		return remote.WithPublicRoutes(routes)
+	}
+	return p
+}
+
+// AttachAPIRoutes 给外部插件适配器挂上 manifest 里声明的需鉴权 API 路由前缀（宿主信任边界，以磁盘为准）。
+// 非外部插件原样返回，不影响。
+func AttachAPIRoutes(p Plugin, routes []APIRoute) Plugin {
+	if remote, ok := p.(*remotePlugin); ok {
+		return remote.WithAPIRoutes(routes)
+	}
+	return p
+}
+
+// AttachBadges 给外部插件适配器挂上 manifest 里声明的通用订阅图标角标（宿主信任边界以磁盘为准）。
+// 非外部插件原样返回，不影响。
+func AttachBadges(p Plugin, badges []FeedBadgeSpec) Plugin {
+	if remote, ok := p.(*remotePlugin); ok {
+		return remote.WithBadges(badges)
 	}
 	return p
 }

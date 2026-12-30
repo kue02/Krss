@@ -166,8 +166,6 @@ func writeServiceError(c echo.Context, err error) error {
 		return c.JSON(http.StatusBadGateway, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginBundleNotFound), errors.Is(err, service.ErrPluginBundleRecordNotFound):
 		return c.JSON(http.StatusNotFound, errorResponse{Error: err.Error()})
-	case errors.Is(err, service.ErrPluginBundleAutoEnableFailed):
-		return c.JSON(http.StatusConflict, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginMarketUnavailable):
 		return c.JSON(http.StatusBadGateway, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginActionNotTestable):

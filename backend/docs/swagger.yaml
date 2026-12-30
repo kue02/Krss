@@ -697,6 +697,11 @@ definitions:
         type: boolean
       autoTranslate:
         type: boolean
+      badgeStates:
+        additionalProperties:
+          $ref: '#/definitions/model.FeedBadgeState'
+        description: BadgeStates 动态徽标状态（迁移 92）：动态文案 / 版本 / 最近变化时间；前端按 changedAt 排序与判断消费。
+        type: object
       createdAt:
         type: string
       description:
@@ -707,6 +712,10 @@ definitions:
         type: string
       folderId:
         type: string
+      iconBadgeOverrides:
+        allOf:
+        - $ref: '#/definitions/model.FeedIconBadgeOverrides'
+        description: IconBadgeOverrides 订阅级「订阅图标角标」覆盖（迁移 91）；缺省 = 全部跟随全局。
       iconBadgePath:
         type: string
       iconPath:
@@ -721,6 +730,12 @@ definitions:
       mcpConfig:
         items:
           type: integer
+        type: array
+      pluginBadges:
+        description: PluginBadges 通用 FeedBadgeProvider 插件给这条订阅命中的徽标键（"<pluginId>:<badgeId>"，迁移
+          91）。
+        items:
+          type: string
         type: array
       proxyConfig:
         allOf:
@@ -1539,15 +1554,6 @@ definitions:
       id:
         type: string
     type: object
-  internal_handler.pluginBundleMemberInstallRequest:
-    properties:
-      bundleId:
-        type: string
-      id:
-        type: string
-      version:
-        type: string
-    type: object
   internal_handler.pluginBundleRemoveResponse:
     properties:
       failed:
@@ -1569,6 +1575,11 @@ definitions:
       actions:
         items:
           $ref: '#/definitions/plugin.ActionMeta'
+        type: array
+      badges:
+        description: Badges 通用订阅图标角标声明（manifest "badges" 段）：设置页统一列表据此列出插件徽标。
+        items:
+          $ref: '#/definitions/plugin.FeedBadgeSpec'
         type: array
       builtin:
         type: boolean
@@ -1762,6 +1773,11 @@ definitions:
   internal_handler.pluginMarketInstallRequest:
     properties:
       id:
+        type: string
+      source:
+        description: |-
+          Source 可选：来源 registry 基地址；非空时只从该源定位 id，tier 按官方源匹配实时判定。
+          留空保持旧行为：在市场清单里按 id 查找。
         type: string
       version:
         type: string
@@ -2377,6 +2393,13 @@ definitions:
       folderId:
         type: string
     type: object
+  internal_handler.updateFeedIconBadgeOverridesRequest:
+    properties:
+      overrides:
+        items:
+          type: integer
+        type: array
+    type: object
   internal_handler.updateFeedRequest:
     properties:
       folderId:
@@ -2632,9 +2655,13 @@ definitions:
     type: object
   krss_backend_internal_service.BundleMember:
     properties:
-      id:
+      error:
         type: string
       minVersion:
+        type: string
+      plugin:
+        $ref: '#/definitions/krss_backend_internal_service.MarketItem'
+      url:
         type: string
     type: object
   krss_backend_internal_service.BundleMemberFailure:
@@ -2997,14 +3024,16 @@ definitions:
     properties:
       author:
         type: string
+      bundleId:
+        description: |-
+          BundleID 清单自报的插件包原始 id（命名空间化前）；命名空间后的 id 在 ID 字段。
+          审核清单按原始 BundleID 匹配，记录里也保留原始 id。
+        type: string
       bundleInstalled:
         description: BundleInstalled 本地已有这个插件包的安装记录（记录与来源解耦，来源失效仍保留）。
         type: boolean
       compatibility:
         $ref: '#/definitions/krss_backend_internal_service.PluginCompatibility'
-      default:
-        description: Default 内置默认插件包（随 Krss 版本内置、固定排最前、新实例自动装并自动启用）。
-        type: boolean
       description:
         type: string
       error:
@@ -3030,9 +3059,6 @@ definitions:
         type: boolean
       installedVersion:
         type: string
-      installing:
-        description: Installing 后台/批量安装进行中（界面显示安装中 x/y，并禁止重复触发）。
-        type: boolean
       kind:
         description: |-
           Kind 条目类型：plugin（缺省，省略不写）或 bundle（插件包）。
@@ -3054,7 +3080,7 @@ definitions:
         type: object
       plugins:
         description: |-
-          Plugins 插件包的成员引用（仅 kind=bundle）；只含插件 id 与可选 minVersion，
+          Plugins 插件包的成员引用（仅 kind=bundle）：成员是指向某个 registry 条目的链接，
           不含下载地址 / 权限 / 凭证，解析与安装都走成员插件自己的市场条目。
         items:
           $ref: '#/definitions/krss_backend_internal_service.BundleMember'
@@ -4010,6 +4036,28 @@ definitions:
         description: Signature base64url（无填充）的 ed25519 签名，64 字节。
         type: string
     type: object
+  model.FeedBadgeState:
+    properties:
+      changedAt:
+        type: string
+      description:
+        type: string
+      label:
+        type: string
+      revision:
+        type: string
+    type: object
+  model.FeedIconBadgeOverrides:
+    properties:
+      enabled:
+        type: boolean
+      scope:
+        type: string
+      visibility:
+        additionalProperties:
+          type: string
+        type: object
+    type: object
   model.FilterCondition:
     properties:
       field:
@@ -4539,6 +4587,19 @@ definitions:
       filename:
         type: string
       mime:
+        type: string
+    type: object
+  plugin.FeedBadgeSpec:
+    properties:
+      description:
+        type: string
+      icon:
+        type: string
+      id:
+        type: string
+      label:
+        type: string
+      lifecycle:
         type: string
     type: object
   plugin.Field:
@@ -5988,6 +6049,41 @@ paths:
       summary: Update feed AI overrides
       tags:
       - feeds
+  /api/feeds/{id}/icon-badge-overrides:
+    patch:
+      consumes:
+      - application/json
+      description: 'Set or clear per-feed overrides (enabled / scope / per-badge visibility)
+        for the feed icon badge stack. Send overrides: null to follow global settings
+        again.'
+      parameters:
+      - description: Feed ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 'Icon badge overrides (overrides: null clears)'
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.updateFeedIconBadgeOverridesRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.feedResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Update feed icon badge overrides
+      tags:
+      - feeds
   /api/feeds/{id}/mcp-config:
     patch:
       consumes:
@@ -7298,40 +7394,6 @@ paths:
       summary: 移除导入的插件包（?url=）
       tags:
       - plugins
-  /api/plugins/market/bundles/install:
-    post:
-      consumes:
-      - application/json
-      description: 只允许官方内置默认插件包成员；安装后按默认包口径自动授权并启用，不弹逐插件权限确认。
-      parameters:
-      - description: 默认包 id、成员插件 id 与版本
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/internal_handler.pluginBundleMemberInstallRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/internal_handler.pluginCatalogResponse'
-        "400":
-          description: 参数不合法或不是默认包成员
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-        "404":
-          description: 市场里没有这个插件
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-        "409":
-          description: 自动启用失败
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-      summary: 安装 / 更新默认插件包成员并自动启用
-      tags:
-      - plugins
   /api/plugins/market/bundles/installed:
     delete:
       description: 默认只移除本地安装记录、保留已装插件；uninstallMembers=true 时一并逐个卸载包内已装插件成员（单个失败不阻断）。
@@ -7418,10 +7480,10 @@ paths:
       consumes:
       - application/json
       description: |-
-        服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；非官方（community / local）来源不要求官方公钥签名，但仍校验 sha256。更新时先归档旧目录、失败回滚，插件数据与设置保留。
-        包内 manifest.id 必须与索引 id 一致，否则拒绝并清理。
+        服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘；非官方（community / local）来源不要求官方公钥签名，但仍校验 sha256。更新时先归档旧目录、失败回滚，插件数据与设置保留。
+        包内 manifest.id 必须与索引 id 一致，否则拒绝并清理；可选 source 指定来源 registry 地址，跨仓库成员安装带其解析出的来源。
       parameters:
-      - description: 插件 id 与版本（version 留空 = 最新）
+      - description: 插件 id、版本（version 留空 = 最新）与可选来源 source
         in: body
         name: body
         required: true

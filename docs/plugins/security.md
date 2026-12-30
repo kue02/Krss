@@ -164,6 +164,17 @@
 - **响应头**：与包内图标一致——`X-Content-Type-Options: nosniff`、`Cache-Control: no-cache`；SVG 额外挂 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`，防止直接打开 SVG 文档时跑脚本 / 偷登录态。
 - **失败口径**：未配置地址、拉取失败、类型 / 大小不合规一律 404，前端回落统一默认图标，不阻断插件安装或市场展示。
 
+### 2.8 插件包成员 registry 拉取
+
+插件包成员以 `registry.json 地址#插件 id` 链接形态声明，宿主解析成员时按链接指向的 registry 基地址拉取清单，跨仓库（官方包引用第三方、第三方包引用官方）互相引用，不按当前市场清单猜来源。
+
+- **Scheme / 形态**：成员链接必须是 http(s) 地址且带非空 fragment；`#` 后为插件 id。旧的裸 `{id}` 成员形态在清单解析时直接判非法，不回退到本地清单猜测。
+- **SSRF 防护**：与 §2.7 同一套主机守卫——出网前校验目标地址，拒绝回环 / 私网 / ULA / 链路本地 / 保留段；每条重定向逐跳复核；拨号阶段复用 `GuardedDialContext` 校验后 IP 直连，堵住 DNS rebinding 窗口。
+- **资源上限**：单次超时 ≤12 秒；响应体上限 4MB；同轮同 registry 复用结果。
+- **缓存**：成功结果缓存 5 分钟，失败结果短缓存 2 分钟。
+- **失败口径**：单个成员 registry 拉取失败、条目不存在只标记该成员 `plugin=null,error=...`，不影响同包其它成员，也不阻断市场展示；解析结果只用于响应，不写入本地安装快照。
+- **来源感知安装**：`POST /api/plugins/market/install` 带可选 `source`（base registry URL）时，只从该 registry 定位条目；tier 仅当基地址精确命中第一个官方 registry 源时按 official 处理，其余按 community（豁免签名、仍校验 sha256）。
+
 ## 3. OS 级沙箱现状
 
 | 方案 | 现状 | 本批决定 |

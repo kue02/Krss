@@ -47,10 +47,6 @@ const (
 // bundleIDPattern 插件包自身 id（与插件 id 规则一致，用于展示与排障）。
 var bundleIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// bundleMemberIDPattern 成员插件 id：允许社区插件 `owner/repo` 形式，仍拒绝空段、
-// 前导斜杠与 `..` 路径穿越。
-var bundleMemberIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)?$`)
-
 type importedBundleCacheEntry struct {
 	item    MarketItem
 	fetched time.Time
@@ -58,6 +54,8 @@ type importedBundleCacheEntry struct {
 }
 
 // normalizeBundleManifest 校验并清洗一份插件包清单（registry.bundles[] 与 bundle.json 同构）。
+// 成员必须是链接形态 {url, minVersion?}；旧的 {id} 形态直接判 ErrPluginBundleInvalid，
+// 不按 id 在当前市场清单里猜来源。
 func normalizeBundleManifest(m bundleManifest) (bundleManifest, error) {
 	m.ID = strings.TrimSpace(m.ID)
 	m.Name = strings.TrimSpace(m.Name)
@@ -80,19 +78,17 @@ func normalizeBundleManifest(m bundleManifest) (bundleManifest, error) {
 	seen := make(map[string]bool, len(m.Plugins))
 	members := make([]BundleMember, 0, len(m.Plugins))
 	for _, raw := range m.Plugins {
-		id := strings.TrimSpace(raw.ID)
-		if id == "" || !bundleMemberIDPattern.MatchString(id) {
-			return bundleManifest{}, fmt.Errorf("%w: 成员插件 id %q 不合法", ErrPluginBundleInvalid, raw.ID)
+		base, fragment, err := memberFragmentID(raw.URL)
+		if err != nil {
+			return bundleManifest{}, err
 		}
-		if id == m.ID {
-			return bundleManifest{}, fmt.Errorf("%w: 插件包不能包含自己", ErrPluginBundleInvalid)
-		}
-		if seen[id] {
+		key := base + "#" + fragment
+		if seen[key] {
 			continue
 		}
-		seen[id] = true
+		seen[key] = true
 		members = append(members, BundleMember{
-			ID:         id,
+			URL:        raw.URL,
 			MinVersion: strings.TrimSpace(raw.MinVersion),
 		})
 	}
@@ -113,6 +109,7 @@ func parseBundleManifestBytes(raw []byte) (bundleManifest, error) {
 func bundleMarketItem(b bundleManifest, tier string) MarketItem {
 	return MarketItem{
 		ID:          b.ID,
+		BundleID:    b.ID,
 		Kind:        "bundle",
 		Name:        b.Name,
 		Description: b.Description,

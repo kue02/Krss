@@ -58,6 +58,45 @@ func (mr *MockpluginIconAssetProviderMockRecorder) PluginIconAsset(ctx, id any) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PluginIconAsset", reflect.TypeOf((*MockpluginIconAssetProvider)(nil).PluginIconAsset), ctx, id)
 }
 
+// MockpluginBadgeIconFileProvider is a mock of pluginBadgeIconFileProvider interface.
+type MockpluginBadgeIconFileProvider struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginBadgeIconFileProviderMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginBadgeIconFileProviderMockRecorder is the mock recorder for MockpluginBadgeIconFileProvider.
+type MockpluginBadgeIconFileProviderMockRecorder struct {
+	mock *MockpluginBadgeIconFileProvider
+}
+
+// NewMockpluginBadgeIconFileProvider creates a new mock instance.
+func NewMockpluginBadgeIconFileProvider(ctrl *gomock.Controller) *MockpluginBadgeIconFileProvider {
+	mock := &MockpluginBadgeIconFileProvider{ctrl: ctrl}
+	mock.recorder = &MockpluginBadgeIconFileProviderMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginBadgeIconFileProvider) EXPECT() *MockpluginBadgeIconFileProviderMockRecorder {
+	return m.recorder
+}
+
+// PluginBadgeIconFile mocks base method.
+func (m *MockpluginBadgeIconFileProvider) PluginBadgeIconFile(id, badgeID string) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PluginBadgeIconFile", id, badgeID)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PluginBadgeIconFile indicates an expected call of PluginBadgeIconFile.
+func (mr *MockpluginBadgeIconFileProviderMockRecorder) PluginBadgeIconFile(id, badgeID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PluginBadgeIconFile", reflect.TypeOf((*MockpluginBadgeIconFileProvider)(nil).PluginBadgeIconFile), id, badgeID)
+}
+
 // MockpluginMarketIconProvider is a mock of pluginMarketIconProvider interface.
 type MockpluginMarketIconProvider struct {
 	ctrl     *gomock.Controller
@@ -344,6 +383,45 @@ func (m *MockpluginCredentialAccountWriter) SetPluginCredentialAccount(ctx conte
 func (mr *MockpluginCredentialAccountWriterMockRecorder) SetPluginCredentialAccount(ctx, pluginID, site, accountID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetPluginCredentialAccount", reflect.TypeOf((*MockpluginCredentialAccountWriter)(nil).SetPluginCredentialAccount), ctx, pluginID, site, accountID)
+}
+
+// MockpluginDiagnosticsProvider is a mock of pluginDiagnosticsProvider interface.
+type MockpluginDiagnosticsProvider struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginDiagnosticsProviderMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginDiagnosticsProviderMockRecorder is the mock recorder for MockpluginDiagnosticsProvider.
+type MockpluginDiagnosticsProviderMockRecorder struct {
+	mock *MockpluginDiagnosticsProvider
+}
+
+// NewMockpluginDiagnosticsProvider creates a new mock instance.
+func NewMockpluginDiagnosticsProvider(ctrl *gomock.Controller) *MockpluginDiagnosticsProvider {
+	mock := &MockpluginDiagnosticsProvider{ctrl: ctrl}
+	mock.recorder = &MockpluginDiagnosticsProviderMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginDiagnosticsProvider) EXPECT() *MockpluginDiagnosticsProviderMockRecorder {
+	return m.recorder
+}
+
+// PluginDiagnostics mocks base method.
+func (m *MockpluginDiagnosticsProvider) PluginDiagnostics(ctx context.Context, id string) (*service.PluginDiagnostics, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PluginDiagnostics", ctx, id)
+	ret0, _ := ret[0].(*service.PluginDiagnostics)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PluginDiagnostics indicates an expected call of PluginDiagnostics.
+func (mr *MockpluginDiagnosticsProviderMockRecorder) PluginDiagnostics(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PluginDiagnostics", reflect.TypeOf((*MockpluginDiagnosticsProvider)(nil).PluginDiagnostics), ctx, id)
 }
 
 // MockpluginNetRequester is a mock of pluginNetRequester interface.
@@ -691,6 +769,21 @@ func (mr *MockpluginMarketMockRecorder) InstallFromMarket(ctx, id, version any) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InstallFromMarket", reflect.TypeOf((*MockpluginMarket)(nil).InstallFromMarket), ctx, id, version)
 }
 
+// InstallFromMarketSource mocks base method.
+func (m *MockpluginMarket) InstallFromMarketSource(ctx context.Context, id, version, source string) ([]plugin.CatalogItem, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InstallFromMarketSource", ctx, id, version, source)
+	ret0, _ := ret[0].([]plugin.CatalogItem)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// InstallFromMarketSource indicates an expected call of InstallFromMarketSource.
+func (mr *MockpluginMarketMockRecorder) InstallFromMarketSource(ctx, id, version, source any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InstallFromMarketSource", reflect.TypeOf((*MockpluginMarket)(nil).InstallFromMarketSource), ctx, id, version, source)
+}
+
 // Market mocks base method.
 func (m *MockpluginMarket) Market(ctx context.Context) ([]service.MarketItem, error) {
 	m.ctrl.T.Helper()
@@ -812,21 +905,6 @@ func (m *MockpluginBundleManager) ImportBundle(ctx context.Context, rawURL strin
 func (mr *MockpluginBundleManagerMockRecorder) ImportBundle(ctx, rawURL any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ImportBundle", reflect.TypeOf((*MockpluginBundleManager)(nil).ImportBundle), ctx, rawURL)
-}
-
-// InstallDefaultBundleMember mocks base method.
-func (m *MockpluginBundleManager) InstallDefaultBundleMember(ctx context.Context, bundleID, pluginID, version string) ([]plugin.CatalogItem, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "InstallDefaultBundleMember", ctx, bundleID, pluginID, version)
-	ret0, _ := ret[0].([]plugin.CatalogItem)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// InstallDefaultBundleMember indicates an expected call of InstallDefaultBundleMember.
-func (mr *MockpluginBundleManagerMockRecorder) InstallDefaultBundleMember(ctx, bundleID, pluginID, version any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InstallDefaultBundleMember", reflect.TypeOf((*MockpluginBundleManager)(nil).InstallDefaultBundleMember), ctx, bundleID, pluginID, version)
 }
 
 // RemoveImportedBundle mocks base method.

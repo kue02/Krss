@@ -134,14 +134,12 @@ type pluginService struct {
 	importedCache map[string]importedBundleCacheEntry
 	// bundlesMu 保护 plugins.bundles 设置（已安装插件包记录）的读改写。
 	bundlesMu sync.Mutex
-	// defaultBundleMu 防止默认插件包首启 / 重试补装并发执行。
-	defaultBundleMu sync.Mutex
-	// bundleStateMu 保护 bundleInstalling：后台默认包安装中状态（界面据此显示安装中 x/y）。
-	bundleStateMu    sync.Mutex
-	bundleInstalling map[string]bool
 	// communityMu 保护 communityCache：GitHub topic 社区发现（含 bundle.json 探测）的短缓存。
 	communityMu    sync.Mutex
 	communityCache map[string]communityCacheEntry
+	// memberRegistryMu 保护 memberRegistryCache：成员链接指向的来源 registry 解析缓存。
+	memberRegistryMu    sync.Mutex
+	memberRegistryCache map[string]memberRegistryCacheEntry
 	// sites 站点共享凭证（契约 v2）：插件按 manifest.credentialSites 声明要读哪些站点。
 	// nil = 没装（该部署不返回站点凭证）。
 	sites SiteCredentialService

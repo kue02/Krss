@@ -75,6 +75,10 @@ var (
 	ErrPluginPublicHTTPUnsupported = errors.New("插件未实现公开只读路由")
 	// ErrPluginPublicHTTPResponseTooLarge 公开路由响应体超过宿主上限（4MiB）。
 	ErrPluginPublicHTTPResponseTooLarge = errors.New("插件公开路由响应过大")
+	// ErrPluginAPIHTTPUnsupported 插件声明了 apiRoutes 却没实现 APIHTTPProvider。
+	ErrPluginAPIHTTPUnsupported = errors.New("插件未实现需鉴权 API 路由")
+	// ErrPluginAPIHTTPResponseTooLarge 需鉴权 API 路由响应体超过宿主上限（16MiB）。
+	ErrPluginAPIHTTPResponseTooLarge = errors.New("插件 API 路由响应过大")
 	// ErrPluginHostDataUnavailable 宿主只读数据 API 未装配（部署未接数据服务）。
 	ErrPluginHostDataUnavailable = errors.New("插件宿主数据接口不可用")
 	// ErrPluginHostDataRecommendUnavailable 推荐服务未装配（recommended 视图明确 503，不兜底空列表）。

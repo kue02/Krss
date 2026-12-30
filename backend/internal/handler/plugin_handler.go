@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +30,9 @@ type PluginHandler struct {
 	// publicLimiter 匿名公开路由限流器（所有声明 publicRoutes 的插件共用一套通用限流）。
 	publicLimiter     *pluginPublicRateLimiter
 	publicLimiterOnce sync.Once
+	// apiLimiter 需鉴权 API 路由限流器（所有声明 apiRoutes 的插件共用一套通用限流）。
+	apiLimiter     *pluginPublicRateLimiter
+	apiLimiterOnce sync.Once
 }
 
 func NewPluginHandler(svc service.PluginService) *PluginHandler {
@@ -41,6 +46,15 @@ func (h *PluginHandler) publicRateLimiter() *pluginPublicRateLimiter {
 		}
 	})
 	return h.publicLimiter
+}
+
+func (h *PluginHandler) apiRateLimiter() *pluginPublicRateLimiter {
+	h.apiLimiterOnce.Do(func() {
+		if h.apiLimiter == nil {
+			h.apiLimiter = newPluginAPIRateLimiter()
+		}
+	})
+	return h.apiLimiter
 }
 
 // DataTokenResolver 把「插件进程 token → 插件 id」的解析能力交给认证中间件（56-32 单库数据通道）。
@@ -88,12 +102,12 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/market/mirrors", h.MarketMirrors)
 	g.PUT("/plugins/market/mirrors", h.MarketMirrors)
 	g.POST("/plugins/market/install", h.InstallFromMarket)
-	// 插件包：导入链接（记住后留在发现列表）与移除导入；安装记录 / 移除记录 / 默认包成员安装。
+	// （已移除）POST /plugins/market/bundles/install：默认包成员专用自动授权启用链路。
+	// 插件包：导入链接（记住后留在发现列表）与移除导入；安装记录 / 移除记录。
 	g.POST("/plugins/market/bundles/import", h.ImportBundle)
 	g.DELETE("/plugins/market/bundles/imported", h.RemoveImportedBundle)
 	g.POST("/plugins/market/bundles/installed", h.AddInstalledBundle)
 	g.DELETE("/plugins/market/bundles/installed", h.RemoveInstalledBundle)
-	g.POST("/plugins/market/bundles/install", h.InstallDefaultBundleMember)
 	g.PATCH("/plugins/:id", h.SetEnabled)
 	g.DELETE("/plugins/:id", h.Uninstall)
 	g.GET("/plugins/:id/settings", h.GetSettings)
@@ -116,10 +130,14 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/:id/host/folders", h.PluginHostFolders)
 	g.GET("/plugins/:id/host/filters", h.PluginHostFilters)
 	g.GET("/plugins/:id/host/entries", h.PluginHostEntries)
+	g.GET("/plugins/:id/host/stats", h.PluginHostStats)
+	g.GET("/plugins/:id/host/entry-ids", h.PluginHostEntryIDs)
 	// 站点凭证（插件 token 域，复用站点共享凭证层）：GET 读声明站点字段，PUT 写字段。
 	g.GET("/plugins/:id/host/credentials", h.PluginHostCredentials)
 	g.PUT("/plugins/:id/host/credentials", h.PluginHostSaveCredentials)
 	// 通用宿主写 API（插件 token 域）：条目状态 / 订阅 / 文件夹 / 规则，按权限门执行。
+	g.POST("/plugins/:id/host/entries/state", h.PluginHostEntryBulkState)
+	g.POST("/plugins/:id/host/entries/mark-all-read", h.PluginHostEntryMarkAllRead)
 	g.POST("/plugins/:id/host/entries/:entryId/read", h.PluginHostEntryMarkRead)
 	g.POST("/plugins/:id/host/entries/:entryId/starred", h.PluginHostEntryMarkStarred)
 	g.POST("/plugins/:id/host/feeds", h.PluginHostCreateFeed)
@@ -178,6 +196,7 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 // 不能带 Authorization 头。只暴露图标字节，不暴露插件数据 / 设置 / 动作。
 func (h *PluginHandler) RegisterPublicRoutes(g *echo.Group) {
 	g.GET("/plugin-icons/:id", h.GetPluginIcon)
+	g.GET("/plugin-icons/:id/badges/:badge", h.GetPluginBadgeIcon)
 }
 
 type pluginIconAssetProvider interface {
@@ -193,6 +212,53 @@ func pluginIconHeaders(contentType string, h *echo.Response) {
 		// 用 CSP 禁掉脚本 / 外链，避免恶意插件借图标页偷宿主登录态。
 		h.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
 	}
+}
+
+type pluginBadgeIconFileProvider interface {
+	PluginBadgeIconFile(id, badgeID string) (string, error)
+}
+
+var pluginIconTypes = map[string]string{
+	".svg":  "image/svg+xml",
+	".png":  "image/png",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".webp": "image/webp",
+	".gif":  "image/gif",
+	".ico":  "image/x-icon",
+	".avif": "image/avif",
+}
+
+// GetPluginBadgeIcon 通用订阅图标角标（manifest.badges[].icon）的公开只读图标资源。
+func (h *PluginHandler) GetPluginBadgeIcon(c echo.Context) error {
+	provider, ok := h.service.(pluginBadgeIconFileProvider)
+	if !ok {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	return servePluginIconFile(c, func() (string, error) {
+		return provider.PluginBadgeIconFile(c.Param("id"), c.Param("badge"))
+	})
+}
+
+func servePluginIconFile(c echo.Context, resolve func() (string, error)) error {
+	path, err := resolve()
+	if err != nil {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 2<<20 {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	contentType, ok := pluginIconTypes[strings.ToLower(filepath.Ext(path))]
+	if !ok {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	pluginIconHeaders(contentType, c.Response())
+	return c.Blob(http.StatusOK, contentType, data)
 }
 
 func (h *PluginHandler) GetPluginIcon(c echo.Context) error {
@@ -275,6 +341,8 @@ type pluginCatalogItem struct {
 	Permissions []string `json:"permissions,omitempty"`
 	// Sync 同步源通用订阅能力声明（manifest "sync" 段）：订阅写操作、额外字段、文件夹约束、新增路由。
 	Sync *plugin.SyncCapabilities `json:"sync,omitempty"`
+	// Badges 通用订阅图标角标声明（manifest "badges" 段）：设置页统一列表据此列出插件徽标。
+	Badges []plugin.FeedBadgeSpec `json:"badges,omitempty"`
 	// Size 外部插件目录静态占用（字节，不含 .home / tmp / 日志 / socket）；内置插件缺省。
 	Size int64 `json:"size,omitempty"`
 	// SDKVersion / MinHostVersion 插件声明的 SDK 与最低宿主版本要求（缺省 = 不限）。
@@ -311,6 +379,7 @@ func toCatalogItems(items []plugin.CatalogItem) []pluginCatalogItem {
 			Settings:        item.Settings,
 			Permissions:     item.Permissions,
 			Sync:            item.Sync,
+			Badges:          item.Badges,
 			SDKVersion:      item.SDKVersion,
 			MinHostVersion:  item.MinHostVersion,
 			Compatibility:   service.CheckPluginCompatibility(item.SDKVersion, item.MinHostVersion),
@@ -1617,11 +1686,12 @@ func validUIAssetPath(subpath string) bool {
 	return !strings.ContainsAny(decoded, "\\\x00")
 }
 
-// pluginMarket 只由真实现（pluginService）提供：浏览 / 搜索 / 安装官方市场插件。
+// pluginMarket 只由真实现（pluginService）提供：浏览 / 搜索 / 安装市场插件。
 type pluginMarket interface {
 	Market(ctx context.Context) ([]service.MarketItem, error)
 	SearchMarket(ctx context.Context, query string) ([]service.MarketItem, error)
 	InstallFromMarket(ctx context.Context, id, version string) ([]plugin.CatalogItem, error)
+	InstallFromMarketSource(ctx context.Context, id, version, source string) ([]plugin.CatalogItem, error)
 }
 
 type pluginMarketResponse struct {
@@ -1633,13 +1703,12 @@ type pluginReadme interface {
 	FetchPluginReadme(ctx context.Context, rawURL string) (string, error)
 }
 
-// pluginBundleManager 只由真实现提供：插件包链接导入 / 已安装记录 / 默认包成员安装（测试或精简部署可缺省）。
+// pluginBundleManager 只由真实现提供：插件包链接导入 / 已安装记录（测试或精简部署可缺省）。
 type pluginBundleManager interface {
 	ImportBundle(ctx context.Context, rawURL string) (service.MarketItem, error)
 	RemoveImportedBundle(ctx context.Context, rawURL string) error
 	AddInstalledBundle(ctx context.Context, id string) (service.MarketItem, error)
 	RemoveInstalledBundle(ctx context.Context, id string, uninstallMembers bool) (service.BundleRemoveResult, error)
-	InstallDefaultBundleMember(ctx context.Context, bundleID, pluginID, version string) ([]plugin.CatalogItem, error)
 }
 
 type pluginBundleImportRequest struct {
@@ -1657,12 +1726,6 @@ type pluginBundleInstalledRequest struct {
 type pluginBundleRemoveResponse struct {
 	Plugins []pluginCatalogItem           `json:"plugins"`
 	Failed  []service.BundleMemberFailure `json:"failed,omitempty"`
-}
-
-type pluginBundleMemberInstallRequest struct {
-	BundleID string `json:"bundleId"`
-	ID       string `json:"id"`
-	Version  string `json:"version"`
 }
 
 // ImportBundle godoc
@@ -1777,37 +1840,6 @@ func (h *PluginHandler) RemoveInstalledBundle(c echo.Context) error {
 	return c.JSON(http.StatusOK, pluginBundleRemoveResponse{Plugins: toCatalogItems(result.Plugins), Failed: result.Failed})
 }
 
-// InstallDefaultBundleMember godoc
-// @Summary 安装 / 更新默认插件包成员并自动启用
-// @Description 只允许官方内置默认插件包成员；安装后按默认包口径自动授权并启用，不弹逐插件权限确认。
-// @Tags plugins
-// @Accept json
-// @Produce json
-// @Param body body pluginBundleMemberInstallRequest true "默认包 id、成员插件 id 与版本"
-// @Success 200 {object} pluginCatalogResponse
-// @Failure 400 {object} errorResponse "参数不合法或不是默认包成员"
-// @Failure 404 {object} errorResponse "市场里没有这个插件"
-// @Failure 409 {object} errorResponse "自动启用失败"
-// @Router /api/plugins/market/bundles/install [post]
-func (h *PluginHandler) InstallDefaultBundleMember(c echo.Context) error {
-	m, ok := h.service.(pluginBundleManager)
-	if !ok {
-		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持安装插件包"})
-	}
-	var req pluginBundleMemberInstallRequest
-	if err := c.Bind(&req); err != nil {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "请求格式不正确"})
-	}
-	if strings.TrimSpace(req.BundleID) == "" || strings.TrimSpace(req.ID) == "" {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "缺少插件包 id 或插件 id"})
-	}
-	items, err := m.InstallDefaultBundleMember(c.Request().Context(), req.BundleID, req.ID, req.Version)
-	if err != nil {
-		return writeServiceError(c, err)
-	}
-	return c.JSON(http.StatusOK, pluginCatalogResponse{Plugins: toCatalogItems(items)})
-}
-
 type pluginReadmeResponse struct {
 	HTML string `json:"html"`
 }
@@ -1878,16 +1910,19 @@ func (h *PluginHandler) MarketReadme(c echo.Context) error {
 type pluginMarketInstallRequest struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
+	// Source 可选：来源 registry 基地址；非空时只从该源定位 id，tier 按官方源匹配实时判定。
+	// 留空保持旧行为：在市场清单里按 id 查找。
+	Source string `json:"source,omitempty"`
 }
 
 // InstallFromMarket godoc
 // @Summary 从插件市场安装或更新一个插件
-// @Description 服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；非官方（community / local）来源不要求官方公钥签名，但仍校验 sha256。更新时先归档旧目录、失败回滚，插件数据与设置保留。
-// @Description 包内 manifest.id 必须与索引 id 一致，否则拒绝并清理。
+// @Description 服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘；非官方（community / local）来源不要求官方公钥签名，但仍校验 sha256。更新时先归档旧目录、失败回滚，插件数据与设置保留。
+// @Description 包内 manifest.id 必须与索引 id 一致，否则拒绝并清理；可选 source 指定来源 registry 地址，跨仓库成员安装带其解析出的来源。
 // @Tags plugins
 // @Accept json
 // @Produce json
-// @Param body body pluginMarketInstallRequest true "插件 id 与版本（version 留空 = 最新）"
+// @Param body body pluginMarketInstallRequest true "插件 id、版本（version 留空 = 最新）与可选来源 source"
 // @Success 201 {object} pluginCatalogResponse
 // @Failure 400 {object} errorResponse "参数不合法 / 本机无该平台包"
 // @Failure 404 {object} errorResponse "市场里没有这个插件或版本"
@@ -1905,7 +1940,7 @@ func (h *PluginHandler) InstallFromMarket(c echo.Context) error {
 	if strings.TrimSpace(req.ID) == "" {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "缺少插件 id"})
 	}
-	items, err := m.InstallFromMarket(c.Request().Context(), req.ID, req.Version)
+	items, err := m.InstallFromMarketSource(c.Request().Context(), req.ID, req.Version, req.Source)
 	if err != nil {
 		logger.Error("plugin market install failed", "module", "handler", "action", "install", "resource", "plugin", "result", "failed", "id", req.ID, "error", err)
 		return writeServiceError(c, err)

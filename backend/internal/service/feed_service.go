@@ -68,6 +68,8 @@ type FeedService interface {
 	UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary TriStateBool, articleMode TriStateString, isR18, qualityAutoScore TriStateBool) (model.Feed, error)
 	// UpdateProxyOverride 单独设置某个订阅的代理覆盖（迁移 26）：跟随上级 / 走代理 / 直连
 	UpdateProxyOverride(ctx context.Context, id int64, update ProxyOverrideUpdate) (model.Feed, error)
+	// UpdateIconBadgeOverrides 单独设置某个订阅的订阅图标角标覆盖（迁移 91）：nil = 清除覆盖、全部跟随全局。
+	UpdateIconBadgeOverrides(ctx context.Context, id int64, overrides *model.FeedIconBadgeOverrides) (model.Feed, error)
 	// UpdateMCPConfig 改 MCP 订阅的取数配置（16-14 编辑模式）：连接/工具-资源/参数/映射/分页/标题/文件夹。
 	// 只允许 source_type='mcp' 的源；不立刻重拉（向导里预览门禁已经验过），下次刷新按新配置取。
 	UpdateMCPConfig(ctx context.Context, id int64, input MCPFeedAddInput) (model.Feed, error)
@@ -1208,6 +1210,24 @@ func (s *feedService) UpdateProxyOverride(ctx context.Context, id int64, update 
 	// 只记「档位 + 有没有单独指定」：地址与密码一律不进日志
 	logger.Info("feed proxy override updated", "module", "service", "action", "update", "resource", "proxy", "result", "ok", "feed_id", id, "mode", ProxyModeToString(mode), "custom_config", cfg.Usable())
 	publishFeedEvent(plugin.EventFeedUpdated, feed)
+	return feed, nil
+}
+
+// UpdateIconBadgeOverrides 写订阅级「订阅图标角标」覆盖（迁移 91）；只写本地列，不触发远端同步/重抓。
+func (s *feedService) UpdateIconBadgeOverrides(ctx context.Context, id int64, overrides *model.FeedIconBadgeOverrides) (model.Feed, error) {
+	feed, err := s.feeds.GetByID(ctx, id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return model.Feed{}, ErrNotFound
+		}
+		return model.Feed{}, fmt.Errorf("get feed: %w", err)
+	}
+	normalized := overrides.Normalize()
+	if err := s.feeds.UpdateIconBadgeOverrides(ctx, id, normalized); err != nil {
+		logger.Error("feed icon badge overrides update failed", "module", "service", "action", "update", "resource", "feed_badge_overrides", "result", "failed", "feed_id", id, "error", err)
+		return model.Feed{}, err
+	}
+	feed.IconBadgeOverrides = normalized
 	return feed, nil
 }
 

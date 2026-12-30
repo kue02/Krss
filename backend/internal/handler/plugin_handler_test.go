@@ -91,6 +91,51 @@ func TestPluginHandler_List(t *testing.T) {
 	require.True(t, resp.Plugins[0].Actions[0].Enabled)
 }
 
+// TestPluginHandler_ListCarriesBadges 通用角标声明必须随 /api/plugins 出参下发，
+// 否则设置页统一列表与订阅头像解析不到插件徽标的标签/图标（宿主只存命中 id 列表）。
+func TestPluginHandler_ListCarriesBadges(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	svc := mock.NewMockPluginService(ctrl)
+	svc.EXPECT().Catalog(gomock.Any()).Return([]plugin.CatalogItem{{
+		Meta: plugin.Meta{
+			ID:      "gh",
+			Name:    "GitHub",
+			Version: "1.0.0",
+			Badges: []plugin.FeedBadgeSpec{{
+				ID:          "repo",
+				Label:       "GitHub 仓库",
+				Description: "来自 GitHub 的仓库徽标",
+				Icon:        "badges/repo.svg",
+			}},
+		},
+	}}, nil)
+
+	h := handler.NewPluginHandler(svc)
+	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins", nil)
+	require.NoError(t, h.List(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp struct {
+		Plugins []struct {
+			Badges []struct {
+				ID          string `json:"id"`
+				Label       string `json:"label"`
+				Description string `json:"description"`
+				Icon        string `json:"icon"`
+			} `json:"badges"`
+		} `json:"plugins"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp.Plugins, 1)
+	require.Len(t, resp.Plugins[0].Badges, 1)
+	require.Equal(t, "repo", resp.Plugins[0].Badges[0].ID)
+	require.Equal(t, "GitHub 仓库", resp.Plugins[0].Badges[0].Label)
+	require.Equal(t, "来自 GitHub 的仓库徽标", resp.Plugins[0].Badges[0].Description)
+	require.Equal(t, "badges/repo.svg", resp.Plugins[0].Badges[0].Icon)
+}
+
 func TestPluginHandler_ListIncludesRequirementsAndCompatibility(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()

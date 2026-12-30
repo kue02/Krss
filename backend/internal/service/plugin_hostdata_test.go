@@ -24,7 +24,9 @@ type hostDataService interface {
 	PluginHostFeeds(ctx context.Context, pluginID string) ([]plugin.HostFeed, error)
 	PluginHostFolders(ctx context.Context, pluginID string) ([]plugin.HostFolder, error)
 	PluginHostFilters(ctx context.Context, pluginID string) ([]plugin.HostFilter, error)
-	PluginHostEntries(ctx context.Context, pluginID string, q plugin.HostEntriesQuery) ([]plugin.HostEntry, error)
+	PluginHostEntries(ctx context.Context, pluginID string, q plugin.HostEntriesQuery) (plugin.HostEntriesResponse, error)
+	PluginHostStats(ctx context.Context, pluginID string) (plugin.HostStats, error)
+	PluginHostEntryIDs(ctx context.Context, pluginID string, q plugin.HostEntryIDsQuery) ([]string, error)
 }
 
 type hostDataFixture struct {
@@ -113,9 +115,10 @@ func TestPluginHostData_PermissionGates(t *testing.T) {
 			gotParams = p
 			return nil, nil
 		})
-	entries, err := f.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{View: "article"})
+	f.entries.EXPECT().Count(gomock.Any(), gomock.Any()).Return(0, nil)
+	resp, err := f.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{View: "article"})
 	require.NoError(t, err)
-	require.Empty(t, entries)
+	require.Empty(t, resp.Entries)
 	require.NotNil(t, gotParams.ContentType)
 	require.Equal(t, "article", *gotParams.ContentType)
 
@@ -221,6 +224,7 @@ func TestPluginHostData_EntriesViewRecommendedAndContentGate(t *testing.T) {
 				require.Equal(t, 50, p.Limit)
 				return nil, nil
 			})
+		f.entries.EXPECT().Count(gomock.Any(), gomock.Any()).Return(0, nil)
 		_, err := f.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{View: view})
 		require.NoError(t, err)
 	}
@@ -232,8 +236,11 @@ func TestPluginHostData_EntriesViewRecommendedAndContentGate(t *testing.T) {
 		Author: hostStrPtr("作者"), PublishedAt: &pub,
 		Content: hostStrPtr("<p>原始正文</p>"), ReadableContent: hostStrPtr(longContent),
 	}}, nil)
-	got, err := f.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{View: "article", Limit: 3})
+	f.entries.EXPECT().Count(gomock.Any(), gomock.Any()).Return(1, nil)
+	resp, err := f.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{View: "article", Limit: 3})
 	require.NoError(t, err)
+	require.Equal(t, 1, resp.Total)
+	got := resp.Entries
 	require.Len(t, got, 1)
 	require.Equal(t, plugin.HostEntry{
 		ID: "9", FeedID: "2", FeedTitle: "源二", Title: "标题", URL: "https://e.example/9",
@@ -248,8 +255,10 @@ func TestPluginHostData_EntriesViewRecommendedAndContentGate(t *testing.T) {
 		[]string{plugin.PermissionEntriesRead, plugin.PermissionEntriesFull},
 		[]string{plugin.PermissionEntriesRead}, rec)
 	f2.feeds.EXPECT().GetByIDs(gomock.Any(), gomock.Any()).Return([]model.Feed{{ID: 2, Title: "源二"}}, nil)
-	gotRec, err := f2.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{View: "recommended", Limit: 999})
+	respRec, err := f2.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{View: "recommended", Limit: 999})
 	require.NoError(t, err)
+	gotRec := respRec.Entries
+	require.Equal(t, 0, respRec.Total)
 	require.Len(t, gotRec, 1)
 	require.Equal(t, "21", gotRec[0].ID)
 	require.Empty(t, gotRec[0].Content, "仅 entries:read 时不下发正文")
@@ -273,6 +282,7 @@ func TestPluginHostData_EntriesFolderFilterAndFeedIDs(t *testing.T) {
 			require.Equal(t, 50, p.Limit)
 			return nil, nil
 		})
+	f.entries.EXPECT().Count(gomock.Any(), gomock.Any()).Return(0, nil)
 	_, err := f.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{FolderID: "11"})
 	require.NoError(t, err)
 
@@ -292,6 +302,7 @@ func TestPluginHostData_EntriesFolderFilterAndFeedIDs(t *testing.T) {
 			require.Nil(t, p.ContentType)
 			return nil, nil
 		})
+	f.entries.EXPECT().Count(gomock.Any(), gomock.Any()).Return(0, nil)
 	_, err = f.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{FilterID: "7"})
 	require.NoError(t, err)
 
@@ -331,10 +342,12 @@ func TestPluginHostData_EntriesFolderFilterAndFeedIDs(t *testing.T) {
 	f.feeds.EXPECT().GetByIDs(gomock.Any(), gomock.Any()).Return([]model.Feed{
 		{ID: 1, Title: "订阅一"}, {ID: 2, Title: "订阅二"},
 	}, nil)
-	got, err := f.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{
+	respFeed, err := f.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{
 		FeedIDs: []string{"1", "2", "2", "3"}, Limit: 2,
 	})
 	require.NoError(t, err)
+	require.Equal(t, 0, respFeed.Total, "多订阅合并 Total 为 0")
+	got := respFeed.Entries
 	require.Len(t, got, 2)
 	require.Equal(t, "102", got[0].ID)
 	require.Equal(t, "订阅一", got[0].FeedTitle)
@@ -351,8 +364,16 @@ func TestPluginHostData_EntriesFolderFilterAndFeedIDs(t *testing.T) {
 		{ID: 100, FeedID: 1, PublishedAt: &t1}, {ID: 102, FeedID: 1, PublishedAt: &t2},
 	}, nil)
 	f2.feeds.EXPECT().GetByIDs(gomock.Any(), gomock.Any()).Return(nil, errors.New("忽略"))
-	got, err = f2.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{FeedIDs: []string{"1"}, Limit: 10})
+	f2.entries.EXPECT().Count(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, p service.EntryListParams) (int, error) {
+			require.NotNil(t, p.FeedID)
+			require.Equal(t, int64(1), *p.FeedID)
+			return 4, nil
+		})
+	respSingle, err := f2.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{FeedIDs: []string{"1"}, Limit: 10})
 	require.NoError(t, err)
+	require.Equal(t, 4, respSingle.Total)
+	got = respSingle.Entries
 	require.Equal(t, []string{"102", "101", "100", "103"}, []string{got[0].ID, got[1].ID, got[2].ID, got[3].ID})
 
 	// feedIds 超过 100 个订阅拒绝。

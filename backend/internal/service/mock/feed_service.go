@@ -251,6 +251,21 @@ func (mr *MockFeedServiceMockRecorder) UpdateFeed(ctx, input any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateFeed", reflect.TypeOf((*MockFeedService)(nil).UpdateFeed), ctx, input)
 }
 
+// UpdateIconBadgeOverrides mocks base method.
+func (m *MockFeedService) UpdateIconBadgeOverrides(ctx context.Context, id int64, overrides *model.FeedIconBadgeOverrides) (model.Feed, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateIconBadgeOverrides", ctx, id, overrides)
+	ret0, _ := ret[0].(model.Feed)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateIconBadgeOverrides indicates an expected call of UpdateIconBadgeOverrides.
+func (mr *MockFeedServiceMockRecorder) UpdateIconBadgeOverrides(ctx, id, overrides any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateIconBadgeOverrides", reflect.TypeOf((*MockFeedService)(nil).UpdateIconBadgeOverrides), ctx, id, overrides)
+}
+
 // UpdateMCPConfig mocks base method.
 func (m *MockFeedService) UpdateMCPConfig(ctx context.Context, id int64, input service.MCPFeedAddInput) (model.Feed, error) {
 	m.ctrl.T.Helper()

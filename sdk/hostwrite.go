@@ -124,6 +124,21 @@ func (h *Host) MarkEntryStarred(ctx context.Context, entryID string, starred boo
 		map[string]any{"starred": starred}, nil, nil)
 }
 
+// UpdateEntriesState 批量修改条目已读 / 星标状态（需 entries:write）。
+// ids 去重后 1..500 个正整数；read / starred 至少一个非空；缺失 ID 忽略。
+// 返回 updated = 请求去重后的条目数量。
+func (h *Host) UpdateEntriesState(ctx context.Context, in plugin.HostEntryStateUpdate) (plugin.HostEntryStateResult, error) {
+	var out plugin.HostEntryStateResult
+	err := h.hostWrite(ctx, http.MethodPost, "entries/state", in, nil, &out)
+	return out, err
+}
+
+// MarkAllRead 按范围把未读标为已读（需 entries:write）。
+// feedId / folderId 不能同时给；均为空 = 全部订阅；before 为可选 RFC3339 时间上界。
+func (h *Host) MarkAllRead(ctx context.Context, in plugin.HostMarkAllReadRequest) error {
+	return h.hostWrite(ctx, http.MethodPost, "entries/mark-all-read", in, nil, nil)
+}
+
 // ---------------------------------------------------------------------------
 // 订阅（feeds:write）
 // ---------------------------------------------------------------------------

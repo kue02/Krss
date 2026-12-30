@@ -73,6 +73,8 @@ type pluginManifest struct {
 	Entrypoint   string   `json:"entrypoint"`
 	Autostart    bool     `json:"autostart"`
 	Capabilities []string `json:"capabilities"`
+	// Badges 通用订阅图标角标声明（SDK 0.1.9）：每项含 id/label/icon；读取时把 icon 解析成公开图标地址。
+	Badges []plugin.FeedBadgeSpec `json:"badges,omitempty"`
 	// 56-31：界面贡献 / 视图 / 权限以 manifest 为准（宿主信任边界在磁盘文件上，
 	// 不信插件进程自报的 /meta）；内置轨用代码声明，外部轨用这份声明。
 	Permissions []string `json:"permissions"`
@@ -87,6 +89,8 @@ type pluginManifest struct {
 	CredentialSites []string `json:"credentialSites,omitempty"`
 	// PublicRoutes 匿名公开只读路由前缀（声明后仍需 public:http 授权；宿主会校验合法性/保留前缀/冲突）。
 	PublicRoutes []plugin.PublicRoute `json:"publicRoutes,omitempty"`
+	// APIRoutes 需鉴权的对外 API 路由前缀（声明后仍需 api:http 授权；宿主会校验合法性/保留前缀/冲突）。
+	APIRoutes []plugin.APIRoute `json:"apiRoutes,omitempty"`
 	// Sections 设置弹窗里渲染的设置分区（label/options 等 UI 文案以此为准，
 	// 不信插件进程 /meta 自报，避免插件往宿主设置界面注入任意字段）。
 	Sections []plugin.SettingsSection `json:"sections,omitempty"`
@@ -454,6 +458,12 @@ func (h *PluginHost) readManifestLocked(dirName string) (pluginManifest, error) 
 	} else if _, err := pluginIconAssetPath(filepath.Join(h.dir, dirName), rawIcon); err == nil {
 		manifest.Icon = pluginIconURL(dirName)
 	}
+	// 通用订阅图标角标（SDK 0.1.9）：id 非法/重复视为 manifest 错误；图标文件缺失按空图标回落插件自身图标。
+	normalizedBadges, err := normalizePluginBadges(dirName, filepath.Join(h.dir, dirName), manifest.Badges)
+	if err != nil {
+		return pluginManifest{}, fmt.Errorf("插件 %s 的 badges 无效: %w", manifest.ID, err)
+	}
+	manifest.Badges = normalizedBadges
 	for i := range manifest.PublicRoutes {
 		prefix, err := plugin.NormalizePublicPrefix(manifest.PublicRoutes[i].Prefix)
 		if err != nil {
@@ -466,6 +476,25 @@ func (h *PluginHost) readManifestLocked(dirName string) (pluginManifest, error) 
 	}
 	if len(manifest.PublicRoutes) > 0 && !manifestHasPermission(manifest.Permissions, plugin.PermissionPublicHTTP) {
 		return pluginManifest{}, fmt.Errorf("插件 %s 的 publicRoutes 无效: 声明 publicRoutes 必须同时声明 public:http 权限", manifest.ID)
+	}
+	for i := range manifest.APIRoutes {
+		prefix, err := plugin.NormalizeAPIPrefix(manifest.APIRoutes[i].Prefix)
+		if err != nil {
+			return pluginManifest{}, fmt.Errorf("插件 %s 的 apiRoutes 无效: %w", manifest.ID, err)
+		}
+		manifest.APIRoutes[i].Prefix = prefix
+	}
+	if err := plugin.ValidateAPIRoutes(manifest.APIRoutes); err != nil {
+		return pluginManifest{}, fmt.Errorf("插件 %s 的 apiRoutes 无效: %w", manifest.ID, err)
+	}
+	if len(manifest.APIRoutes) > 0 && !manifestHasPermission(manifest.Permissions, plugin.PermissionAPIHTTP) {
+		return pluginManifest{}, fmt.Errorf("插件 %s 的 apiRoutes 无效: 声明 apiRoutes 必须同时声明 api:http 权限", manifest.ID)
+	}
+	if err := plugin.ValidatePublicAPIRouteSet(
+		map[string][]plugin.PublicRoute{manifest.ID: manifest.PublicRoutes},
+		map[string][]plugin.APIRoute{manifest.ID: manifest.APIRoutes},
+	); err != nil {
+		return pluginManifest{}, fmt.Errorf("插件 %s 的路由声明无效: %w", manifest.ID, err)
 	}
 	deps, err := NormalizePluginDependencies(manifest.ID, manifest.Dependencies)
 	if err != nil {
@@ -665,8 +694,10 @@ func newShellPlugin(manifest pluginManifest) plugin.Plugin {
 		I18n:         manifest.I18n,
 		Title:        manifest.Title,
 		Sync:         manifest.Sync,
+		Badges:       manifest.Badges,
 		PublicRoutes: manifest.PublicRoutes,
 		Dependencies: manifest.Dependencies,
+		APIRoutes:    manifest.APIRoutes,
 	}}
 }
 
@@ -989,8 +1020,10 @@ func (h *PluginHost) registerLocked(p *externalPluginProcess) error {
 	remote = plugin.AttachTitle(remote, p.manifest.Title)
 	remote = plugin.AttachIcon(remote, p.manifest.Icon)
 	remote = plugin.AttachPublicRoutes(remote, p.manifest.PublicRoutes)
+	remote = plugin.AttachAPIRoutes(remote, p.manifest.APIRoutes)
 	remote = plugin.AttachEvents(remote, p.manifest.Events)
 	remote = plugin.AttachDependencies(remote, p.manifest.Dependencies)
+	remote = plugin.AttachBadges(remote, p.manifest.Badges)
 	h.registry.Unregister(p.id) // 幂等：换一份适配器（旧 client 可能已死）
 	if err := h.registry.Register(remote); err != nil {
 		return fmt.Errorf("注册外部插件失败: %w", err)
@@ -1324,6 +1357,10 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	// 图标不做白名单/路径校验拒收：icon 可为包内相对路径或外部 https 网址，安装后由
 	// host 解析；没提供或来源非法时前端统一显示默认图标，不影响安装。
 	manifest.Icon = strings.TrimSpace(manifest.Icon)
+	// 通用角标声明：只校验 id 合法且不重复；图标文件缺失在加载时回落插件图标，不阻塞安装。
+	if err := validatePluginBadges(manifest.Badges); err != nil {
+		return "", fmt.Errorf("%w：badges 无效：%v", ErrPluginPackageInvalid, err)
+	}
 	if manifest.Transport == "" {
 		manifest.Transport = plugin.TransportHTTP
 	}
@@ -1358,6 +1395,25 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	if len(manifest.PublicRoutes) > 0 && !manifestHasPermission(manifest.Permissions, plugin.PermissionPublicHTTP) {
 		return "", fmt.Errorf("%w：声明 publicRoutes 必须同时声明 public:http 权限", ErrPluginPackageInvalid)
 	}
+	for i := range manifest.APIRoutes {
+		prefix, err := plugin.NormalizeAPIPrefix(manifest.APIRoutes[i].Prefix)
+		if err != nil {
+			return "", fmt.Errorf("%w：apiRoutes 无效：%v", ErrPluginPackageInvalid, err)
+		}
+		manifest.APIRoutes[i].Prefix = prefix
+	}
+	if err := plugin.ValidateAPIRoutes(manifest.APIRoutes); err != nil {
+		return "", fmt.Errorf("%w：apiRoutes 无效：%v", ErrPluginPackageInvalid, err)
+	}
+	if len(manifest.APIRoutes) > 0 && !manifestHasPermission(manifest.Permissions, plugin.PermissionAPIHTTP) {
+		return "", fmt.Errorf("%w：声明 apiRoutes 必须同时声明 api:http 权限", ErrPluginPackageInvalid)
+	}
+	if err := plugin.ValidatePublicAPIRouteSet(
+		map[string][]plugin.PublicRoute{manifest.ID: manifest.PublicRoutes},
+		map[string][]plugin.APIRoute{manifest.ID: manifest.APIRoutes},
+	); err != nil {
+		return "", fmt.Errorf("%w：%v", ErrPluginPackageInvalid, err)
+	}
 	deps, depErr := NormalizePluginDependencies(manifest.ID, manifest.Dependencies)
 	if depErr != nil {
 		return "", fmt.Errorf("%w：dependencies 无效：%v", ErrPluginPackageInvalid, depErr)
@@ -1389,12 +1445,20 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	targetDir := filepath.Join(h.dir, manifest.ID)
 	if manifests, err := h.scanLocked(); err == nil {
 		existingRoutes := make(map[string][]plugin.PublicRoute, len(manifests))
+		existingAPIRoutes := make(map[string][]plugin.APIRoute, len(manifests))
 		for id, existing := range manifests {
 			if id != manifest.ID {
 				existingRoutes[id] = existing.PublicRoutes
+				existingAPIRoutes[id] = existing.APIRoutes
 			}
 		}
 		if err := plugin.PublicRouteConflictWith(manifest.ID, existingRoutes, manifest.PublicRoutes); err != nil {
+			return "", fmt.Errorf("%w：%v", ErrPluginPackageInvalid, err)
+		}
+		if err := plugin.APIRouteConflictWith(manifest.ID, existingAPIRoutes, manifest.APIRoutes); err != nil {
+			return "", fmt.Errorf("%w：%v", ErrPluginPackageInvalid, err)
+		}
+		if err := plugin.APIRouteCrossConflictWith(manifest.ID, existingRoutes, existingAPIRoutes, manifest.PublicRoutes, manifest.APIRoutes); err != nil {
 			return "", fmt.Errorf("%w：%v", ErrPluginPackageInvalid, err)
 		}
 	}
@@ -1498,8 +1562,10 @@ func (p placeholderPlugin) Meta() plugin.Meta {
 		Settings:     p.manifest.Settings,
 		I18n:         p.manifest.I18n,
 		Title:        p.manifest.Title,
+		Badges:       p.manifest.Badges,
 		PublicRoutes: p.manifest.PublicRoutes,
 		Dependencies: p.manifest.Dependencies,
+		APIRoutes:    p.manifest.APIRoutes,
 	}
 }
 func (placeholderPlugin) Actions() []plugin.Action                   { return nil }

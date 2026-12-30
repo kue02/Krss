@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -36,8 +37,17 @@ type EntryListParams struct {
 	PublishedBefore *time.Time
 	// PublishedAfter 只取发布时间晚于该时刻的条目（与 PublishedBefore 组成区间）。
 	PublishedAfter *time.Time
-	Limit          int
-	Offset         int
+	// IncludeFolded 为 true 时把被规则折叠的条目也列出来（默认隐藏）。
+	IncludeFolded bool
+	// BeforeID / AfterID 按条目自增 ID 范围过滤（e.id < / e.id >）。
+	BeforeID *int64
+	AfterID  *int64
+	// Order 排序："" 默认（published_at DESC, id DESC）；"id_asc" / "id_desc" 按条目 ID。
+	Order string
+	// FullContent 为 true 时 content 不截断（走全文；图片视图/视图求值本就截断参数为 0）。
+	FullContent bool
+	Limit       int
+	Offset      int
 }
 
 // EntrySearchParams 搜索增强的参数（service 层自有的类型，避免把 repository 类型暴露到 handler）。
@@ -78,14 +88,20 @@ type EntryService interface {
 	List(ctx context.Context, params EntryListParams) ([]model.Entry, error)
 	// Count 与 List 同口径的总条数（不分页），供列表「共 N 条」标识。
 	Count(ctx context.Context, params EntryListParams) (int, error)
+	// ListIDs 与 List 同口径的条目 ID 列表（按 e.id 升序），供按状态批量操作圈定目标。
+	ListIDs(ctx context.Context, params EntryListParams) ([]int64, error)
 	// Search 关键词检索（FTS5），供搜索弹窗用
 	Search(ctx context.Context, keyword string, limit int) ([]model.Entry, error)
 	// SearchEntries 搜索增强（Issue #10）：基于 search_text 纯文本列检索，支持分页/范围/相关度与片段。
 	SearchEntries(ctx context.Context, params EntrySearchParams) (EntrySearchResult, error)
 	GetByID(ctx context.Context, id int64) (model.Entry, error)
+	// GetByIDs 按请求顺序返回存在的条目（忽略缺失/非法 id）。
+	GetByIDs(ctx context.Context, ids []int64) ([]model.Entry, error)
 	MarkAsRead(ctx context.Context, id int64, read bool) error
 	MarkManyAsRead(ctx context.Context, ids []int64, read bool) error
 	MarkAsStarred(ctx context.Context, id int64, starred bool) error
+	// MarkManyAsStarred 批量置/清星标（同步源 outbox 正常入队）。
+	MarkManyAsStarred(ctx context.Context, ids []int64, starred bool) error
 	// MarkOpened 记录一次详情打开：open_count 累加、opened_at 刷新；返回最新计数与时间。
 	MarkOpened(ctx context.Context, id int64) (openCount int, openedAt time.Time, err error)
 	// MarkReadComplete 标记读完（同时标已读，幂等）。
@@ -352,7 +368,7 @@ func (s *entryService) List(ctx context.Context, params EntryListParams) ([]mode
 	// 选「全部 / 文件夹 / 星标（仅当前视图）」时有 contentType=picture，但点某个订阅时
 	// selectionToParams 只带 feedId、不带 contentType，必须靠 hasThumbnail 识别，
 	// 否则按订阅看图片视图仍会被截断。
-	if params.HasThumbnail || (params.ContentType != nil && *params.ContentType == "picture") {
+	if params.HasThumbnail || params.FullContent || (params.ContentType != nil && *params.ContentType == "picture") {
 		contentTruncate = 0
 	}
 
@@ -369,6 +385,10 @@ func (s *entryService) List(ctx context.Context, params EntryListParams) ([]mode
 		FoldedOnly:      params.FoldedOnly,
 		PublishedBefore: params.PublishedBefore,
 		PublishedAfter:  params.PublishedAfter,
+		IncludeFolded:   params.IncludeFolded,
+		BeforeID:        params.BeforeID,
+		AfterID:         params.AfterID,
+		Order:           params.Order,
 		Limit:           limit,
 		Offset:          params.Offset,
 		ContentTruncate: contentTruncate,
@@ -418,6 +438,9 @@ func (s *entryService) Count(ctx context.Context, params EntryListParams) (int, 
 		FoldedOnly:      params.FoldedOnly,
 		PublishedBefore: params.PublishedBefore,
 		PublishedAfter:  params.PublishedAfter,
+		IncludeFolded:   params.IncludeFolded,
+		BeforeID:        params.BeforeID,
+		AfterID:         params.AfterID,
 	}
 	total, err := s.entries.Count(ctx, filter)
 	if err != nil {
@@ -425,6 +448,38 @@ func (s *entryService) Count(ctx context.Context, params EntryListParams) (int, 
 		return 0, err
 	}
 	return total, nil
+}
+
+func (s *entryService) ListIDs(ctx context.Context, params EntryListParams) ([]int64, error) {
+	if params.ViewID != nil {
+		return nil, fmt.Errorf("%w: ListIDs 不支持保存筛选视图", ErrInvalid)
+	}
+	filter := repository.EntryListFilter{
+		FeedID:          params.FeedID,
+		FolderID:        params.FolderID,
+		ContentType:     params.ContentType,
+		UnreadOnly:      params.UnreadOnly,
+		ReadOnly:        params.ReadOnly,
+		StarredOnly:     params.StarredOnly,
+		HasThumbnail:    params.HasThumbnail,
+		IncludeMuted:    params.IncludeMuted,
+		MutedOnly:       params.MutedOnly,
+		FoldedOnly:      params.FoldedOnly,
+		PublishedBefore: params.PublishedBefore,
+		PublishedAfter:  params.PublishedAfter,
+		IncludeFolded:   params.IncludeFolded,
+		BeforeID:        params.BeforeID,
+		AfterID:         params.AfterID,
+	}
+	ids, err := s.entries.ListIDs(ctx, filter)
+	if err != nil {
+		logger.Error("entry list ids failed", "module", "service", "action", "list", "resource", "entry", "result", "failed", "error", err)
+		return nil, err
+	}
+	if ids == nil {
+		return []int64{}, nil
+	}
+	return ids, nil
 }
 
 // viewScanLimit 视图最多回看这么多条再在内存里按条件筛（避免为「一个视图」改造成 SQL 条件翻译）。
@@ -614,6 +669,18 @@ func (s *entryService) viewContext(ctx context.Context) (map[int64]model.Feed, m
 		}
 	}
 	return feedByID, folderNames, nil
+}
+
+func (s *entryService) GetByIDs(ctx context.Context, ids []int64) ([]model.Entry, error) {
+	entries, err := s.entries.GetByIDs(ctx, ids)
+	if err != nil {
+		logger.Error("entries get by ids failed", "module", "service", "action", "fetch", "resource", "entry", "result", "failed", "error", err)
+		return nil, err
+	}
+	if entries == nil {
+		return []model.Entry{}, nil
+	}
+	return entries, nil
 }
 
 func (s *entryService) GetByID(ctx context.Context, id int64) (model.Entry, error) {
@@ -855,6 +922,21 @@ func (s *entryService) GetUnreadCounts(ctx context.Context) (map[int64]int, erro
 	}
 
 	return result, nil
+}
+
+func (s *entryService) MarkManyAsStarred(ctx context.Context, ids []int64, starred bool) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := s.entries.UpdateManyStarredStatus(ctx, ids, starred); err != nil {
+		logger.Error("entries update starred failed", "module", "service", "action", "update", "resource", "entry", "result", "failed", "count", len(ids), "starred", starred, "error", err)
+		return err
+	}
+	if s.syncOutbox != nil {
+		s.syncOutbox.EnqueueEntriesAction(ctx, ids, syncStarAction(starred))
+	}
+	logger.Info("entries starred updated", "module", "service", "action", "update", "resource", "entry", "result", "ok", "count", len(ids), "starred", starred)
+	return nil
 }
 
 func (s *entryService) MarkAsStarred(ctx context.Context, id int64, starred bool) error {

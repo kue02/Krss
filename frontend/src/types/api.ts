@@ -67,6 +67,30 @@ export interface FeedSyncSource {
 /** 订阅级正文打开方式（三态枚举，null 表示跟随全局） */
 export type FeedArticleMode = "reader" | "rss" | "site";
 
+/** 订阅图标角标的作用范围：仅订阅栏 / 仅条目 / 都显示 */
+export type FeedIconBadgeScope = "sidebar" | "entries" | "both";
+
+/** 单枚徽标的显示可见性覆盖 */
+export type FeedIconBadgeVisibility = "show" | "hide";
+
+/** 订阅级图标角标覆盖（缺省字段 = 跟随全局） */
+export interface FeedIconBadgeOverrides {
+  enabled?: boolean | null;
+  scope?: FeedIconBadgeScope | null;
+  /** 徽标键 → show / hide；未出现的键跟随全局 */
+  visibility?: Record<string, FeedIconBadgeVisibility>;
+}
+
+/** 一枚动态徽标的宿主侧状态（与插件返回值 / 同步源变化时间同步） */
+export interface FeedBadgeState {
+  label?: string;
+  description?: string;
+  /** 插件给的内容版本；变化即视为有新动态 */
+  revision?: string;
+  /** 最近一次变化时间（UTC ISO）；前端按它把最新变化的徽标排到最前 */
+  changedAt?: string;
+}
+
 export interface Feed {
   id: string;
   folderId?: string;
@@ -95,6 +119,12 @@ export interface Feed {
   iconPath?: string;
   /** 订阅图标右下角小徽标（FeedIconWithBadgeProvider 插件提供，如 GitHub 头像的作者/项目头像徽标） */
   iconBadgePath?: string;
+  /** 订阅级图标角标覆盖：开关 / 范围 / 逐个徽标显隐；缺省 = 跟随全局 */
+  iconBadgeOverrides?: FeedIconBadgeOverrides | null;
+  /** 插件通用徽标键（`<pluginId>:<badgeId>`，由宿主按插件声明解析后缓存） */
+  pluginBadges?: string[];
+  /** 动态徽标状态（徽标键 → 动态文案 / 内容版本 / 最近变化时间）；前端按 changedAt 排最前并判断一次性徽标消费 */
+  badgeStates?: Record<string, FeedBadgeState>;
   type: ContentType;
   etag?: string;
   lastModified?: string;

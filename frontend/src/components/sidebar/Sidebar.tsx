@@ -35,6 +35,7 @@ import { FeedItem } from "./FeedItem";
 import { SmartViewFolder } from "./SmartViewFolder";
 import { ContentTypeSwitcher } from "./ContentTypeSwitcher";
 import { FavoritesSidebarFilters } from "@/components/favorites/FavoritesSidebarFilters";
+import { pruneFeedBadgeConsumed } from "@/lib/feed-badge-consumption";
 import {
   useFilterMutations,
   useFilters,
@@ -278,6 +279,11 @@ function SidebarImpl({
 
   const { data: allFolders = [] } = useFolders();
   const { data: allFeeds = [] } = useFeeds();
+  // 清理已删除订阅的一次性徽标消费记录，避免 localStorage 长期累积。
+  useEffect(() => {
+    if (allFeeds.length === 0) return;
+    pruneFeedBadgeConsumed(new Set(allFeeds.map((feed) => String(feed.id))));
+  }, [allFeeds]);
   /** 批量设置订阅作用于当前文件夹整棵子树（含所有嵌套子孙文件夹）。 */
   const bulkOverridesFeeds = useMemo(
     () =>
@@ -1404,6 +1410,9 @@ function SidebarImpl({
                       onRefresh={handleRefreshFeed}
                       iconPath={feed.iconPath}
               iconBadgePath={feed.iconBadgePath}
+              pluginBadges={feed.pluginBadges}
+              badgeStates={feed.badgeStates}
+              iconBadgeOverrides={feed.iconBadgeOverrides}
                       unreadCount={displayCounts.get(feed.id) || 0}
                       isActive={isFeedSelected(feed.id)}
                       errorMessage={feed.errorMessage}
@@ -1433,6 +1442,9 @@ function SidebarImpl({
                     onRefresh={handleRefreshFeed}
                     iconPath={feed.iconPath}
               iconBadgePath={feed.iconBadgePath}
+              pluginBadges={feed.pluginBadges}
+              badgeStates={feed.badgeStates}
+              iconBadgeOverrides={feed.iconBadgeOverrides}
                     unreadCount={displayCounts.get(feed.id) || 0}
                     isActive={isFeedSelected(feed.id)}
                     errorMessage={feed.errorMessage}
@@ -1702,6 +1714,9 @@ function FolderNode({
               onRefresh={handleRefreshFeed}
               iconPath={feed.iconPath}
               iconBadgePath={feed.iconBadgePath}
+              pluginBadges={feed.pluginBadges}
+              badgeStates={feed.badgeStates}
+              iconBadgeOverrides={feed.iconBadgeOverrides}
               unreadCount={unreadCounts.get(feed.id) || 0}
               isActive={isFeedSelected(feed.id)}
               errorMessage={feed.errorMessage}
@@ -1731,6 +1746,9 @@ function FolderNode({
             onRefresh={handleRefreshFeed}
             iconPath={feed.iconPath}
               iconBadgePath={feed.iconBadgePath}
+              pluginBadges={feed.pluginBadges}
+              badgeStates={feed.badgeStates}
+              iconBadgeOverrides={feed.iconBadgeOverrides}
             unreadCount={unreadCounts.get(feed.id) || 0}
             isActive={isFeedSelected(feed.id)}
             errorMessage={feed.errorMessage}
