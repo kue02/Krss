@@ -33,6 +33,11 @@ import {
   type ReadingStyleSettings,
 } from "@/lib/reading-style";
 import { resolveReadingFontPair } from "@/lib/reading-fonts";
+import {
+  normalizeScreenEffect,
+  SCREEN_EFFECT_DEFAULT,
+  type ScreenEffectState,
+} from "@/screen-effect/model";
 
 export type CardImageSize = "none" | "small" | "large";
 export type ScrollReadOverride = "inherit" | "on" | "off";
@@ -536,6 +541,11 @@ interface UISettings {
   tocOffsetY: number;
   /** 目录是否固定（固定后正文向对侧让位），默认 false */
   tocPinned: boolean;
+  /**
+   * 整页显示效果（染色 / 纸纹 / 压暗 / 灰度）；跨设备同步的全局偏好，
+   * 归一规则见 `screen-effect/model.ts`，渲染层见 `screen-effect/ScreenEffectLayer.tsx`。
+   */
+  screenEffect: ScreenEffectState;
 }
 
 /**
@@ -686,6 +696,8 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "viewSwitcherStyle",
   // 视图切换排布：横滑 / 换行当场生效，不必弹保存提示
   "viewSwitcherOverflow",
+  // 整页显示效果：滑杆拖动时界面当场变化，不必每动一下弹「已保存」
+  "screenEffect",
 ]);
 
 /** 存储/同步的整包形状（与 `types/settings.ts` 的 UISettingsPackage 同形） */
@@ -807,6 +819,12 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
     // 否则脏角色/脏属性会被原样带进来）。
     if (key === "readingStyle") {
       out.readingStyle = sanitizeReadingStyle(value);
+      continue;
+    }
+    // 整页显示效果：逐字段归一下夹取（非法 tint / 越界数值 / 非布尔都在归一内回落），
+    // 不走下面的浅合并，免得脏字段被原样带进 CSS 层。
+    if (key === "screenEffect") {
+      out.screenEffect = normalizeScreenEffect(value);
       continue;
     }
     // 界面中英文字体：默认 undefined 的可选键，且 "" 是「中文跟随系统」的显式值，
@@ -1218,6 +1236,8 @@ export const defaultUISettings: UISettings = {
   tocPinned: false,
   // R18 保护：默认开启（跨设备同步，不进 DEVICE_SCOPED_UI_KEYS）
   r18Protection: true,
+  // 整页显示效果：默认关闭（中性参数，不改外观）
+  screenEffect: { ...SCREEN_EFFECT_DEFAULT },
 };
 
 /**

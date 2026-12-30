@@ -18,6 +18,8 @@ import { useAuthStore, type AuthState } from "@/stores/auth-store";
 import { flushPendingOfflineOps, getAuthToken, getEntry, listEntries } from "@/api";
 // 宿主效果执行器（结果 kind = hostEffects）的注册点：宿主自己的状态只由宿主自己写
 import "@/themes/theme-write-effect";
+import "@/screen-effect/screen-write-effect";
+import { ScreenEffectLayer } from "@/screen-effect/ScreenEffectLayer";
 
 const BOOT_READY_ATTR = "data-krss-boot-ready";
 const BOOT_SOFT_PARAM = "_boot_soft";
@@ -172,6 +174,8 @@ async function renderApp(): Promise<void> {
           {/* 全局错误兜底：任何渲染期未捕获错误都退回可重试的错误页，而不是整页白屏 */}
           <ErrorBoundary context="app">
             <App />
+            {/* 整页显示效果层：portal 到 body 平级覆盖（登录态 / 未登录 / 弹窗 / 移动端全覆盖） */}
+            <ScreenEffectLayer />
           </ErrorBoundary>
         </I18nProvider>
       </QueryClientProvider>

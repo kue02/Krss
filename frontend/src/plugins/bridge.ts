@@ -17,10 +17,12 @@
  *   plugin→host  plugin:loginVerify.createSession {id, descriptor} | plugin:loginVerify.resume {id, token}
  *   host→plugin  host:loginVerify.result {id, session?, result?, error?}
  *   host→plugin  host:export.result   {id, error}（v2 仍不做导出）
+ *   host→plugin  host:hostEffects.result {id, result? | input?, error?}（宿主效果 apply/read 回执）
  *   plugin→host  plugin:ready | plugin:data.get|set|list|remove | plugin:settings.get|set
  *                | plugin:credentials.get {id, site} | plugin:credentials.set {id, site, values}
  *                | plugin:entries.get | plugin:ui.toast | plugin:ui.confirm | plugin:ui.close | plugin:navigate
  *                | plugin:net.get | plugin:export | plugin:clipboard.write | plugin:external.open | plugin:file.save
+ *                | plugin:hostEffects.apply | plugin:hostEffects.read（宿主效果通用通道）
  *
  * 三条硬规矩：
  *   1. **只认自己那个 iframe**：`event.source === frameWindow`，否则整条丢掉（连回执都不发 ——
@@ -53,6 +55,7 @@ import {
 } from "./api";
 import type { PluginCredentialAccount } from "./api";
 import { fetchPluginContributions, invokePluginAction } from "./api";
+import { getHostEffect, isEffectPermitted, runHostEffects } from "./host-effects";
 import {
   matchesPanel,
   normalizeMatch,
@@ -356,6 +359,18 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
 
   const granted = new Set(permissions);
   const can = (permission: string) => granted.has(permission);
+
+  // 授权闸缓存：同一个 bridge 实例内按 capability 只打一次 grants 接口。
+  // 滑杆拖动会连续触发 apply，不缓存的话每动一下都 GET /api/plugins/:id/grants。
+  // 缓存按在途 Promise 去重：两条消息同 tick 到达时复用同一个查询，而不是各自再打一次。
+  const grantCache = new Map<string, Promise<boolean>>();
+  const bridgeIsPermitted = async (capability: string): Promise<boolean> => {
+    const pending = grantCache.get(capability);
+    if (pending) return pending;
+    const promise = isEffectPermitted(pluginId, capability);
+    grantCache.set(capability, promise);
+    return promise;
+  };
   // host:init 只发一次：iframe onLoad 和插件 plugin:ready 都可能触发，
   // 重复 init 会让插件把首屏加载跑两遍（曾导致评论设置行渲染两次）。
   let initSent = false;
@@ -1269,6 +1284,80 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
     }
   }
 
+  /**
+   * 宿主效果通用通道（`plugin:hostEffects.apply` / `plugin:hostEffects.read`）。
+   *
+   * 两道门：先看 manifest 声明权限 `can(capability)`，再走授权闸（bridge 实例内缓存）；
+   * 两道都过才进注册表执行器。回执统一 `host:hostEffects.result`：
+   *   apply → `{ result: { applied, skipped, failed } }`；read → `{ input }`（可空）；
+   *   失败 / 未授权 → `{ error }`（未授权 message = `permission denied: <capability>`）。
+   */
+  async function handleHostEffects(
+    action: "apply" | "read",
+    payload: Record<string, unknown>,
+    id: string,
+  ): Promise<void> {
+    const reply = (body: Record<string, unknown>): void =>
+      post("host:hostEffects.result", { id, ...body });
+
+    const effect = str(payload.effect);
+    if (!effect) {
+      reply({ error: "effect is required" });
+      return;
+    }
+    const executor = getHostEffect(effect);
+    if (!executor) {
+      reply({ error: "unknown effect" });
+      return;
+    }
+    if (!can(executor.capability)) {
+      reply({ error: `permission denied: ${executor.capability}` });
+      return;
+    }
+    const permitted = await bridgeIsPermitted(executor.capability);
+    if (!permitted) {
+      reply({ error: `permission denied: ${executor.capability}` });
+      return;
+    }
+    if (action === "read") {
+      reply({ input: executor.read ? executor.read() : null });
+      return;
+    }
+    try {
+      const outcomes = await runHostEffects(
+        [{ effect, input: payload.input ?? null }],
+        { pluginId },
+        { isPermitted: bridgeIsPermitted },
+      );
+      const outcome = outcomes[0];
+      if (!outcome) {
+        reply({ error: "effect failed" });
+        return;
+      }
+      if (outcome.type === "applied") {
+        reply({
+          result: {
+            applied: outcome.result.applied,
+            skipped: outcome.result.skipped,
+            failed: outcome.result.failed,
+          },
+        });
+        return;
+      }
+      if (outcome.type === "unknown") {
+        reply({ error: "unknown effect" });
+        return;
+      }
+      if (outcome.type === "forbidden") {
+        reply({ error: `permission denied: ${outcome.capability}` });
+        return;
+      }
+      reply({ error: "effect failed" });
+    } catch (error) {
+      reply({ error: errorMessage(error) });
+    }
+  }
+
   function pushTheme(theme?: Record<string, string>): void {
     post("host:theme", { theme: theme ?? getThemeVars() });
   }
@@ -1335,6 +1424,12 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
         return;
       case "plugin:actions.invoke":
         void handleActionInvoke(payload, id);
+        return;
+      case "plugin:hostEffects.apply":
+        void handleHostEffects("apply", payload, id);
+        return;
+      case "plugin:hostEffects.read":
+        void handleHostEffects("read", payload, id);
         return;
       case "plugin:tasks.submit":
         void handleTasks("submit", payload, id);
