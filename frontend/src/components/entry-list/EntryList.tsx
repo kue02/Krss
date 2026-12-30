@@ -2210,9 +2210,14 @@ export function EntryList({
           )
         : withEntrySelection(entry, card);
     if (isVirtual) {
+      // VirtualRow 只提供 data-index 与定位样式，不带混排流原有的居中限宽外壳；
+      // 这里补回同一层 mx-auto max-w-[clamp(45ch,60vw,65ch)]，保证全部视图（虚拟）
+      // 与推荐视图（非虚拟）卡片宽度、行长完全一致；不再叠 data-index 避免与 VirtualRow 重复。
       return (
         <Fragment key={entry.id}>
-          {wrapped}
+          <div className="mx-auto w-full max-w-[clamp(45ch,60vw,65ch)]">
+            {wrapped}
+          </div>
           {inlinePaneFor(entry.id)}
         </Fragment>
       );
