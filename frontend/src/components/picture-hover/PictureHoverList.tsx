@@ -25,6 +25,8 @@ interface PictureHoverListProps {
   onSelectEntry?: (entryId: string) => void;
   /** 选中行的 entry id（可选）：给行加 `data-selected`，便于样式/测试定位 */
   selectedEntryId?: string | null;
+  /** 点来源头像角标跳订阅（与其它视图同一行为，可选） */
+  onSelectFeedFromEntry?: (feedId: string) => void;
   /**
    * 28-7a：行高尺度与浮块尺寸（用户 2026-09-25 要求这两项可设置）。
    * 打成根节点上的 data-* 属性，由 picture-hover.css 取值 —— 上游原件不动。
@@ -46,6 +48,7 @@ export function PictureHoverList({
   items,
   onSelectEntry,
   selectedEntryId,
+  onSelectFeedFromEntry,
   rowHeight = "compact",
   imageSize = "small",
 }: PictureHoverListProps) {
@@ -115,12 +118,16 @@ export function PictureHoverList({
               placement="entry"
               size={16}
               contentType={feed.type ?? "picture"}
+              showViewBadge={false}
+              onAvatarClick={
+                onSelectFeedFromEntry ? () => onSelectFeedFromEntry(feed.id) : undefined
+              }
               className="flex-none"
             />
           ) : undefined,
         };
       }),
-    [items, t, targetLanguage, translationsData],
+    [items, t, targetLanguage, translationsData, onSelectFeedFromEntry],
   );
 
   const listRef = useRef<HTMLDivElement | null>(null);

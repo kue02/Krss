@@ -520,7 +520,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
                     feed.title ? t("entry.view_feed", { name: feed.title }) : undefined
                   }
                   onAvatarClick={avatarJump}
-                  className="hidden shrink-0 sm:flex"
+                  className="shrink-0"
                 />
               )}
               {feed?.title &&

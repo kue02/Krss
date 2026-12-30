@@ -155,12 +155,89 @@ func TestBaseURL_RemoteListCachedWithinTTL(t *testing.T) {
 	require.Equal(t, 1, calls, "远程访问清单在 TTL 内应只查询一次")
 }
 
+func TestBaseURL_LoopbackRemoteEndpointSkipped(t *testing.T) {
+	snapshot := service.RemoteAccessListResult{Items: runningRemoteItems([]plugin.RemoteAccessEndpoint{
+		{Label: "local", URL: "http://127.0.0.1:9090", Kind: plugin.RemoteAccessKindPublic},
+		{Label: "local6", URL: "http://[::1]:9090", Kind: plugin.RemoteAccessKindTailnet},
+	})}
+	h := NewPluginHandler(nil)
+	h.remoteAccessLister = func(context.Context) (service.RemoteAccessListResult, error) {
+		return snapshot, nil
+	}
+	h.lanIPResolver = func() string { return "192.168.1.20" }
+
+	c := newBaseURLContext("/reader/entries", "127.0.0.1:8090", "http")
+	require.Equal(t, "http://192.168.1.20:8090", h.baseURL(c), "回环端点不能当作远程可达地址返回")
+}
+
+func TestBaseURL_IPv6LoopbackOriginAndLANBracket(t *testing.T) {
+	h := NewPluginHandler(nil)
+	h.remoteAccessLister = func(context.Context) (service.RemoteAccessListResult, error) {
+		return service.RemoteAccessListResult{}, nil
+	}
+	h.lanIPResolver = func() string { return "2001:db8::1" }
+
+	c := newBaseURLContext("/reader/entries", "[::1]:8090", "http")
+	require.Equal(t, "http://[2001:db8::1]:8090", h.baseURL(c))
+
+	c2 := newBaseURLContext("/reader/entries", "[::1]", "http")
+	require.Equal(t, "http://[2001:db8::1]", h.baseURL(c2))
+}
+
+func TestBaseURL_RemoteFailureCachedWithinTTL(t *testing.T) {
+	calls := 0
+	h := NewPluginHandler(nil)
+	h.remoteAccessLister = func(context.Context) (service.RemoteAccessListResult, error) {
+		calls++
+		return service.RemoteAccessListResult{}, errors.New("插件不可达")
+	}
+	h.lanIPResolver = func() string { return "192.168.1.20" }
+
+	for i := 0; i < 3; i++ {
+		c := newBaseURLContext("/reader/entries", "127.0.0.1:8090", "http")
+		require.Equal(t, "http://192.168.1.20:8090", h.baseURL(c))
+	}
+	require.Equal(t, 1, calls, "失败结果同样在 TTL 内缓存，避免反复 RPC 插件")
+}
+
+func TestBaseURL_LANIPCachedWithinTTL(t *testing.T) {
+	calls := 0
+	h := NewPluginHandler(nil)
+	h.remoteAccessLister = func(context.Context) (service.RemoteAccessListResult, error) {
+		return service.RemoteAccessListResult{}, nil
+	}
+	h.lanIPResolver = func() string {
+		calls++
+		return "192.168.1.20"
+	}
+
+	for i := 0; i < 3; i++ {
+		c := newBaseURLContext("/reader/entries", "127.0.0.1:8090", "http")
+		require.Equal(t, "http://192.168.1.20:8090", h.baseURL(c))
+	}
+	require.Equal(t, 1, calls, "局域网 IP 探测结果在 TTL 内应复用")
+}
+
+func TestBaseURL_InvalidLANIPRejected(t *testing.T) {
+	h := NewPluginHandler(nil)
+	h.remoteAccessLister = func(context.Context) (service.RemoteAccessListResult, error) {
+		return service.RemoteAccessListResult{}, nil
+	}
+	h.lanIPResolver = func() string { return "127.0.0.1" }
+
+	c := newBaseURLContext("/reader/entries", "127.0.0.1:8090", "http")
+	require.Equal(t, "http://127.0.0.1:8090", h.baseURL(c), "回环 IP 不能作为局域网地址，应回落原 origin")
+}
+
 func TestIsLoopbackHost(t *testing.T) {
-	loopback := []string{"localhost", "LOCALHOST", "127.0.0.1", "127.1.2.3", "::1"}
+	loopback := []string{
+		"localhost", "LOCALHOST", "localhost.", "127.0.0.1", "127.1.2.3", "::1",
+		"[::1]", "::1%lo0", "[::1%lo0]", "0.0.0.0", "::",
+	}
 	for _, host := range loopback {
 		require.True(t, isLoopbackHost(host), host)
 	}
-	nonLoopback := []string{"192.168.1.1", "10.0.0.5", "pub.example", "tailnet.example", "172.16.0.1"}
+	nonLoopback := []string{"192.168.1.1", "10.0.0.5", "pub.example", "tailnet.example", "172.16.0.1", "example.localhost.com"}
 	for _, host := range nonLoopback {
 		require.False(t, isLoopbackHost(host), host)
 	}

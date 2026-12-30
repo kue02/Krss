@@ -25,18 +25,22 @@ var (
 	remoteAccessCacheTTL = 20 * time.Second
 	// remoteAccessResolveTimeout 单次远程访问清单查询超时：插件不可达时快速降级，不拖住公开/API 路由。
 	remoteAccessResolveTimeout = 1500 * time.Millisecond
+	// lanIPCacheTTL 本机局域网 IP 探测结果缓存 TTL：避免高频回环请求反复拨号/枚举网卡。
+	lanIPCacheTTL = 30 * time.Second
 )
 
 // remoteAccessSnapshot 读远程访问清单（带短缓存 + 并发保护）。查询失败 / 插件不可达静默降级为空清单，
 // 不返回错误给主请求；空清单同样缓存一个 TTL，避免隧道进程没起时被反复 RPC 打爆。
 func (h *PluginHandler) remoteAccessSnapshot(ctx context.Context) service.RemoteAccessListResult {
-	h.remoteAccessCacheMu.Lock()
-	if !h.remoteAccessCacheAt.IsZero() && time.Since(h.remoteAccessCacheAt) < remoteAccessCacheTTL {
-		snapshot := h.remoteAccessCache
-		h.remoteAccessCacheMu.Unlock()
+	if snapshot, ok := h.cachedRemoteAccessSnapshot(); ok {
 		return snapshot
 	}
-	h.remoteAccessCacheMu.Unlock()
+	// 单飞：TTL 过期瞬间的并发回环请求只让一个去查插件，其余等它刷新后复用缓存。
+	h.remoteAccessFetchMu.Lock()
+	defer h.remoteAccessFetchMu.Unlock()
+	if snapshot, ok := h.cachedRemoteAccessSnapshot(); ok {
+		return snapshot
+	}
 
 	lister := h.remoteAccessLister
 	if lister == nil {
@@ -64,6 +68,15 @@ func (h *PluginHandler) remoteAccessSnapshot(ctx context.Context) service.Remote
 	return snapshot
 }
 
+func (h *PluginHandler) cachedRemoteAccessSnapshot() (service.RemoteAccessListResult, bool) {
+	h.remoteAccessCacheMu.Lock()
+	defer h.remoteAccessCacheMu.Unlock()
+	if !h.remoteAccessCacheAt.IsZero() && time.Since(h.remoteAccessCacheAt) < remoteAccessCacheTTL {
+		return h.remoteAccessCache, true
+	}
+	return service.RemoteAccessListResult{}, false
+}
+
 // remoteAccessBaseURL 从运行中的远程访问端点挑一个对外地址：先 public，再 tailnet；忽略 login 引导链接。
 // 任何非法 URL / 凭证 / 路径都在这里被归一化剔除，进不了返回链接。
 func remoteAccessBaseURL(snapshot service.RemoteAccessListResult) string {
@@ -74,7 +87,7 @@ func remoteAccessBaseURL(snapshot service.RemoteAccessListResult) string {
 		}
 		for _, ep := range item.Endpoints {
 			origin := normalizeOrigin(ep.URL)
-			if origin == "" {
+			if origin == "" || isLoopbackOrigin(origin) {
 				continue
 			}
 			switch ep.Kind {
@@ -112,11 +125,7 @@ func (h *PluginHandler) baseURL(c echo.Context) string {
 
 // lanOrigin 取本机局域网 IP 并带上请求端口；探测不到返回空串，由上层回落原 origin。
 func (h *PluginHandler) lanOrigin(c echo.Context, origin string) string {
-	ipResolver := h.lanIPResolver
-	if ipResolver == nil {
-		ipResolver = detectLANIP
-	}
-	ip := ipResolver()
+	ip := h.cachedLANIP()
 	if ip == "" {
 		return ""
 	}
@@ -124,11 +133,35 @@ func (h *PluginHandler) lanOrigin(c echo.Context, origin string) string {
 	if err != nil {
 		return ""
 	}
+	ip = strings.Trim(ip, "[]")
 	host := ip
+	if strings.Contains(ip, ":") {
+		host = "[" + ip + "]"
+	}
 	if port := parsed.Port(); port != "" {
 		host = net.JoinHostPort(ip, port)
 	}
 	return parsed.Scheme + "://" + host
+}
+
+// cachedLANIP 缓存局域网 IP 探测结果（短 TTL），避免每个回环请求都拨号/枚举网卡。
+func (h *PluginHandler) cachedLANIP() string {
+	h.lanIPCacheMu.Lock()
+	defer h.lanIPCacheMu.Unlock()
+	if !h.lanIPCacheAt.IsZero() && time.Since(h.lanIPCacheAt) < lanIPCacheTTL {
+		return h.lanIPCacheValue
+	}
+	ipResolver := h.lanIPResolver
+	if ipResolver == nil {
+		ipResolver = detectLANIP
+	}
+	ip := strings.TrimSpace(ipResolver())
+	if ip != "" && !usableLANIP(ip) {
+		ip = ""
+	}
+	h.lanIPCacheValue = ip
+	h.lanIPCacheAt = time.Now()
+	return ip
 }
 
 // isLoopbackOrigin 判断 origin 主机是否为回环地址：localhost / 127.0.0.0/8 / ::1。
@@ -142,6 +175,10 @@ func isLoopbackOrigin(origin string) bool {
 
 func isLoopbackHost(host string) bool {
 	host = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(host), "["), "]")
+	if i := strings.IndexByte(host, '%'); i >= 0 {
+		host = host[:i]
+	}
+	host = strings.TrimSuffix(host, ".")
 	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
 		return true
 	}
@@ -149,7 +186,7 @@ func isLoopbackHost(host string) bool {
 	if ip == nil {
 		return false
 	}
-	return ip.IsLoopback()
+	return ip.IsLoopback() || ip.IsUnspecified()
 }
 
 // normalizeOrigin 把插件上报的端点 URL 归一成 origin：只接受 http/https，去路径/查询/片段/凭证，
@@ -180,10 +217,50 @@ func normalizeOrigin(raw string) string {
 // detectLANIP 探测本机局域网可达 IP：先走默认路由出站地址（UDP 拨号不发包），再枚举网卡兜底。
 // 排除回环 / 链路本地 / 未指定地址与明显虚拟网卡（veth / docker / bridge 等）；优先 IPv4。
 func detectLANIP() string {
+	var privateV4, otherV4, v6 string
+	ifaces, err := net.Interfaces()
+	if err == nil {
+		for _, iface := range ifaces {
+			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+				continue
+			}
+			if isVirtualNIC(iface.Name) {
+				continue
+			}
+			addrs, err := iface.Addrs()
+			if err != nil {
+				continue
+			}
+			for _, addr := range addrs {
+				ip, _, err := net.ParseCIDR(addr.String())
+				if err != nil || !usableLANIP(ip.String()) {
+					continue
+				}
+				if v4 := ip.To4(); v4 != nil {
+					if v4.IsPrivate() {
+						if privateV4 == "" {
+							privateV4 = v4.String()
+						}
+					} else if otherV4 == "" {
+						otherV4 = v4.String()
+					}
+				} else if v6 == "" {
+					v6 = ip.String()
+				}
+			}
+		}
+	}
+	// 优先物理网卡上的私有 IPv4；没有时再看默认路由出站地址（UDP 拨号不发包），最后兜底其它地址。
+	if privateV4 != "" {
+		return privateV4
+	}
 	if ip := outboundLocalIP(); ip != "" && usableLANIP(ip) {
 		return ip
 	}
-	return enumerateLANIP()
+	if otherV4 != "" {
+		return otherV4
+	}
+	return v6
 }
 
 func outboundLocalIP() string {
@@ -198,39 +275,6 @@ func outboundLocalIP() string {
 	return ""
 }
 
-func enumerateLANIP() string {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return ""
-	}
-	var v6 string
-	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		if isVirtualNIC(iface.Name) {
-			continue
-		}
-		addrs, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, addr := range addrs {
-			ip, _, err := net.ParseCIDR(addr.String())
-			if err != nil || !usableLANIP(ip.String()) {
-				continue
-			}
-			if v4 := ip.To4(); v4 != nil {
-				return v4.String()
-			}
-			if v6 == "" {
-				v6 = ip.String()
-			}
-		}
-	}
-	return v6
-}
-
 func usableLANIP(raw string) bool {
 	ip := net.ParseIP(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(raw), "["), "]"))
 	if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
@@ -243,7 +287,10 @@ func usableLANIP(raw string) bool {
 // isVirtualNIC 按名字剔除明显的容器 / 虚拟机虚拟网卡；名字匹配不到时不做激进判断。
 func isVirtualNIC(name string) bool {
 	lower := strings.ToLower(name)
-	for _, prefix := range []string{"veth", "docker", "br-", "virbr", "vboxnet", "vmnet", "flannel", "cni"} {
+	for _, prefix := range []string{
+		"veth", "docker", "br-", "bridge", "virbr", "vboxnet", "vmnet", "flannel", "cni",
+		"utun", "tap", "tun", "tailscale", "zt", "awdl", "llw", "anpi",
+	} {
 		if strings.HasPrefix(lower, prefix) {
 			return true
 		}

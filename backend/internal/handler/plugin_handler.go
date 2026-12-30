@@ -39,8 +39,13 @@ type PluginHandler struct {
 	lanIPResolver      func() string
 	// remoteAccessCache 远程访问清单短缓存：回环 origin 才查询，避免每个 reader API 请求都 RPC 插件。
 	remoteAccessCacheMu sync.Mutex
+	remoteAccessFetchMu sync.Mutex
 	remoteAccessCacheAt time.Time
 	remoteAccessCache   service.RemoteAccessListResult
+	// lanIPCache 本机局域网 IP 短缓存（与远程清单解耦）。
+	lanIPCacheMu    sync.Mutex
+	lanIPCacheAt    time.Time
+	lanIPCacheValue string
 }
 
 func NewPluginHandler(svc service.PluginService) *PluginHandler {
