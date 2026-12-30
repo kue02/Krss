@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EntryComments } from "./EntryComments";
 import { fetchEntryComments, fetchEntryCommentReplies } from "./comments-api";
@@ -155,6 +155,7 @@ describe("EntryComments 分页", () => {
       );
     render(<EntryComments entry={entry} />);
     await screen.findByText("第一页评论");
+    await waitFor(() => expect(ioInstances.length).toBeGreaterThan(0));
 
     triggerSentinel(true);
     await screen.findByText("第二页评论");
@@ -183,6 +184,7 @@ describe("EntryComments 分页", () => {
       );
     render(<EntryComments entry={entry} />);
     await screen.findByText("第一页评论");
+    await waitFor(() => expect(ioInstances.length).toBeGreaterThan(0));
 
     triggerSentinel(true);
     await screen.findByRole("alert");
