@@ -91,7 +91,7 @@ func (h *PluginHandler) ServePublicHTTP(c echo.Context) (bool, error) {
 		Path:    relPath,
 		Query:   c.Request().URL.RawQuery,
 		Headers: headers,
-		BaseURL: publicBaseURL(c),
+		BaseURL: h.baseURL(c),
 	}
 	resp, err := svc.ServePublic(c.Request().Context(), match.PluginID, req)
 	if err != nil {
@@ -163,9 +163,9 @@ func (h *PluginHandler) writePublicError(c echo.Context, pluginID string, err er
 	}
 }
 
-// publicBaseURL 当前对外访问的 origin（scheme://host，尾不带 /），供插件拼完整公开链接。
+// originFromRequest 从请求里取原始 origin（scheme://host，尾不带 /），不做回环换算。
 // 只接受 http/https 与合法 Host；含空白/路径/凭证等异常字符时返回空串，不把用户输入带进链接。
-func publicBaseURL(c echo.Context) string {
+func originFromRequest(c echo.Context) string {
 	scheme := c.Scheme()
 	if forwarded := firstForwardedValue(c.Request().Header.Get("X-Forwarded-Proto")); forwarded != "" {
 		switch strings.ToLower(forwarded) {
