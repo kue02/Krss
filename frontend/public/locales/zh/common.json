@@ -2679,6 +2679,9 @@
     "row_failed": "这条内容加载出错，已跳过。"
   },
   "plugin_area": {
+    "tabs": {
+      "aria_label": "面板标签页"
+    },
     "run": "运行",
     "open": "打开",
     "close": "关闭",

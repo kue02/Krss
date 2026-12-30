@@ -520,6 +520,120 @@ describe("声明式面板 info 分节", () => {
   });
 });
 
+describe("声明式面板 tabs 与分组可编辑字段", () => {
+  function tabsSection(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      type: "tabs",
+      tabs: [
+        {
+          key: "fever",
+          title: "Fever API",
+          sections: [
+            {
+              type: "info",
+              groups: [
+                {
+                  key: "fever",
+                  title: "Fever API 配置",
+                  items: [{ key: "url", label: "服务器地址", value: "https://reader.example.com/fever/" }],
+                  fields: [
+                    { key: "feverUsername", type: "text", label: "用户名", default: "krss", required: true, copyable: true },
+                    { key: "feverPassword", type: "text", label: "密码", default: "p1", required: true, copyable: true },
+                  ],
+                  submit: { action: "saveSettings", label: "保存 Fever API 设置", surface: "settings.section" },
+                  toggle: {
+                    key: "feverEnabled",
+                    checked: true,
+                    action: { action: "saveSettings", surface: "settings.section" },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          key: "greader",
+          title: "Google Reader API",
+          sections: [
+            {
+              type: "info",
+              groups: [{ key: "greader", title: "Google Reader API 配置", items: [{ label: "服务器地址", value: "u" }] }],
+            },
+          ],
+        },
+      ],
+      ...overrides,
+    };
+  }
+
+  it("解析 tabs：保留顺序、嵌套子段、分组 fields/submit 与 copyable", () => {
+    const spec = parsePanelSpec({ sections: [tabsSection()] });
+    expect(spec).not.toBeNull();
+    const section = spec?.sections[0];
+    expect(section?.type).toBe("tabs");
+    if (section?.type !== "tabs") return;
+    expect(section.tabs.map((tab) => tab.key)).toEqual(["fever", "greader"]);
+    expect(section.tabs[0]?.title).toBe("Fever API");
+    const info = section.tabs[0]?.sections[0];
+    expect(info?.type).toBe("info");
+    if (info?.type !== "info") return;
+    const group = info.groups[0];
+    expect(group?.fields).toHaveLength(2);
+    expect(group?.fields?.[0]).toMatchObject({ key: "feverUsername", copyable: true, defaultValue: "krss" });
+    expect(group?.submit).toMatchObject({ action: "saveSettings" });
+  });
+
+  it("tabs 从严校验：空标签/重复 key/非法标题/空子段/嵌套 tabs/超上限", () => {
+    const tab = (tabsSection().tabs as Record<string, unknown>[])[0]!;
+    expect(parsePanelSpec({ sections: [tabsSection({ tabs: [] })] })).toBeNull();
+    expect(parsePanelSpec({ sections: [tabsSection({ tabs: [{ ...tab, key: "bad key" }] })] })).toBeNull();
+    expect(parsePanelSpec({ sections: [tabsSection({ tabs: [{ ...tab, title: undefined }] })] })).toBeNull();
+    expect(parsePanelSpec({ sections: [tabsSection({ tabs: [{ ...tab, sections: [] }] })] })).toBeNull();
+    expect(parsePanelSpec({ sections: [tabsSection({ tabs: [tab, tab] })] })).toBeNull();
+    expect(
+      parsePanelSpec({
+        sections: [tabsSection({ tabs: [{ ...tab, sections: [{ type: "tabs", tabs: [tab] }] }] })],
+      }),
+    ).toBeNull();
+    expect(
+      parsePanelSpec({
+        sections: [tabsSection({ tabs: Array.from({ length: 9 }, (_, i) => ({ ...tab, key: `t${i}` })) })],
+      }),
+    ).toBeNull();
+    // 子段里 form 也可用（同样受严格校验）
+    expect(
+      parsePanelSpec({
+        sections: [tabsSection({ tabs: [{ ...tab, sections: [{ type: "form", fields: [] }] }] })],
+      }),
+    ).toBeNull();
+  });
+
+  it("分组 fields/submit 成对出现，校验重复 key 与 copyable 类型", () => {
+    const group = {
+      key: "fever",
+      title: "Fever API 配置",
+      items: [{ key: "url", label: "服务器地址", value: "u" }],
+      fields: [{ key: "feverUsername", type: "text", label: "用户名", default: "krss", copyable: true }],
+      submit: { action: "saveSettings", label: "保存" },
+    };
+    const parseGroup = (g: Record<string, unknown>) =>
+      parsePanelSpec({ sections: [{ type: "info", groups: [g] }] });
+    expect(parseGroup(group)).not.toBeNull();
+    expect(parseGroup({ ...group, submit: undefined })).toBeNull();
+    expect(parseGroup({ ...group, fields: undefined })).toBeNull();
+    expect(parseGroup({ ...group, fields: [] })).toBeNull();
+    expect(parseGroup({ ...group, fields: [{ ...group.fields[0], key: "url" }] })).toBeNull();
+    expect(
+      parseGroup({ ...group, fields: [{ ...group.fields[0], copyable: "yes" }] }),
+    ).toBeNull();
+    expect(
+      parseGroup({ ...group, fields: [{ ...group.fields[0], type: "switch", default: true, copyable: true }] }),
+    ).toBeNull();
+    // 只有 fields 没有 items 也合法
+    expect(parseGroup({ title: "仅字段", fields: group.fields, submit: group.submit })).not.toBeNull();
+  });
+});
+
 describe("声明式表单状态与校验", () => {
   const t = (value: unknown) => (typeof value === "string" ? value : String(value));
 

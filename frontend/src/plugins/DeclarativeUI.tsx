@@ -88,6 +88,39 @@ function FieldError({ message }: { message?: string }) {
   );
 }
 
+/** 可编辑文本字段旁的一键复制：复制当前输入值（含未保存改动），带短暂已复制反馈。 */
+function CopyFieldButton({ value, label }: { value: string; label: string }) {
+  const { t } = useTranslation();
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      if (timer.current !== undefined) window.clearTimeout(timer.current);
+    },
+    [],
+  );
+  const copy = () => {
+    void copyToClipboard(value, t("plugin_area.info.copied_toast"), t("actions.copy_failed")).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      if (timer.current !== undefined) window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setCopied(false), 1600);
+    });
+  };
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="h-9 shrink-0 gap-1.5 px-2.5 text-xs"
+      aria-label={t("plugin_area.info.copy_aria", { label })}
+      onPress={copy}
+    >
+      {copied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+      <span>{copied ? t("plugin_area.info.copied") : t("plugin_area.info.copy")}</span>
+    </Button>
+  );
+}
+
 function MultiSelectField({
   field,
   value,
@@ -321,23 +354,27 @@ function FieldControl({
     );
   }
 
+  const textValue = typeof value === "string" ? value : "";
   if (field.type === "textarea") {
     return (
       <div className="space-y-1.5" data-slot="plugin-declarative-field" data-field-type="textarea">
         <FieldLabel field={field} resolve={resolve} htmlFor={id} />
-        <TextArea
-          id={id}
-          value={typeof value === "string" ? value : ""}
-          onChange={(event) => onChange(event.target.value)}
-          placeholder={placeholder}
-          aria-label={label}
-          rows={field.rows ?? 3}
-          disabled={disabled}
-          className={cn(
-            "w-full border bg-background text-sm text-foreground",
-            invalid || error ? "border-destructive" : "border-border/60",
-          )}
-        />
+        <div className="flex min-w-0 items-start gap-2">
+          <TextArea
+            id={id}
+            value={textValue}
+            onChange={(event) => onChange(event.target.value)}
+            placeholder={placeholder}
+            aria-label={label}
+            rows={field.rows ?? 3}
+            disabled={disabled}
+            className={cn(
+              "min-w-0 flex-1 border bg-background text-sm text-foreground",
+              invalid || error ? "border-destructive" : "border-border/60",
+            )}
+          />
+          {field.copyable && <CopyFieldButton value={textValue} label={label} />}
+        </div>
         <FieldError message={error} />
       </div>
     );
@@ -347,16 +384,19 @@ function FieldControl({
   return (
     <div className="space-y-1.5" data-slot="plugin-declarative-field" data-field-type={field.type}>
       <FieldLabel field={field} resolve={resolve} htmlFor={id} />
-      <Input
-        id={id}
-        type={inputType}
-        value={typeof value === "string" ? value : ""}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
-        aria-label={label}
-        disabled={disabled}
-        className={inputClass}
-      />
+      <div className="flex min-w-0 items-center gap-2">
+        <Input
+          id={id}
+          type={inputType}
+          value={textValue}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={placeholder}
+          aria-label={label}
+          disabled={disabled}
+          className={cn(inputClass, "min-w-0 flex-1")}
+        />
+        {field.copyable && <CopyFieldButton value={textValue} label={label} />}
+      </div>
       <FieldError message={error} />
     </div>
   );

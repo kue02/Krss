@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Chip, EmptyState, Skeleton } from "@heroui/react";
+import { Button, Chip, EmptyState, Skeleton, Tabs } from "@heroui/react";
 import { Check, Copy, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { HeroSwitch } from "@/components/ui/hero-switch";
@@ -11,13 +11,17 @@ import { pluginLang, type ChipTone } from "./areas";
 import {
   parsePanelSpec,
   type DeclarativeActionSpec,
+  type FormFieldSpec,
+  type FormSpec,
   type InfoGroupSpec,
   type InfoItemSpec,
   type PanelFormSection,
   type PanelInfoSection,
   type PanelListSection,
   type PanelRowSpec,
+  type PanelSectionSpec,
   type PanelSpec,
+  type PanelTabsSection,
 } from "./declarative";
 import {
   DeclarativeFields,
@@ -402,6 +406,87 @@ function InfoValueRow({
   );
 }
 
+function PanelInfoGroupFields({
+  fields,
+  submit,
+  plugin,
+  surface,
+  selection,
+  lang,
+  resolve,
+  onReload,
+  footer,
+}: {
+  fields: FormFieldSpec[];
+  submit: DeclarativeActionSpec;
+  plugin: string;
+  surface: string;
+  selection: PluginSelection;
+  lang: string;
+  resolve: ResolveText;
+  onReload: () => void;
+  footer?: (controls: { submitButton: ReactNode; busy: boolean }) => ReactNode;
+}) {
+  const { t } = useTranslation();
+  const form = useMemo<FormSpec>(() => ({ fields, submit }), [fields, submit]);
+  const state = useDeclarativeForm(form);
+  const [busy, setBusy] = useState(false);
+  const [submitError, setSubmitError] = useState<string | undefined>(undefined);
+
+  const save = useCallback(async () => {
+    if (busy) return;
+    const validation = state.validate(t("plugin_area.form.required"), resolve);
+    if (!validation.ok) return;
+    setBusy(true);
+    setSubmitError(undefined);
+    try {
+      const result = await invokePluginAction(plugin, submit.action, {
+        surface: submit.surface ?? surface,
+        selection: submit.surface && submit.surface !== surface ? {} : selection,
+        params: state.params(),
+        lang,
+      });
+      if (result.message) showToast(result.message);
+      setBusy(false);
+      onReload();
+    } catch (error) {
+      setSubmitError(panelErrorMessage(error, t("plugin_area.error.generic")));
+      setBusy(false);
+    }
+  }, [busy, lang, onReload, plugin, resolve, selection, state, submit, surface, t]);
+
+  const submitLabel = submit.label !== undefined ? resolve(submit.label) : t("plugin_area.form.submit");
+  const submitButton = (
+    <DeclarativeSubmitButton
+      label={submitLabel}
+      icon={submit.icon}
+      style={submit.style === "danger" || submit.style === "secondary" ? submit.style : "primary"}
+      pending={busy}
+      pendingLabel={t("plugin_area.form.submitting")}
+      onPress={() => void save()}
+    />
+  );
+
+  return (
+    <div className="space-y-3 border-t border-border/40 pt-3" data-slot="plugin-info-fields">
+      <DeclarativeFields
+        fields={fields}
+        values={state.values}
+        fieldErrors={state.fieldErrors}
+        invalid={state.invalid}
+        disabled={busy}
+        resolve={resolve}
+        onChange={state.changeField}
+      />
+      {state.formError && <HostInlineError message={state.formError} />}
+      {submitError && (
+        <HostInlineError message={submitError} onRetry={() => void save()} retryLabel={t("plugin_area.retry")} />
+      )}
+      {footer ? footer({ submitButton, busy }) : <div className="flex justify-end">{submitButton}</div>}
+    </div>
+  );
+}
+
 function PanelInfoGroupView({
   group,
   groupIndex,
@@ -426,6 +511,11 @@ function PanelInfoGroupView({
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
   const [error, setError] = useState<string | undefined>(undefined);
   const expanded = group.toggle ? group.toggle.checked : true;
+  const hasFields = Boolean(group.fields && group.fields.length > 0 && group.submit);
+  const fieldsSignature = useMemo(
+    () => JSON.stringify((group.fields ?? []).map((field) => [field.key, field.defaultValue])),
+    [group.fields],
+  );
 
   const runAction = useCallback(
     async (action: DeclarativeActionSpec, extraParams?: Record<string, unknown>, pendingId?: string) => {
@@ -459,6 +549,85 @@ function PanelInfoGroupView({
     ? resolve(toggle.label !== undefined ? toggle.label : group.title)
     : "";
   const title = resolve(group.title);
+
+  const renderGroupActions = (busyFromFields = false, trailing?: ReactNode) => {
+    if (group.actions.length === 0 && !trailing) return null;
+    const actionsDisabled = pendingKey !== null || busyFromFields;
+    return (
+      <div className="space-y-2">
+        <div className={cn("flex flex-wrap items-center gap-2", trailing && "justify-between")}>
+          {group.actions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {group.actions.map((action) => {
+                const key = `group:${group.key ?? groupIndex}:${action.id ?? action.action}`;
+                const busy = pendingKey === key;
+                return (
+                  <Button
+                    key={key}
+                    size="sm"
+                    variant={actionButtonVariant(action.style)}
+                    className="h-9 shrink-0 gap-1.5 px-3 text-xs"
+                    isDisabled={actionsDisabled}
+                    isPending={busy}
+                    onPress={() => {
+                      setError(undefined);
+                      if (action.confirm !== undefined) setConfirmKey(key);
+                      else void runAction(action, undefined, key);
+                    }}
+                  >
+                    {!busy && action.icon && <PluginIcon name={action.icon} className="size-3.5" />}
+                    {action.label !== undefined ? resolve(action.label) : action.action}
+                  </Button>
+                );
+              })}
+            </div>
+          )}
+          {trailing}
+        </div>
+        {group.actions.map((action) => {
+          const key = `group:${group.key ?? groupIndex}:${action.id ?? action.action}`;
+          if (confirmKey !== key || action.confirm === undefined) return null;
+          const busy = pendingKey === key;
+          return (
+            <div
+              key={`confirm-${key}`}
+              className="flex flex-col gap-2.5 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+              data-slot="plugin-panel-confirm"
+            >
+              <p className="min-w-0 flex-1 text-xs leading-relaxed text-foreground">
+                {resolve(action.confirm)}
+              </p>
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-9 px-2.5 text-xs sm:h-8"
+                  isDisabled={busy}
+                  onPress={() => setConfirmKey(null)}
+                >
+                  {action.cancelLabel !== undefined
+                    ? resolve(action.cancelLabel)
+                    : t("plugin_area.confirm.cancel")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant={action.style === "danger" ? "danger" : "primary"}
+                  className="h-9 px-3 text-xs sm:h-8"
+                  isDisabled={actionsDisabled}
+                  isPending={busy}
+                  onPress={() => void runAction(action, undefined, key)}
+                >
+                  {action.confirmLabel !== undefined
+                    ? resolve(action.confirmLabel)
+                    : t("plugin_area.confirm.ok")}
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -495,79 +664,30 @@ function PanelInfoGroupView({
           {group.description !== undefined && (
             <p className="text-xs leading-relaxed text-muted-foreground">{resolve(group.description)}</p>
           )}
-          <dl className="divide-y divide-border/30">
-            {group.items.map((item, itemIndex) => (
-              <InfoValueRow key={item.key ?? `item-${itemIndex}`} item={item} resolve={resolve} />
-            ))}
-          </dl>
-          {group.actions.length > 0 && (
-            <div className="space-y-2 border-t border-border/40 pt-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                {group.actions.map((action) => {
-                  const key = `group:${group.key ?? groupIndex}:${action.id ?? action.action}`;
-                  const busy = pendingKey === key;
-                  return (
-                    <Button
-                      key={key}
-                      size="sm"
-                      variant={actionButtonVariant(action.style)}
-                      className="h-9 shrink-0 gap-1.5 px-3 text-xs"
-                      isDisabled={pendingKey !== null}
-                      isPending={busy}
-                      onPress={() => {
-                        setError(undefined);
-                        if (action.confirm !== undefined) setConfirmKey(key);
-                        else void runAction(action, undefined, key);
-                      }}
-                    >
-                      {!busy && action.icon && <PluginIcon name={action.icon} className="size-3.5" />}
-                      {action.label !== undefined ? resolve(action.label) : action.action}
-                    </Button>
-                  );
-                })}
-              </div>
-              {group.actions.map((action) => {
-                const key = `group:${group.key ?? groupIndex}:${action.id ?? action.action}`;
-                if (confirmKey !== key || action.confirm === undefined) return null;
-                const busy = pendingKey === key;
-                return (
-                  <div
-                    key={`confirm-${key}`}
-                    className="flex flex-col gap-2.5 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
-                    data-slot="plugin-panel-confirm"
-                  >
-                    <p className="min-w-0 flex-1 text-xs leading-relaxed text-foreground">
-                      {resolve(action.confirm)}
-                    </p>
-                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-9 px-2.5 text-xs sm:h-8"
-                        isDisabled={busy}
-                        onPress={() => setConfirmKey(null)}
-                      >
-                        {action.cancelLabel !== undefined
-                          ? resolve(action.cancelLabel)
-                          : t("plugin_area.confirm.cancel")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant={action.style === "danger" ? "danger" : "primary"}
-                        className="h-9 px-3 text-xs sm:h-8"
-                        isDisabled={pendingKey !== null}
-                        isPending={busy}
-                        onPress={() => void runAction(action, undefined, key)}
-                      >
-                        {action.confirmLabel !== undefined
-                          ? resolve(action.confirmLabel)
-                          : t("plugin_area.confirm.ok")}
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+          {group.items.length > 0 && (
+            <dl className="divide-y divide-border/30">
+              {group.items.map((item, itemIndex) => (
+                <InfoValueRow key={item.key ?? `item-${itemIndex}`} item={item} resolve={resolve} />
+              ))}
+            </dl>
+          )}
+          {hasFields && group.submit ? (
+            <PanelInfoGroupFields
+              key={`fields-${fieldsSignature}`}
+              fields={group.fields ?? []}
+              submit={group.submit}
+              plugin={plugin}
+              surface={surface}
+              selection={selection}
+              lang={lang}
+              resolve={resolve}
+              onReload={onReload}
+              footer={({ submitButton, busy }) => renderGroupActions(busy, submitButton)}
+            />
+          ) : (
+            group.actions.length > 0 && (
+              <div className="border-t border-border/40 pt-2.5">{renderGroupActions(false)}</div>
+            )
           )}
         </>
       )}
@@ -793,6 +913,174 @@ function PanelLinkListSection({
   );
 }
 
+function PanelTabsSectionView({
+  tabs,
+  plugin,
+  surface,
+  selection,
+  lang,
+  resolve,
+  formVersion,
+  reloading,
+  onReload,
+  onSubmitted,
+}: {
+  tabs: PanelTabsSection;
+  plugin: string;
+  surface: string;
+  selection: PluginSelection;
+  lang: string;
+  resolve: ResolveText;
+  formVersion: number;
+  reloading: boolean;
+  onReload: () => void;
+  onSubmitted: () => void;
+}) {
+  const { t } = useTranslation();
+  const [selectedKey, setSelectedKey] = useState(() => tabs.tabs[0]?.key ?? "");
+  const activeKey = tabs.tabs.some((tab) => tab.key === selectedKey) ? selectedKey : (tabs.tabs[0]?.key ?? "");
+  const title = tabs.title !== undefined ? resolve(tabs.title) : "";
+  const description = tabs.description !== undefined ? resolve(tabs.description) : "";
+
+  return (
+    <section className="space-y-2" data-slot="plugin-panel-tabs">
+      {(title || description) && (
+        <div className="space-y-0.5">
+          {title && <h3 className="text-sm font-medium text-foreground">{title}</h3>}
+          {description && <p className="text-xs leading-relaxed text-muted-foreground">{description}</p>}
+        </div>
+      )}
+      <Tabs.Root
+        selectedKey={activeKey}
+        onSelectionChange={(key) => setSelectedKey(String(key))}
+        className="w-full"
+      >
+        <Tabs.ListContainer className="w-full">
+          <Tabs.List className="w-full" aria-label={title || t("plugin_area.tabs.aria_label")}>
+            {tabs.tabs.map((tab) => (
+              <Tabs.Tab
+                key={tab.key}
+                id={tab.key}
+                className="h-9 flex-1 justify-center whitespace-nowrap text-xs data-[selected=true]:bg-card data-[selected=true]:font-medium data-[selected=true]:text-foreground data-[selected=true]:shadow-sm"
+              >
+                {resolve(tab.title)}
+              </Tabs.Tab>
+            ))}
+          </Tabs.List>
+        </Tabs.ListContainer>
+        {tabs.tabs.map((tab) => (
+          <Tabs.Panel key={tab.key} id={tab.key} className="pt-2.5 data-[inert=true]:hidden" shouldForceMount>
+            <div className="space-y-3" data-slot="plugin-tab-panel" data-tab-key={tab.key}>
+              {tab.sections.map((section, index) => (
+                <PanelSectionView
+                  key={`${tab.key}-section-${index}`}
+                  section={section}
+                  index={index}
+                  plugin={plugin}
+                  surface={surface}
+                  selection={selection}
+                  lang={lang}
+                  resolve={resolve}
+                  formVersion={formVersion}
+                  reloading={reloading}
+                  onReload={onReload}
+                  onSubmitted={onSubmitted}
+                />
+              ))}
+            </div>
+          </Tabs.Panel>
+        ))}
+      </Tabs.Root>
+    </section>
+  );
+}
+
+function PanelSectionView({
+  section,
+  index,
+  plugin,
+  surface,
+  selection,
+  lang,
+  resolve,
+  formVersion,
+  reloading,
+  onReload,
+  onSubmitted,
+}: {
+  section: PanelSectionSpec;
+  index: number;
+  plugin: string;
+  surface: string;
+  selection: PluginSelection;
+  lang: string;
+  resolve: ResolveText;
+  formVersion: number;
+  reloading: boolean;
+  onReload: () => void;
+  onSubmitted: () => void;
+}) {
+  if (section.type === "form") {
+    return (
+      <PanelFormSection
+        key={`form-${index}-${formVersion}`}
+        form={section}
+        plugin={plugin}
+        surface={surface}
+        selection={selection}
+        lang={lang}
+        resolve={resolve}
+        onReload={onReload}
+        onSubmitted={onSubmitted}
+      />
+    );
+  }
+  if (section.type === "info") {
+    return (
+      <PanelInfoSectionView
+        key={`info-${index}`}
+        info={section}
+        plugin={plugin}
+        surface={surface}
+        selection={selection}
+        lang={lang}
+        resolve={resolve}
+        onReload={onReload}
+      />
+    );
+  }
+  if (section.type === "tabs") {
+    return (
+      <PanelTabsSectionView
+        key={`tabs-${index}`}
+        tabs={section}
+        plugin={plugin}
+        surface={surface}
+        selection={selection}
+        lang={lang}
+        resolve={resolve}
+        formVersion={formVersion}
+        reloading={reloading}
+        onReload={onReload}
+        onSubmitted={onSubmitted}
+      />
+    );
+  }
+  return (
+    <PanelLinkListSection
+      key={`list-${index}`}
+      list={section}
+      plugin={plugin}
+      surface={surface}
+      selection={selection}
+      lang={lang}
+      resolve={resolve}
+      reloading={reloading}
+      onReload={onReload}
+    />
+  );
+}
+
 /** 纯展示：组内表单/列表；不负责拉取整份 PanelSpec（由外层 loader 包）。 */
 export function DeclarativePanel({
   spec,
@@ -829,50 +1117,22 @@ export function DeclarativePanel({
           retryLabel={t("plugin_area.retry")}
         />
       )}
-      {spec.sections.map((section, index) => {
-        if (section.type === "form") {
-          return (
-            <PanelFormSection
-              key={`form-${index}-${formVersion}`}
-              form={section}
-              plugin={plugin}
-              surface={surface}
-              selection={selection}
-              lang={lang}
-              resolve={resolve}
-              onReload={onReload}
-              onSubmitted={onSubmitted}
-            />
-          );
-        }
-        if (section.type === "info") {
-          return (
-            <PanelInfoSectionView
-              key={`info-${index}`}
-              info={section}
-              plugin={plugin}
-              surface={surface}
-              selection={selection}
-              lang={lang}
-              resolve={resolve}
-              onReload={onReload}
-            />
-          );
-        }
-        return (
-          <PanelLinkListSection
-            key={`list-${index}`}
-            list={section}
-            plugin={plugin}
-            surface={surface}
-            selection={selection}
-            lang={lang}
-            resolve={resolve}
-            reloading={reloading}
-            onReload={onReload}
-          />
-        );
-      })}
+      {spec.sections.map((section, index) => (
+        <PanelSectionView
+          key={`section-${index}`}
+          section={section}
+          index={index}
+          plugin={plugin}
+          surface={surface}
+          selection={selection}
+          lang={lang}
+          resolve={resolve}
+          formVersion={formVersion}
+          reloading={reloading}
+          onReload={onReload}
+          onSubmitted={onSubmitted}
+        />
+      ))}
     </div>
   );
 }
