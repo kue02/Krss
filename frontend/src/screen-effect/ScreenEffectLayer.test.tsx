@@ -13,6 +13,7 @@ vi.mock("./grain", () => ({
 }));
 
 import { setUISetting, resetUISettingsToDefaults } from "@/hooks/useUISettings";
+import { HOST_LAYER_SLOTS } from "@/lib/layer-slots";
 import { ScreenEffectLayer } from "./ScreenEffectLayer";
 import type { ScreenEffectState } from "./model";
 
@@ -72,13 +73,21 @@ describe("ScreenEffectLayer", () => {
     expect(tint).toBeDefined();
     expect(tint?.style.backgroundColor).toBe("rgb(128, 128, 128)");
     expect(tint?.style.mixBlendMode).toBe("multiply");
-    expect(Number(tint?.style.zIndex)).toBe(100022);
+    expect(Number(tint?.style.zIndex)).toBe(HOST_LAYER_SLOTS.screenTint);
+    expect(Number(tint?.style.zIndex)).toBe(100030);
 
     const dim = byName.dim;
     expect(dim).toBeDefined();
     expect(dim?.style.backgroundColor).toBe("rgb(0, 0, 0)");
     expect(Number(dim?.style.opacity)).toBeCloseTo(0.4);
-    expect(Number(dim?.style.zIndex)).toBe(100023);
+    expect(Number(dim?.style.zIndex)).toBe(HOST_LAYER_SLOTS.screenDim);
+    expect(Number(dim?.style.zIndex)).toBe(100031);
+
+    // 浮层槽必须严格夹在灰度/纸纹与染色/压暗之间（面板保持本色的层级契约）
+    expect(HOST_LAYER_SLOTS.screenGrayscale).toBeLessThan(HOST_LAYER_SLOTS.screenGrain);
+    expect(HOST_LAYER_SLOTS.screenGrain).toBeLessThan(HOST_LAYER_SLOTS.screenPanel);
+    expect(HOST_LAYER_SLOTS.screenPanel).toBeLessThan(HOST_LAYER_SLOTS.screenTint);
+    expect(HOST_LAYER_SLOTS.screenTint).toBeLessThan(HOST_LAYER_SLOTS.screenDim);
 
     // 四个层的公共基础：fixed / inset 0 / 不挡交互 / 对辅助技术隐藏
     for (const el of layers()) {
@@ -89,7 +98,7 @@ describe("ScreenEffectLayer", () => {
     }
   });
 
-  it("纸纹层：噪点平铺、透明度 = 颗粒 × 0.22、z-index 100021", () => {
+  it("纸纹层：噪点平铺、透明度 = 颗粒 × 0.22、z-index 取宿主纸纹槽", () => {
     setUISetting("screenEffect", { ...BASE, grain: 0.5 });
     render(<ScreenEffectLayer />);
 
@@ -99,7 +108,7 @@ describe("ScreenEffectLayer", () => {
     expect(grain?.style.backgroundRepeat).toBe("repeat");
     expect(grain?.style.backgroundSize).toBe("128px 128px");
     expect(Number(grain?.style.opacity)).toBeCloseTo(0.11);
-    expect(Number(grain?.style.zIndex)).toBe(100021);
+    expect(Number(grain?.style.zIndex)).toBe(HOST_LAYER_SLOTS.screenGrain);
   });
 
   it("层 portal 到 body 平级，不在 #root 容器内", () => {

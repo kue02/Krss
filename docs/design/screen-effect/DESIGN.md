@@ -59,12 +59,22 @@ krss-plugins 仓并行开发）经宿主效果 `screen.write` 与 bridge 通道�
 | --- | --- | --- | --- | --- |
 | 1 | `grayscale` | `backdrop-filter: grayscale(1)`（含 `WebkitBackdropFilter`） | 100020 | `grayscale` 为真 |
 | 2 | `grain` | `background-image: url(噪点 dataURL)`，`repeat`，`128px 128px`，opacity = `grain × 0.22` | 100021 | `grain > 0` 且纹理可用 |
-| 3 | `tint` | `background-color: 计算后染色色`，`mix-blend-mode: multiply` | 100022 | 计算后非纯白 |
-| 4 | `dim` | `background-color: #000`，opacity = `dim` | 100023 | `dim > 0` |
+| — | （通用浮层槽 `screenPanel`） | 不渲染节点，供宿主浮层挂入（见下） | 100022 | — |
+| 3 | `tint` | `background-color: 计算后染色色`，`mix-blend-mode: multiply` | 100030 | 计算后非纯白 |
+| 4 | `dim` | `background-color: #000`，opacity = `dim` | 100031 | `dim > 0` |
 
 各层公共基础：`position: fixed; inset: 0; pointer-events: none; aria-hidden: true`，不挡任何交互。
 
-z-index 选 100020–100023，盖过 HeroUI Modal（100000）、Toast（100010）、其它弹层（100003）。
+z-index 统一取自 `frontend/src/lib/layer-slots.ts` 的 `HOST_LAYER_SLOTS`（不再各处写魔法数字），
+整组数值盖过 HeroUI Modal（100000）、Toast（100010）、其它弹层（100003）。纸纹（100021）与染色（100030）
+之间预留的 100022 是通用浮层槽 `screenPanel`：位于灰度 + 纸纹之上、染色 + 压暗之下。
+
+### 通用浮层槽（layer slot）
+
+- `HOST_LAYER_SLOTS` + `layerSlotStyle(slot)` 是宿主通用层级槽能力，任何宿主浮层都可按槽名插入，不针对某插件写特例。
+- `PluginModal`（HeroUI 插件模态框，含全部 `pageModal` 富页面沙箱面板）把 `Modal.Backdrop` 放到 `screenPanel` 槽：
+  面板本身及其色样不再被灰度 / 纸纹覆盖，保持本色；染色乘算与压暗仍会盖到面板——对齐 Papiro 面板位于灰度、纸纹之上，
+  只有染色还会盖到面板的表现。其余设置弹窗 / 普通页面仍在灰度 + 纸纹层之下（整个界面变色）。
 
 ### 为什么 portal 到 body 平级、不套公共容器
 
@@ -113,8 +123,8 @@ SDK 侧：`krss.hostEffects.apply(effect, input?)` / `krss.hostEffects.read(effe
 
 ## 7. 范围与已知限制
 
-- 效果层覆盖整页视口；**插件面板 iframe 自身**也在效果层之下（iframe 内部内容不被 `backdrop-filter` /
-  blend 混合），这与 Papiro 面板在效果之上的表现有差异，由插件侧自行权衡。
+- 效果层覆盖整页视口；插件模态框（含 `pageModal` 沙箱面板）通过通用浮层槽 `screenPanel` 坐在灰度 + 纸纹之上、
+  染色 + 压暗之下（对齐 Papiro 面板保持本色、仅被染色/压暗覆盖）；普通设置弹窗与页面仍在灰度 + 纸纹之下。
 - `backdrop-filter` 与 `mix-blend-mode` 在不同浏览器 / 移动端的合成表现需真机预览确认；
   jsdom 无 canvas，纸纹纹理在测试中按桩处理。
 - 宿主不持久化任何色调语义；切换账号 / 清设置后效果回到中性默认。
