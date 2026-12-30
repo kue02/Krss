@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { waitFor } from "@testing-library/react";
 import { createPluginBridge } from "./bridge";
+import { registerHostEffect, resetHostEffects } from "./host-effects";
 
 /**
  * 56-25：宿主侧 bridge v2 的消息处理。
@@ -33,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   submitPluginTask: vi.fn(),
   fetchPluginTask: vi.fn(),
   cancelPluginTask: vi.fn(),
+  fetchPluginGrants: vi.fn(),
 }));
 
 vi.mock("./api", () => ({
@@ -53,6 +55,7 @@ vi.mock("./api", () => ({
   submitPluginTask: mocks.submitPluginTask,
   fetchPluginTask: mocks.fetchPluginTask,
   cancelPluginTask: mocks.cancelPluginTask,
+  fetchPluginGrants: mocks.fetchPluginGrants,
 }));
 
 vi.mock("@/api", () => ({
@@ -1070,5 +1073,166 @@ describe("createPluginBridge · 沙箱桥原语（clipboard / external / file）
       ),
     );
     click.mockRestore();
+  });
+});
+
+describe("plugin:hostEffects.apply/read：宿主效果通用通道", () => {
+  const CAP = "test.cap";
+  const EFFECT = "test.effect";
+
+  function grantsFor(capability: string, granted: boolean, builtin = false) {
+    return {
+      builtin,
+      capabilities: [capability],
+      capabilityEntries: [{ value: capability, granted, source: granted ? "user" : null }],
+    };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetHostEffects();
+    registerHostEffect({
+      effect: EFFECT,
+      capability: CAP,
+      apply: async () => ({ applied: 1, skipped: 0, failed: 0 }),
+      isApplied: () => false,
+      read: () => ({ hello: 1 }),
+    });
+  });
+
+  it("已声明且已授权 → apply 回 {applied, skipped, failed}", async () => {
+    const { bridge, frame } = setup({ permissions: [CAP] });
+    mocks.fetchPluginGrants.mockResolvedValue(grantsFor(CAP, true));
+    bridge.handleMessage(
+      pluginMessage("plugin:hostEffects.apply", { id: "h1", effect: EFFECT, input: { a: 1 } }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        {
+          type: "host:hostEffects.result",
+          payload: { id: "h1", result: { applied: 1, skipped: 0, failed: 0 } },
+        },
+        "*",
+      ),
+    );
+  });
+
+  it("未声明权限 → permission denied，不查 grants", async () => {
+    const { bridge, frame } = setup({ permissions: [] });
+    bridge.handleMessage(
+      pluginMessage("plugin:hostEffects.apply", { id: "h2", effect: EFFECT }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        {
+          type: "host:hostEffects.result",
+          payload: { id: "h2", error: `permission denied: ${CAP}` },
+        },
+        "*",
+      ),
+    );
+    expect(mocks.fetchPluginGrants).not.toHaveBeenCalled();
+  });
+
+  it("已声明但未授权 → permission denied", async () => {
+    const { bridge, frame } = setup({ permissions: [CAP] });
+    mocks.fetchPluginGrants.mockResolvedValue(grantsFor(CAP, false));
+    bridge.handleMessage(
+      pluginMessage("plugin:hostEffects.apply", { id: "h3", effect: EFFECT }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        {
+          type: "host:hostEffects.result",
+          payload: { id: "h3", error: `permission denied: ${CAP}` },
+        },
+        "*",
+      ),
+    );
+  });
+
+  it("未知 effect → unknown effect", async () => {
+    const { bridge, frame } = setup({ permissions: [] });
+    bridge.handleMessage(
+      pluginMessage("plugin:hostEffects.apply", { id: "h4", effect: "no.such" }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        {
+          type: "host:hostEffects.result",
+          payload: { id: "h4", error: "unknown effect" },
+        },
+        "*",
+      ),
+    );
+    expect(mocks.fetchPluginGrants).not.toHaveBeenCalled();
+  });
+
+  it("read 回读执行器当前入参", async () => {
+    const { bridge, frame } = setup({ permissions: [CAP] });
+    mocks.fetchPluginGrants.mockResolvedValue(grantsFor(CAP, true));
+    bridge.handleMessage(
+      pluginMessage("plugin:hostEffects.read", { id: "h5", effect: EFFECT }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        {
+          type: "host:hostEffects.result",
+          payload: { id: "h5", input: { hello: 1 } },
+        },
+        "*",
+      ),
+    );
+  });
+
+  it("执行器无 read 能力 → input null", async () => {
+    resetHostEffects();
+    registerHostEffect({
+      effect: "no.read",
+      capability: CAP,
+      apply: async () => ({ applied: 0, skipped: 0, failed: 0 }),
+      isApplied: () => false,
+    });
+    const { bridge, frame } = setup({ permissions: [CAP] });
+    mocks.fetchPluginGrants.mockResolvedValue(grantsFor(CAP, true));
+    bridge.handleMessage(
+      pluginMessage("plugin:hostEffects.read", { id: "h9", effect: "no.read" }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        {
+          type: "host:hostEffects.result",
+          payload: { id: "h9", input: null },
+        },
+        "*",
+      ),
+    );
+  });
+
+  it("授权查询按 bridge 实例缓存：连续两次 apply 只查一次 grants", async () => {
+    const { bridge, frame } = setup({ permissions: [CAP] });
+    mocks.fetchPluginGrants.mockResolvedValue(grantsFor(CAP, true));
+    bridge.handleMessage(
+      pluginMessage("plugin:hostEffects.apply", { id: "h6", effect: EFFECT }, frame.win),
+    );
+    bridge.handleMessage(
+      pluginMessage("plugin:hostEffects.apply", { id: "h7", effect: EFFECT }, frame.win),
+    );
+    await waitFor(() => expect(frame.postMessage).toHaveBeenCalledTimes(2));
+    expect(mocks.fetchPluginGrants).toHaveBeenCalledTimes(1);
+  });
+
+  it("缺 effect → error", async () => {
+    const { bridge, frame } = setup({ permissions: [] });
+    bridge.handleMessage(pluginMessage("plugin:hostEffects.apply", { id: "h8" }, frame.win));
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        {
+          type: "host:hostEffects.result",
+          payload: { id: "h8", error: "effect is required" },
+        },
+        "*",
+      ),
+    );
   });
 });

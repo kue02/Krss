@@ -31,6 +31,10 @@ const PermissionFavoritesWrite = "favorites.write"
 // 删除主题仍走 PermissionThemeWrite（theme.write）。契约见 theme_host.go。
 const PermissionThemeRead = "theme:read"
 
+// PermissionScreenWrite 「设置整页显示效果」——允许插件经宿主效果 `screen.write`
+// 写整页显示参数（染色 / 纸纹 / 压暗 / 灰度）。宿主只存中性参数，不认识具体色调语义。
+const PermissionScreenWrite = "screen.write"
+
 // PermissionMCPTool 「提供 MCP 工具」——允许插件声明并响应宿主 MCP 出站工具调用。
 // 契约见 mcp_tool.go。
 const PermissionMCPTool = "mcp.tool"
@@ -69,6 +73,7 @@ var permissionTable = []permissionEntry{
 	{PermissionRemoteAccess, PermissionText{Zh: "提供远程访问（把 Krss 通过隧道开放到外网 / Tailnet）", En: "Provide remote access (expose Krss through a tunnel)"}},
 	{PermissionThemeWrite, PermissionText{Zh: "写入主题（应用 VS Code 配色）", En: "Write themes (apply VS Code color themes)"}},
 	{PermissionThemeRead, PermissionText{Zh: "读取主题库（列出 / 读取导入主题）", En: "Read theme library (list / read imported themes)"}},
+	{PermissionScreenWrite, PermissionText{Zh: "设置整页显示效果（染色 / 纸纹 / 压暗 / 灰度）", En: "Set whole-page display effects (tint, paper grain, dim, grayscale)"}},
 	{PermissionSyncSource, PermissionText{Zh: "作为外部同步源（拉取订阅与条目、回写已读/星标状态）", En: "Act as an external sync source (pull feeds & entries, write back read/starred state)"}},
 	{PermissionTranslateText, PermissionText{Zh: "作为翻译通道（接收待翻译文本并返回译文）", En: "Act as a translation channel (receive texts and return translations)"}},
 	{PermissionSummaryGenerate, PermissionText{Zh: "作为摘要生成通道（接收标题与正文并返回摘要）", En: "Act as a summary channel (receive title and content and return a summary)"}},

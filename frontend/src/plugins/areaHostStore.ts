@@ -19,7 +19,13 @@ export type AreaView =
   /** 插件贡献的模态框 / 动作返回 `kind: "modal"` */
   | { kind: "modal"; plugin: string; spec: ModalSpec }
   /** 动作返回 `kind: "pageModal"`：顶层 PluginModal + 沙箱页面（插件 ui 目录相对页） */
-  | { kind: "pageModal"; plugin: string; spec: PageModalSpec }
+  | {
+      kind: "pageModal";
+      plugin: string;
+      spec: PageModalSpec;
+      /** 插件声明的权限（后端 `Meta.Permissions`）：沙箱页的 bridge 靠它过 `can()` 声明闸 */
+      permissions?: readonly string[];
+    }
   /** 动作返回 `kind: "formModal"`：顶层 PluginModal + 宿主原生动态表单，提交沿用触发时的 surface/selection */
   | {
       kind: "formModal";
@@ -27,6 +33,7 @@ export type AreaView =
       spec: FormSpec;
       surface: string;
       selection: PluginSelection;
+      permissions?: readonly string[];
     }
   /** 动作返回 `kind: "linkResult"`：顶层 PluginModal + 宿主原生链接结果（复制/安全打开） */
   | { kind: "linkResult"; plugin: string; spec: LinkResultSpec }

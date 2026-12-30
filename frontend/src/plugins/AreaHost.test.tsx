@@ -1063,6 +1063,7 @@ describe("AreaHostDialog · pageModal（顶层富页面模态框）", () => {
           size: "md",
           context: { targetType: "folder", targetId: 12, targetName: "技术" },
         },
+        permissions: ["ui:custom", "screen.write"],
       });
     });
     const dialog = await screen.findByTestId("plugin-page-modal");
@@ -1072,12 +1073,16 @@ describe("AreaHostDialog · pageModal（顶层富页面模态框）", () => {
     const win = iframe.contentWindow as Window;
     const postMessage = vi.spyOn(win, "postMessage").mockImplementation(() => undefined);
     fireEvent.load(iframe);
-    const init = postMessage.mock.calls[0]?.[0] as { payload?: { context?: unknown } };
+    const init = postMessage.mock.calls[0]?.[0] as {
+      payload?: { context?: unknown; permissions?: string[] };
+    };
     expect(init.payload?.context).toEqual({
       targetType: "folder",
       targetId: 12,
       targetName: "技术",
     });
+    // 沙箱页的 bridge 要拿到插件声明权限，否则 `can("screen.write")` 这类声明闸会直接拒
+    expect(init.payload?.permissions).toEqual(["ui:custom", "screen.write"]);
     act(() => {
       window.dispatchEvent(
         new MessageEvent("message", {
