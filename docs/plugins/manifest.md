@@ -87,6 +87,7 @@
 | `asr.transcribe` | 充当音频转写通道：宿主把音频地址交给插件取回转写文本（`asr` Provider 类别）。 |
 | `notify.send` | 充当通知推送通道：宿主把通知内容交给插件发出（`notify` Provider 类别）。 |
 | `theme:read` | 读取宿主主题库（列出 / 读取导入主题）。 |
+| `screen.write` | 设置整页显示效果（染色 / 纸纹 / 压暗 / 灰度）；经宿主效果 `screen.write` 通道下发中性参数，宿主不认识具体色调 / 面板语义。 |
 | `favorites.sync` | 提供收藏来源并分页拉取收藏（只读）；按 `favorites.sync` 能力派发。 |
 | `favorites.write` | 取消其收藏来源下的收藏；按 `favorites.write` 能力派发。 |
 | `mcp.tool` | 提供 MCP 出站工具：声明工具并响应 `call`；按 `mcp.tool` 能力派发。 |

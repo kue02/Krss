@@ -2045,6 +2045,7 @@
     "permission_filters:read": "Read filter rules",
     "permission_network": "Network access (fetched by the host, declared hosts only)",
     "permission_theme.write": "Write themes (apply VS Code color themes)",
+    "permission_screen.write": "Adjust whole-page screen effects (tint, grain, dim, grayscale)",
     "permission_ui:custom": "Custom UI panels",
     "permission_public:http": "Serve public read-only routes (rate-limited and proxied by host)",
     "permission_api:http": "Serve authenticated external API routes (plugin-authenticated read/write)",
