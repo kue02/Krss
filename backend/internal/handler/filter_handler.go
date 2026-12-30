@@ -324,13 +324,15 @@ func (h *FilterHandler) Delete(c echo.Context) error {
 // @Summary Count entries matched by each saved view
 // @Tags filters
 // @Produce json
-// @Param contentType query string false "Only count this content type (article|picture|notification|social)"
+// @Param contentType query string false "Only count this content type (article|picture|video|notification|social|podcast|allview); allview = no content-type filter (all content types)"
 // @Success 200 {object} viewCountsResponse
 // @Failure 500 {object} errorResponse
 // @Router /filters/view-counts [get]
 func (h *FilterHandler) ViewCounts(c echo.Context) error {
+	// allview（前端新增一级「全部视图」）等同不按内容类型过滤：传 nil 给 CountViewMatches，
+	// 绝不把字面量 allview 交给 SQL 当 feed type 过滤。
 	var contentType *string
-	if raw := strings.TrimSpace(c.QueryParam("contentType")); raw != "" {
+	if raw := strings.TrimSpace(c.QueryParam("contentType")); raw != "" && raw != "allview" {
 		contentType = &raw
 	}
 	counts, err := h.service.CountViewMatches(c.Request().Context(), contentType)

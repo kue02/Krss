@@ -1570,6 +1570,13 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("add feeds.badge_states column: %w", err)
 	}
 
+	// Migration 93: 外观「分类视图」加入「全部视图」（allview）—— 老库已保存的
+	// appearance.content_types 一次性把 allview 插到 favorites 之前（无 favorites 则追加末尾）；
+	// 之后用户在设置里隐藏全部视图不会被自动加回。
+	if err := migrateAppearanceAddAllview(db); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -3401,6 +3408,55 @@ func migrateAppearanceAddRecommended(db *sql.DB) error {
 					now := time.Now().UTC().Format(time.RFC3339)
 					if _, err := db.Exec(`UPDATE settings SET value = ?, updated_at = ? WHERE key = 'appearance.content_types'`, string(payload), now); err != nil {
 						return fmt.Errorf("add recommended to appearance content types: %w", err)
+					}
+				}
+			}
+		}
+	} else if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	return setMigrationMarker(db, marker)
+}
+
+// migrateAppearanceAddAllview Migration 93：给老库已保存的 appearance.content_types 一次性补上
+// 「全部视图」（allview）。allview 插在 favorites 正上方（与默认顺序一致）；列表里没有 favorites
+// 时追加到末尾；其余项相对顺序不变。幂等：marker 落下后即使用户之后隐藏 allview 也不会被加回；
+// 设置不存在时不新建列表，只落 marker。
+func migrateAppearanceAddAllview(db *sql.DB) error {
+	const marker = "migration.appearance_add_allview"
+	if migrationMarkerSet(db, marker) {
+		return nil
+	}
+	var raw string
+	err := db.QueryRow(`SELECT value FROM settings WHERE key = 'appearance.content_types'`).Scan(&raw)
+	if err == nil && strings.TrimSpace(raw) != "" {
+		var contentTypes []string
+		if json.Unmarshal([]byte(raw), &contentTypes) == nil {
+			found := false
+			for _, item := range contentTypes {
+				if item == "allview" {
+					found = true
+					break
+				}
+			}
+			if !found && len(contentTypes) > 0 {
+				// allview 插到 favorites 之前；没有 favorites 则追加到末尾。其余项相对顺序不变。
+				updated := make([]string, 0, len(contentTypes)+1)
+				inserted := false
+				for _, item := range contentTypes {
+					if !inserted && item == "favorites" {
+						updated = append(updated, "allview")
+						inserted = true
+					}
+					updated = append(updated, item)
+				}
+				if !inserted {
+					updated = append(updated, "allview")
+				}
+				if payload, err := json.Marshal(updated); err == nil {
+					now := time.Now().UTC().Format(time.RFC3339)
+					if _, err := db.Exec(`UPDATE settings SET value = ?, updated_at = ? WHERE key = 'appearance.content_types'`, string(payload), now); err != nil {
+						return fmt.Errorf("add allview to appearance content types: %w", err)
 					}
 				}
 			}

@@ -4484,7 +4484,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filter by content type (article, picture, video, notification, social, podcast, recommended). recommended + starredOnly=true returns plain starred entries across all content types (used by the starred view opened from recommended).",
+                        "description": "Filter by content type (article, picture, video, notification, social, podcast, recommended, allview). allview = no content-type filter (all content types). recommended + starredOnly=true returns plain starred entries across all content types (used by the starred view opened from recommended).",
                         "name": "contentType",
                         "in": "query"
                     },
@@ -4604,7 +4604,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Content type (article, picture, video, notification, social, podcast, recommended); recommended + starredOnly=true counts plain starred entries across all content types",
+                        "description": "Content type (article, picture, video, notification, social, podcast, recommended, allview); allview = no content-type filter (all content types); recommended + starredOnly=true counts plain starred entries across all content types",
                         "name": "contentType",
                         "in": "query"
                     },
@@ -5887,7 +5887,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Only count this content type (article|picture|notification|social)",
+                        "description": "Only count this content type (article|picture|video|notification|social|podcast|allview); allview = no content-type filter (all content types)",
                         "name": "contentType",
                         "in": "query"
                     }
@@ -8297,6 +8297,14 @@ const docTemplate = `{
                     "entries"
                 ],
                 "summary": "Get starred count",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Only count this content type (article, picture, video, notification, social, podcast, allview); allview = no content-type filter (all content types)",
+                        "name": "contentType",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -8404,7 +8412,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Only count this content type (article, picture, video, notification, social)",
+                        "description": "Only count this content type (article, picture, video, notification, social, podcast, allview); allview = no content-type filter (all content types)",
                         "name": "contentType",
                         "in": "query"
                     }
