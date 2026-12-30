@@ -82,7 +82,12 @@ export function useInvokePluginAction(contribution: PluginContribution) {
             ...(parsed.size ? { size: parsed.size } : {}),
             ...(parsed.context ? { context: parsed.context } : {}),
           };
-          openAreaView({ kind: "pageModal", plugin, spec });
+          openAreaView({
+            kind: "pageModal",
+            plugin,
+            spec,
+            ...(contribution.permissions ? { permissions: contribution.permissions } : {}),
+          });
         } else {
           openAreaView({ kind: "result", plugin, response: parsed });
         }

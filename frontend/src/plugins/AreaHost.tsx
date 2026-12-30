@@ -142,6 +142,8 @@ interface OutcomeOrigin {
   surface: string;
   selection: PluginSelection;
   action?: string;
+  /** 插件声明的权限；pageModal 沙箱页要拿它过 bridge 的 `can()` 声明闸 */
+  permissions?: readonly string[];
 }
 
 /**
@@ -214,7 +216,12 @@ function useAreaPresenter(plugin: string) {
           openAreaView({ kind: "modal", plugin, spec: outcome.spec });
           return;
         case "pageModal":
-          openAreaView({ kind: "pageModal", plugin, spec: outcome.spec });
+          openAreaView({
+            kind: "pageModal",
+            plugin,
+            spec: outcome.spec,
+            ...(origin?.permissions ? { permissions: origin.permissions } : {}),
+          });
           return;
         case "formModal":
           openAreaView({
@@ -223,6 +230,7 @@ function useAreaPresenter(plugin: string) {
             spec: outcome.spec,
             surface: origin?.surface ?? "settings.section",
             selection: origin?.selection ?? {},
+            ...(origin?.permissions ? { permissions: origin.permissions } : {}),
           });
           return;
         case "linkResult":
@@ -308,8 +316,9 @@ function useAreaRunner(contribution: AreaContribution, selection: PluginSelectio
         surface: contribution.area,
         selection,
         action: contribution.action,
+        permissions: contribution.permissions,
       }),
-    [contribution.action, contribution.area, presentOutcome, selection],
+    [contribution.action, contribution.area, contribution.permissions, presentOutcome, selection],
   );
 
   return { invoke, present, runEffects };
@@ -1271,6 +1280,7 @@ function AreaPageModalView({ view }: { view: PageModalView }) {
           pluginId={view.plugin}
           page={view.spec.page}
           title={title}
+          permissions={view.permissions}
           context={view.spec.context}
           onRequestClose={close}
           className="h-full w-full"
@@ -1563,7 +1573,12 @@ function AreaFormModalView({ view }: { view: FormModalView }) {
       const outcome = classifyAreaResult(result);
       setBusy(false);
       close();
-      void presenter.present(outcome, { surface, selection, action: submitSpec.action });
+      void presenter.present(outcome, {
+        surface,
+        selection,
+        action: submitSpec.action,
+        permissions: view.permissions,
+      });
     } catch (error) {
       setBusy(false);
       setSubmitError(
