@@ -1185,7 +1185,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     ) as string[];
   }
 
-  it("分类视图默认 8 项：推荐最前、收藏最后，顺序与默认配置一致", () => {
+  it("分类视图默认 9 项：推荐最前、全部在收藏正上方、收藏最后，顺序与默认配置一致", () => {
     render(<AppearanceSettings />);
     openCategoriesSection();
     expect(categoryTypes()).toEqual([
@@ -1196,6 +1196,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
       "video",
       "podcast",
       "notification",
+      "allview",
       "favorites",
     ]);
   });
@@ -1217,7 +1218,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
       Array.from(hidden.querySelectorAll("[data-type]")).map((el) =>
         el.getAttribute("data-type"),
       ) as string[],
-    ).toEqual(["social", "picture", "podcast", "notification"]);
+    ).toEqual(["social", "picture", "podcast", "notification", "allview"]);
   });
 
   it("隐藏某一项后剩余顺序不乱，保存时携带剩余顺序", () => {

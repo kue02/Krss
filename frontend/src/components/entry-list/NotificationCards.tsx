@@ -129,6 +129,8 @@ interface TimelineCardProps {
    * 原生通知视图不传，保持原卡片形态。
    */
   avatarAside?: boolean;
+  /** 是否显示「感兴趣 / 不感兴趣」反馈按钮；默认显示（推荐流可整体关闭） */
+  showFeedback?: boolean;
 }
 
 const TimelineCard = memo(function TimelineCard({
@@ -156,6 +158,7 @@ const TimelineCard = memo(function TimelineCard({
   onLongPress,
   readDecisionView,
   avatarAside = false,
+  showFeedback = true,
 }: TimelineCardProps) {
   const { t } = useTranslation();
   /**
@@ -285,6 +288,7 @@ const TimelineCard = memo(function TimelineCard({
           timeDataAttr="data-timeline-time"
           showContentTypeBadge={showContentTypeBadge}
           showReasonChips={showReasonChips}
+          showFeedback={showFeedback}
           rootProps={{
             ...longPress.touchHandlers,
             "data-timeline-card": node,
@@ -447,10 +451,12 @@ const TimelineCard = memo(function TimelineCard({
               </Chip>
             )}
             <span className="ml-auto flex shrink-0 items-center gap-1.5">
-              <EntryFeedbackButtons
-                entry={entry}
-                className={entryFeedbackHoverClass}
-              />
+              {showFeedback && (
+                <EntryFeedbackButtons
+                  entry={entry}
+                  className={entryFeedbackHoverClass}
+                />
+              )}
               {/* issue #12：通知视图卡片也显示质量标签，已打分才占位 */}
               <QualityBadges entryId={entry.id} />
               {/* 54-5：预览文字显示的是译文时挂语言图标（判据 = store 里真有译文） */}
@@ -624,6 +630,8 @@ export interface NotificationCardsProps {
    * 原生通知视图不传，保持原卡片形态。
    */
   avatarAside?: boolean;
+  /** 是否显示「感兴趣 / 不感兴趣」反馈按钮；默认显示（推荐流可整体关闭） */
+  showFeedback?: boolean;
 }
 
 export function NotificationCards({
@@ -649,6 +657,7 @@ export function NotificationCards({
   onLongPress,
   readDecisionView,
   avatarAside = false,
+  showFeedback = true,
 }: NotificationCardsProps) {
   const { t, i18n } = useTranslation();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1026,6 +1035,7 @@ export function NotificationCards({
         isMobile={isMobile}
         onLongPress={onLongPress}
         avatarAside={avatarAside}
+        showFeedback={showFeedback}
       />
     );
   };

@@ -2303,6 +2303,31 @@ describe("EntryList 推荐视图回归普通未读两态（v3 验收返工）", 
     expect(ids).toContain("n1");
   });
 
+  it("全部视图（allview）：走混排流渲染、请求归一为 allview、无推荐提示", () => {
+    mockRecommended([makeEntry("a1"), makeEntry("a2")], {
+      decided: 0,
+      total: 2,
+      candidateTotal: 2,
+      profileEmpty: false,
+      basic: false,
+    });
+
+    render(<EntryList {...defaultProps} contentType="allview" />);
+
+    // 与推荐视图共用同一套混排容器
+    expect(screen.getByTestId("recommend-mixed-stream")).toBeTruthy();
+    // 列表请求按 allview（普通 entries 接口口径），不是推荐提示
+    expect(
+      vi.mocked(selectionToParams).mock.calls.at(-1)?.[1],
+    ).toBe("allview");
+    // 推荐专属标题提示不应出现
+    expect(headerProps().hint).toBe("");
+    // 条目经混排流渲染出来
+    const ids = mockRenderedEntryListItem.mock.calls.map((c) => c[0]);
+    expect(ids).toContain("a1");
+    expect(ids).toContain("a2");
+  });
+
   it("折叠页脚在推荐视图走推荐折叠专用查询：带 contentType=recommended + foldedOnly，不叠订阅/保存视图筛选", () => {
     mockRecommended([], {
       decided: 0,

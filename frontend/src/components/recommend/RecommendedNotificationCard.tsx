@@ -18,6 +18,8 @@ interface RecommendedNotificationCardProps {
   isMobile?: boolean;
   onMarkAboveEntry?: (entryId: string) => void;
   onLongPress?: (entry: Entry, point: { x: number; y: number }) => void;
+  /** 是否显示「感兴趣 / 不感兴趣」反馈按钮；默认显示（推荐流可整体关闭） */
+  showFeedback?: boolean;
 }
 
 /**
@@ -40,6 +42,7 @@ export const RecommendedNotificationCard = memo(
     isMobile = false,
     onMarkAboveEntry,
     onLongPress,
+    showFeedback = true,
   }: RecommendedNotificationCardProps) {
     const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
     const { getDecision } = useReadDecisionSetting();
@@ -93,6 +96,7 @@ export const RecommendedNotificationCard = memo(
         readDecisionView={readDecisionView}
         isMobile={isMobile}
         onLongPress={onLongPress}
+        showFeedback={showFeedback}
       />
     );
   },

@@ -898,8 +898,8 @@ function AuthenticatedApp() {
   );
 
   const mobileEntryContent = retainedDetailEntryId ? (
-    contentType === "recommended" ? (
-      // 推荐详情（文章 / 视频 / 播客混排）：与所有视图正文共用滑动切篇 pager；
+    contentType === "recommended" || contentType === "allview" ? (
+      // 推荐 / 全部详情（文章 / 视频 / 播客混排）：与所有视图正文共用滑动切篇 pager；
       // 跟手返回只在文章视图正文启用，这里不传 onBack（顶栏返回按钮照常走 handleMobileBack）。
       <MobileEntryPager
         entryId={retainedDetailEntryId}
@@ -908,6 +908,7 @@ function AuthenticatedApp() {
           <RecommendedDetail
             key={id}
             entryId={id}
+            view={contentType === "allview" ? "allview" : "recommended"}
             isMobile
             pageActive={pageActive}
             arrivedBySwitch={arrivedBySwitch}
@@ -1501,7 +1502,9 @@ function AuthenticatedApp() {
         <ScrollToTopZone />
         {/* Lightbox for picture mode（推荐视图混排里的照片叠卡也用同一个灯箱） */}
         {contentType === "picture" && <Lightbox />}
-        {contentType === "recommended" && <Lightbox />}
+        {(contentType === "recommended" || contentType === "allview") && (
+          <Lightbox />
+        )}
         {/* ImagePreview for article/notification mode */}
         {contentType !== "picture" && (
           <>
@@ -1650,9 +1653,9 @@ function AuthenticatedApp() {
     );
   }
 
-  // Desktop recommended mode —— 两栏（侧栏 + 混排流），没有常驻第三栏；
+  // Desktop recommended / allview mode —— 两栏（侧栏 + 混排流），没有常驻第三栏；
   // 列表常驻不卸载，点某条只在流上盖一层详情，并按被点条目所属类型复用对应详情样式。
-  if (contentType === "recommended") {
+  if (contentType === "recommended" || contentType === "allview") {
     return (
       <>
         <ThreeColumnLayout
@@ -1697,6 +1700,7 @@ function AuthenticatedApp() {
                   <RecommendedDetail
                     key={selectedEntryId}
                     entryId={selectedEntryId}
+                    view={contentType === "allview" ? "allview" : "recommended"}
                     onBack={() => selectEntry(null)}
                     onSelectFeedFromEntry={handleJumpToFeed}
                     tocSide={tocSide}

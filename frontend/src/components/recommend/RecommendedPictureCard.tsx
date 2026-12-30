@@ -54,6 +54,8 @@ interface RecommendedPictureCardProps {
   isMobile?: boolean;
   onMarkAboveEntry?: (entryId: string) => void;
   onLongPress?: (entry: Entry, point: { x: number; y: number }) => void;
+  /** 是否显示「感兴趣 / 不感兴趣」反馈按钮；默认显示（推荐流外可整体关闭） */
+  showFeedback?: boolean;
 }
 
 /**
@@ -78,6 +80,7 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
   isMobile = false,
   onMarkAboveEntry,
   onLongPress,
+  showFeedback = true,
 }: RecommendedPictureCardProps) {
   const { t } = useTranslation();
   const { getDecision } = useReadDecisionSetting();
@@ -213,6 +216,7 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
       isUnread={!entry.read}
       isSelected={isSelected}
       onSelectFeedFromEntry={onSelectFeedFromEntry}
+      showFeedback={showFeedback}
       timeLabel={publishedAt}
       rootProps={{
         ...longPress.touchHandlers,
