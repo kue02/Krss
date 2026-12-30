@@ -30,16 +30,20 @@ interface MountVideoParams {
   ended?: boolean;
   currentTime?: number;
   duration?: number;
+  /** 覆盖 getBoundingClientRect 返回的矩形（默认 0,0 处 160×90）。 */
+  rect?: Partial<DOMRect>;
 }
 
 const mounted: HTMLVideoElement[] = [];
+const rectOverrides = new WeakMap<HTMLVideoElement, Partial<DOMRect>>();
 
 /** jsdom 不排版：给挂载的视频一个非零矩形，模拟真实可视尺寸。 */
 function installRectMock(): void {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function mockRect(this: HTMLElement) {
       if (this instanceof HTMLVideoElement) {
-        return {
+        const override = rectOverrides.get(this) ?? {};
+        const base = {
           x: 0,
           y: 0,
           left: 0,
@@ -48,6 +52,12 @@ function installRectMock(): void {
           height: 90,
           right: 160,
           bottom: 90,
+          ...override,
+        };
+        return {
+          ...base,
+          right: override.right ?? base.left + base.width,
+          bottom: override.bottom ?? base.top + base.height,
           toJSON: () => ({}),
         } as DOMRect;
       }
@@ -64,6 +74,11 @@ function installRectMock(): void {
       } as DOMRect;
     },
   );
+}
+
+/** 派发一次 play 事件，模拟该视频此前播放过（被全局快捷键记录）。 */
+function markPlayed(video: HTMLVideoElement): void {
+  video.dispatchEvent(new Event("play", { bubbles: true }));
 }
 
 function mountVideo(params: MountVideoParams = {}): HTMLVideoElement {
@@ -87,6 +102,7 @@ function mountVideo(params: MountVideoParams = {}): HTMLVideoElement {
   });
   vi.spyOn(video, "play").mockResolvedValue(undefined);
   vi.spyOn(video, "pause").mockImplementation(() => undefined);
+  if (params.rect) rectOverrides.set(video, params.rect);
 
   const wrapper = document.createElement("div");
   if (params.entryId) wrapper.dataset.entryId = params.entryId;
@@ -135,11 +151,21 @@ describe("GlobalVideoHotkeys", () => {
     expect(playing.play).not.toHaveBeenCalled();
   });
 
-  it("Space 恢复暂停的视频", () => {
+  it("Space 恢复之前播放过的暂停视频", () => {
     render(<GlobalVideoHotkeys />);
     const paused = mountVideo({ paused: true });
+    markPlayed(paused);
     press(" ");
     expect(paused.play).toHaveBeenCalledTimes(1);
+  });
+
+  it("从未播放过的静止暂停视频不被启动", () => {
+    render(<GlobalVideoHotkeys />);
+    const idle = mountVideo({ paused: true });
+    press(" ");
+    press("ArrowRight");
+    expect(idle.play).not.toHaveBeenCalled();
+    expect(idle.currentTime).toBe(0);
   });
 
   it("ArrowRight 快进 10 秒，ArrowLeft 快退 10 秒", () => {
@@ -176,16 +202,37 @@ describe("GlobalVideoHotkeys", () => {
     expect(video.currentTime).toBe(30);
   });
 
-  it("暂停后仍能 Space 恢复；记住的活跃视频卸载前优先于新挂起的暂停视频", () => {
+  it("暂停后仍能 Space 恢复；记住的活跃视频优先于新挂起的暂停视频", () => {
     render(<GlobalVideoHotkeys />);
     const first = mountVideo({ paused: true });
+    markPlayed(first);
     press(" ");
     expect(first.play).toHaveBeenCalledTimes(1);
 
     const second = mountVideo({ paused: true });
+    markPlayed(second);
     press(" ");
     expect(first.play).toHaveBeenCalledTimes(2);
     expect(second.play).not.toHaveBeenCalled();
+  });
+
+  it("滚出视口的暂停视频不被控制；在播视频离屏仍受控", () => {
+    render(<GlobalVideoHotkeys />);
+    const offscreenPaused = mountVideo({
+      paused: true,
+      rect: { top: window.innerHeight + 100, bottom: window.innerHeight + 190 },
+    });
+    markPlayed(offscreenPaused);
+
+    const offscreenPlaying = mountVideo({
+      paused: false,
+      rect: { top: -190, bottom: -100 },
+    });
+
+    press(" ");
+    expect(offscreenPlaying.pause).toHaveBeenCalledTimes(1);
+    expect(offscreenPaused.play).not.toHaveBeenCalled();
+    expect(offscreenPaused.currentTime).toBe(0);
   });
 
   it("多个在播视频：非预览优先于悬停预览；在播优先于暂停", () => {
@@ -255,6 +302,7 @@ describe("GlobalVideoHotkeys", () => {
   it("捕获阶段截住按键：容器自带 keydown 监听不会再收到（不双触发）", () => {
     render(<GlobalVideoHotkeys />);
     const video = mountVideo({ paused: true });
+    markPlayed(video);
     const container = video.parentElement as HTMLElement;
     const containerKeyDown = vi.fn();
     container.addEventListener("keydown", containerKeyDown);
@@ -278,6 +326,7 @@ describe("GlobalVideoHotkeys", () => {
       .attachDetail(makeSession({ entryId: "e1" }), "video");
 
     const owned = mountVideo({ entryId: "e1", paused: true });
+    markPlayed(owned);
     press(" ");
     expect(owned.play).toHaveBeenCalledTimes(1);
     expect(useVideoPlayerStore.getState().manual).toBe(true);
@@ -290,6 +339,7 @@ describe("GlobalVideoHotkeys", () => {
       .attachDetail(makeSession({ entryId: "e1" }), "video");
 
     const other = mountVideo({ entryId: "e2", paused: true });
+    markPlayed(other);
     press(" ");
     expect(other.play).toHaveBeenCalledTimes(1);
     expect(useVideoPlayerStore.getState().manual).toBe(false);
@@ -302,6 +352,7 @@ describe("GlobalVideoHotkeys", () => {
       .attachDetail(makeSession({ entryId: "e1" }), "video");
 
     const preview = mountVideo({ preview: true, entryId: "e1", paused: true });
+    markPlayed(preview);
     press(" ");
     expect(preview.play).toHaveBeenCalledTimes(1);
     expect(useVideoPlayerStore.getState().manual).toBe(false);
@@ -313,6 +364,7 @@ describe("GlobalVideoHotkeys", () => {
       .getState()
       .attachDetail(makeSession({ entryId: "e1" }), "video");
     const mini = mountVideo({ mini: true, paused: true });
+    markPlayed(mini);
     press(" ");
     expect(mini.play).toHaveBeenCalledTimes(1);
     expect(useVideoPlayerStore.getState().manual).toBe(true);

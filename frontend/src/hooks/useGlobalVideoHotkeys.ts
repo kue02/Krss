@@ -11,6 +11,12 @@ import { useVideoPlayerStore } from "@/stores/video-player-store";
  * 这里在 window 捕获阶段统一接管，处理时 preventDefault + stopPropagation，
  * 避免容器 bubble 阶段的皮肤热键再次执行。
  *
+ * 目标选择口径：
+ * - 有在播视频：在播候选优先（不受视口限制），按非预览 / 最近起播决胜；
+ * - 没有在播视频：只允许控制「之前确实播放过」的暂停视频——即全局快捷键记住的
+ *   最近活跃视频，或文档捕获 `play` 事件记录过的视频，且仍在文档、可见、与视口相交；
+ *   页面从未播放过的静止 `<video>` 不参与控制，Space 仍留给页面滚动。
+ *
  * 边界（与仓内其他全局快捷键同一套口径）：
  * - 焦点在输入框 / 可编辑区域、带 Ctrl/Cmd/Alt 修饰键、事件已被默认处理时放行；
  * - 页面存在 `[aria-modal="true"]` 模态层（大图灯箱 / Dialog / Sheet）时不劫持，
@@ -41,6 +47,13 @@ function isVisibleVideo(video: HTMLVideoElement): boolean {
   if (rect.width <= 0 || rect.height <= 0) return false;
   const style = window.getComputedStyle(video);
   return style.display !== "none" && style.visibility !== "hidden";
+}
+
+/** 矩形是否与当前视口相交（留 0 容差；滚出视口的暂停视频不作为回退候选）。 */
+function intersectsViewport(rect: DOMRect): boolean {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  return rect.bottom > 0 && rect.top < vh && rect.right > 0 && rect.left < vw;
 }
 
 /** 悬停静音预览（列表卡片缩略图）：预览受控，但不参与手动点播标记。 */
@@ -81,11 +94,17 @@ function collectCandidates(): VideoCandidate[] {
   document.querySelectorAll("video").forEach((node) => {
     if (!(node instanceof HTMLVideoElement)) return;
     if (!isVisibleVideo(node)) return;
+    const playing = !node.paused && !node.ended;
+    // 暂停回退只认「之前确实播放过」且与视口相交的视频；在播候选不受这两条限制。
+    if (!playing) {
+      if (!lastPlaySeq.has(node)) return;
+      if (!intersectsViewport(node.getBoundingClientRect())) return;
+    }
     list.push({
       video: node,
       entryId: resolveEntryId(node),
       isPreview: isPreviewVideo(node),
-      playing: !node.paused && !node.ended,
+      playing,
       seq: lastPlaySeq.get(node) ?? 0,
     });
   });
@@ -104,8 +123,8 @@ function pickCandidate(remembered: HTMLVideoElement | null): VideoCandidate | nu
   if (candidates.length === 0) return null;
   const playing = candidates.filter((candidate) => candidate.playing).sort(rankCandidates);
   if (playing.length > 0 && playing[0]) return playing[0];
-  // 没有在播视频：记住的最近活跃视频仍在文档且可见时优先，便于 Space 恢复播放；
-  // 其余候选同样要求可见，不误控已卸载 / 隐藏 / 离屏的视频。
+  // 没有在播视频：候选已收紧为「之前播放过 + 在视口内」的暂停视频；
+  // 记住的最近活跃视频仍满足条件时优先，便于 Space 恢复播放。
   if (remembered && remembered.isConnected) {
     const rememberedHit = candidates.find((candidate) => candidate.video === remembered);
     if (rememberedHit) return rememberedHit;
