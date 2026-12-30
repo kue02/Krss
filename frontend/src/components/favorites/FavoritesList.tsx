@@ -13,6 +13,9 @@ import { showToast } from "@/stores/toast-store";
 import { MobilePullToRefresh } from "@/components/mobile/MobilePullToRefresh";
 import { BookmarkIcon, MenuIcon, RefreshIcon, SearchIcon } from "@/components/ui/icons";
 import { useFavoriteFilterStore } from "@/stores/favorite-filter-store";
+import { useUISettingKey } from "@/hooks/useUISettings";
+import { EntryViewOptions } from "@/components/entry-list/EntryViewOptions";
+import { FavoriteMixedStream } from "./FavoriteMixedStream";
 import type {
   FavoriteAccountInfo,
   FavoriteItem,
@@ -68,6 +71,10 @@ export function FavoritesList({
   sidebarVisible,
 }: FavoritesListProps) {
   const { t } = useTranslation();
+  // 收藏视图排布：list（默认，现有列表）/ mixed（混合布局，与推荐 / 全部视图同款流）
+  const favoritesLayout = (useUISettingKey("favoritesLayout") ?? "list") as
+    | "list"
+    | "mixed";
   const source = useFavoriteFilterStore((state) => state.source);
   const account = useFavoriteFilterStore((state) => state.account);
   const folder = useFavoriteFilterStore((state) => state.folder);
@@ -375,6 +382,15 @@ export function FavoritesList({
               {hasActiveFilter ? `${totalMatched} / ${totalAll}` : totalAll}
             </span>
           </div>
+          {/* 桌面端：标题 / 计数块之后、同步按钮之前提供「查看选项」（收藏布局切换）；
+              移动端遵循既有约定不显示。 */}
+          {!isMobile && (
+            <EntryViewOptions
+              view="favorites"
+              current={favoritesLayout}
+              order={["list", "mixed"]}
+            />
+          )}
           <button
             type="button"
             onClick={handleSync}
@@ -634,16 +650,24 @@ export function FavoritesList({
           </div>
         ) : (
           <>
-            <div className="divide-y divide-border/45">
-              {items.map((item) => (
-                <FavoriteCard
-                  key={item.id}
-                  item={item}
-                  selected={selectedFavoriteId === item.id}
-                  onSelect={() => onSelectFavorite(item.id)}
-                />
-              ))}
-            </div>
+            {favoritesLayout === "mixed" ? (
+              <FavoriteMixedStream
+                items={items}
+                selectedFavoriteId={selectedFavoriteId}
+                onSelectFavorite={onSelectFavorite}
+              />
+            ) : (
+              <div className="divide-y divide-border/45">
+                {items.map((item) => (
+                  <FavoriteCard
+                    key={item.id}
+                    item={item}
+                    selected={selectedFavoriteId === item.id}
+                    onSelect={() => onSelectFavorite(item.id)}
+                  />
+                ))}
+              </div>
+            )}
             {hasNextPage && (
               <div ref={loadMoreRef} className="flex justify-center py-4">
                 <Button
