@@ -580,6 +580,20 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
         node.removeEventListener("load", measure, true);
       };
     }, [inView, entry.id, cardImageSize]);
+
+    // 社交视图：点开正文（选中）再返回（取消选中）时，把手动展开的长贴收回 300px
+    // 折叠态。条目在桌面端列表里不卸载，返回后本地展开态还留着，所以这里按选中态
+    // 的 true → false 边沿复位；非社交视图、自动展开（autoExpandLong）不受影响。
+    const prevSelectedRef = useRef(isSelected);
+    useEffect(() => {
+      const prevSelected = prevSelectedRef.current;
+      prevSelectedRef.current = isSelected;
+      if (!isSocialView) return;
+      if (prevSelected && !isSelected && bodyExpanded) {
+        setBodyExpanded(false);
+        setExpandTarget(null);
+      }
+    }, [isSelected, isSocialView, bodyExpanded]);
     const readingFontLatin = readingStyleBody?.fontFamily ?? entryFontFamily;
     const readingFontCjk = readingStyleBody?.fontFamilyCjk;
     useReadingFontFace(readingFontLatin, readingFontCjk);
