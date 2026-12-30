@@ -1,0 +1,320 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render } from "@testing-library/react";
+import { GlobalVideoHotkeys } from "./useGlobalVideoHotkeys";
+import { useVideoPlayerStore, type VideoSession } from "@/stores/video-player-store";
+
+/**
+ * 全局视频快捷键：任意焦点位置下 Space 切换播放 / 暂停，ArrowLeft/Right ±10s。
+ * 候选 `<video>` 都是 jsdom 真实元素，paused / ended / currentTime / duration 与
+ * play / pause 按用例打桩。
+ */
+
+function makeSession(overrides: Partial<VideoSession> = {}): VideoSession {
+  return {
+    entryId: "e1",
+    feedId: "f1",
+    title: "一个视频",
+    feedTitle: "频道",
+    kind: "direct",
+    src: "/api/video/e1",
+    resumeAt: 0,
+    ...overrides,
+  };
+}
+
+interface MountVideoParams {
+  entryId?: string;
+  preview?: boolean;
+  mini?: boolean;
+  paused?: boolean;
+  ended?: boolean;
+  currentTime?: number;
+  duration?: number;
+}
+
+const mounted: HTMLVideoElement[] = [];
+
+/** jsdom 不排版：给挂载的视频一个非零矩形，模拟真实可视尺寸。 */
+function installRectMock(): void {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function mockRect(this: HTMLElement) {
+      if (this instanceof HTMLVideoElement) {
+        return {
+          x: 0,
+          y: 0,
+          left: 0,
+          top: 0,
+          width: 160,
+          height: 90,
+          right: 160,
+          bottom: 90,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return {
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        width: 0,
+        height: 0,
+        right: 0,
+        bottom: 0,
+        toJSON: () => ({}),
+      } as DOMRect;
+    },
+  );
+}
+
+function mountVideo(params: MountVideoParams = {}): HTMLVideoElement {
+  const video = document.createElement("video");
+  Object.defineProperty(video, "paused", {
+    configurable: true,
+    value: params.paused ?? false,
+  });
+  Object.defineProperty(video, "ended", {
+    configurable: true,
+    value: params.ended ?? false,
+  });
+  Object.defineProperty(video, "currentTime", {
+    configurable: true,
+    writable: true,
+    value: params.currentTime ?? 0,
+  });
+  Object.defineProperty(video, "duration", {
+    configurable: true,
+    value: params.duration ?? Number.NaN,
+  });
+  vi.spyOn(video, "play").mockResolvedValue(undefined);
+  vi.spyOn(video, "pause").mockImplementation(() => undefined);
+
+  const wrapper = document.createElement("div");
+  if (params.entryId) wrapper.dataset.entryId = params.entryId;
+  if (params.mini) wrapper.dataset.testid = "mini-video-player";
+  if (params.preview) video.dataset.testid = "video-card-preview";
+  wrapper.appendChild(video);
+  document.body.appendChild(wrapper);
+  mounted.push(video);
+  return video;
+}
+
+function press(key: string, init: KeyboardEventInit = {}): void {
+  window.dispatchEvent(
+    new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }),
+  );
+}
+
+function pressWithPrevented(key: string): void {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+  Object.defineProperty(event, "defaultPrevented", { value: true });
+  window.dispatchEvent(event);
+}
+
+describe("GlobalVideoHotkeys", () => {
+  beforeEach(() => {
+    useVideoPlayerStore.getState().close();
+    installRectMock();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    for (const video of mounted) video.parentElement?.remove();
+    mounted.length = 0;
+    document
+      .querySelectorAll('[aria-modal="true"]')
+      .forEach((node) => node.remove());
+  });
+
+  it("Space 暂停正在播放的视频", () => {
+    render(<GlobalVideoHotkeys />);
+    const playing = mountVideo({ paused: false });
+
+    press(" ");
+    expect(playing.pause).toHaveBeenCalledTimes(1);
+    expect(playing.play).not.toHaveBeenCalled();
+  });
+
+  it("Space 恢复暂停的视频", () => {
+    render(<GlobalVideoHotkeys />);
+    const paused = mountVideo({ paused: true });
+    press(" ");
+    expect(paused.play).toHaveBeenCalledTimes(1);
+  });
+
+  it("ArrowRight 快进 10 秒，ArrowLeft 快退 10 秒", () => {
+    render(<GlobalVideoHotkeys />);
+    const video = mountVideo({ currentTime: 20, duration: 60 });
+
+    press("ArrowRight");
+    expect(video.currentTime).toBe(30);
+    press("ArrowRight");
+    expect(video.currentTime).toBe(40);
+
+    press("ArrowLeft");
+    expect(video.currentTime).toBe(30);
+  });
+
+  it("快退夹紧到 0", () => {
+    render(<GlobalVideoHotkeys />);
+    const atStart = mountVideo({ currentTime: 0, duration: 60 });
+    press("ArrowLeft");
+    expect(atStart.currentTime).toBe(0);
+  });
+
+  it("快进夹紧到 duration", () => {
+    render(<GlobalVideoHotkeys />);
+    const nearEnd = mountVideo({ currentTime: 55, duration: 60 });
+    press("ArrowRight");
+    expect(nearEnd.currentTime).toBe(60);
+  });
+
+  it("duration 非有限值时不做上限夹紧", () => {
+    render(<GlobalVideoHotkeys />);
+    const video = mountVideo({ currentTime: 20, duration: Number.NaN });
+    press("ArrowRight");
+    expect(video.currentTime).toBe(30);
+  });
+
+  it("暂停后仍能 Space 恢复；记住的活跃视频卸载前优先于新挂起的暂停视频", () => {
+    render(<GlobalVideoHotkeys />);
+    const first = mountVideo({ paused: true });
+    press(" ");
+    expect(first.play).toHaveBeenCalledTimes(1);
+
+    const second = mountVideo({ paused: true });
+    press(" ");
+    expect(first.play).toHaveBeenCalledTimes(2);
+    expect(second.play).not.toHaveBeenCalled();
+  });
+
+  it("多个在播视频：非预览优先于悬停预览；在播优先于暂停", () => {
+    render(<GlobalVideoHotkeys />);
+    const preview = mountVideo({ preview: true, paused: false });
+    const pausedOther = mountVideo({ paused: true });
+    const main = mountVideo({ paused: false });
+
+    press("ArrowRight");
+    expect(main.currentTime).toBe(10);
+    expect(preview.currentTime).toBe(0);
+    expect(pausedOther.currentTime).toBe(0);
+  });
+
+  it("同在播时按最近开始播放的视频决胜", () => {
+    render(<GlobalVideoHotkeys />);
+    const first = mountVideo({ paused: false });
+    const second = mountVideo({ paused: false });
+    second.dispatchEvent(new Event("play", { bubbles: true }));
+
+    press("ArrowRight");
+    expect(second.currentTime).toBe(10);
+    expect(first.currentTime).toBe(0);
+  });
+
+  it("焦点在输入框时不劫持", () => {
+    render(<GlobalVideoHotkeys />);
+    const video = mountVideo({ paused: true });
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+    );
+    expect(video.play).not.toHaveBeenCalled();
+    input.remove();
+  });
+
+  it("带 Ctrl / Cmd / Alt 修饰键时放行", () => {
+    render(<GlobalVideoHotkeys />);
+    const video = mountVideo({ paused: true });
+    press(" ", { ctrlKey: true });
+    press(" ", { metaKey: true });
+    press(" ", { altKey: true });
+    expect(video.play).not.toHaveBeenCalled();
+  });
+
+  it("模态层打开时不劫持（保留灯箱左右切换）", () => {
+    render(<GlobalVideoHotkeys />);
+    const video = mountVideo({ paused: true });
+    const modal = document.createElement("div");
+    modal.setAttribute("aria-modal", "true");
+    document.body.appendChild(modal);
+
+    press("ArrowRight");
+    press(" ");
+    expect(video.play).not.toHaveBeenCalled();
+    expect(video.pause).not.toHaveBeenCalled();
+  });
+
+  it("事件已被默认处理（defaultPrevented）时放行", () => {
+    render(<GlobalVideoHotkeys />);
+    const video = mountVideo({ paused: true });
+    pressWithPrevented(" ");
+    expect(video.play).not.toHaveBeenCalled();
+  });
+
+  it("捕获阶段截住按键：容器自带 keydown 监听不会再收到（不双触发）", () => {
+    render(<GlobalVideoHotkeys />);
+    const video = mountVideo({ paused: true });
+    const container = video.parentElement as HTMLElement;
+    const containerKeyDown = vi.fn();
+    container.addEventListener("keydown", containerKeyDown);
+
+    press(" ");
+    expect(containerKeyDown).not.toHaveBeenCalled();
+    expect(video.play).toHaveBeenCalledTimes(1);
+  });
+
+  it("长按 Space 不重复触发切换", () => {
+    render(<GlobalVideoHotkeys />);
+    const video = mountVideo({ paused: false });
+    press(" ", { repeat: true });
+    expect(video.pause).not.toHaveBeenCalled();
+  });
+
+  it("归属当前会话的暂停视频，Space 恢复时补记手动点播", () => {
+    render(<GlobalVideoHotkeys />);
+    useVideoPlayerStore
+      .getState()
+      .attachDetail(makeSession({ entryId: "e1" }), "video");
+
+    const owned = mountVideo({ entryId: "e1", paused: true });
+    press(" ");
+    expect(owned.play).toHaveBeenCalledTimes(1);
+    expect(useVideoPlayerStore.getState().manual).toBe(true);
+  });
+
+  it("其他条目的视频受控，但不补记手动点播", () => {
+    render(<GlobalVideoHotkeys />);
+    useVideoPlayerStore
+      .getState()
+      .attachDetail(makeSession({ entryId: "e1" }), "video");
+
+    const other = mountVideo({ entryId: "e2", paused: true });
+    press(" ");
+    expect(other.play).toHaveBeenCalledTimes(1);
+    expect(useVideoPlayerStore.getState().manual).toBe(false);
+  });
+
+  it("悬停预览受控，但不参与手动点播标记", () => {
+    render(<GlobalVideoHotkeys />);
+    useVideoPlayerStore
+      .getState()
+      .attachDetail(makeSession({ entryId: "e1" }), "video");
+
+    const preview = mountVideo({ preview: true, entryId: "e1", paused: true });
+    press(" ");
+    expect(preview.play).toHaveBeenCalledTimes(1);
+    expect(useVideoPlayerStore.getState().manual).toBe(false);
+  });
+
+  it("小窗自有视频归属当前会话（data-testid=mini-video-player）", () => {
+    render(<GlobalVideoHotkeys />);
+    useVideoPlayerStore
+      .getState()
+      .attachDetail(makeSession({ entryId: "e1" }), "video");
+    const mini = mountVideo({ mini: true, paused: true });
+    press(" ");
+    expect(mini.play).toHaveBeenCalledTimes(1);
+    expect(useVideoPlayerStore.getState().manual).toBe(true);
+  });
+});
