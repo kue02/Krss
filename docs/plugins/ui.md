@@ -220,6 +220,17 @@
 
 `net.get` 只在宿主侧做形状校验（http/https 绝对地址、GET/POST）；白名单 / SSRF / 超时 / 大小上限都在后端代抓端点。当前条目所属订阅会随请求带给宿主，按订阅解析代抓代理（含智能档）。
 
+### 宿主效果（`hostEffects`）
+
+通用宿主效果通道：把中性参数交给宿主写状态，或读回当前持久化入参。两道门：manifest 声明对应能力词 → 用户在授权面板授予；两道都过才执行。未知效果回 `unknown effect`，未声明 / 未授权回 `permission denied: <capability>`。
+
+| 调用 | 参数 | 返回 | 所需权限 |
+| --- | --- | --- | --- |
+| `krss.hostEffects.apply(effect, input?)` | `effect` 非空宿主效果名；`input?` 效果入参（缺省 `null`） | `Promise<{applied, skipped, failed}>` | 该效果声明的能力词 |
+| `krss.hostEffects.read(effect)` | `effect` 非空 | `Promise<unknown \| null>`（当前持久化入参；执行器无读回能力时为 `null`） | 同上 |
+
+当前内置效果：`screen.write`（整页显示效果：染色 / 纸纹 / 压暗 / 灰度），入参字段、夹取规则与视觉映射见 [design/screen-effect/DESIGN.md](../design/screen-effect/DESIGN.md)。宿主只存中性参数，不认识具体色调 / 面板语义。
+
 ### 后台任务（`tasks`）
 
 | 调用 | 参数 | 返回 | 所需权限 |
@@ -290,6 +301,8 @@ plugin:entries.query                 {id, filter?, limit?, offset?}
 plugin:feeds.list                    {id}
 plugin:panels.list                   {id, entryId}
 plugin:actions.invoke                {id, actionId, params?}
+plugin:hostEffects.apply             {id, effect, input?}
+plugin:hostEffects.read              {id, effect}
 plugin:tasks.submit                  {id, handler, input?}
 plugin:tasks.get                     {id, taskId}
 plugin:tasks.cancel                  {id, taskId}
@@ -319,6 +332,7 @@ host:entries.query.result            {id, entries?, error?}
 host:feeds.result                    {id, feeds?, error?}
 host:panels.result                   {id, panels?, error?}
 host:actions.result                  {id, kind?, message?, payload?, error?}
+host:hostEffects.result              {id, result? | input?, error?}
 host:tasks.result                    {id, task? | tasks?, error?}
 host:confirm.result                  {id, confirmed, error?}
 host:settings.result                 {id, values?, error?}
