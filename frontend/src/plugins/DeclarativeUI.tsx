@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Input, TextArea } from "@heroui/react";
 import { Check, Copy, ExternalLink, RefreshCw, Search, TriangleAlert } from "lucide-react";
@@ -259,6 +259,7 @@ function FieldControl({
   disabled,
   resolve,
   onChange,
+  idPrefix,
 }: {
   field: FormFieldSpec;
   value: FormValue | undefined;
@@ -267,11 +268,12 @@ function FieldControl({
   disabled: boolean;
   resolve: ResolveText;
   onChange: (value: FormValue) => void;
+  idPrefix: string;
 }) {
   const { t } = useTranslation();
   const label = optionalText(field.label, resolve) || field.key;
   const placeholder = optionalText(field.placeholder, resolve);
-  const id = `plugin-field-${field.key}`;
+  const id = `plugin-field-${idPrefix}-${field.key}`;
   const inputClass = cn(
     "h-9 w-full border bg-background text-sm text-foreground",
     invalid || error ? "border-destructive" : "border-border/60",
@@ -420,6 +422,8 @@ export function DeclarativeFields({
   resolve: ResolveText;
   onChange: (key: string, value: FormValue) => void;
 }) {
+  // 每个表单实例独立命名空间：tabs 保挂载或同页多个面板复用 field.key 时，DOM id / label htmlFor 不会撞车。
+  const fieldIdPrefix = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   return (
     <div className="space-y-3.5" data-slot="plugin-declarative-fields">
       {fields.map((field) => (
@@ -432,6 +436,7 @@ export function DeclarativeFields({
           disabled={disabled}
           resolve={resolve}
           onChange={(value) => onChange(field.key, value)}
+          idPrefix={fieldIdPrefix}
         />
       ))}
     </div>

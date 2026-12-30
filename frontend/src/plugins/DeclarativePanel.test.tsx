@@ -857,6 +857,57 @@ describe("PluginDeclarativePanel · 切换式标签页与分组可编辑字段",
     expect(saveCall?.[2]?.params).not.toHaveProperty("greaderUsername");
   });
 
+  it("跨标签复用相同 field.key 时输入框 DOM id 与 label htmlFor 仍各自唯一", async () => {
+    const spec = {
+      sections: [
+        {
+          type: "tabs",
+          tabs: ["left", "right"].map((tabKey) => ({
+            key: tabKey,
+            title: tabKey,
+            sections: [
+              {
+                type: "info",
+                groups: [
+                  {
+                    key: tabKey,
+                    title: `${tabKey} 配置`,
+                    fields: [
+                      {
+                        key: "username",
+                        type: "text",
+                        label: "用户名",
+                        default: tabKey,
+                        copyable: true,
+                      },
+                    ],
+                    submit: { action: "saveSettings", label: "保存" },
+                  },
+                ],
+              },
+            ],
+          })),
+        },
+      ],
+    };
+    mocks.invokePluginAction.mockResolvedValue({ kind: "panel", payload: spec });
+    const { container } = render(
+      <PluginDeclarativePanel plugin="reader-api" loadAction="settingsPanel" surface="settings.section" />,
+    );
+    await screen.findByText("left 配置");
+    const panels = Array.from(container.querySelectorAll<HTMLElement>('[data-slot="plugin-tab-panel"]'));
+    expect(panels).toHaveLength(2);
+    const ids = panels.map((panel) => panel.querySelector<HTMLInputElement>("input")?.id ?? "");
+    expect(ids.every(Boolean)).toBe(true);
+    expect(new Set(ids).size).toBe(2);
+    panels.forEach((panel, index) => {
+      const input = panel.querySelector<HTMLInputElement>("input");
+      const label = panel.querySelector<HTMLLabelElement>("label[for]");
+      expect(label?.htmlFor).toBe(input?.id);
+      expect(document.getElementById(ids[index] ?? "")).toBe(input);
+    });
+  });
+
   it("启用开关折叠对应标签内容；重新生成密码后字段默认值随刷新更新", async () => {
     let state = initialState();
     mocks.invokePluginAction.mockImplementation(async (_plugin: string, action: string, req?: { params?: Record<string, unknown> }) => {

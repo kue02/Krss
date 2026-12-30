@@ -624,6 +624,22 @@ describe("声明式面板 tabs 与分组可编辑字段", () => {
     expect(parseGroup({ ...group, fields: [] })).toBeNull();
     expect(parseGroup({ ...group, fields: [{ ...group.fields[0], key: "url" }] })).toBeNull();
     expect(
+      parseGroup({ ...group, fields: [...group.fields, { ...group.fields[0], key: "feverUsername" }] }),
+    ).toBeNull();
+    expect(
+      parseGroup({
+        ...group,
+        toggle: { key: "feverUsername", checked: true, action: { action: "saveSettings" } },
+      }),
+    ).toBeNull();
+    expect(
+      parseGroup({
+        ...group,
+        toggle: { key: "feverEnabled", checked: true, action: { action: "saveSettings" } },
+        fields: [{ ...group.fields[0], key: "feverEnabled" }],
+      }),
+    ).toBeNull();
+    expect(
       parseGroup({ ...group, fields: [{ ...group.fields[0], copyable: "yes" }] }),
     ).toBeNull();
     expect(
