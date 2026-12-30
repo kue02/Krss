@@ -478,8 +478,8 @@ function marketEntryIcon(
 /**
  * 插件包卡片左侧：成员插件图标按 2×2 拼在一个 32px 图标位里（最多 4 个）—— 与插件行的图标位
  * 等宽对齐，像一叠插页而非溢出盖住标题；成员为空（例如加载失败）时回落 FolderOpen。
- * 每枚 14px（与官方徽章图标同尺寸），用 30px 宽 flex 折行居中：2 个一行、1 个或 3 个时
- * 最后一行自动居中，不会出现 L 形偏置；整组在 32px 图标位里居中。
+ * 每枚 12px（单成员 14px，与官方徽章图标同尺寸），2 列簇宽 26px，在 32px 图标位里保留 3px
+ * 内边距，观感与改动前一致；3 个成员时末行自动居中，不会出现 L 形偏置。
  */
 function BundleMemberStack({
   resolutions,
@@ -489,22 +489,26 @@ function BundleMemberStack({
   const icons = resolutions.filter((r) => r.plugin).slice(0, 4);
   if (icons.length === 0) {
     return (
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+      <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
         <FolderOpen className="size-4" aria-hidden />
       </span>
     );
   }
   return (
     <span
-      className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
+      className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
       aria-hidden
     >
-      <span className="flex w-[30px] flex-wrap items-center justify-center gap-0.5">
+      <span className="flex w-[26px] flex-wrap items-center justify-center gap-0.5">
         {icons.map((res) => (
           <PluginLogo
             key={bundleMemberKey(res)}
             icon={marketEntryIcon(res.plugin)}
-            className="size-3.5 object-contain"
+            className={
+              icons.length === 1
+                ? "size-3.5 object-contain"
+                : "size-3 object-contain"
+            }
           />
         ))}
       </span>
@@ -1970,7 +1974,7 @@ export function PluginsSettings() {
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <BundleMemberStack resolutions={resolutions} />
             <div className="min-w-0 flex-1">
-              <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <h3 className="text-sm font-medium text-foreground">
                   {item.error ? t("plugins.bundle_load_failed") : item.name}
                 </h3>
@@ -1999,7 +2003,7 @@ export function PluginsSettings() {
               )}
             </div>
           </div>
-          <div className="flex h-8 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <div className="flex shrink-0 items-center gap-1.5 self-start pt-0.5 text-xs text-muted-foreground">
             {status}
             {expanded ? (
               <ChevronUp className="size-4" aria-hidden />
