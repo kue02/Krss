@@ -41,8 +41,11 @@ const rectOverrides = new WeakMap<HTMLVideoElement, Partial<DOMRect>>();
 function installRectMock(): void {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function mockRect(this: HTMLElement) {
-      if (this instanceof HTMLVideoElement) {
-        const override = rectOverrides.get(this) ?? {};
+      const isDialog = this.getAttribute?.("role") === "dialog";
+      if (this instanceof HTMLVideoElement || isDialog) {
+        const override = this instanceof HTMLVideoElement
+          ? rectOverrides.get(this) ?? {}
+          : {};
         const base = {
           x: 0,
           y: 0,
@@ -138,7 +141,7 @@ describe("GlobalVideoHotkeys", () => {
     for (const video of mounted) video.parentElement?.remove();
     mounted.length = 0;
     document
-      .querySelectorAll('[aria-modal="true"]')
+      .querySelectorAll('[aria-modal="true"], [role="dialog"]')
       .forEach((node) => node.remove());
   });
 
@@ -166,6 +169,17 @@ describe("GlobalVideoHotkeys", () => {
     press("ArrowRight");
     expect(idle.play).not.toHaveBeenCalled();
     expect(idle.currentTime).toBe(0);
+  });
+
+  it("播放结束的曾播放视频可 Space 恢复；未播放过的 ended 视频不被启动", () => {
+    render(<GlobalVideoHotkeys />);
+    const ended = mountVideo({ paused: true, ended: true, currentTime: 60, duration: 60 });
+    markPlayed(ended);
+    const idleEnded = mountVideo({ paused: true, ended: true });
+
+    press(" ");
+    expect(ended.play).toHaveBeenCalledTimes(1);
+    expect(idleEnded.play).not.toHaveBeenCalled();
   });
 
   it("ArrowRight 快进 10 秒，ArrowLeft 快退 10 秒", () => {
@@ -235,6 +249,21 @@ describe("GlobalVideoHotkeys", () => {
     expect(offscreenPaused.currentTime).toBe(0);
   });
 
+  it("inert / aria-hidden 子树内的视频不作为候选", () => {
+    render(<GlobalVideoHotkeys />);
+    const hiddenInert = mountVideo({ paused: false });
+    hiddenInert.parentElement?.setAttribute("inert", "");
+    const hiddenAria = mountVideo({ paused: false });
+    hiddenAria.parentElement?.setAttribute("aria-hidden", "true");
+
+    press(" ");
+    press("ArrowRight");
+    expect(hiddenInert.pause).not.toHaveBeenCalled();
+    expect(hiddenAria.pause).not.toHaveBeenCalled();
+    expect(hiddenInert.currentTime).toBe(0);
+    expect(hiddenAria.currentTime).toBe(0);
+  });
+
   it("多个在播视频：非预览优先于悬停预览；在播优先于暂停", () => {
     render(<GlobalVideoHotkeys />);
     const preview = mountVideo({ preview: true, paused: false });
@@ -256,6 +285,22 @@ describe("GlobalVideoHotkeys", () => {
     press("ArrowRight");
     expect(second.currentTime).toBe(10);
     expect(first.currentTime).toBe(0);
+  });
+
+  it("多个在播视频：先控制的视频后续按键保持连续控制（remembered 优先于决胜规则）", () => {
+    render(<GlobalVideoHotkeys />);
+    const a = mountVideo({ paused: false });
+    const b = mountVideo({ paused: false });
+    markPlayed(a); // A 最近起播，第一次按键按规则选中 A
+
+    press("ArrowRight");
+    expect(a.currentTime).toBe(10);
+    expect(b.currentTime).toBe(0);
+
+    markPlayed(b); // B 更新为最近起播；remembered A 仍应保持连续控制
+    press("ArrowRight");
+    expect(a.currentTime).toBe(20);
+    expect(b.currentTime).toBe(0);
   });
 
   it("焦点在输入框时不劫持", () => {
@@ -285,6 +330,19 @@ describe("GlobalVideoHotkeys", () => {
     const modal = document.createElement("div");
     modal.setAttribute("aria-modal", "true");
     document.body.appendChild(modal);
+
+    press("ArrowRight");
+    press(" ");
+    expect(video.play).not.toHaveBeenCalled();
+    expect(video.pause).not.toHaveBeenCalled();
+  });
+
+  it("只有 role=dialog 的弹窗（无 aria-modal）打开时同样不劫持", () => {
+    render(<GlobalVideoHotkeys />);
+    const video = mountVideo({ paused: false });
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    document.body.appendChild(dialog);
 
     press("ArrowRight");
     press(" ");
@@ -368,5 +426,26 @@ describe("GlobalVideoHotkeys", () => {
     press(" ");
     expect(mini.play).toHaveBeenCalledTimes(1);
     expect(useVideoPlayerStore.getState().manual).toBe(true);
+  });
+
+  it("焦点在按钮上时 Space 仍由全局快捷键接管，按钮不触发点击（Enter 不拦截）", () => {
+    render(<GlobalVideoHotkeys />);
+    const video = mountVideo({ paused: false });
+    const button = document.createElement("button");
+    const onClick = vi.fn();
+    button.addEventListener("click", onClick);
+    document.body.appendChild(button);
+
+    const event = new KeyboardEvent("keydown", {
+      key: " ",
+      bubbles: true,
+      cancelable: true,
+    });
+    button.dispatchEvent(event);
+
+    expect(video.pause).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(true);
+    expect(onClick).not.toHaveBeenCalled();
+    button.remove();
   });
 });
