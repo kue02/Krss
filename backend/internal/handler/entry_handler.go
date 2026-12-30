@@ -352,7 +352,7 @@ func isFoldedOnlyQuery(c echo.Context) bool {
 // @Produce json
 // @Param feedId query int false "Filter by feed ID"
 // @Param folderId query int false "Filter by folder ID"
-// @Param contentType query string false "Filter by content type (article, picture, video, notification, social, podcast, recommended). recommended + starredOnly=true returns plain starred entries across all content types (used by the starred view opened from recommended)."
+// @Param contentType query string false "Filter by content type (article, picture, video, notification, social, podcast, recommended, allview). allview = no content-type filter (all content types). recommended + starredOnly=true returns plain starred entries across all content types (used by the starred view opened from recommended)."
 // @Param unreadOnly query bool false "Only return unread entries (for recommended: false returns all 7-day entries)"
 // @Param starredOnly query bool false "Only return starred entries"
 // @Param includeMuted query bool false "Include entries muted by filter rules"
@@ -408,14 +408,14 @@ func (h *EntryHandler) List(c echo.Context) error {
 		params.ViewID = &id
 	}
 
-	if rawContentType != "" {
-		if rawContentType == "recommended" {
-			// 能走到这里只可能是 starredOnly=true（推荐视图拉星标：推荐混合全部内容类型，按全部星标处理）
-		} else if !isValidContentType(rawContentType) {
-			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
-		} else {
-			params.ContentType = &rawContentType
-		}
+	// allview（前端新增一级「全部视图」）等同不传 contentType（全部内容类型）；recommended 单独处理，
+	// 能走到这里只可能是 starredOnly=true（推荐视图拉星标：推荐混合全部内容类型，按全部星标处理）。
+	if rawContentType == "recommended" {
+		// 推荐视图拉星标：按全部星标处理，不设 ContentType。
+	} else if contentType, ok := parseContentTypeFilter(rawContentType); !ok {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
+	} else {
+		params.ContentType = contentType
 	}
 
 	if c.QueryParam("unreadOnly") == "true" {
@@ -598,7 +598,7 @@ func (h *EntryHandler) listRecommendedFolded(c echo.Context) error {
 // @Param feedId query int false "Feed ID"
 // @Param folderId query int false "Folder ID"
 // @Param viewId query int false "Saved view ID"
-// @Param contentType query string false "Content type (article, picture, video, notification, social, podcast, recommended); recommended + starredOnly=true counts plain starred entries across all content types"
+// @Param contentType query string false "Content type (article, picture, video, notification, social, podcast, recommended, allview); allview = no content-type filter (all content types); recommended + starredOnly=true counts plain starred entries across all content types"
 // @Param unreadOnly query bool false "Unread only (for recommended: false returns all 7-day entries)"
 // @Param starredOnly query bool false "Starred only"
 // @Param hasThumbnail query bool false "Has thumbnail"
@@ -665,14 +665,14 @@ func (h *EntryHandler) Count(c echo.Context) error {
 		}
 		params.ViewID = &id
 	}
-	if rawContentType != "" {
-		if rawContentType == "recommended" {
-			// 能走到这里只可能是 starredOnly=true（推荐视图拉星标：推荐混合全部内容类型，按全部星标处理）
-		} else if !isValidContentType(rawContentType) {
-			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
-		} else {
-			params.ContentType = &rawContentType
-		}
+	// allview（前端新增一级「全部视图」）等同不传 contentType（全部内容类型）；recommended 单独处理，
+	// 能走到这里只可能是 starredOnly=true（推荐视图拉星标：推荐混合全部内容类型，按全部星标处理）。
+	if rawContentType == "recommended" {
+		// 推荐视图拉星标：按全部星标处理，不设 ContentType。
+	} else if contentType, ok := parseContentTypeFilter(rawContentType); !ok {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
+	} else {
+		params.ContentType = contentType
 	}
 	if c.QueryParam("unreadOnly") == "true" {
 		params.UnreadOnly = true
@@ -944,14 +944,20 @@ func (h *EntryHandler) MarkAllAsRead(c echo.Context) error {
 		viewID = &id
 	}
 
-	// Validate contentType if provided；推荐视图是混排内置视图，按推荐候选口径标已读。
+	// Validate contentType if provided；推荐视图是混排内置视图，按推荐候选口径标已读；
+	// allview（前端新增一级「全部视图」）等同不传 contentType（全部内容类型）。
 	var contentType *string
 	if req.ContentType != nil {
 		ct := strings.TrimSpace(*req.ContentType)
-		if ct != "recommended" && !isValidContentType(ct) {
-			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
+		if ct == "recommended" {
+			contentType = &ct
+		} else {
+			normalized, ok := parseContentTypeFilter(ct)
+			if !ok {
+				return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
+			}
+			contentType = normalized
 		}
-		contentType = &ct
 	}
 
 	var feedIDValue any
@@ -1194,11 +1200,17 @@ func (h *EntryHandler) MarkNotInterested(c echo.Context) error {
 // @Description Get the total count of starred entries
 // @Tags entries
 // @Produce json
+// @Param contentType query string false "Only count this content type (article, picture, video, notification, social, podcast, allview); allview = no content-type filter (all content types)"
 // @Success 200 {object} starredCountResponse
 // @Router /starred-count [get]
 func (h *EntryHandler) GetStarredCount(c echo.Context) error {
-	// contentType 可选：侧栏「只显示当前内容类型的星标」那一档要按类型数
-	count, err := h.service.GetStarredCount(c.Request().Context(), c.QueryParam("contentType"))
+	// contentType 可选：侧栏「只显示当前内容类型的星标」那一档要按类型数；
+	// allview（前端新增一级「全部视图」）等同不传，按全部类型统计。
+	rawContentType := strings.TrimSpace(c.QueryParam("contentType"))
+	if rawContentType == "allview" {
+		rawContentType = ""
+	}
+	count, err := h.service.GetStarredCount(c.Request().Context(), rawContentType)
 	if err != nil {
 		logger.Error("entry starred count failed", "module", "handler", "action", "list", "resource", "entry", "result", "failed", "error", err)
 		return writeServiceError(c, err)
@@ -1213,7 +1225,7 @@ func (h *EntryHandler) GetStarredCount(c echo.Context) error {
 // @Tags entries
 // @Produce json
 // @Param id path int true "View ID"
-// @Param contentType query string false "Only count this content type (article, picture, video, notification, social)"
+// @Param contentType query string false "Only count this content type (article, picture, video, notification, social, podcast, allview); allview = no content-type filter (all content types)"
 // @Success 200 {object} viewMatchedFeedsResponse
 // @Failure 400 {object} errorResponse
 // @Failure 404 {object} errorResponse
@@ -1224,12 +1236,10 @@ func (h *EntryHandler) ViewMatchedFeeds(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid id"})
 	}
 
-	var contentType *string
-	if raw := c.QueryParam("contentType"); raw != "" {
-		if !isValidContentType(raw) {
-			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
-		}
-		contentType = &raw
+	// allview（前端新增一级「全部视图」）等同不按内容类型过滤；非法值仍 400。
+	contentType, ok := parseContentTypeFilter(c.QueryParam("contentType"))
+	if !ok {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
 	}
 
 	feeds, err := h.service.ListViewMatchedFeeds(c.Request().Context(), id, contentType)
