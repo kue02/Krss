@@ -2045,6 +2045,7 @@
     "permission_filters:read": "读取过滤规则",
     "permission_network": "访问网络（由宿主代抓，只限声明的域名）",
     "permission_theme.write": "写入主题（应用 VS Code 配色）",
+    "permission_screen.write": "调整整页屏幕效果（纸感、染色、灰度）",
     "permission_ui:custom": "自绘界面面板",
     "permission_public:http": "提供匿名公开只读路由（由宿主限流并转发）",
     "permission_api:http": "提供需鉴权的对外 API 路由（插件自行鉴权，允许读写请求）",

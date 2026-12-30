@@ -334,6 +334,16 @@ function readHeaders(value: unknown): Record<string, string> | undefined {
 }
 
 /**
+ * 宿主效果授权闸的缓存代次：授权被改后（插件页保存 grants / 重扫后重拉贡献）自增一次，
+ * 已挂载沙箱页的 bridge 在下次 `plugin:hostEffects.*` 时自动重查 grants，不再沿用旧的允许/拒绝。
+ */
+let hostEffectGrantEpoch = 0;
+
+export function invalidateHostEffectGrants(): void {
+  hostEffectGrantEpoch += 1;
+}
+
+/**
  * 建一个宿主侧 bridge。
  *
  * 纯函数 + 闭包，不碰 React 状态：SandboxFrame 只负责把 `contentWindow`、确认框、路由
@@ -363,12 +373,13 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
   // 授权闸缓存：同一个 bridge 实例内按 capability 只打一次 grants 接口。
   // 滑杆拖动会连续触发 apply，不缓存的话每动一下都 GET /api/plugins/:id/grants。
   // 缓存按在途 Promise 去重：两条消息同 tick 到达时复用同一个查询，而不是各自再打一次。
-  const grantCache = new Map<string, Promise<boolean>>();
+  const grantCache = new Map<string, { epoch: number; promise: Promise<boolean> }>();
   const bridgeIsPermitted = async (capability: string): Promise<boolean> => {
     const pending = grantCache.get(capability);
-    if (pending) return pending;
+    // 授权变更（`refreshPluginAreas` → `invalidateHostEffectGrants`）后旧缓存作废，下次用到重查
+    if (pending && pending.epoch === hostEffectGrantEpoch) return pending.promise;
     const promise = isEffectPermitted(pluginId, capability);
-    grantCache.set(capability, promise);
+    grantCache.set(capability, { epoch: hostEffectGrantEpoch, promise });
     return promise;
   };
   // host:init 只发一次：iframe onLoad 和插件 plugin:ready 都可能触发，
