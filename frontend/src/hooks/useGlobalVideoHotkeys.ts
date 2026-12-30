@@ -12,15 +12,19 @@ import { useVideoPlayerStore } from "@/stores/video-player-store";
  * 避免容器 bubble 阶段的皮肤热键再次执行。
  *
  * 目标选择口径：
- * - 有在播视频：在播候选优先（不受视口限制），按非预览 / 最近起播决胜；
+ * - 有在播视频：在播候选优先（不受视口限制），先保持连续控制记住的最近活跃视频，
+ *   其余按非预览 / 最近起播决胜；
  * - 没有在播视频：只允许控制「之前确实播放过」的暂停视频——即全局快捷键记住的
  *   最近活跃视频，或文档捕获 `play` 事件记录过的视频，且仍在文档、可见、与视口相交；
  *   页面从未播放过的静止 `<video>` 不参与控制，Space 仍留给页面滚动。
  *
  * 边界（与仓内其他全局快捷键同一套口径）：
- * - 焦点在输入框 / 可编辑区域、带 Ctrl/Cmd/Alt 修饰键、事件已被默认处理时放行；
- * - 页面存在 `[aria-modal="true"]` 模态层（大图灯箱 / Dialog / Sheet）时不劫持，
- *   避免破坏灯箱左右切换；
+ * - 放行：焦点在输入框 / 可编辑区域、带 Ctrl/Cmd/Alt 修饰键、事件已被默认处理；
+ *   页面存在已打开的模态层（`[aria-modal="true"]` 或 `role="dialog"`，大图灯箱 /
+ *   Radix Dialog / HeroUI·RAC 弹窗 / Sheet）时不劫持，避免破坏灯箱左右切换；
+ * - 有意取舍：按用户明确要求「不管焦点在任何地方」，可激活控件（按钮 / 链接 /
+ *   role=button）上空格同样由全局视频快捷键接管（preventDefault 不触发控件点击）；
+ *   Enter 仍照常激活控件，全局快捷键不拦截 Enter；
  * - iframe 源（YouTube / B 站 external 等）不是 DOM `<video>`，自然不在候选内；
  * - 悬停静音预览（列表卡片缩略图）若是唯一在播视频也受控，但不参与手动点播标记。
  */
@@ -40,9 +44,10 @@ interface VideoCandidate {
   seq: number;
 }
 
-/** 视频是否仍在文档里且可见（排除已卸载 / display:none / 零尺寸占位）。 */
+/** 视频是否仍在文档里且可见（排除已卸载 / display:none / 零尺寸占位 / inert / aria-hidden 子树）。 */
 function isVisibleVideo(video: HTMLVideoElement): boolean {
   if (!video.isConnected) return false;
+  if (video.closest('[inert], [aria-hidden="true"]')) return false;
   const rect = video.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return false;
   const style = window.getComputedStyle(video);
@@ -58,7 +63,9 @@ function intersectsViewport(rect: DOMRect): boolean {
 
 /** 悬停静音预览（列表卡片缩略图）：预览受控，但不参与手动点播标记。 */
 function isPreviewVideo(video: HTMLVideoElement): boolean {
-  return Boolean(video.closest('[data-testid="video-card-preview"]'));
+  if (video.closest('[data-testid="video-card-preview"]')) return true;
+  // 补充判据：静音 + 循环 + 自动起播的内联视频（悬停预览形态）；主视频不同时满足这三项。
+  return video.muted && video.loop && video.autoplay;
 }
 
 /** 解析视频所属条目 id；无法可靠归属时返回 null（不误标别的条目）。 */
@@ -76,17 +83,29 @@ function resolveEntryId(video: HTMLVideoElement): string | null {
   return host?.getAttribute("data-entry-id") ?? null;
 }
 
+/** 模态层选择器：Radix Dialog / HeroUI·RAC 弹窗只有 role="dialog"，没有 aria-modal。 */
+const MODAL_SELECTOR = '[aria-modal="true"], [role="dialog"]';
+
+/** 模态节点是否仍在文档里且可见（关闭退场 / display:none 的残留节点不算打开态）。 */
+function isOpenModalNode(node: Element | null): boolean {
+  if (!(node instanceof HTMLElement) || !node.isConnected) return false;
+  const rect = node.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  const style = window.getComputedStyle(node);
+  return style.display !== "none" && style.visibility !== "hidden";
+}
+
 /** 页面是否存在已打开的模态层（大图灯箱 / Dialog / Sheet 等）：模态内不劫持方向键。 */
 function hasOpenModal(target: EventTarget | null): boolean {
-  if (
-    target instanceof HTMLElement &&
-    typeof target.closest === "function" &&
-    target.closest('[aria-modal="true"]')
-  ) {
-    return true;
+  if (target instanceof HTMLElement && typeof target.closest === "function") {
+    const modal = target.closest(MODAL_SELECTOR);
+    if (isOpenModalNode(modal)) return true;
   }
-  const modal = document.querySelector('[aria-modal="true"]');
-  return Boolean(modal && modal.isConnected);
+  const modals = document.querySelectorAll(MODAL_SELECTOR);
+  for (const modal of modals) {
+    if (isOpenModalNode(modal)) return true;
+  }
+  return false;
 }
 
 function collectCandidates(): VideoCandidate[] {
@@ -122,7 +141,14 @@ function pickCandidate(remembered: HTMLVideoElement | null): VideoCandidate | nu
   const candidates = collectCandidates();
   if (candidates.length === 0) return null;
   const playing = candidates.filter((candidate) => candidate.playing).sort(rankCandidates);
-  if (playing.length > 0 && playing[0]) return playing[0];
+  if (playing.length > 0) {
+    // 先保持连续控制记住的最近活跃视频；不在在播候选里再按规则决胜。
+    if (remembered && remembered.isConnected) {
+      const rememberedHit = playing.find((candidate) => candidate.video === remembered);
+      if (rememberedHit) return rememberedHit;
+    }
+    return playing[0] ?? null;
+  }
   // 没有在播视频：候选已收紧为「之前播放过 + 在视口内」的暂停视频；
   // 记住的最近活跃视频仍满足条件时优先，便于 Space 恢复播放。
   if (remembered && remembered.isConnected) {
