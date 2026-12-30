@@ -333,6 +333,11 @@ describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
     expect(root.className).toContain("hover:bg-item-hover");
     expect(root.className).not.toContain("hover:shadow-nf");
     expect(root.className).not.toContain("bg-card");
+    // 原生视频视图不强制显示视图标记
+    const nativeBadges = container.querySelector('[data-slot="feed-icon-badges"]');
+    expect(nativeBadges).not.toBeNull();
+    expect(nativeBadges?.getAttribute("data-badge-count")).toBe("0");
+    expect(container.querySelector('[data-badge-key="view"]')).toBeNull();
   });
 
   it("推荐视图：类型标签与画像理由同一行，一句话摘要渲染", () => {
@@ -358,7 +363,10 @@ describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
     );
     // 默认 both：视图标签收进头像角标摞，名称旁的文字药丸隐藏
     expect(container.querySelector('[data-content-type-badge="video"]')).toBeNull();
-    expect(container.querySelector('[data-slot="feed-icon-badges"]')).not.toBeNull();
+    const badges = container.querySelector('[data-slot="feed-icon-badges"]');
+    expect(badges).not.toBeNull();
+    expect(Number(badges?.getAttribute("data-badge-count"))).toBeGreaterThanOrEqual(1);
+    expect(badges?.querySelector('[data-badge-key="view"]')).not.toBeNull();
     const chips = container.querySelector('[data-testid="entry-reason-chips"]');
     expect(chips).not.toBeNull();
     expect(chips!.parentElement!.className).toContain("flex-wrap");

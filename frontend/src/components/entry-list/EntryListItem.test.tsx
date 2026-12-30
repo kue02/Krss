@@ -221,9 +221,27 @@ describe("EntryListItem", () => {
     );
     // 默认 both：视图标签收进头像角标摞，名称旁的文字药丸隐藏
     expect(container.querySelector('[data-content-type-badge="article"]')).toBeNull();
-    expect(container.querySelector('[data-slot="feed-icon-badges"]')).not.toBeNull();
+    const badges = container.querySelector('[data-slot="feed-icon-badges"]');
+    expect(badges).not.toBeNull();
+    expect(Number(badges?.getAttribute("data-badge-count"))).toBeGreaterThanOrEqual(1);
+    expect(badges?.querySelector('[data-badge-key="view"]')).not.toBeNull();
     const chips = screen.getByTestId("entry-reason-chips");
     expect(chips.parentElement!.className).toContain("flex-wrap");
+  });
+
+  it("原生文章视图不强制显示视图标记：无同步/图标/插件徽标时角标摞 0 层", () => {
+    const { container } = render(
+      <EntryListItem
+        entry={entry}
+        feed={feed}
+        isSelected={false}
+        onClick={vi.fn()}
+      />,
+    );
+    const badges = container.querySelector('[data-slot="feed-icon-badges"]');
+    expect(badges).not.toBeNull();
+    expect(badges?.getAttribute("data-badge-count")).toBe("0");
+    expect(container.querySelector('[data-badge-key="view"]')).toBeNull();
   });
 
   it("keeps published time outside the truncated feed title", () => {

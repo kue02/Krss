@@ -463,10 +463,11 @@ describe("PictureItem 页脚元信息顺序（反馈按钮布局回归）", () =
 });
 
 describe("PictureItem 订阅图标角标", () => {
-  it("默认 both 下源名行渲染角标组件", () => {
+  it("默认 both 下源名行渲染角标组件，原生图片视图不强制视图标记", () => {
     const { container } = render(<PictureItem entry={entry} feed={feed} />);
-    expect(
-      container.querySelector('[data-slot="feed-icon-badges"]'),
-    ).not.toBeNull();
+    const badges = container.querySelector('[data-slot="feed-icon-badges"]');
+    expect(badges).not.toBeNull();
+    expect(badges?.getAttribute("data-badge-count")).toBe("0");
+    expect(container.querySelector('[data-badge-key="view"]')).toBeNull();
   });
 });
