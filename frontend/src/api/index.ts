@@ -647,7 +647,6 @@ export async function createFeed(payload: {
   folderId?: string;
   title?: string;
   type?: ContentType;
-  isR18?: boolean;
   /** 同步源额外字段（contexts 含 create 的声明字段；后端暂未消费时忽略） */
   syncFields?: Record<string, string>;
 }): Promise<Feed> {
@@ -721,7 +720,6 @@ export async function updateFeedAI(
     qualityAutoScore?: boolean | null;
     articleMode?: FeedArticleMode | null;
     readerMode?: boolean | null;
-    isR18?: boolean | null;
   },
 ): Promise<Feed> {
   return request<Feed>(`/api/feeds/${id}/ai`, {

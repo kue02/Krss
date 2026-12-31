@@ -8,8 +8,7 @@ import {
 import { useFeedMenuActions } from "@/hooks/useFeedMenuActions";
 import { useMobileLongPress } from "@/hooks/useMobileLongPress";
 import { useUISettingKey } from "@/hooks/useUISettings";
-import { useIsR18 } from "@/hooks/useIsR18";
-import { R18Blur } from "@/components/r18/R18Blur";
+import { EntryCardBlur } from "@/components/entry-card/EntryCardBlur";
 import { useTranslationStore } from "@/stores/translation-store";
 import { formatRelativeTime } from "@/lib/date-utils";
 import { cn } from "@/lib/utils";
@@ -75,7 +74,6 @@ export function ArticlePlainListRow({
   const articleMobileFullTitle = useUISettingKey("articleMobileFullTitle");
   const comfortable = articleListRowHeight === "comfortable";
   const feedMenu = useFeedMenuActions();
-  const r18 = useIsR18(entry.feedId);
   const feedMenuFolders = useMemo(
     () =>
       feed
@@ -159,8 +157,9 @@ export function ArticlePlainListRow({
               <span className="inline-block size-4 shrink-0" />
             )}
           </UnreadIndicator>
-          <div className="min-w-0 flex-1">
-            <R18Blur active={r18}>
+
+          <EntryCardBlur entryId={entry.id}>
+            <div className="min-w-0 flex-1">
             {/* 标题 + 译文徽章：徽章不放进 truncate 的标题块内，否则长标题截断时
                 徽章会被一起裁掉；用 flex 让徽章始终可见、贴在标题行右端。 */}
             <div className="flex items-center gap-1">
@@ -186,18 +185,18 @@ export function ArticlePlainListRow({
                 {meta}
               </span>
             )}
-            </R18Blur>
-          </div>
-          {meta && (
-            <span
-              className={cn(
-                "ml-1 shrink-0 text-xs text-muted-foreground",
-                articleMobileFullTitle ? "hidden sm:block" : "block",
-              )}
-            >
-              {meta}
-            </span>
-          )}
+            </div>
+            {meta && (
+              <span
+                className={cn(
+                  "ml-1 shrink-0 text-xs text-muted-foreground",
+                  articleMobileFullTitle ? "hidden sm:block" : "block",
+                )}
+              >
+                {meta}
+              </span>
+            )}
+          </EntryCardBlur>
           <EntryFeedbackButtons
             entry={entry}
             className={cn("self-center", entryFeedbackHoverClass)}

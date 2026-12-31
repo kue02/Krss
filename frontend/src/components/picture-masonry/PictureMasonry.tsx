@@ -37,6 +37,7 @@ import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { useListTitleTranslations } from "@/hooks/useListTitleTranslations";
 import { useScrollToTop } from "@/hooks/useScrollToTop";
 import { useMasonryScrollMarkRead } from "./useMasonryScrollMarkRead";
+import { getEntryCardDecorationState } from "@/plugins/entry-card-decorations";
 import {
   useUISettingKey,
   useUISettingActions,
@@ -499,27 +500,20 @@ export function PictureMasonry({
   }, [items, loadFromDB]);
 
   /**
-   * hover 档的 R18 保护：这一档直接把条目标题与正文原图铺出来（PictureHoverList
-   * 不做模糊），所以 R18 订阅若混进来会原样清晰露出：
-   * 把 R18 条目整条剔除，记下被隐藏数量用于视图顶部提示。
+   * hover 档的内容保护：这一档直接把条目标题与正文原图铺出来（PictureHoverList
+   * 不做模糊），所以被装饰模糊的条目若混进来会原样清晰露出：
+   * 把整卡模糊的条目整条剔除，记下被隐藏数量用于视图顶部提示。
    */
-  const r18Protection = useUISettingKey("r18Protection");
   const hoverItems = useMemo(
-    () => items.filter((it) => !(r18Protection && it.feed?.isR18)),
-    [items, r18Protection],
-  );
-  const r18ProtectedFeedIds = useMemo(
     () =>
-      new Set(
-        (r18Protection ? feeds.filter((feed) => feed.isR18) : []).map(
-          (feed) => feed.id,
-        ),
+      items.filter(
+        (it) => getEntryCardDecorationState(String(it.entry.id)) !== "blur",
       ),
-    [feeds, r18Protection],
+    [items],
   );
   const shouldSkipScrollRead = useCallback(
-    (entry: Entry) => r18ProtectedFeedIds.has(entry.feedId),
-    [r18ProtectedFeedIds],
+    (entry: Entry) => getEntryCardDecorationState(entry.id) !== "clear",
+    [],
   );
   const hiddenHoverCount = items.length - hoverItems.length;
 
@@ -804,7 +798,7 @@ export function PictureMasonry({
           <div className={cn("p-4", !usesDocumentScroll && "h-full overflow-auto")}>
             {hiddenHoverCount > 0 && (
               <div className="mb-3 flex items-center gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
-                <span>{t("appearance_view.picture_hover_r18_hidden")}</span>
+                <span>{t("appearance_view.picture_hover_hidden_count")}</span>
               </div>
             )}
             <PictureHoverList

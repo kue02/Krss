@@ -31,10 +31,13 @@ vi.mock("@/components/entry-list/entry-source-jump", () => ({
   useEntrySourceJump: () => ({ sourceProps: null }),
 }));
 
-// R18 判定被 mock：测试只看命中时是否套上模糊层，不关心 feeds 查询。
-const r18State = vi.hoisted(() => ({ value: false }));
-vi.mock("@/hooks/useIsR18", () => ({
-  useIsR18: () => r18State.value,
+// 卡片装饰被 mock：测试只看命中时是否套上模糊层，不关心 feeds 查询。
+const decorState = vi.hoisted(() => ({ value: "clear" as "clear" | "blur" }));
+vi.mock("@/plugins/entry-card-decorations", () => ({
+  useEntryCardDecoration: () => decorState.value,
+  getEntryCardDecorationState: () => decorState.value,
+  invalidateEntryCardDecorations: vi.fn(),
+  resetEntryCardDecorations: vi.fn(),
 }));
 
 // 卡片右键复用条目卡片的菜单；这里只测卡片本体，把数据/菜单依赖打桩，
@@ -87,7 +90,7 @@ const feed = { id: "10", title: "频道名", iconPath: undefined } as unknown as
 describe("VideoCard", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    r18State.value = false;
+    decorState.value = "clear";
     useEntryBriefStore.setState({
       language: "zh-CN",
       featureEnabled: false,
@@ -187,20 +190,20 @@ describe("VideoCard", () => {
     expect(container.querySelector("video")).toBeNull();
   });
 
-  it("R18 订阅命中时套上模糊层（blur 20px）", () => {
-    r18State.value = true;
+  it("命中卡片装饰时套上整卡模糊层", () => {
+    decorState.value = "blur";
     const { container } = render(
       <VideoCard entry={makeEntry({})} feed={feed} onOpen={() => undefined} />,
     );
-    expect(container.querySelector('[style*="blur(20px)"]')).not.toBeNull();
+    expect(container.querySelector('[data-entry-card-blur]')).not.toBeNull();
   });
 
-  it("非 R18 订阅不渲染模糊层", () => {
-    r18State.value = false;
+  it("普通卡片不渲染模糊层", () => {
+    decorState.value = "clear";
     const { container } = render(
       <VideoCard entry={makeEntry({})} feed={feed} onOpen={() => undefined} />,
     );
-    expect(container.querySelector('[style*="blur(20px)"]')).toBeNull();
+    expect(container.querySelector('[data-entry-card-blur]')).toBeNull();
   });
 
   it("点击卡片或标题按钮都触发一次 onOpen", () => {
@@ -221,8 +224,8 @@ describe("VideoCard", () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
-  it("R18 命中时点击卡片仍可打开（模糊层不拦截点击）", () => {
-    r18State.value = true;
+  it("命中装饰时点击卡片仍可打开（模糊层不拦截点击）", () => {
+    decorState.value = "blur";
     const onOpen = vi.fn();
     render(<VideoCard entry={makeEntry({})} feed={feed} onOpen={onOpen} />);
     fireEvent.click(screen.getByTestId("video-card"));
@@ -317,7 +320,7 @@ describe("VideoCard", () => {
     expect(card.getAttribute("data-layout")).toBe("list");
     expect(card.className).toContain("flex-row");
     expect(card.className).not.toContain("flex-col");
-    // 缩略图与文字列之间要有间距（R18Blur 未命中时不渲染 wrapper，间距须落在根节点上）
+    // 缩略图与文字列之间要有间距（未命中装饰时不渲染 wrapper，间距须落在根节点上）
     expect(card.className).toContain("gap-3");
   });
 });

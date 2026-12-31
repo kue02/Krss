@@ -242,8 +242,6 @@ export function EditFeedDialog({
   // 质量打分覆盖（issue #12）：三态 null=跟随全局类型范围 / true=开 / false=关
   const [qualityAutoScore, setQualityAutoScore] = useState<boolean | null>(null);
   const [articleMode, setArticleMode] = useState<FeedArticleMode | null>(null);
-  // R18 内容标记：该订阅条目在列表/预览里整卡模糊（详情仍清晰）
-  const [r18, setR18] = useState(false);
   // 14 批：代理覆盖（三态）+ 保存后回显的实际生效结果
   const [proxyMode, setProxyMode] = useState<ProxyMode>("inherit");
   const [proxySaving, setProxySaving] = useState(false);
@@ -332,13 +330,12 @@ export function EditFeedDialog({
   syncFieldsRef.current = syncFields;
   const syncFieldUnavailableRef = useRef(false);
   syncFieldUnavailableRef.current = syncPluginUnavailable;
-  // AI/R18 最近一次确认落库的值：串行队列下回滚只回到确认值，不回到可能已被覆盖的乐观旧值
+  // AI 最近一次确认落库的值：串行队列下回滚只回到确认值，不回到可能已被覆盖的乐观旧值
   const aiSavedRef = useRef({
     autoTranslate: null as boolean | null,
     autoSummary: null as boolean | null,
     qualityAutoScore: null as boolean | null,
     articleMode: null as FeedArticleMode | null,
-    isR18: false,
   });
   const badgeSavedRef = useRef<FeedIconBadgeOverrides | null>(null);
   const badgeDraftRef = useRef<FeedIconBadgeOverrides | null>(null);
@@ -459,7 +456,6 @@ export function EditFeedDialog({
       autoSummary: feed.autoSummary ?? null,
       qualityAutoScore: feed.qualityAutoScore ?? null,
       articleMode: getFeedArticleMode(feed),
-      isR18: feed.isR18 ?? false,
     };
     titleDraftRef.current = saved.title;
     promptDraftRef.current = saved.summaryPromptReminder;
@@ -476,7 +472,6 @@ export function EditFeedDialog({
     setAutoSummary(feed.autoSummary ?? null);
     setQualityAutoScore(feed.qualityAutoScore ?? null);
     setArticleMode(getFeedArticleMode(feed));
-    setR18(feed.isR18 ?? false);
     setProxyMode(feed.proxyMode ?? "inherit");
     setProxySaving(false);
     const initialBadgeOverrides = normalizeFeedBadgeOverrides(
@@ -1186,30 +1181,6 @@ export function EditFeedDialog({
         setArticleMode((cur) =>
           cur === next ? aiSavedRef.current.articleMode : cur,
         );
-        setError(t("feeds.update_failed"));
-        endSave(false, gen);
-      }
-    })();
-  };
-
-  const handleR18Change = (next: boolean) => {
-    if (!feed) return;
-    setError(null);
-    setR18(next);
-    const gen = sessionGenRef.current;
-    const feedIdAtStart = feed.id;
-    beginSave();
-    void (async () => {
-      try {
-        await enqueueWrite(() =>
-          updateFeedAI.mutateAsync({ id: feedIdAtStart, isR18: next }),
-        );
-        if (gen === sessionGenRef.current) aiSavedRef.current.isR18 = next;
-        endSave(true, gen);
-      } catch {
-        if (gen !== sessionGenRef.current) return;
-        const confirmed = aiSavedRef.current.isR18;
-        setR18((cur) => (cur === next ? confirmed : cur));
         setError(t("feeds.update_failed"));
         endSave(false, gen);
       }
@@ -2101,20 +2072,6 @@ export function EditFeedDialog({
               { value: "reader", label: t("feeds.reader_mode_on") },
               { value: "site", label: t("feeds.reader_mode_site") },
             ]}
-          />
-        </div>
-        {/* R18 内容：开启后该订阅的条目在列表/预览里整卡模糊，点开详情才清晰 */}
-        <div className={rowClass}>
-          <div className="min-w-0">
-            <div className={rowLabelClass}>{t("feeds.r18_content")}</div>
-            <div className="mt-0.5 max-w-[360px] text-xs leading-relaxed text-muted-foreground max-md:max-w-none">
-              {t("feeds.r18_content_description")}
-            </div>
-          </div>
-          <HeroSwitch
-            isSelected={r18}
-            onChange={handleR18Change}
-            aria-label={t("feeds.r18_content")}
           />
         </div>
       </section>

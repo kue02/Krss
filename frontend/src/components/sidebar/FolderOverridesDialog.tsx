@@ -33,7 +33,6 @@ import {
   type ArticleModeChoice,
   type FolderOverrideSelection,
   type PluginFieldTarget,
-  type R18Choice,
   type ProxyChoice,
   type BadgeScopeChoice,
   type BadgeVisibilityChoice,
@@ -163,7 +162,7 @@ function AiOverrideRow({
 
 /**
  * 分类批量设置：把这一分类下所有订阅的「自动翻译 / 自动摘要 / 自动质量打分 / 正文打开方式 /
- * R18 / 代理」一次设好。点保存先弹确认层，按当前真实值列出会变化的订阅与字段，确认后才提交。
+ * 代理」一次设好。点保存先弹确认层，按当前真实值列出会变化的订阅与字段，确认后才提交。
  */
 export function FolderOverridesDialog({
   open,
@@ -178,7 +177,6 @@ export function FolderOverridesDialog({
   const [autoSummary, setAutoSummary] = useState<AiChoice>("keep");
   const [qualityAutoScore, setQualityAutoScore] = useState<AiChoice>("keep");
   const [articleMode, setArticleMode] = useState<ArticleModeChoice>("keep");
-  const [r18, setR18] = useState<boolean | undefined>(undefined);
   const [proxyMode, setProxyMode] = useState<
     "inherit" | "proxy" | "direct" | undefined
   >(undefined);
@@ -210,7 +208,6 @@ export function FolderOverridesDialog({
     setAutoSummary("keep");
     setQualityAutoScore("keep");
     setArticleMode("keep");
-    setR18(undefined);
     setProxyMode(undefined);
     setBadgeEnabled("keep");
     setBadgeScope("keep");
@@ -341,7 +338,6 @@ export function FolderOverridesDialog({
       autoSummary,
       qualityAutoScore,
       articleMode,
-      isR18: r18,
       proxyMode,
       badgeEnabled,
       badgeScope,
@@ -352,7 +348,6 @@ export function FolderOverridesDialog({
       autoSummary,
       qualityAutoScore,
       articleMode,
-      r18,
       proxyMode,
       badgeEnabled,
       badgeScope,
@@ -366,8 +361,6 @@ export function FolderOverridesDialog({
   const selectionActive =
     hasOverrideSelection(selection) || activePluginTargets.length > 0;
 
-  const r18Value: R18Choice =
-    r18 === undefined ? "keep" : r18 ? "on" : "off";
   const proxyValue: ProxyChoice = proxyMode ?? "keep";
   const displayName = folderName?.trim() || "—";
   const saveDisabled = feeds.length === 0 || pending || !selectionActive;
@@ -389,7 +382,6 @@ export function FolderOverridesDialog({
         autoSummary: aiChoiceToValue(autoSummary),
         qualityAutoScore: aiChoiceToValue(qualityAutoScore),
         articleMode: articleModeChoiceToValue(articleMode),
-        isR18: r18,
         proxyMode,
         ...(diff.pluginUpdates.length > 0
           ? { pluginUpdates: diff.pluginUpdates }
@@ -534,25 +526,6 @@ export function FolderOverridesDialog({
               { value: "reader", label: t("feeds.reader_mode_on") },
               { value: "rss", label: t("feeds.reader_mode_off") },
               { value: "site", label: t("feeds.reader_mode_site") },
-            ]}
-          />
-        </OverrideRow>
-        <OverrideRow
-          label={t("feeds.r18_content")}
-          description={t("feeds.r18_content_description")}
-        >
-          <PillChoiceGroup<R18Choice>
-            ariaLabel={t("feeds.r18_content")}
-            value={r18Value}
-            onChange={(choice) =>
-              setR18(
-                choice === "keep" ? undefined : choice === "on" ? true : false,
-              )
-            }
-            options={[
-              { value: "keep", label: t("feeds.bulk_keep_unchanged") },
-              { value: "on", label: t("feeds.on") },
-              { value: "off", label: t("feeds.off") },
             ]}
           />
         </OverrideRow>

@@ -234,13 +234,6 @@ interface UISettings {
   /** 视图切换放不下时的排布方式（见 ViewSwitcherOverflow）：横滑、挤压或换行（仅桌面经典样式）。 */
   viewSwitcherOverflow: ViewSwitcherOverflow;
   /**
-   * R18 保护（跨设备同步的全局开关，默认开）：
-   * 开启时，属于 R18 订阅的条目在【所有列表视图 + 悬停/长按预览】里整卡模糊
-   * （缩略图/标题/摘要都看不清），点开详情正文与图片灯箱仍然清晰。
-   * 关闭时一律不模糊。判定见 `hooks/useIsR18.ts`。
-   */
-  r18Protection: boolean;
-  /**
    * 图片视图的排布：
    *  - grid = 网格（按原图比例排；原先的「正方格」样式已按用户要求删除）
    *  - hover = 悬停大图（实验）
@@ -1235,8 +1228,6 @@ export const defaultUISettings: UISettings = {
   tocDefaultExpanded: false,
   tocOffsetY: 0.5,
   tocPinned: false,
-  // R18 保护：默认开启（跨设备同步，不进 DEVICE_SCOPED_UI_KEYS）
-  r18Protection: true,
   // 整页显示效果：默认关闭（中性参数，不改外观）
   screenEffect: { ...SCREEN_EFFECT_DEFAULT },
 };

@@ -28,7 +28,12 @@ vi.mock("@/lib/date-utils", () => ({
   formatRelativeTime: () => "1 天前",
 }));
 
-vi.mock("@/hooks/useIsR18", () => ({ useIsR18: () => false }));
+vi.mock("@/plugins/entry-card-decorations", () => ({
+  useEntryCardDecoration: () => "clear",
+  getEntryCardDecorationState: () => "clear",
+  invalidateEntryCardDecorations: vi.fn(),
+  resetEntryCardDecorations: vi.fn(),
+}));
 vi.mock("@/components/entry-list/entry-source-jump", () => ({
   useEntrySourceJump: () => ({ sourceProps: {} }),
 }));

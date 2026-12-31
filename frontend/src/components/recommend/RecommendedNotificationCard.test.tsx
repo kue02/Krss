@@ -37,8 +37,11 @@ vi.mock("m3-ripple", () => ({
   Ripple: () => null,
 }));
 
-vi.mock("@/hooks/useIsR18", () => ({
-  useIsR18: () => false,
+vi.mock("@/plugins/entry-card-decorations", () => ({
+  useEntryCardDecoration: () => "clear",
+  getEntryCardDecorationState: () => "clear",
+  invalidateEntryCardDecorations: vi.fn(),
+  resetEntryCardDecorations: vi.fn(),
 }));
 
 vi.mock("@/hooks/useFeedMenuActions", () => ({
@@ -143,10 +146,6 @@ vi.mock("@/components/entry-list/quality-badges", () => ({
 
 vi.mock("@/components/entry-list/machine-translated-badge", () => ({
   MachineTranslatedBadge: () => null,
-}));
-
-vi.mock("@/components/r18/R18Blur", () => ({
-  R18Blur: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
 }));
 
 vi.mock("@/stores/translation-store", () => ({

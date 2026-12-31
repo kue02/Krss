@@ -39,8 +39,8 @@ import {
 } from "@/components/ui/context-menu";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { useReadingFontFace } from "@/hooks/useReadingFontFace";
-import { useIsR18 } from "@/hooks/useIsR18";
-import { R18Blur } from "@/components/r18/R18Blur";
+
+import { EntryCardBlur } from "@/components/entry-card/EntryCardBlur";
 import {
   UnreadIndicator,
   unreadRowClass,
@@ -741,7 +741,6 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
     const isLargeImage = cardImageSize === "large";
     const showThumbnail =
       cardImageSize !== "none" && Boolean(thumbnail) && !imageError;
-    const r18 = useIsR18(entry.feedId);
 
     /**
      * 推荐流统一左列用的 20px 订阅图标（文章卡 / 社媒推荐态共用；原生社媒视图仍是 32px 圆头像）。
@@ -977,7 +976,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                 data-entry-content-col={avatarAside ? "" : undefined}
                 className="ml-2 min-w-0 flex-1"
               >
-                <R18Blur active={r18}>
+                <EntryCardBlur entryId={entry.id}>
                 {avatarAside && (
                   <RecommendSourceRow
                     entry={entry}
@@ -1315,7 +1314,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                     )}
                   </span>
                 </div>
-                </R18Blur>
+                </EntryCardBlur>
               </div>
             </div>
           </ContextMenuTrigger>
@@ -1388,7 +1387,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
 
     // 第二块：标题摘要 + 缩略图（小图 76×76 居文字右侧；大图档整宽在文字下方）
     const articleBody = (
-      <R18Blur active={r18}>
+      <EntryCardBlur entryId={entry.id}>
         <div
           className={cn(
             isLargeImage ? "mt-3 flex flex-col gap-3" : "mt-1.5 flex items-center gap-3",
@@ -1521,7 +1520,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
             </div>
           )}
         </div>
-      </R18Blur>
+      </EntryCardBlur>
     );
 
     return (

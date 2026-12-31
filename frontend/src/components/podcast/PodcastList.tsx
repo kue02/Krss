@@ -40,7 +40,7 @@ import {
 import { selectionScrollKey } from "@/components/entry-list/scroll-key";
 import { useViewRefresh } from "@/hooks/useViewRefresh";
 import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
-import { useUISettingKey } from "@/hooks/useUISettings";
+import { getEntryCardDecorationState } from "@/plugins/entry-card-decorations";
 import { HeadphonesIcon } from "@/components/ui/icons";
 import { MobileEntryActions } from "@/components/mobile/MobileEntryActions";
 import {
@@ -186,19 +186,9 @@ export function PodcastList({
   const { resolveFor: resolveScrollRead, timingFor: scrollReadTimingFor } =
     useReadDecisionSetting();
   const scrollReadEnabled = resolveScrollRead(contentType);
-  const r18Protection = useUISettingKey("r18Protection");
-  const r18ProtectedFeedIds = useMemo(
-    () =>
-      new Set(
-        (r18Protection ? feeds.filter((feed) => feed.isR18) : []).map(
-          (feed) => feed.id,
-        ),
-      ),
-    [feeds, r18Protection],
-  );
   const shouldSkipScrollRead = useCallback(
-    (entry: Entry) => r18ProtectedFeedIds.has(entry.feedId),
-    [r18ProtectedFeedIds],
+    (entry: Entry) => getEntryCardDecorationState(entry.id) !== "clear",
+    [],
   );
   const { endPaddingHeight: scrollReadEndPaddingHeight } = useScrollMarkRead({
     surface: scrollSurface,

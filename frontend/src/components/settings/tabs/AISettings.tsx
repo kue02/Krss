@@ -75,14 +75,6 @@ import {
   nextActiveAfterProviderSave,
 } from "@/components/settings/tabs/aiProviderRules";
 
-/** 免 key 免费翻译通道（可轮询的顺序由用户配置） */
-const FREE_TRANSLATE_CHANNELS = [
-  "google",
-  "youdao",
-  "microsoft",
-  "bilibili",
-] as const;
-
 /** 自动保存的防抖间隔（行为区整块自动保存，拍板 ~800ms） */
 const AUTO_SAVE_DELAY_MS = 800;
 
@@ -331,8 +323,7 @@ export function AISettings() {
 
   const queryClient = useQueryClient();
   const [settings, setSettings] = useState<AISettingsType | null>(null);
-  // 插件翻译通道（issue #31）：AI 设置里的「翻译通道」除了内置免 key 通道，
-  // 也列出已启用插件声明的 translate 类型 Provider（如 DeepL）。
+  // 翻译通道候选只来自插件 Provider（`plugin:<pluginId>.<providerId>`）；内置免 key 通道已迁入插件。
   const [translatePluginProviders, setTranslatePluginProviders] = useState<
     Array<{ pluginId: string; id: string; label: string }>
   >([]);
@@ -659,46 +650,35 @@ export function AISettings() {
     }
   };
 
-  // 翻译通道轮询列表：内置免 key 通道 + 插件翻译通道（plugin:<pluginId>.<providerId>），
-  // 顺序即轮询顺序，全部失败后再回退模型
-  const translateChannels = settings?.translateChannels ?? [];
+  // 翻译通道全部来自插件 provider（plugin:<pluginId>.<providerId>）；内置免 key 通道已迁入插件。
+  // 顺序即轮询顺序，全部失败后再回退模型。
   const translateFreeOnly = settings?.sceneTranslate === "free";
-  const pluginTranslateChannels = useMemo(
+  const pluginTranslateOptions = useMemo(
     () =>
-      translatePluginProviders.map(
-        (provider) => `plugin:${provider.pluginId}.${provider.id}`,
-      ),
+      translatePluginProviders.map((provider) => ({
+        channel: `plugin:${provider.pluginId}.${provider.id}`,
+        label: provider.label,
+      })),
     [translatePluginProviders],
   );
-  const availableTranslateChannels = [
-    ...FREE_TRANSLATE_CHANNELS,
-    ...pluginTranslateChannels,
-  ].filter((channel) => !translateChannels.includes(channel));
-  const pluginChannelLabel = (channel: string): string | null => {
-    if (!channel.startsWith("plugin:")) return null;
-    const rest = channel.slice("plugin:".length);
-    const dot = rest.indexOf(".");
-    if (dot <= 0) return null;
-    const pluginId = rest.slice(0, dot);
-    const providerId = rest.slice(dot + 1);
-    const found = translatePluginProviders.find(
-      (provider) =>
-        provider.pluginId === pluginId && provider.id === providerId,
-    );
-    return found
-      ? t("ai_settings.translate_channel_plugin", { label: found.label })
-      : channel;
-  };
-  const channelLabel = (channel: string) =>
-    channel === "google"
-      ? t("ai_settings.translate_channel_google")
-      : channel === "youdao"
-        ? t("ai_settings.translate_channel_youdao")
-        : channel === "microsoft"
-          ? t("ai_settings.translate_channel_microsoft")
-          : channel === "bilibili"
-            ? t("ai_settings.translate_channel_bilibili")
-            : (pluginChannelLabel(channel) ?? channel);
+  const availableChannelSet = useMemo(
+    () => new Set(pluginTranslateOptions.map((option) => option.channel)),
+    [pluginTranslateOptions],
+  );
+  // 已选但当前不可用（插件已停用 / 卸载 / 未授权）的通道：不展示，保存时一并剔除。
+  const translateChannels = (settings?.translateChannels ?? []).filter(
+    (channel) => availableChannelSet.has(channel),
+  );
+  const selectedChannelSet = useMemo(
+    () => new Set(translateChannels),
+    [translateChannels],
+  );
+  const addableTranslateChannels = pluginTranslateOptions.filter(
+    (option) => !selectedChannelSet.has(option.channel),
+  );
+  const channelLabel = (channel: string): string =>
+    pluginTranslateOptions.find((option) => option.channel === channel)?.label ??
+    channel;
   const setTranslateChannels = (next: string[]) => {
     if (!settings) return;
     setSettings({
@@ -716,6 +696,21 @@ export function AISettings() {
   const removeTranslateChannel = (channel: string) => {
     setTranslateChannels(translateChannels.filter((item) => item !== channel));
   };
+
+  // 插件 provider 清单就绪后，把已选但已不可用（停用/卸载/未授权）的通道从本地状态剔除，
+  // 随正常防抖保存落库。
+  useEffect(() => {
+    if (!settings) return;
+    const raw = settings.translateChannels ?? [];
+    const cleaned = raw.filter((channel) => availableChannelSet.has(channel));
+    if (cleaned.length !== raw.length) {
+      setSettings({
+        ...settings,
+        translateChannels: cleaned,
+        translateChannel: cleaned[0] ?? "",
+      } as AISettingsType);
+    }
+  }, [settings, availableChannelSet]);
 
   // ---------- 提供商编辑 ----------
 
@@ -1897,7 +1892,11 @@ export function AISettings() {
                 </span>
               </div>
               <div className="mt-2 space-y-1.5">
-                {translateChannels.length === 0 ? (
+                {pluginTranslateOptions.length === 0 ? (
+                  <p className="rounded-[var(--radius)] border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
+                    {t("ai_settings.translate_channels_no_provider")}
+                  </p>
+                ) : translateChannels.length === 0 ? (
                   <p className="rounded-[var(--radius)] border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
                     {translateFreeOnly
                       ? t("ai_settings.translate_channels_empty_free")
@@ -1944,16 +1943,16 @@ export function AISettings() {
                     ))}
                   </Reorder.Group>
                 )}
-                {availableTranslateChannels.length > 0 && (
+                {addableTranslateChannels.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    {availableTranslateChannels.map((channel) => (
+                    {addableTranslateChannels.map((option) => (
                       <button
-                        key={channel}
+                        key={option.channel}
                         type="button"
-                        onClick={() => addTranslateChannel(channel)}
+                        onClick={() => addTranslateChannel(option.channel)}
                         className="flex items-center gap-1 rounded-[var(--radius)] border border-border px-2.5 py-1 text-xs text-foreground transition-colors duration-200 hover:bg-item-hover"
                       >
-                        <Plus className="size-3.5" /> {channelLabel(channel)}
+                        <Plus className="size-3.5" /> {option.label}
                       </button>
                     ))}
                   </div>
