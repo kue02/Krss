@@ -115,6 +115,8 @@ func newCapabilityRegistrar(pluginID string) *CapabilityRegistrar {
 }
 
 // Register 登记一个能力实现。key 不能为空、不能重复；handler 不能为 nil。
+// 注册表只管「谁实现了什么」：key 是内置词还是自定义命名空间 key、声明 / 授权门禁都在
+// 宿主 service 层与契约自检那里把关（与本文件头部的模型一致）。
 func (r *CapabilityRegistrar) Register(key string, handler CapabilityHandler) error {
 	if r == nil {
 		return errors.New("plugin: CapabilityRegistrar 为 nil")

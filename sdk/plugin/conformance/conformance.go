@@ -96,6 +96,7 @@ func Run(ctx context.Context, p plugin.Plugin, opts Options) Report {
 	c.checkAreas(meta, areas, actions)
 	c.checkContributions(contributions)
 	c.checkI18n(areas, opts.I18n)
+	c.checkProvides(meta)
 	c.checkCapabilities(ctx, p, meta)
 	c.checkNetwork(meta, opts.Hosts)
 	c.checkTasks(p)
@@ -431,15 +432,11 @@ func (c *checker) checkCapabilities(ctx context.Context, p plugin.Plugin, meta p
 		c.fail("注册能力失败：%v", err)
 		// 不 return：已经登记上的 key 继续逐条查，插件作者一次看到全部问题。
 	}
-	declared := make(map[string]bool, len(meta.Permissions))
-	for _, perm := range meta.Permissions {
-		declared[strings.TrimSpace(perm)] = true
-	}
 	seen := make(map[string]bool)
 	for _, key := range host.Keys() {
 		c.check()
 		// 宿主 capabilityPermission 先裁空白再认 key，契约自检同一口径；裁完是空串 / 仍不是能力词 /
-		// 裁后没在 Meta.Permissions 里声明的照旧报（不放宽），重复登记仍按原样 key 判。
+		// 裁后没在 Meta.Permissions（或 Provides）里声明的照旧报（不放宽），重复登记仍按原样 key 判。
 		word := strings.TrimSpace(key)
 		if word == "" {
 			c.fail("登记了一个空的能力 key")
@@ -449,18 +446,7 @@ func (c *checker) checkCapabilities(ctx context.Context, p plugin.Plugin, meta p
 			c.fail("能力 key %q 重复登记", key)
 		}
 		seen[key] = true
-		switch word {
-		case plugin.CapabilityKeyEntryProcess, plugin.CapabilityKeyRenderDecorate:
-			// 宿主在固定时机调用的内部能力：由宿主包成注册表项，不走插件页授权。
-			continue
-		}
-		if !plugin.IsValidPermission(word) {
-			c.fail("能力 key %q 宿主不认识（可派发的能力词：%s）", key, strings.Join(plugin.CapabilityWords(), " / "))
-			continue
-		}
-		if !declared[word] {
-			c.fail("登记了能力 %q，但 Meta.Permissions 没声明它", key)
-		}
+		c.checkRegisteredCapability(meta, key)
 	}
 }
 

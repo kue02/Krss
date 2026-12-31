@@ -47,6 +47,12 @@ const PermissionMCPTool = "mcp.tool"
 // 结果 / 建议。契约见 search.go。
 const PermissionSearchProvider = "search.provider"
 
+// PermissionPluginInvoke 「调用其他插件的能力」：允许插件经宿主通道
+// （SDK Host.InvokePluginCapability）调用另一个已启用插件对外派发的能力。
+// 目标侧的声明 / 授权门禁仍由宿主按目标 key 逐条校验；本词只控制「能不能发起跨插件调用」
+// 这一入口，不代表放行任何具体目标能力。
+const PermissionPluginInvoke = "plugin.invoke"
+
 // permissionEntry 词表单一出处：顺序即 PermissionWords() 的排序。
 // 加词只在这里加一行（词 + 中英说明），IsValidPermission / PermissionWords /
 // PermissionDescription 全部从这张表派生，不再另抄。
@@ -92,6 +98,7 @@ var permissionTable = []permissionEntry{
 	{PermissionSearchProvider, PermissionText{Zh: "提供搜索扩展结果 / 建议", En: "Provide supplementary search results or suggestions"}},
 	{PermissionCommentsProvider, PermissionText{Zh: "提供评论数据（声明评论来源并响应评论 / 回复拉取）", En: "Provide comment data (declare comment sources and respond to comment/reply pulls)"}},
 	{PermissionUICustom, PermissionText{Zh: "自绘界面面板", En: "Custom UI panels"}},
+	{PermissionPluginInvoke, PermissionText{Zh: "调用其他插件的能力", En: "Invoke other plugins' capabilities"}},
 }
 
 var permissionSet = func() map[string]bool {

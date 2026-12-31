@@ -89,6 +89,14 @@ var (
 	ErrPluginHostNotGranted = errors.New("插件未获授权访问该域名")
 	// ErrPluginCapabilityUnknown 插件没有注册这个能力（404）。
 	ErrPluginCapabilityUnknown = errors.New("插件没有这个能力")
+	// ErrPluginCapabilityUndeclared 能力已在注册表登记，但目标插件 manifest 没声明（登记 ≠ 声明）。
+	ErrPluginCapabilityUndeclared = errors.New("能力未在插件声明中登记")
+	// ErrPluginInteropForbidden 跨插件调用：调用方没有 plugin.invoke 权限（403）。
+	ErrPluginInteropForbidden = errors.New("无权调用其他插件能力")
+	// ErrPluginInteropCycle 跨插件调用成环（含自调用）（409）。
+	ErrPluginInteropCycle = errors.New("插件调用成环")
+	// ErrPluginInteropDepthExceeded 跨插件调用链深度超限（409）。
+	ErrPluginInteropDepthExceeded = errors.New("插件调用链深度超限")
 	// 插件包上传（56-36）：zip 结构 / manifest / entrypoint 不合法、目标 id 已存在。
 	ErrPluginPackageInvalid = errors.New("插件包不合法")
 	ErrPluginPackageExists  = errors.New("插件已存在")

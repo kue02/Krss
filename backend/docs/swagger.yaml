@@ -1745,6 +1745,17 @@ definitions:
       enabled:
         type: boolean
     type: object
+  internal_handler.pluginInvokeInteropRequest:
+    properties:
+      key:
+        type: string
+      payload:
+        items:
+          type: integer
+        type: array
+      target:
+        type: string
+    type: object
   internal_handler.pluginInvokeRequest:
     properties:
       config:
@@ -7048,6 +7059,54 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 写一个插件的逐条授权（能力词 + 出网域名 + 替换设施）
+      tags:
+      - plugins
+  /api/plugins/{id}/host/invoke:
+    post:
+      consumes:
+      - application/json
+      description: 调用方须声明 plugin.invoke；目标启用 / 声明 / 授权 / 命名空间门禁、深度与成环守卫、超时由宿主 service
+        统一校验。
+      parameters:
+      - description: 调用方插件 id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 目标插件 id、能力 key、载荷
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.pluginInvokeInteropRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.CapabilityResult'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "403":
+          description: 调用方未授权 / 目标未授权
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: 插件 / 能力不存在
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "409":
+          description: 停用 / 成环 / 深度超限
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "502":
+          description: 目标不可达 / 超时
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 跨插件调用（插件 A 调插件 B 的能力）
       tags:
       - plugins
   /api/plugins/{id}/host/themes:

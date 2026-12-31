@@ -169,7 +169,7 @@ func TestRun_周期任务间隔达标通过(t *testing.T) {
 // 防止以后加词只加常量、漏了人话说明（多词 / 缺说明 / 空串都失败）。
 func TestPermissionTable_词与说明一一对应(t *testing.T) {
 	words := plugin.PermissionWords()
-	require.Len(t, words, 32, "词表数量与既有契约一致；新增词需同步补中英说明")
+	require.Len(t, words, 33, "词表数量与既有契约一致；新增词需同步补中英说明")
 
 	zh := plugin.PermissionDescriptions("zh")
 	en := plugin.PermissionDescriptions("en")
@@ -295,12 +295,12 @@ func TestRun_空id的丢弃原因不为空(t *testing.T) {
 
 func TestRun_能力登记失败时仍逐条报出(t *testing.T) {
 	p := goodFixture()
-	p.capKey = "comments.read"    // 登记了一个没声明的能力词
+	p.capKey = "comments.read"    // 登记了一个不属于本插件命名空间的自定义 key
 	p.capErr = errors.New("boom") // 然后登记过程整体失败
 	report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
 	require.False(t, report.OK())
 	require.Contains(t, report.Error(), "注册能力失败")
-	require.Contains(t, report.Error(), `能力 key "comments.read" 宿主不认识`)
+	require.Contains(t, report.Error(), `不属于本插件命名空间 "fixture"`)
 }
 
 func TestRun_省略requirePermissions的入口要报(t *testing.T) {
@@ -469,7 +469,8 @@ func TestRun_裁空白不放宽(t *testing.T) {
 		report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
 		require.False(t, report.OK())
 		require.Contains(t, report.Error(), "不是宿主能力词")
-		require.Contains(t, report.Error(), `能力 key "  comments.read " 宿主不认识`)
+		// 形如 <a>.<b> 的自造词按自定义 key 判定：不属于本插件命名空间。
+		require.Contains(t, report.Error(), `不属于本插件命名空间 "fixture"`)
 	})
 
 	t.Run("能力key裁完含非法字符", func(t *testing.T) {
