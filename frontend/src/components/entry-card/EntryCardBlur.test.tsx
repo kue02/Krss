@@ -42,6 +42,9 @@ describe("EntryCardBlur", () => {
     expect(screen.getByText("卡片标题")).toBeTruthy();
     const wrapper = container.firstElementChild as HTMLElement;
     expect(wrapper.style.opacity).toBe("0");
+    expect(wrapper.getAttribute("aria-hidden")).toBe("true");
+    expect(wrapper.className).toContain("pointer-events-none");
+    expect(wrapper.className).toContain("select-none");
     expect(container.querySelector("[data-entry-card-blur]")).toBeNull();
   });
 

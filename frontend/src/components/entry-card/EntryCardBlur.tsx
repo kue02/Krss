@@ -37,11 +37,13 @@ export function EntryCardBlur({
   if (decor === "clear") return <>{children}</>;
 
   if (decor === "unknown") {
+    // 状态未取回：视觉上透明占位，同时禁止交互与读屏，避免清晰内容提前被点击/朗读
     return (
       <div
-        className={cn(fill && "h-full w-full", className)}
+        className={cn("pointer-events-none select-none", fill && "h-full w-full", className)}
         style={{ opacity: 0 }}
-        aria-hidden={false}
+        aria-hidden
+        inert
       >
         {children}
       </div>

@@ -71,7 +71,7 @@ export function MobileEntryActions({
   const [submenu, setSubmenu] = useState<FeedSubmenu>(null);
 
   const feed = entry ? feeds.find((item) => item.id === entry.feedId) : undefined;
-  /* 卡片装饰：整卡模糊时，长按弹出的操作面板标题用中性标签替代，避免泄露内容 */
+  /* 卡片装饰：整卡模糊或装饰状态未取回时，长按弹出的操作面板标题用中性标签替代，避免泄露内容 */
   const decor = useEntryCardDecoration(entry?.id);
   const readAction = entry ? readToggleAction(!entry.read) : null;
   const siteUrl = useMemo(
@@ -126,7 +126,7 @@ export function MobileEntryActions({
       ? t("actions.move_to_folder")
       : submenu === "type"
         ? t("actions.change_type")
-        : decor === "blur"
+        : decor !== "clear"
           ? t("entry.hidden_content")
           : entry.title || t("entry.untitled");
 

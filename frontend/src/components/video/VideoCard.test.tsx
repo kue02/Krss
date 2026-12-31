@@ -32,7 +32,9 @@ vi.mock("@/components/entry-list/entry-source-jump", () => ({
 }));
 
 // 卡片装饰被 mock：测试只看命中时是否套上模糊层，不关心 feeds 查询。
-const decorState = vi.hoisted(() => ({ value: "clear" as "clear" | "blur" }));
+const decorState = vi.hoisted(() => ({
+  value: "clear" as "unknown" | "clear" | "blur",
+}));
 vi.mock("@/plugins/entry-card-decorations", () => ({
   useEntryCardDecoration: () => decorState.value,
   getEntryCardDecorationState: () => decorState.value,
@@ -171,6 +173,23 @@ describe("VideoCard", () => {
     });
     expect(container.querySelector("video")).not.toBeNull();
     expect(container.querySelector("iframe")).toBeNull();
+  });
+
+  it("装饰状态尚未取回（unknown）时悬停也不挂 video 预览", () => {
+    decorState.value = "unknown";
+    const { container } = render(
+      <VideoCard
+        entry={makeEntry({ url: "https://example.com/clip.mp4" })}
+        feed={feed}
+        onOpen={() => undefined}
+      />,
+    );
+    const card = screen.getByTestId("video-card");
+    fireEvent.mouseEnter(card);
+    act(() => {
+      vi.runAllTimers();
+    });
+    expect(container.querySelector("video")).toBeNull();
   });
 
   it("iframe 源（bilibili / youtube）悬停只做微动效，不挂 iframe、不挂 video", () => {

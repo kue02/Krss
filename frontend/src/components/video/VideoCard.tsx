@@ -133,9 +133,9 @@ export const VideoCard = memo(function VideoCard({
 
   // 设备能力只在首次渲染判定一次（matchMedia 结果在同一次会话内稳定）。
   const [hoverEnabled] = useState(() => canHoverPreview());
-  // 卡片装饰：命中整卡模糊时停用悬停预览（模糊下没意义且会泄露）。
+  // 卡片装饰：只有明确 clear 才允许悬停预览；unknown（状态未取回）与 blur 都停用，避免提前加载/播放。
   const decor = useEntryCardDecoration(entry.id);
-  const previewEnabled = hoverEnabled && isDirect && Boolean(directSrc) && decor !== "blur";
+  const previewEnabled = hoverEnabled && isDirect && Boolean(directSrc) && decor === "clear";
   const [previewing, setPreviewing] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const timerRef = useRef<number | null>(null);
