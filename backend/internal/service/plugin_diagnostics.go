@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -34,9 +36,46 @@ type PluginDiagnostics struct {
 	Replaces         PluginDiagnosticsReplaces   `json:"replaces"`
 	Dependencies     []PluginDependencyStatus    `json:"dependencies"`
 	Storage          PluginDiagnosticsStorage    `json:"storage"`
+	Issues           []PluginDiagnosticIssue     `json:"issues"`
 	LifecycleVersion string                      `json:"lifecycleVersion,omitempty"`
 	LogTail          string                      `json:"logTail"`
 	LogTruncated     bool                        `json:"logTruncated"`
+}
+
+// 诊断问题 Code 集合（前端按 code 映射中英原因文案；Params 只放公开标识，不放设置值 / 凭证）。
+const (
+	DiagnosticAreaUnsupported       = "area.unsupported"
+	DiagnosticAreaNotUnified        = "area.not_unified"
+	DiagnosticAreaDropped           = "area.dropped"
+	DiagnosticPermissionMissing     = "permission.missing"
+	DiagnosticPermissionUnknown     = "permission.unknown"
+	DiagnosticPermissionHostMissing = "permission.host_missing"
+	DiagnosticReplacesUnknown       = "replaces.unknown"
+	DiagnosticCompatSDKNewer        = "compatibility.sdk_newer"
+	DiagnosticCompatHostOlder       = "compatibility.host_older"
+	DiagnosticDependencyMissing     = "dependency.missing"
+	DiagnosticDependencyDisabled    = "dependency.disabled"
+	DiagnosticCapabilityMismatch    = "capability.mismatch"
+	DiagnosticIconMissing           = "icon.missing"
+)
+
+// 问题严重级。
+const (
+	DiagnosticSeverityError   = "error"
+	DiagnosticSeverityWarning = "warning"
+	DiagnosticSeverityInfo    = "info"
+)
+
+// PluginDiagnosticIssue 一条「为什么没显示 / 没生效」的结构化诊断问题。
+//
+// Privacy：Params 只放 area / permission / host / 依赖 id / 版本号 / 图标路径这类公开标识，
+// 绝不包含插件设置值、凭证、Cookie、Token 或文件系统绝对路径。
+type PluginDiagnosticIssue struct {
+	Scope    string            `json:"scope"`
+	Subject  string            `json:"subject,omitempty"`
+	Code     string            `json:"code"`
+	Severity string            `json:"severity"`
+	Params   map[string]string `json:"params,omitempty"`
 }
 
 type PluginDiagnosticsPlugin struct {
@@ -159,6 +198,7 @@ func (s *pluginService) PluginDiagnostics(ctx context.Context, id string) (*Plug
 	if !item.Builtin {
 		diag.Storage.InstallSizeBytes = s.PluginSizeBytes(id)
 	}
+	diag.Issues = s.buildDiagnosticIssues(item, diag)
 	if s.host != nil {
 		if dataDir := s.host.DataDir(id); dataDir != "" {
 			diag.Storage.DataDirBytes = pluginDirSize(dataDir)
@@ -166,6 +206,136 @@ func (s *pluginService) PluginDiagnostics(ctx context.Context, id string) (*Plug
 		diag.LogTail, diag.LogTruncated = readPluginLogTail(filepath.Join(s.host.Dir(), id, pluginLogFile), pluginDiagnosticsLogTailMaxBytes)
 	}
 	return diag, nil
+}
+
+// buildDiagnosticIssues 汇总「为什么没显示 / 没生效」的结构化问题。
+//
+// 数据来源全部来自磁盘 manifest（信任边界）与既有授权 / 兼容 / 依赖解析结果；不读取设置值与凭证。
+// capability.mismatch（manifest.capabilities 与运行进程 /meta 自报不一致）当前拿不到运行态自报，
+// 本批不生成该 issue，不造假。
+func (s *pluginService) buildDiagnosticIssues(item plugin.CatalogItem, diag *PluginDiagnostics) []PluginDiagnosticIssue {
+	issues := make([]PluginDiagnosticIssue, 0)
+	add := func(scope, code, severity string, params map[string]string) {
+		issues = append(issues, PluginDiagnosticIssue{Scope: scope, Code: code, Severity: severity, Params: params})
+	}
+
+	for _, p := range diag.Permissions.Missing {
+		add("permission", DiagnosticPermissionMissing, DiagnosticSeverityWarning, map[string]string{"permission": p})
+	}
+	for _, p := range diag.Permissions.Unknown {
+		add("permission", DiagnosticPermissionUnknown, DiagnosticSeverityError, map[string]string{"permission": p})
+	}
+	for _, h := range diag.Permissions.HostsMissing {
+		add("permission", DiagnosticPermissionHostMissing, DiagnosticSeverityWarning, map[string]string{"host": h})
+	}
+	for _, r := range diag.Replaces.Unknown {
+		add("replaces", DiagnosticReplacesUnknown, DiagnosticSeverityError, map[string]string{"key": r})
+	}
+
+	for _, iss := range diag.Compatibility.Issues {
+		switch iss.Code {
+		case PluginCompatSDKMajor, PluginCompatSDKMinor, PluginCompatSDKTooOld:
+			add("compatibility", DiagnosticCompatSDKNewer, DiagnosticSeverityError,
+				map[string]string{"required": iss.RequiredVersion, "current": iss.CurrentVersion})
+		case PluginCompatHostTooOld:
+			add("compatibility", DiagnosticCompatHostOlder, DiagnosticSeverityError,
+				map[string]string{"required": iss.RequiredVersion, "current": iss.CurrentVersion})
+		}
+	}
+
+	for _, dep := range diag.Dependencies {
+		if dep.Satisfied || dep.Optional {
+			continue
+		}
+		switch dep.Code {
+		case PluginDependencyMissing:
+			add("dependency", DiagnosticDependencyMissing, DiagnosticSeverityWarning, map[string]string{"dependency": dep.ID})
+		case PluginDependencyDisabled:
+			add("dependency", DiagnosticDependencyDisabled, DiagnosticSeverityWarning, map[string]string{"dependency": dep.ID})
+		}
+	}
+
+	if s.host != nil {
+		if manifest, err := s.readDiskManifest(item.ID); err == nil {
+			dir := filepath.Join(s.host.Dir(), item.ID)
+			for _, a := range manifest.Areas {
+				switch {
+				case !plugin.IsSupportedArea(a.Area):
+					add("area", DiagnosticAreaUnsupported, DiagnosticSeverityError, map[string]string{"area": string(a.Area)})
+				case !plugin.IsUnifiedArea(a.Area):
+					add("area", DiagnosticAreaNotUnified, DiagnosticSeverityWarning, map[string]string{"area": string(a.Area)})
+				default:
+					if reason := plugin.AreaContributionProblem(a); reason != "" {
+						add("area", DiagnosticAreaDropped, DiagnosticSeverityWarning,
+							map[string]string{"area": string(a.Area), "detail": reason})
+					}
+				}
+				s.addDiagnosticIconIssues(&issues, dir, a.Icon, "areas."+a.ID+".icon")
+				if a.Modal != nil {
+					s.addDiagnosticIconIssues(&issues, dir, a.Modal.Icon, "areas."+a.ID+".modal.icon")
+				}
+				if a.Query != nil {
+					for _, row := range a.Query.Actions {
+						s.addDiagnosticIconIssues(&issues, dir, row.Icon, "areas."+a.ID+".actions."+row.ID+".icon")
+						if row.States != nil {
+							if row.States.Pending != nil {
+								s.addDiagnosticIconIssues(&issues, dir, row.States.Pending.Icon, "areas."+a.ID+".actions."+row.ID+".states.pending.icon")
+							}
+							if row.States.Done != nil {
+								s.addDiagnosticIconIssues(&issues, dir, row.States.Done.Icon, "areas."+a.ID+".actions."+row.ID+".states.done.icon")
+							}
+						}
+					}
+					for name, state := range map[string]*plugin.StateSpec{
+						"idle": a.Query.States.Idle, "loading": a.Query.States.Loading,
+						"empty": a.Query.States.Empty, "error": a.Query.States.Error,
+					} {
+						if state != nil {
+							s.addDiagnosticIconIssues(&issues, dir, state.Icon, "areas."+a.ID+".states."+name+".icon")
+						}
+					}
+				}
+			}
+			s.addDiagnosticIconIssues(&issues, dir, manifest.Icon, "manifest.icon")
+			for _, badge := range manifest.Badges {
+				s.addDiagnosticIconIssues(&issues, dir, badge.Icon, "badges."+badge.ID+".icon")
+			}
+		}
+	}
+
+	return issues
+}
+
+// addDiagnosticIconIssues 包内资产路径图标文件缺失时记一条 icon.missing；内置图标名 / 空值跳过。
+func (s *pluginService) addDiagnosticIconIssues(issues *[]PluginDiagnosticIssue, dir, raw, where string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || !plugin.IsIconAssetPath(raw) {
+		return
+	}
+	if _, err := pluginIconAssetPath(dir, raw); err != nil {
+		*issues = append(*issues, PluginDiagnosticIssue{
+			Scope:    "icon",
+			Code:     DiagnosticIconMissing,
+			Severity: DiagnosticSeverityWarning,
+			Params:   map[string]string{"icon": raw, "where": where},
+		})
+	}
+}
+
+// readDiskManifest 从插件安装目录读回 plugin.json（磁盘是信任边界；不信运行进程 /meta 自报）。
+func (s *pluginService) readDiskManifest(id string) (pluginManifest, error) {
+	if s.host == nil {
+		return pluginManifest{}, errors.New("plugin host unavailable")
+	}
+	raw, err := os.ReadFile(filepath.Join(s.host.Dir(), id, pluginManifestFile))
+	if err != nil {
+		return pluginManifest{}, err
+	}
+	var manifest pluginManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return pluginManifest{}, err
+	}
+	return manifest, nil
 }
 
 func nonNilStrings(in []string) []string {

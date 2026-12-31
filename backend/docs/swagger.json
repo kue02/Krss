@@ -13519,6 +13519,29 @@
                 }
             }
         },
+        "krss_backend_internal_service.PluginDiagnosticIssue": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "params": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "severity": {
+                    "type": "string"
+                },
+                "subject": {
+                    "type": "string"
+                }
+            }
+        },
         "krss_backend_internal_service.PluginDiagnostics": {
             "type": "object",
             "properties": {
@@ -13536,6 +13559,12 @@
                 },
                 "hostVersion": {
                     "type": "string"
+                },
+                "issues": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.PluginDiagnosticIssue"
+                    }
                 },
                 "lifecycleVersion": {
                     "type": "string"
@@ -15209,7 +15238,7 @@
                     "type": "string"
                 },
                 "panel": {
-                    "description": "Panel 设置卡片里的宿主渲染声明式面板（settings.section 专用）：该贡献不带 Page，\n宿主在插件授权区下方调用 Action，按返回的 ResultKindPanel（PanelSpec）用原生组件渲染并负责刷新。\n与 Page 互斥；不需要 ui:custom 权限。",
+                    "description": "Panel 宿主渲染声明式面板：该贡献不带 Page，宿主在挂点里调用 Action，按返回的\nResultKindPanel（PanelSpec）用原生组件渲染并负责刷新。支持 settings.section（设置卡片内嵌）、\nfeed.edit / folder.edit（订阅/文件夹编辑弹窗的「来自插件」内嵌）。与 Page 互斥；不需要 ui:custom 权限。",
                     "type": "boolean"
                 },
                 "permissions": {
@@ -15564,6 +15593,10 @@
         "plugin.InvokeResult": {
             "type": "object",
             "properties": {
+                "errorCode": {
+                    "description": "ErrorCode 结构化错误码（Sip 风格，旧插件可留空保持原行为）：前端据此挑选恢复引导\n（去设置 / 去授权 / 稍后重试）；未知 code 被忽略，仍按 Message 展示。",
+                    "type": "string"
+                },
                 "files": {
                     "type": "array",
                     "items": {
@@ -16195,6 +16228,7 @@
                 "view.toolbar",
                 "entry.detail.footer",
                 "feed.edit",
+                "folder.edit",
                 "add-feed.source",
                 "reader.sidebar",
                 "entry.detail.sidebar"
@@ -16213,6 +16247,7 @@
                 "SurfaceViewToolbar",
                 "SurfaceEntryDetailFooter",
                 "SurfaceFeedEdit",
+                "SurfaceFolderEdit",
                 "SurfaceAddFeedSource",
                 "SurfaceReaderSidebar",
                 "SurfaceEntryDetailSidebar"
