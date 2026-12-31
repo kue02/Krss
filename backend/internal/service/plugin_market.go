@@ -379,11 +379,14 @@ type memberRegistryCacheEntry struct {
 	err     error
 	fetched time.Time
 	fail    bool
+	// refreshing 表示过期后的后台刷新正在进行，避免多个请求各起一个。
+	refreshing bool
 }
 
 // fetchMemberRegistry 拉取成员链接指向的 registry（复用 GitHub 镜像 / SSRF 守卫 / 4MB 上限 /
 // 成功 5 分钟、失败 2 分钟缓存；同进程内同 base URL 复用）。条目 tier 先按 FetchPluginMarket
 // 缺省 official，调用方再按来源覆盖。
+// 过期但有旧成功结果时走 stale-while-revalidate：立即返回旧值并后台刷新，不再阻塞打开插件页。
 func (s *pluginService) fetchMemberRegistry(ctx context.Context, baseURL string) ([]MarketItem, error) {
 	s.memberRegistryMu.Lock()
 	if e, ok := s.memberRegistryCache[baseURL]; ok {
@@ -397,27 +400,62 @@ func (s *pluginService) fetchMemberRegistry(ctx context.Context, baseURL string)
 			s.memberRegistryMu.Unlock()
 			return items, err
 		}
+		if !e.fail {
+			// 过期但有旧成功结果：立即返回旧值，后台刷新一次。
+			items := e.items
+			err := e.err
+			if !e.refreshing {
+				e.refreshing = true
+				s.memberRegistryCache[baseURL] = e
+				s.memberRegistryMu.Unlock()
+				go s.refreshMemberRegistry(context.WithoutCancel(ctx), baseURL)
+				return items, err
+			}
+			s.memberRegistryMu.Unlock()
+			return items, err
+		}
 	}
 	s.memberRegistryMu.Unlock()
 
-	client := s.marketHTTPClient(ctx, memberRegistryTimeout)
-	if s.marketClient == nil {
-		if guardErr := network.CheckURLHost(ctx, baseURL); guardErr != nil {
-			err := fmt.Errorf("%w: 成员来源地址被 SSRF 守卫拒绝: %v", ErrPluginMarketUnavailable, guardErr)
-			s.cacheMemberRegistry(baseURL, nil, err, true)
-			return nil, err
-		}
-		guarded := *client
-		guarded.CheckRedirect = bundleRedirectGuard
-		client = &guarded
-	}
-	items, err := FetchPluginMarket(ctx, client, baseURL)
+	items, err := s.fetchMemberRegistryRemote(ctx, baseURL)
 	if err != nil {
 		s.cacheMemberRegistry(baseURL, nil, err, true)
 		return nil, err
 	}
 	s.cacheMemberRegistry(baseURL, items, nil, false)
 	return items, nil
+}
+
+// refreshMemberRegistry 后台刷新过期的成员 registry 缓存：成功替换；失败保留旧成功值，
+// 只把 fetched 推到现在，避免每个请求都重复触发失败的后台刷新。
+func (s *pluginService) refreshMemberRegistry(ctx context.Context, baseURL string) {
+	items, err := s.fetchMemberRegistryRemote(ctx, baseURL)
+	if err != nil {
+		slog.Warn("plugin market: 后台刷新成员来源失败，继续使用旧缓存", "url", baseURL, "err", err)
+		s.memberRegistryMu.Lock()
+		if e, ok := s.memberRegistryCache[baseURL]; ok {
+			e.fetched = time.Now()
+			e.refreshing = false
+			s.memberRegistryCache[baseURL] = e
+		}
+		s.memberRegistryMu.Unlock()
+		return
+	}
+	s.cacheMemberRegistry(baseURL, items, nil, false)
+}
+
+// fetchMemberRegistryRemote 实际出网拉取成员来源 registry（不含缓存写入）。
+func (s *pluginService) fetchMemberRegistryRemote(ctx context.Context, baseURL string) ([]MarketItem, error) {
+	client := s.marketHTTPClient(ctx, memberRegistryTimeout)
+	if s.marketClient == nil {
+		if guardErr := network.CheckURLHost(ctx, baseURL); guardErr != nil {
+			return nil, fmt.Errorf("%w: 成员来源地址被 SSRF 守卫拒绝: %v", ErrPluginMarketUnavailable, guardErr)
+		}
+		guarded := *client
+		guarded.CheckRedirect = bundleRedirectGuard
+		client = &guarded
+	}
+	return FetchPluginMarket(ctx, client, baseURL)
 }
 
 func (s *pluginService) cacheMemberRegistry(baseURL string, items []MarketItem, err error, fail bool) {
@@ -971,22 +1009,38 @@ func marketState(items []MarketItem, installed []plugin.CatalogItem) []MarketIte
 }
 
 // marketCacheFunc 为 pluginService 提供 registry 缓存（进程内，TTL 5 分钟）。
+// 过期后采用 stale-while-revalidate：先立即返回旧清单，再在后台刷新一次；
+// 只有从没成功加载过的冷启动才会同步等网络（并发冷启动仍 singleflight 只拉一次）。
 type marketCache struct {
 	mu      sync.Mutex
 	items   []MarketItem
 	loaded  bool
 	fetched time.Time
-	// inflight 非 nil 表示已有人在拉：并发的冷启动请求等它，不各拉一遍。
+	// inflight 非 nil 表示已有人在拉：并发的冷启动请求等它，不各拉一遍；
+	// 过期后的后台刷新也复用它做去重。
 	inflight chan struct{}
 }
 
-func (c *marketCache) get(fetch func() ([]MarketItem, error), ttl time.Duration) ([]MarketItem, error) {
+func (c *marketCache) get(ctx context.Context, fetch func(context.Context) ([]MarketItem, error), ttl time.Duration) ([]MarketItem, error) {
 	// 双检：命中缓存不抢锁。旧实现整段持锁跨网络 fetch，一个慢请求
 	// （国内直连 GitHub 常见 20s 超时）会把同一时刻打开插件页的其他请求全堵在锁上。
 	for {
 		c.mu.Lock()
 		if c.loaded && time.Since(c.fetched) < ttl {
 			items := c.items
+			c.mu.Unlock()
+			return items, nil
+		}
+		if c.loaded {
+			// 过期但有旧清单：立即返回旧值（打开插件页不再等 GitHub），后台刷新。
+			items := c.items
+			if c.inflight == nil {
+				done := make(chan struct{})
+				c.inflight = done
+				c.mu.Unlock()
+				go c.refresh(context.WithoutCancel(ctx), fetch, done)
+				return items, nil
+			}
 			c.mu.Unlock()
 			return items, nil
 		}
@@ -1009,7 +1063,7 @@ func (c *marketCache) get(fetch func() ([]MarketItem, error), ttl time.Duration)
 		close(done)
 	}()
 
-	items, err := fetch()
+	items, err := fetch(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1019,6 +1073,30 @@ func (c *marketCache) get(fetch func() ([]MarketItem, error), ttl time.Duration)
 	c.fetched = time.Now()
 	c.mu.Unlock()
 	return items, nil
+}
+
+// refresh 后台刷新过期缓存：成功替换清单；失败保留旧值并把 fetched 推到当前，
+// 避免每个请求都反复触发失败的后台拉取。
+func (c *marketCache) refresh(ctx context.Context, fetch func(context.Context) ([]MarketItem, error), done chan struct{}) {
+	defer func() {
+		c.mu.Lock()
+		c.inflight = nil
+		c.mu.Unlock()
+		close(done)
+	}()
+	items, err := fetch(ctx)
+	c.mu.Lock()
+	if err != nil {
+		c.fetched = time.Now()
+	} else {
+		c.items = items
+		c.loaded = true
+		c.fetched = time.Now()
+	}
+	c.mu.Unlock()
+	if err != nil {
+		slog.Warn("plugin market: 后台刷新市场清单失败，继续使用旧缓存", "err", err)
+	}
 }
 
 // marketHTTPClient 市场请求用的出网客户端：显式注入 > 统一出网工厂（跟随全局/智能代理）> 直连。
@@ -1411,18 +1489,25 @@ func (s *pluginService) githubToken(ctx context.Context) string {
 	return ""
 }
 
-// appendTopicMarketItems 合并 GitHub topic 社区插件仓：官方 / 配置源优先，同 id 不覆盖；
-// topic 发现是尽力而为，失败只记日志，不影响官方清单。同时探测各仓 registry.json（插件 + bundles[]）
-// 与仓库根 bundle.json，社区包直接进入发现列表并可搜索。
-func (s *pluginService) appendTopicMarketItems(ctx context.Context, client *http.Client, base []MarketItem) []MarketItem {
+// fetchTopicMarketItems 拉取 GitHub topic 社区插件仓（含各仓 registry.json / bundle.json 探测）。
+// topic 发现是尽力而为：关闭时返回 nil，失败只记日志并返回 nil。
+func (s *pluginService) fetchTopicMarketItems(ctx context.Context, client *http.Client) []MarketItem {
 	topicURL := s.topicAPIURL(ctx)
 	if topicURL == "" {
-		return base
+		return nil
 	}
 	rawBase := strings.TrimRight(strings.TrimSpace(s.resolveRawBase()), "/")
 	community, err := fetchCommunityPluginsGuarded(ctx, client, topicURL, s.githubToken(ctx), rawBase, s.marketClient == nil)
 	if err != nil {
 		slog.Warn("plugin market: 社区仓 topic 发现失败，忽略", "err", err)
+		return nil
+	}
+	return community
+}
+
+// mergeTopicMarketItems 把社区 topic 条目并到 registry 清单后面：官方 / 配置源优先，同 id 不覆盖。
+func mergeTopicMarketItems(base, community []MarketItem) []MarketItem {
+	if len(community) == 0 {
 		return base
 	}
 	seen := make(map[string]bool, len(base)+len(community))
@@ -1443,6 +1528,36 @@ func (s *pluginService) appendTopicMarketItems(ctx context.Context, client *http
 	return out
 }
 
+// fetchMarketRegistryAndTopic 并行拉官方 / 配置 registry 源与 GitHub topic 社区仓。
+// 官方源失败时直接返回错误（与原来一致）；topic 失败只是忽略，不影响官方清单。
+func (s *pluginService) fetchMarketRegistryAndTopic(ctx context.Context, client *http.Client, urls []string) ([]MarketItem, error) {
+	type registryResult struct {
+		items []MarketItem
+		err   error
+	}
+	registryCh := make(chan registryResult, 1)
+	go func() {
+		items, err := FetchPluginMarkets(ctx, client, urls)
+		registryCh <- registryResult{items: items, err: err}
+	}()
+
+	var topicCh chan []MarketItem
+	if s.topicAPIURL(ctx) != "" {
+		topicCh = make(chan []MarketItem, 1)
+		go func() { topicCh <- s.fetchTopicMarketItems(ctx, client) }()
+	}
+
+	reg := <-registryCh
+	if reg.err != nil {
+		// 官方源失败不必等 topic；topic goroutine 往带缓冲的通道写，不会泄漏。
+		return nil, reg.err
+	}
+	if topicCh == nil {
+		return reg.items, nil
+	}
+	return mergeTopicMarketItems(reg.items, <-topicCh), nil
+}
+
 // Market 市场清单（官方 / 配置 registry 源 + GitHub topic 社区仓，含本机安装/更新状态），带 5 分钟缓存。
 // 导入包排在市场清单之前，再是仅剩本地快照的已安装包。
 // 安装记录与来源解耦：来源失效/移除后仍以「本地」快照出现在列表里。
@@ -1450,7 +1565,6 @@ func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 	s.applyMirrorSettings(ctx)
 	// 升级兼容：清掉旧版本内置默认包记录与处理标记（已装插件保留，不自动重装任何包）。
 	s.cleanupLegacyDefaultBundle(ctx)
-	client := s.marketHTTPClient(ctx, 20*time.Second)
 	urls := s.marketRegistryURLs()
 	records := s.listInstalledBundleRecords(ctx)
 	recordByID := make(map[string]installedBundleRecord, len(records))
@@ -1460,12 +1574,13 @@ func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 	imported := s.importedBundleItems(ctx)
 	importedURLs := s.installedBundleURLSet(ctx)
 
-	registryItems, regErr := s.market.get(func() ([]MarketItem, error) {
-		base, ferr := FetchPluginMarkets(ctx, client, urls)
-		if ferr != nil {
-			return nil, ferr
-		}
-		return s.appendTopicMarketItems(ctx, client, base), nil
+	// 审核清单与市场清单并行预热：冷启动时少等一轮网络；过期时 loadReviewed 走 stale 立即返回。
+	reviewedCh := make(chan reviewedList, 1)
+	go func() { reviewedCh <- s.loadReviewed(context.WithoutCancel(ctx)) }()
+
+	registryItems, regErr := s.market.get(ctx, func(fctx context.Context) ([]MarketItem, error) {
+		client := s.marketHTTPClient(fctx, 20*time.Second)
+		return s.fetchMarketRegistryAndTopic(fctx, client, urls)
 	}, marketCacheTTL)
 	if regErr != nil {
 		// 来源整体不可用时，只要还有导入包 / 本地安装记录，就降级展示这些条目，
@@ -1538,7 +1653,7 @@ func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 	}
 	out := marketState(merged, catalog)
 	decorateMarketItems(out)
-	reviewed := s.loadReviewed(ctx)
+	reviewed := <-reviewedCh
 	// 先解析成员链接（补成员条目与本机安装状态），再统一回填审核标记（包 + 成员插件）。
 	s.resolveBundleItems(ctx, out, catalog, reviewed)
 	annotateMarketReviewed(out, reviewed)

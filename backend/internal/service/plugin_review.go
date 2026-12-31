@@ -218,8 +218,9 @@ func normalizeRepo(owner, repo string) string {
 }
 
 // loadReviewed 取审核清单（带实例级缓存：成功 5 分钟、失败 30 秒短 TTL）。
-// 缓存按 pluginService 实例隔离，互斥锁保证并发安全。任何失败都返回空清单，
-// 调用方据此把社区插件标为未审核，不报错。
+// 过期后有旧清单时立即返回旧值并在后台刷新一次（stale-while-revalidate），
+// 不让审核清单拉取阻塞打开插件页。缓存按 pluginService 实例隔离，互斥锁保证并发安全。
+// 任何失败都返回空清单，调用方据此把社区插件标为未审核，不报错。
 func (s *pluginService) loadReviewed(ctx context.Context) reviewedList {
 	s.reviewedMu.Lock()
 	if l := s.reviewedCache; l != nil {
@@ -232,6 +233,22 @@ func (s *pluginService) loadReviewed(ctx context.Context) reviewedList {
 			s.reviewedMu.Unlock()
 			return cp
 		}
+		// 过期但有旧清单：立即返回旧值，后台刷新一次。
+		cp := *l
+		if !s.reviewedRefreshing {
+			s.reviewedRefreshing = true
+			s.reviewedMu.Unlock()
+			go func() {
+				list := s.fetchReviewedList(context.WithoutCancel(ctx))
+				s.reviewedMu.Lock()
+				s.reviewedCache = &list
+				s.reviewedRefreshing = false
+				s.reviewedMu.Unlock()
+			}()
+			return cp
+		}
+		s.reviewedMu.Unlock()
+		return cp
 	}
 	s.reviewedMu.Unlock()
 
