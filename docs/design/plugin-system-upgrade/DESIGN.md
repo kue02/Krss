@@ -121,8 +121,13 @@ issue code 表：
 
 ### I. 声明式数据契约加宽（areas / components）
 
-- 待补高价值缺口（旧插件零改动）：查询区声明式 filters / sortOptions 与分页 / 游标语义；按需详情（列表行不 N+1，点开经 action 返回 `data` 或 detail 通道）；动作语义增强（navigate / refresh / copy 等，对齐既有 ResultKinds）；空态 / 错误态 / 加载骨架 / 加载更多状态声明；按实测缺口选 1–3 个组件 / 字段补缺。
-- 状态：**未实现**；复用既有 16 surfaces / 10 areas / 10 组件，不重复造等价能力。
+- 已落地（旧插件零改动，复用既有 16 surfaces / 10 areas / 10 组件）：
+  - 查询区声明式 `filters` / `sortOptions` + `pageSize`；游标分页（载荷 `nextCursor` / `hasMore`，动作参数带回 `filters` / `sort` / `cursor`）；
+  - 按需详情：`query.detail.action`，点行才二次请求，结果走既有 `data` ResultKind 渲染详情层；
+  - 状态：既有 idle / loading 骨架 / empty / error 保留，整页错误态补「重试」按钮，列表底部补「加载更多」；
+  - 字段补缺：面板行内动作 `disabled`（不可点、不调插件）。
+- 既有能力复用、未重复造：刷新走结果 `refresh` 失效缓存；复制走 linkResult / info 项 `copyable`；宿主内导航（条目 / 视图 / 设置 / 外链）仍走沙箱 bridge `navigate` 与既有 ResultKind，本批未为声明式动作新增宿主内导航通道。
+- 状态：**部分实现**；声明式动作的宿主内 `navigate` 通道待后续批次接路由 plumbing。
 
 ### J. 作者工具链
 

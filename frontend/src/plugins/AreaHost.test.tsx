@@ -1265,3 +1265,123 @@ describe("AreaHost · 资产路径图标", () => {
     );
   });
 });
+
+describe("查询筛选 / 排序 / 游标分页 / 按需详情", () => {
+  const queryWithExtras = {
+    ...AREA_FIXTURE.query,
+    filters: [
+      {
+        key: "status",
+        label: "状态",
+        type: "select",
+        default: "active",
+        options: [
+          { value: "active", label: "进行中" },
+          { value: "done", label: "已完成" },
+        ],
+      },
+    ],
+    sortOptions: [{ key: "updated", label: "最新", direction: "desc", default: true }],
+    pageSize: 20,
+    detail: { action: "detail", label: "详情" },
+  };
+
+  it("缺省筛选 / 排序随首次查询带进动作参数", async () => {
+    mocks.invokePluginAction.mockResolvedValue({ kind: "data", payload: { items: [ROW_A], total: 1 } });
+    renderHost(<AreaQueryPanel contribution={area({ query: queryWithExtras })} selection={NO_SELECTION} />);
+    await screen.findByText("订阅源 A");
+
+    await waitFor(() =>
+      expect(mocks.invokePluginAction).toHaveBeenCalledWith(
+        "feed-health",
+        "check",
+        expect.objectContaining({
+          params: expect.objectContaining({
+            filters: { status: "active" },
+            sort: { key: "updated", direction: "desc" },
+          }),
+        }),
+      ),
+    );
+  });
+
+  it("切换筛选后重查：带上新的筛选值，游标重置", async () => {
+    mocks.invokePluginAction.mockResolvedValue({ kind: "data", payload: { items: [ROW_A], total: 1 } });
+    renderHost(<AreaQueryPanel contribution={area({ query: queryWithExtras })} selection={NO_SELECTION} />);
+    await screen.findByText("订阅源 A");
+    mocks.invokePluginAction.mockClear();
+
+    press(screen.getByRole("button", { name: "状态" }));
+    press(await screen.findByRole("option", { name: "已完成" }));
+
+    await waitFor(() =>
+      expect(mocks.invokePluginAction).toHaveBeenCalledWith(
+        "feed-health",
+        "check",
+        expect.objectContaining({
+          params: expect.objectContaining({ filters: { status: "done" } }),
+        }),
+      ),
+    );
+  });
+
+  it("游标分页：加载更多带上游标追加行，不重拉首屏", async () => {
+    mocks.invokePluginAction
+      .mockResolvedValueOnce({
+        kind: "data",
+        payload: { items: [ROW_A], total: 9, nextCursor: "cursor-1", hasMore: true },
+      })
+      .mockResolvedValueOnce({
+        kind: "data",
+        payload: { items: [ROW_B], total: 9, hasMore: false },
+      });
+
+    renderHost(<AreaQueryPanel contribution={area({ query: queryWithExtras })} selection={NO_SELECTION} />);
+    await screen.findByText("订阅源 A");
+    expect(screen.queryByText("订阅源 B")).toBeNull();
+
+    press(screen.getByRole("button", { name: "plugin_area.query.load_more" }));
+
+    await waitFor(() =>
+      expect(mocks.invokePluginAction).toHaveBeenNthCalledWith(
+        2,
+        "feed-health",
+        "check",
+        expect.objectContaining({
+          params: expect.objectContaining({ cursor: "cursor-1" }),
+        }),
+      ),
+    );
+    await screen.findByText("订阅源 B");
+    expect(screen.getByText("订阅源 A")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "plugin_area.query.load_more" })).toBeNull();
+  });
+
+  it("按需详情：初始只查一次；点行才调详情动作，结果进详情层", async () => {
+    mocks.invokePluginAction
+      .mockResolvedValueOnce({ kind: "data", payload: { items: [ROW_A], total: 1 } })
+      .mockResolvedValueOnce({
+        kind: "data",
+        payload: { items: [{ key: "a", props: { title: "详情：订阅源 A" } }], total: 1 },
+      });
+
+    renderHost(<AreaQueryPanel contribution={area({ query: queryWithExtras })} selection={NO_SELECTION} />);
+    await screen.findByText("订阅源 A");
+    expect(mocks.invokePluginAction).toHaveBeenCalledTimes(1);
+
+    const row = document.querySelector('[data-slot="plugin-area-row-detail"]');
+    expect(row).toBeTruthy();
+    press(row as Element);
+
+    await waitFor(() =>
+      expect(mocks.invokePluginAction).toHaveBeenCalledWith(
+        "feed-health",
+        "detail",
+        expect.objectContaining({
+          payload: { key: "a", props: ROW_A.props },
+        }),
+      ),
+    );
+    await screen.findByText("详情：订阅源 A");
+  });
+});

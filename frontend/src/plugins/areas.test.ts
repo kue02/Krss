@@ -13,8 +13,10 @@ import {
   parseDataPayload,
   parseModalSpec,
   pluginLang,
+  QUERY_FILTER_TYPES,
   resolveDeep,
   resolveText,
+  SORT_DIRECTIONS,
   stateRows,
   UNIFIED_AREAS,
   type TextContext,
@@ -284,6 +286,98 @@ describe("parseModalSpec / parseDataPayload", () => {
     expect(payload?.total).toBe(7);
     expect(parseDataPayload({ items: [] })?.total).toBe(0);
   });
+
+  it("游标分页：nextCursor / hasMore 原样读出", () => {
+    const payload = parseDataPayload({
+      items: [{ key: "a" }],
+      total: 9,
+      nextCursor: "eyJpIjo3fQ",
+      hasMore: true,
+    });
+    expect(payload?.nextCursor).toBe("eyJpIjo3fQ");
+    expect(payload?.hasMore).toBe(true);
+    const plain = parseDataPayload({ items: [{ key: "a" }] });
+    expect(plain?.nextCursor).toBeUndefined();
+    expect(plain?.hasMore).toBeUndefined();
+  });
+});
+
+describe("查询筛选 / 排序 / 详情声明", () => {
+  const normalizeQuery = (query: unknown) =>
+    normalizeArea({
+      id: "x",
+      plugin: "p",
+      area: "sidebar",
+      query,
+    })?.query;
+
+  it("filters / sortOptions / pageSize / detail 原样解析，未知取值只清自己", () => {
+    const query = normalizeQuery({
+      action: "q",
+      item: { component: "list-item" },
+      filters: [
+        {
+          key: "status",
+          label: "状态",
+          type: "select",
+          default: "active",
+          options: [
+            { value: "active", label: "进行中" },
+            { value: "done" },
+          ],
+        },
+        { key: "free-text", type: "slider" },
+      ],
+      sortOptions: [
+        { key: "updated", label: "最新", direction: "desc", default: true },
+        { key: "views", direction: "sideways" },
+      ],
+      pageSize: 60,
+      detail: { action: "detail", label: "详情" },
+    });
+    expect(query?.filters).toHaveLength(2);
+    expect(query?.filters?.[0]).toMatchObject({
+      key: "status",
+      type: "select",
+      default: "active",
+    });
+    expect(query?.filters?.[0]?.options).toEqual([
+      { value: "active", label: "进行中" },
+      { value: "done" },
+    ]);
+    expect(query?.filters?.[1]?.type).toBeUndefined();
+    expect(query?.sortOptions?.[0]).toMatchObject({ key: "updated", direction: "desc", default: true });
+    expect(query?.sortOptions?.[1]?.direction).toBeUndefined();
+    expect(query?.pageSize).toBe(60);
+    expect(query?.detail).toEqual({ action: "detail", label: "详情" });
+  });
+
+  it("filter 缺 key / option 缺 value / sort 缺 key 丢弃该项", () => {
+    const query = normalizeQuery({
+      action: "q",
+      item: { component: "list-item" },
+      filters: [
+        { label: "没 key" },
+        { key: "k", options: [{ label: "没 value" }, { value: "ok", label: "好" }] },
+      ],
+      sortOptions: [{ label: "没 key" }, { key: "views" }],
+    });
+    expect(query?.filters).toEqual([
+      { key: "k", default: "ok", options: [{ value: "ok", label: "好" }] },
+    ]);
+    expect(query?.sortOptions).toEqual([{ key: "views" }]);
+  });
+
+  it("pageSize 越界夹到 100；detail 缺 action 丢弃", () => {
+    const query = normalizeQuery({
+      action: "q",
+      item: { component: "list-item" },
+      pageSize: 200,
+      detail: { label: "没 action" },
+    });
+    expect(query?.pageSize).toBe(100);
+    expect(query?.detail).toBeUndefined();
+  });
 });
 
 describe("isSafeImageSrc", () => {
@@ -395,5 +489,26 @@ describe("areas 跨语言同源", () => {
     expect(all).toContain("settings.section");
     expect(isUnifiedArea("views")).toBe(false);
     expect(isUnifiedArea("settings.section")).toBe(false);
+  });
+});
+
+/**
+ * 查询枚举跨语言同源：筛选控件形态 / 排序方向白名单与 SDK `area.go` 的
+ * `filterTypes` / `sortDirections` 必须一致；新增枚举漏改前端会在这里红。
+ */
+function readSdkStringList(name: string): string[] {
+  const source = readSdkAreaSource();
+  const block = source.match(new RegExp(`${name}\\s*=\\s*\\[\\]string\\{([^}]*)\\}`));
+  if (!block) throw new Error(`SDK ${name} 名单不存在`);
+  return [...(block[1] ?? "").matchAll(/"([^"]+)"/g)].map((match) => match[1] as string);
+}
+
+describe("查询枚举跨语言同源", () => {
+  it("筛选控件形态与 SDK filterTypes 一致", () => {
+    expect([...QUERY_FILTER_TYPES].sort()).toEqual(readSdkStringList("filterTypes").sort());
+  });
+
+  it("排序方向与 SDK sortDirections 一致", () => {
+    expect([...SORT_DIRECTIONS].sort()).toEqual(readSdkStringList("sortDirections").sort());
   });
 });

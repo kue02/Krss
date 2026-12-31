@@ -15,6 +15,7 @@ import {
   type ResolvedRowAction,
 } from "./ComponentTree";
 import { PluginFieldControl } from "./fields";
+import { HostSelect } from "./HostSelect";
 import { PluginIcon, PluginIconProvider } from "./icons";
 import { PluginModal } from "./PluginModal";
 import { PluginRadixModal } from "./PluginRadixModal";
@@ -607,6 +608,10 @@ interface QuerySnapshot {
   error: HostErrorState | null;
   searched: boolean;
   queried: string;
+  filterValues: Record<string, string>;
+  sortKey: string | null;
+  cursor: string | null;
+  hasMore: boolean;
 }
 
 const querySnapshots = new Map<string, QuerySnapshot>();
@@ -617,6 +622,23 @@ function querySnapshotKey(contribution: AreaContribution, selection: unknown): s
 
 function isAreaViewOpen(view: AreaView): boolean {
   return useAreaHostStore.getState().stack.includes(view);
+}
+
+/** 筛选字段缺省值：声明的 default 优先，否则回落第一个选项（空 = 不选）。 */
+function defaultFilterValues(source: DataSource): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const filter of source.filters ?? []) {
+    const fallback = filter.default ?? filter.options?.[0]?.value;
+    if (fallback) out[filter.key] = fallback;
+  }
+  return out;
+}
+
+/** 排序缺省键：标记 default 的项优先，否则第一项。 */
+function defaultSortKey(source: DataSource): string | null {
+  const options = source.sortOptions ?? [];
+  if (options.length === 0) return null;
+  return options.find((option) => option.default)?.key ?? options[0]?.key ?? null;
 }
 
 function badgeTone(value: unknown): ChipTone | undefined {
@@ -741,8 +763,22 @@ function AreaQueryPanelBody({
   const [typed, setTyped] = useState(false);
   /** 至少成功查过一轮（失败不算）：keep 模式下据此决定画不画空态 */
   const [searched, setSearched] = useState(() => restored?.searched ?? false);
+  /** 声明式筛选当前值；缺省取每个 filter 的 default */
+  const [filterValues, setFilterValues] = useState<Record<string, string>>(
+    () => restored?.filterValues ?? defaultFilterValues(source),
+  );
+  /** 声明式排序当前键；缺省取标记 default 的项，否则第一项 */
+  const [sortKey, setSortKey] = useState<string | null>(
+    () => restored?.sortKey ?? defaultSortKey(source),
+  );
+  /** 游标分页：下一页游标（空 = 没有下一页） */
+  const [cursor, setCursor] = useState<string | null>(() => restored?.cursor ?? null);
+  const [hasMore, setHasMore] = useState(() => restored?.hasMore ?? false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const itemsRef = useRef<DataItem[]>(restored?.items ?? []);
+  const filterValuesRef = useRef(filterValues);
+  const sortKeyRef = useRef<string | null>(sortKey);
   const queriedRef = useRef(restored?.queried ?? "");
   // 接过快照 = 这一轮已经查过了，别再自动探一次
   const autoRanRef = useRef(restored !== null);
@@ -755,8 +791,24 @@ function AreaQueryPanelBody({
     error,
     searched,
     queried: queriedRef.current,
+    filterValues,
+    sortKey,
+    cursor,
+    hasMore,
   });
-  latestRef.current = { input, status, items, total, error, searched, queried: queriedRef.current };
+  latestRef.current = {
+    input,
+    status,
+    items,
+    total,
+    error,
+    searched,
+    queried: queriedRef.current,
+    filterValues,
+    sortKey,
+    cursor,
+    hasMore,
+  };
 
   useEffect(() => {
     if (!snapshotKey || !view) return;
@@ -770,26 +822,63 @@ function AreaQueryPanelBody({
   const placeholder = text(source.placeholder) || t("plugin_area.query.placeholder");
   const states = source.states;
 
+  /** 动作参数：固定 params + 声明式筛选 + 排序 + 游标（仅翻页时带）。 */
+  const buildParams = useCallback(
+    (cursorValue?: string): Record<string, unknown> => {
+      const params: Record<string, unknown> = { ...(source.params ?? {}) };
+      const filters: Record<string, string> = {};
+      for (const filter of source.filters ?? []) {
+        const value = filterValuesRef.current[filter.key];
+        if (value) filters[filter.key] = value;
+      }
+      if (Object.keys(filters).length > 0) params.filters = filters;
+      const sortOption =
+        (source.sortOptions ?? []).find((option) => option.key === sortKeyRef.current) ??
+        source.sortOptions?.[0];
+      if (sortOption) {
+        params.sort = { key: sortOption.key, direction: sortOption.direction ?? "asc" };
+      }
+      if (cursorValue) params.cursor = cursorValue;
+      return params;
+    },
+    [source.params, source.filters, source.sortOptions],
+  );
+
   const runQuery = useCallback(
-    async (query: string) => {
+    async (query: string, options?: { append?: boolean; cursor?: string }) => {
       queriedRef.current = query;
-      setStatus("loading");
-      setError(null);
+      const append = options?.append === true;
+      if (!append) {
+        setStatus("loading");
+        setError(null);
+      }
       setRowError(null);
       try {
-        const { outcome } = await invoke({ action: source.action, params: source.params, query });
+        const { outcome } = await invoke({
+          action: source.action,
+          params: buildParams(options?.cursor),
+          query,
+        });
         if (outcome.type === "data") {
-          setItems(outcome.payload.items);
-          itemsRef.current = outcome.payload.items;
-          setTotal(outcome.payload.total);
+          const payload = outcome.payload;
+          const nextItems = append ? [...itemsRef.current, ...payload.items] : payload.items;
+          itemsRef.current = nextItems;
+          setItems(nextItems);
+          setTotal(payload.total);
+          setCursor(payload.nextCursor ?? null);
+          setHasMore(payload.hasMore === true || Boolean(payload.nextCursor));
           setSearched(true);
-          setStatus(outcome.payload.items.length > 0 ? "ready" : "empty");
+          setStatus(payload.items.length > 0 ? "ready" : "empty");
           return;
         }
         if (outcome.type === "none") {
-          setItems([]);
-          itemsRef.current = [];
-          setTotal(0);
+          if (!append) {
+            itemsRef.current = [];
+            setItems([]);
+            setTotal(0);
+            setCursor(null);
+            setHasMore(false);
+          }
           setSearched(true);
           setStatus("empty");
           return;
@@ -798,12 +887,50 @@ function AreaQueryPanelBody({
         void present(outcome);
         setStatus(itemsRef.current.length > 0 ? "ready" : "empty");
       } catch (caught) {
-        setStatus("error");
-        setError(describeInvokeError(caught, t));
+        if (append) {
+          setRowError(describeInvokeError(caught, t));
+        } else {
+          setStatus("error");
+          setError(describeInvokeError(caught, t));
+        }
       }
     },
-    [invoke, present, source.action, source.params, t],
+    [buildParams, invoke, present, source.action, t],
   );
+
+  /** 切换筛选 / 排序：重置游标后整轮重查。 */
+  const changeFilter = useCallback(
+    (key: string, value: string) => {
+      filterValuesRef.current = { ...filterValuesRef.current, [key]: value };
+      setFilterValues(filterValuesRef.current);
+      setCursor(null);
+      setHasMore(false);
+      void runQuery(queriedRef.current);
+    },
+    [runQuery],
+  );
+
+  const changeSort = useCallback(
+    (key: string) => {
+      sortKeyRef.current = key;
+      setSortKey(key);
+      setCursor(null);
+      setHasMore(false);
+      void runQuery(queriedRef.current);
+    },
+    [runQuery],
+  );
+
+  /** 游标翻页：带上一轮带回的游标追加结果，不清空已有行。 */
+  const loadMore = useCallback(async () => {
+    if (loadingMore || status !== "ready" || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      await runQuery(queriedRef.current, { append: true, cursor: cursor ?? undefined });
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [cursor, hasMore, loadingMore, runQuery, status]);
 
   // 打开即查（缺省 true）
   useEffect(() => {
@@ -911,6 +1038,28 @@ function AreaQueryPanelBody({
     [runRowAction],
   );
 
+  /** 行点击查看详情：声明了 `detail.action` 才调；不点行不请求，避免列表 N+1。 */
+  const openDetail = useCallback(
+    async (item: DataItem) => {
+      const detail = source.detail;
+      if (!detail) return;
+      setRowError(null);
+      try {
+        const { outcome } = await invoke({
+          action: detail.action,
+          params: source.params,
+          query: input,
+          payload: item.props ? { key: item.key, props: item.props } : { key: item.key },
+        });
+        if (outcome.type === "none") return;
+        await present(outcome);
+      } catch (caught) {
+        setRowError(describeInvokeError(caught, t));
+      }
+    },
+    [input, invoke, present, source.detail, source.params, t],
+  );
+
   const rows = useMemo(
     () =>
       items.map((item) => ({
@@ -1012,6 +1161,66 @@ function AreaQueryPanelBody({
     </div>
   );
 
+  const filterControls = (source.filters ?? []).map((filter) => ({
+    key: filter.key,
+    type: filter.type ?? "select",
+    label: text(filter.label) || filter.key,
+    help: filter.help ? text(filter.help) : undefined,
+    options: (filter.options ?? []).map((option) => ({
+      value: option.value,
+      label: text(option.label) || option.value,
+    })),
+  }));
+  const sortOptions = (source.sortOptions ?? []).map((option) => ({
+    value: option.key,
+    label: text(option.label) || option.key,
+  }));
+  const filtersRow =
+    filterControls.length > 0 || sortOptions.length > 0 ? (
+      <div className="flex flex-wrap items-center gap-2" data-slot="plugin-area-filters">
+        {filterControls.map((filter) => (
+          <div key={filter.key} className="flex max-w-44 flex-col gap-0.5">
+            {filter.type === "radio" ? (
+              <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={filter.label}>
+                {filter.options.map((option) => (
+                  <Button
+                    key={option.value}
+                    size="sm"
+                    variant={filterValues[filter.key] === option.value ? "primary" : "ghost"}
+                    onPress={() => changeFilter(filter.key, option.value)}
+                  >
+                    {option.label}
+                  </Button>
+                ))}
+              </div>
+            ) : (
+              <HostSelect
+                ariaLabel={filter.label}
+                value={filterValues[filter.key] ?? ""}
+                onChange={(next) => changeFilter(filter.key, next)}
+                options={filter.options}
+                placeholder={filter.label}
+                className="w-full"
+              />
+            )}
+            {filter.help && (
+              <span className="px-0.5 text-[11px] text-muted-foreground/70">{filter.help}</span>
+            )}
+          </div>
+        ))}
+        {sortOptions.length > 0 && (
+          <HostSelect
+            ariaLabel={t("plugin_area.query.sort")}
+            value={sortKey ?? ""}
+            onChange={changeSort}
+            options={sortOptions}
+            placeholder={t("plugin_area.query.sort")}
+            className="max-w-44"
+          />
+        )}
+      </div>
+    ) : null;
+
   const idleBlock =
     states?.idle?.variant === "dashed" ? (
       <div
@@ -1112,6 +1321,15 @@ function AreaQueryPanelBody({
           {text(states?.error?.description) || error.title}
           {error.description ? ` · ${error.description}` : ""}
         </Alert.Description>
+        <Button
+          size="sm"
+          variant="secondary"
+          className="mt-2"
+          onPress={() => void runQuery(queriedRef.current)}
+          isDisabled={status === "loading"}
+        >
+          {t("plugin_area.retry")}
+        </Button>
       </Alert.Content>
     </Alert>
   );
@@ -1125,17 +1343,34 @@ function AreaQueryPanelBody({
 
   const rowNodes = rows.map((row) => {
     const item = items.find((candidate) => candidate.key === row.key);
+    const rowClickable = Boolean(source.detail) && Boolean(item);
     return (
-      <AreaRow
+      <div
         key={row.key}
-        component={source.item.component}
-        props={row.props}
-        ctx={ctx}
-        actions={item ? rowActionsFor(item) : undefined}
-        onAction={(action) => {
-          if (item) onRowAction(item, action);
-        }}
-      />
+        data-slot={rowClickable ? "plugin-area-row-detail" : undefined}
+        className={cn(
+          rowClickable && "cursor-pointer rounded-xl transition-colors hover:bg-muted/40",
+        )}
+        onClick={
+          rowClickable
+            ? (event) => {
+                // 行内动作按钮 / 链接的点击不冒泡到行详情
+                if ((event.target as HTMLElement).closest("button, a, [role='button']")) return;
+                if (item) void openDetail(item);
+              }
+            : undefined
+        }
+      >
+        <AreaRow
+          component={source.item.component}
+          props={row.props}
+          ctx={ctx}
+          actions={item ? rowActionsFor(item) : undefined}
+          onAction={(action) => {
+            if (item) onRowAction(item, action);
+          }}
+        />
+      </div>
     );
   });
 
@@ -1156,6 +1391,23 @@ function AreaQueryPanelBody({
     </div>
   );
 
+  // 游标分页：还有下一页时画「加载更多」，追加到已有行后面
+  const loadMoreBlock =
+    status === "ready" && hasMore ? (
+      <div className="flex justify-center pt-1" data-slot="plugin-area-load-more">
+        <Button
+          size="sm"
+          variant="secondary"
+          onPress={() => void loadMore()}
+          isPending={loadingMore}
+          isDisabled={loadingMore}
+        >
+          {loadingMore ? <Spinner size="sm" /> : null}
+          {t("plugin_area.query.load_more")}
+        </Button>
+      </div>
+    ) : null;
+
   const rowErrorBlock = rowError ? (
     <Alert status="danger" data-slot="plugin-area-row-error">
       <Alert.Indicator />
@@ -1173,7 +1425,12 @@ function AreaQueryPanelBody({
       {status === "loading" && loadingBlock}
       {status === "empty" && emptyBlock}
       {status === "error" && errorBlock}
-      {status === "ready" && rowsBlock}
+      {status === "ready" && (
+        <>
+          {rowsBlock}
+          {loadMoreBlock}
+        </>
+      )}
     </>
   );
 
@@ -1183,7 +1440,12 @@ function AreaQueryPanelBody({
       {errorBlock}
       {status === "loading" && items.length === 0 && loadingBlock}
       {status !== "loading" && !searched && items.length === 0 && idleBlock}
-      {items.length > 0 && rowsBlock}
+      {items.length > 0 && (
+        <>
+          {rowsBlock}
+          {loadMoreBlock}
+        </>
+      )}
       {searched && items.length === 0 && status !== "loading" && emptyBlock}
     </>
   );
@@ -1193,7 +1455,10 @@ function AreaQueryPanelBody({
   if (layout === "modal") {
     return (
       <>
-        <div className="shrink-0 px-5 pb-3 pt-4">{searchRow}</div>
+        <div className="shrink-0 space-y-2 px-5 pb-3 pt-4">
+          {searchRow}
+          {filtersRow}
+        </div>
         <div
           className="min-h-0 flex-1 space-y-2 overflow-y-auto px-5 py-3"
           data-slot="plugin-query-results"
@@ -1208,6 +1473,7 @@ function AreaQueryPanelBody({
   return (
     <div className="space-y-3" data-slot="plugin-area-query">
       {searchRow}
+      {filtersRow}
       {body}
       {rowErrorBlock}
     </div>

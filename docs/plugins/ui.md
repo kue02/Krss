@@ -83,6 +83,53 @@
 
 `plugin` 与 `permissions` 两个字段由宿主注入，插件不要填。宿主丢弃贡献项时会打一条 warn 日志（`reason` 说明是未知 surface、空 id、富面板塞进按钮挂点、没声明 `ui:custom`、`panel` 挂到不支持的挂点或同时带 `page`/`op`/缺 `action`、`folder.edit` 未用 `panel`、`feed.edit` 既无 `page` 也无 `panel`、普通挂点缺 `action`，还是同 surface 内 id 重复）。
 
+### 统一区域贡献 · 数据源（`areas[].query`）
+
+`areas` 贡献带 `query` 时，宿主画搜索框、声明式筛选/排序与结果列表，调插件 `action` 取 `kind: "data"` 的数据载荷；插件只交纯 JSON（行 `{key, props}`），不传 HTML。既有字段（`action` / `params` / `auto` / `debounceMs` / `placeholder` / `item` / `actions` / `states` / `footer` / `keepResultsOnError` / `rowState`）口径不变，下面是查询契约的完整形状。
+
+| `query` 字段 | 说明 |
+| --- | --- |
+| `action` | 查询动作 id（插件实现 `Invoker`） |
+| `params` | 固定参数，宿主原样带给动作 |
+| `auto` | 打开即查（缺省 `true`） |
+| `debounceMs` | `>0` 输入即查（防抖，夹到 5s 内）；`0`/缺省 = 回车或点搜索按钮才查 |
+| `placeholder` | 输入框占位文案 |
+| `filters` | 声明式筛选字段（见下）；当前选中值由宿主随动作参数带回 |
+| `sortOptions` | 声明式排序选项（见下）；当前选中项由宿主随动作参数带回 |
+| `pageSize` | 每页条数 `0..100`；`0`/缺省 = 插件自己定页大小，宿主不主动分页 |
+| `item` | 结果行组件与默认 props（每行 props 与它合并，行覆盖默认） |
+| `actions` | 行内动作（宿主把被点行的 `{key, props}` 作为 `payload` 带给动作） |
+| `detail` | 行点击查看详情的动作（可选，见下）；不点行不请求，避免列表 N+1 |
+| `states` | `idle` / `loading` / `empty` / `error` 三态文案与骨架行数；整页错误态宿主带「重试」按钮 |
+
+**`filters[]`** 候选值与缺省值：
+
+| 字段 | 说明 |
+| --- | --- |
+| `key` | 筛选键名（动作参数 `filters[key]` 的键）；同一份贡献内不允许重复 |
+| `label` | 字段名（缺省回落 `key`） |
+| `type` | `select`（缺省）/ `radio`；未知取值清空 |
+| `options[]` | `{value, label?}`；`value` 必填，`label` 缺省回落 `value` |
+| `default` | 缺省选中值；不在 `options` 里时宿主回落第一个选项 |
+| `help` | 字段下的说明文案 |
+
+**`sortOptions[]`**：
+
+| 字段 | 说明 |
+| --- | --- |
+| `key` | 排序键名；同一份贡献内不允许重复 |
+| `label` | 选项名（缺省回落 `key`） |
+| `direction` | `asc`（缺省）/ `desc`；未知取值清空 |
+| `default` | 缺省选中；多个默认只认第一个 |
+
+**动作参数契约**：宿主在动作 `params` 上合并 `filters`（`{[筛选键]: 选中值}`，空值不带）、`sort`（`{key, direction}`）、`cursor`（仅翻页时带，不透明游标原样回传）；`query` 仍是输入框内容，行内动作 `payload` 仍是 `{key, props}`。
+
+**数据载荷**：`{items: [{key, props}], total, nextCursor?, hasMore?}`。`nextCursor` 是下一页不透明游标（空 = 没有下一页）；`hasMore` 表示是否还有下一页。两者都缺省 = 一次性返回全部，宿主不画「加载更多」；翻页时宿主追加新行、不清空已有列表。
+
+**按需详情**：声明 `detail: {action, label?}` 后，点击行本体才调该动作（行内动作按钮/链接的点击不冒泡到详情）；动作回 `data` 在详情层渲染，其余结果走既有 ResultKind 分派（toast / 模态框 / 宿主效果等）。
+
+**兼容**：以上新字段全部可选；旧插件不带 `filters` / `sortOptions` / `pageSize` / `detail` / `nextCursor` / `hasMore` 时行为与既有版本完全一致。声明式面板行内动作可带 `disabled: true`，宿主渲染成不可点、不调插件动作。
+
 ### 图标（`icon`）
 
 界面贡献上的 `icon`（area 贡献、modal 标题/底栏、RowAction、组件树含空态图标、DeclarativePanel/DeclarativeUI 动作、legacy `Contribution`，以及 `manifest.icon`、`badges[].icon`）支持两种写法，规则单一、前后端同源：

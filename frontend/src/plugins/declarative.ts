@@ -112,6 +112,8 @@ export interface DeclarativeActionSpec {
   confirm?: PluginText;
   confirmLabel?: PluginText;
   cancelLabel?: PluginText;
+  /** true = 渲染成不可点（不调插件动作）。 */
+  disabled?: boolean;
 }
 
 export interface FormSpec {
@@ -497,6 +499,7 @@ function parseAction(raw: unknown): DeclarativeActionSpec | null {
   if (confirmLabel !== undefined) spec.confirmLabel = confirmLabel;
   const cancelLabel = asText(record.cancelLabel);
   if (cancelLabel !== undefined) spec.cancelLabel = cancelLabel;
+  if (record.disabled === true) spec.disabled = true;
   return spec;
 }
 
