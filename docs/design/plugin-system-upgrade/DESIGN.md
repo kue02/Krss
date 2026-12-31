@@ -1,49 +1,44 @@
 # 插件系统升级 · 设计与路线（2026-12-31）
 
-本文件登记 Krss 插件系统升级第一批（A–E）的已锁定契约、扩展语法变化，以及后续批次（F–K）的路线预留。代码由并行子代理在集合树实现；本文档只记录契约与方向，**不代表已实测、已全覆盖**，实测证据待集合树验收后补到 `docs/dev/evidence/plugin-upgrade-20261231/`。
+本文件登记 Krss 插件系统升级各批工作（A–E 第一批、F–K 第二 / 三批）的已落地契约、边界与残留风险，以及后续未做项。代码已合并到集合树分支 `integration/plugin-upgrade-20261231`；**尚未合 main、未 push、未打 tag、未改 GitHub**。本文档不宣称已实测 / 全覆盖：独立审查与 ego-browser 实测结论、截图待验收后补到 `docs/dev/evidence/plugin-upgrade-20261231/`。
 
 ## 1. 背景与目标
 
-第一批聚焦三件事：
-
-- **开放扩展语法**：贡献图标支持插件包内资产，消灭「图标名只能命中宿主白名单」的静默失效；
+- **开放扩展语法**：贡献图标支持插件包内资产；
 - **消灭静默失效**：refresh 名单前后端同源、组件树归一化优雅降级、`manifest.capabilities` 定位澄清；
-- **可解释诊断 + 结构化错误码**：诊断给出「为什么没显示 / 没生效」的 issues，动作结果带标准错误码与恢复引导；补一条批量入库汇总事件。
+- **可解释诊断 + 结构化错误码**：诊断 issues 说明「为什么没显示 / 没生效」，动作结果带标准错误码与恢复引导；补批量入库汇总事件；
+- **逃生舱与新形态**：沙箱自绘页写实为默认逃生舱；新增 cli-json 外部 CLI 运行时、自定义能力 key 与插件间互调、声明式数据契约加宽、作者工具链。
 
 纪律：旧插件零改动、旧行为不变；运行期失败一律静默回退不拒装，conformance 开发期严格报错。
 
-## 2. 本批范围（A–E，按契约落地）
+## 2. 第一批 A–E（已实现，待独立审查 + 实测）
+
+> 下列条目代码已在集合树落地；勾选状态与实测证据见 `docs/dev/todo.md` 与证据目录。
 
 ### A. 贡献图标支持插件包内资产
 
-- 贡献 `icon` 两种写法：
-  - **内置 lucide 图标名**：语法 `^[a-z0-9][a-z0-9-]*$`，仅 `frontend/src/plugins/icon-names.ts` 白名单内有效；未知名回退不显示。
-  - **插件包内相对路径**：如 `icons/bilibili.svg`、`assets/logo.png`；扩展名 `.svg/.png/.jpg/.jpeg/.webp/.gif/.ico/.avif`；拒绝外链 URL、绝对路径、`..` 穿越、symlink。
-- **回退语义**：未知名、文件缺失、读取失败、非法名静默回退（不显示 / 默认图标），不拒装、不报错、不阻塞其余贡献。
-- **公开只读路由**：`GET /api/plugin-icons/:id/assets/*path`，从已安装插件目录读图；2MB 上限、`nosniff`、SVG CSP 禁脚本、404 不泄漏路径。
-- **覆盖位置**：area 贡献、modal 标题 / 底栏、RowAction、组件树（含空态图标）、DeclarativePanel / DeclarativeUI 动作、legacy `Contribution`、`manifest.icon`、`badges[].icon`。
-- **SDK / conformance**：`plugin.IsIconAssetPath` / `plugin.IsBuiltinIconNameSyntax`；conformance 校验路径合法，可选传 `PluginDir` 时校验文件存在。
+- 贡献 `icon` 两种写法：内置 lucide 图标名（语法 `^[a-z0-9][a-z0-9-]*$`，仅 `frontend/src/plugins/icon-names.ts` 白名单内有效）；或插件包内相对路径（`.svg/.png/.jpg/.jpeg/.webp/.gif/.ico/.avif`，拒绝外链 URL、绝对路径、`..` 穿越、symlink）。
+- 未知名 / 缺失 / 读取失败 / 非法名静默回退，不拒装、不阻塞其余贡献。
+- 公开只读路由 `GET /api/plugin-icons/:id/assets/*path`：2MB 上限、nosniff、SVG CSP 禁脚本、404 不泄漏路径。
+- 覆盖：area 贡献、modal 标题 / 底栏、RowAction、组件树（含空态图标）、DeclarativePanel / DeclarativeUI 动作、legacy `Contribution`、`manifest.icon`、`badges[].icon`。
+- SDK：`plugin.IsIconAssetPath` / `plugin.IsBuiltinIconNameSyntax`；conformance 可选 `PluginDir` 校验资产存在。
 
 ### B1. refresh 名单同源
 
-- 语义名固定五个：`entries`、`feeds`、`filters`、`views`、`decorations`；名单外值运行期被前端静默忽略。
-- SDK `plugin.RefreshTargets` / `plugin.ValidRefreshTarget`；conformance 对声明中的未知 refresh 值报错。
+- 语义名固定 `entries` / `feeds` / `filters` / `views` / `decorations`；未知值运行期被前端静默忽略；SDK `plugin.RefreshTargets` / `plugin.ValidRefreshTarget`；conformance 对未知 refresh 值报错。
 
 ### B3. 组件树归一化优雅降级
 
-- **运行期归一化**：未知组件节点跳过（保留其余合法节点）；超 8 层 / 超 200 节点截断并 warn；area 贡献不再因组件树问题整条丢弃。
-- **conformance**：仍用严格 `ValidateComponentTree` 报错，让作者在开发期发现问题。两条口径并存，互不矛盾。
+- 运行期：未知组件节点跳过（保留合法节点）、超 8 层 / 超 200 节点截断并 warn；area 贡献不再整条丢弃。conformance 仍用严格 `ValidateComponentTree` 报错。
 
 ### B4. `manifest.capabilities` 定位澄清
 
-- `manifest.capabilities` 仅是 manifest 声明标签，**已废弃、不参与 RPC 能力派发**；真正能力看进程 `/meta.capabilities` 自报。
-- 诊断比对两者，不一致列 `capability.mismatch` issue；不构成 conformance 硬失败（旧插件标签与 `/meta` 允许不同）。
+- 仅 manifest 声明标签，已废弃、不参与 RPC 派发；真正能力看 `/meta.capabilities` 自报。不一致列 `capability.mismatch` issue，不构成 conformance 硬失败。
 
 ### C1. 诊断 issues
 
-- `GET /api/plugins/:id/diagnostics` 新增 `issues: PluginDiagnosticIssue[]`，结构 `{scope, subject?, code, severity, params?}`；空数组序列化为 `[]`。
-- 覆盖：未知 / 非统一 area 贡献、归一丢弃原因、缺授权 / 未知权限词 / 缺失 host、未知 replaces、SDK / 宿主版本不兼容、依赖缺失 / 未启用、capabilities 不一致、icon 资产缺失。
-- 隐私红线：issues 与诊断结构化字段不含设置值、凭证、Cookie、Token、代理配置等敏感值（详见 [security.md](../plugins/security.md) §2.5.3）。
+- `GET /api/plugins/:id/diagnostics` 新增 `issues: PluginDiagnosticIssue[]`（`{scope, subject?, code, severity, params?}`，空为 `[]`）。
+- 覆盖：未知 / 非统一 area 贡献、归一丢弃原因、缺授权 / 未知权限词 / 缺失 host、未知 replaces、SDK / 宿主版本不兼容、依赖缺失 / 未启用、capabilities 不一致、icon 资产缺失。隐私红线：不含设置值 / 凭证。
 
 issue code 表：
 
@@ -65,83 +60,93 @@ issue code 表：
 
 ### C2. 结构化错误码
 
-- `InvokeResult` 新增可选 `errorCode`（`json:"errorCode,omitempty"`）；标准码 `not_configured` / `auth_expired` / `rate_limited` / `upstream_error`；SDK `plugin.ErrorCode*` / `ErrorCodes` / `ValidErrorCode`。
-- 前端恢复引导：`not_configured` → 去设置补齐；`auth_expired` → 去授权 / 凭证；`rate_limited` → 稍后重试；`upstream_error` → 可重试。
-- 未知 code 忽略、保持原 `message`；旧插件无 `errorCode` 行为不变。
+- `InvokeResult.errorCode`（omitempty）：`not_configured` / `auth_expired` / `rate_limited` / `upstream_error`；SDK `plugin.ErrorCode*` / `ErrorCodes` / `ValidErrorCode`。前端按码给恢复引导；未知 code 忽略、保持原 message；旧插件无 errorCode 行为不变。
 
 ### D. 批量入库汇总事件
 
-- 新增事件 `entries.bulk_changed`，载荷 `{op, count, source?}`：
-  - `op=opml_import`：OPML 导入完成；
-  - `op=backup_restore`：备份恢复完成；
-  - `count`：本次入库条目数；`source?`：可选来源备注。
-- **已覆盖路径**：OPML 导入、备份恢复，完成后各发一次汇总。
-- **未覆盖 / 未改动**：规则引擎派生、MCP、同步源回写等其它批量 / 派生路径仍不逐条发 `entry.created`，也暂不发汇总事件。`refresh_service.saveEntries()` 与 `feed_service.Add()` 两条既有入库路径的逐条 `entry.created` 保留不变。
-
-### E. 文档、设计路线与任务登记
-
-- 同步更新 `docs/plugins/` 下 manifest / protocol / ui / security / README / go-api 相关章节；新增本设计文档；任务登记 `docs/dev/todo.md`。
+- `entries.bulk_changed`，载荷 `{op, count, source?}`：已覆盖 OPML 导入（`op=opml_import`）、备份恢复（`op=backup_restore`），完成后各发一次。
+- **未覆盖 / 未改动**：规则引擎派生、MCP、同步源回写等其它批量路径仍不逐条发 `entry.created`，也暂不发汇总事件。`refresh_service.saveEntries()` 与 `feed_service.Add()` 的逐条 `entry.created` 保留。
 
 ## 3. 契约变化对照
 
-| 位置 | 旧口径（基线） | 新口径（第一批） |
+| 位置 | 旧口径（基线） | 新口径 |
 | --- | --- | --- |
 | 贡献 `icon` | 仅宿主图标白名单名，未知名不渲染 | 内置名或包内资产路径；缺失 / 非法静默回退，不拒装 |
-| `refresh` | 五个值前端隐式消费，文档未列名单，未知名被静默忽略 | 名单同源收敛到 SDK；conformance 校验未知值报错 |
+| `refresh` | 五个值前端隐式消费，文档未列名单，未知名静默忽略 | 名单同源收敛到 SDK；conformance 校验未知值报错 |
 | 组件树归一化 | 校验失败整条 area 贡献丢弃 | 未知节点跳过、超限截断 warn；conformance 仍严格报错 |
-| `manifest.capabilities` | 文档标注「宿主不读」，易被误以为生效 | 明确废弃、不参与派发；不一致列 `capability.mismatch` 诊断 issue |
+| `manifest.capabilities` | 文档标注「宿主不读」，易被误以为生效 | 明确废弃、不参与派发；不一致列诊断 issue |
 | 诊断响应 | 版本 / 兼容性 / 权限 / 依赖 / 占用 / 日志尾部 | 另增 `issues` 数组（不含敏感值） |
 | 动作结果 | `message` / `level` 文案 | 另增可选 `errorCode` 标准码与恢复引导 |
-| 事件 | 17 类，批量路径不逐条发事件 | 增 `entries.bulk_changed` 汇总事件（仅 OPML 导入 / 备份恢复） |
+| 事件 | 17 类，批量路径不逐条发事件 | 增 `entries.bulk_changed`（仅 OPML 导入 / 备份恢复） |
+| 运行时 | 常驻 Go 二进制 + Unix socket HTTP | 新增 `cli-json` 外部 CLI 运行时（首批翻译契约） |
+| 能力派发 | 只认内置能力词；插件不能互调 | 支持 `<pluginId>.<name>` 自定义 key 与 `/host/invoke` 互调通道 |
+| 声明式数据 | 既有 query / 行动作 / 三态 | 增 filters / sortOptions / pageSize / 按需详情 / 禁用态 / 加载更多 |
 
-## 4. 后续路线（未实现 / 待拍板）
+## 4. 第二 / 三批 F–K 落地情况与边界
 
-> 以下均属后续批次，**本批未实现**；方向登记于此，具体设计与验收待各批启动时再展开。
+### F. 沙箱自绘页扶正为默认逃生舱（已实现）
 
-### F. 沙箱自绘页扶正为默认逃生舱（部分文档先行）
+- **bridge 新增能力**：`krss.entries.setRead(entryId, read)` / `krss.entries.setStarred(entryId, starred)`，权限门 `entries:write`，复用宿主 `/host/entries/:id/read|starred`；`krss.navigate({settings:true})` 打开设置弹窗插件标签页。
+- **示例与模板**：`examples/plugin-sandbox-view/`（Go 侧 Meta / UIAssets、沙箱页面、契约自检测试，README 含选型原则 / 能力表 / 接入步骤）；`krss-plugin init --kind sandbox-view` 生成同形态骨架。
+- **已知限制（如实记录）**：
+  - `onNavigate` 只在 custom 视图等已透传的承载生效；`PluginPanel` 富面板与 `pageModal` 模态框的 SandboxFrame 暂未透传 `onNavigate`，`settings`（及 viewId / entryId）在这两处不生效。
+  - `entries.query` 回执不含已读 / 星标状态；无条目批量写、订阅 / 文件夹写的 bridge 通道。
+  - 无跨插件导航 / 跨插件调用；宿主主动事件目前只推主题 / 语言变化，selection 等仍是预留。
 
-- 现状：`views` custom / `pageModal` / 富面板 `page` 已可承载自绘页面，bridge v2 能力见 [ui.md](../plugins/ui.md)。
-- 待做：核查现有能力清单，找出仍逼作者「回宿主加 area」的通用小缺口并补齐（破坏性协议不动）；文档写清「什么时候优先自绘、与声明式怎么选」；最小可运行模板；与 J 的脚手架衔接。
-- 状态：文档口径已在 `ui.md`「沙箱自绘页」小节落地；能力缺口核查与模板脚手架**未实现**。
+### G. cli-json 外部 CLI 运行时（已实现，仅 translate 契约）
 
-### G. 声明式外部运行时 cli-json
+- `transport: "cli-json"` + manifest `cli` 段：`contract` / `command` / `args`（占位符 `{{targetLang}}` `{{sourceLang}}` `{{providerId}}` `{{text}}` `{{texts}}` `{{request}}`）/ `timeoutMs`（100–30000，缺省 8000）/ `maxOutputBytes`（1KiB–10MiB，缺省 256KiB）/ `provider`。
+- stdin 信封 `{request, settings}`；stdout 成功 `{"texts":[...]}`、失败 `{"errorCode":"<code>", "error":"..."}`；每次调用短生命周期拉起、非 shell argv、命令限插件目录内普通可执行文件、最小环境变量、超时 kill 进程组、stderr 截断 4KiB。
+- 诊断字段 `runtime.cliJson = {contract, command, lastOk, lastError, lastInvokedAt}`；conformance 校验 cli 段合法与所需权限词。示例 `examples/cli-translate-demo/`。
+- **未做 / 残留**：
+  - 仅支持 `translate` 契约；favorite / sync 等其它契约未做。
+  - 出网残留：CLI 自己发起的连接宿主拦不住，必须声明 `network` + `network.hosts` 并授权（文档已显式警示）。
+  - 解释器白名单（python3 / node 等）未限制；Windows Job Object 进程树隔离未实现。
+  - stdout 报文的 `errorCode` 目前仅作为消息前缀传递，**未映射到 `InvokeResult.errorCode`**。
 
-- 在现有「Go 二进制 + Unix socket HTTP 协议」之外，新增一类「声明式 JSON 清单包装外部 CLI」的运行时（命名 `cli-json`，与 manifest 字段风格协调）。
-- 先选一个契约最清晰的现有用例做深（同步源 / 收藏源 / 翻译源之一，待评估拍板）：manifest 声明命令参数数组（不经 shell）、超时、输出 JSON 映射到该契约的 SDK 结果结构。
-- 安全边界：无 shell 拼接、参数注入边界、最小环境变量、输出大小上限、退出码 → 结构化错误（可映射 SyncError / errorCode）；设置值 / 凭证不进日志；CLI 自行出网宿主拦不住，需在权限 / 文档明确约束。
-- 状态：**未实现 / 待拍板**（用例选型、出网约束口径待确认）。
+### H. 能力派发正式化 + 插件间互调（已实现）
 
-### H. 能力派发正式化 + 插件间互调 / 自定义 capability key
+- 自定义 key：`<pluginId>.<localName>`，两段 `[A-Za-z0-9][A-Za-z0-9._-]*`，总长 ≤ 64，拒冒号 / 斜杠 / 空白 / 控制字符；内置 13 词与内部时机 key 走内置轨。SDK `sdk/plugin/capability_keys.go`（`IsBuiltinCapabilityKey` / `IsCustomCapabilityKey` / `ParseCustomCapabilityKey` / `CustomCapabilityOwnedBy`）。
+- manifest `provides` 声明对外 key；加载期校验自定义 key 必须归属本插件命名空间。
+- 互调：外部插件 SDK `Host.InvokePluginCapability(ctx, target, key, payload)` → `POST /api/plugins/<self>/host/invoke`（插件 token 白名单 `invoke`）；内置插件直接调 service 层。
+- 门禁与限制：调用方需启用并声明 / 授权 `plugin.invoke`；目标存在且启用、key 在目标 `provides`（兜底 `/meta`）；目标复用既有全部门禁；链 ≤ 5 跳（`ErrPluginInteropDepthExceeded`）、成环含自调用（`ErrPluginInteropCycle`）409；单跳 15s 超时；错误链保留；不可达 502。旧插件零改动。
+- **残留**：互调通道目前**未加审计日志**。
 
-- 现状：`POST /api/plugins/:id/capabilities/<key>` 已有，但只认宿主权限词；SDK capability 词白名单 13 词；插件不能自定义 key、不能互调。
-- 待做：
-  1. 插件自定义命名空间 capability key（如 `<pluginId>.<name>`），与内置词共存、向后兼容；manifest / SDK 声明 provides，校验字符集 / 长度，`/capabilities/<key>` 可派发；
-  2. 插件间互调至少一条真实路径（SDK Host 方法或 bridge 方法，选一条做深），带调用方权限与目标启用校验、循环 / 深度限制、超时、错误传递；旧插件零改动。
-- 状态：**未实现**。
+### I. 声明式数据契约加宽（已实现，navigate 通道部分实现）
 
-### I. 声明式数据契约加宽（areas / components）
+- SDK `area.go` query 新增 `filters`（key / label / `type=select|radio` / `options` / `default` / `help`，单选）、`sortOptions`（key / label / `direction=asc|desc`）、`pageSize`（0–100）、`detail: {action, label}`；动作 params 带回 `{filters, sort, cursor}`；数据载荷 `nextCursor` / `hasMore`。
+- 按需详情：`query.detail.action` 点行才二次请求，列表不 N+1，结果复用既有 `data` ResultKind 进详情层；动作 `ActionSpec.Disabled` 渲染禁用防误触；整页错误态「重试」、列表底部「加载更多」。
+- 全部新字段可选，旧插件零改动；不重复造既有能力（刷新走结果 `refresh`，复制走 linkResult / info `copyable`）。
+- **未落地**：声明式动作的宿主内 `navigate` 通道（条目 / 视图 / 设置跳转）待后续接路由 plumbing；当前宿主内导航仍走沙箱 bridge `navigate` 与既有 ResultKind。
 
-- 已落地（旧插件零改动，复用既有 16 surfaces / 10 areas / 10 组件）：
-  - 查询区声明式 `filters` / `sortOptions` + `pageSize`；游标分页（载荷 `nextCursor` / `hasMore`，动作参数带回 `filters` / `sort` / `cursor`）；
-  - 按需详情：`query.detail.action`，点行才二次请求，结果走既有 `data` ResultKind 渲染详情层；
-  - 状态：既有 idle / loading 骨架 / empty / error 保留，整页错误态补「重试」按钮，列表底部补「加载更多」；
-  - 字段补缺：面板行内动作 `disabled`（不可点、不调插件）。
-- 既有能力复用、未重复造：刷新走结果 `refresh` 失效缓存；复制走 linkResult / info 项 `copyable`；宿主内导航（条目 / 视图 / 设置 / 外链）仍走沙箱 bridge `navigate` 与既有 ResultKind，本批未为声明式动作新增宿主内导航通道。
-- 状态：**部分实现**；声明式动作的宿主内 `navigate` 通道待后续批次接路由 plumbing。
+### J. 作者工具链（已实现）
 
-### J. 作者工具链
+- `sdk/cmd/krss-plugin`（SDK module 内，`go run ./cmd/krss-plugin`）：`init <dir> --id --name [--kind basic|sandbox-view] [--description --version --force]`；`validate <dir>`（退出码 1 有错误；规则覆盖必填 / id 一致 / SemVer / 权限词 / 事件 / replaces / 图标写法与本地资产存在 / entrypoint / contributions / views / areas 复用 `NormalizeAreaContributions` + 严格组件树 / refresh / i18n / network / dependencies / routes）；`test <dir>`（go test 包装）。
+- 契约断言 helper `sdk/plugin/conformance/assertions.go`：`AssertAction` / `AssertInvoker` / `AssertActionResult`（kind / level / refresh / errorCode 合法）。
+- validate 的图标 / refresh 判定复用 SDK 同源函数（`plugin.IsIconAssetPath` / `plugin.IsBuiltinIconNameSyntax` / `plugin.ValidRefreshTarget` / `plugin.RefreshTargets`），非本地独立实现。
 
-- 仓内提供作者侧最小 CLI（如 `sdk/cmd/krss-plugin`）：`init` 脚手架（manifest + 入口 + conformance 测试，至少 2 种模板，衔接 F 自绘页模板）、`validate`（静态校验 id / semver / 权限词 / refresh 名单 / 图标资产路径存在 / 必填项 / areas conformance 规则）、`test` 辅助（`go test` 包装或契约断言 helper，能跑真实 action / capability 并断言结果 kind / refresh / errorCode 合法）。
-- 状态：**未实现**；若范围过大只能落 2 个命令，`validate` 与契约断言 helper 必须落地。
+### K. 权限逐项撤销 / 升级重批核查（主树已有，已验证；产品代码零改动）
 
-### K. 权限逐项撤销与升级重批核查
+- 结论：主树 `plugin_grants.go`（revocation、consent 快照）与设置页权限确认流程已接全，本批产品代码零改动，仅补回归测试：后端 `backend/internal/service/plugin_grants_test.go`、前端 `frontend/src/plugins/PluginGrantsPanel.test.tsx`。
+- **独立审查记录的残留风险（待观察，未修）**：
+  - 残留授权行 cruft 未清理；
+  - 未启动外部插件的 Meta 刷新；
+  - `SetPluginGrants` 与 `SetConsent` 非同一事务，存在极小竞态；
+  - 缺 handler 层 grants 专用测试；
+  - `PluginConsentDialog` 注释陈旧。
 
-- 现状线索：主树已有 `plugin_grants.go`（revocation、consent 快照）与设置页权限确认流程。
-- 待做：核查撤销 / 重批 / 单个开关是否接全，有缺口再修；已验证无缺口则在报告写「主树已有，已验证」。
-- 状态：**待核查**。
+## 5. 后续路线（未实现 / 待拍板）
 
-## 5. 边界与不做项
+- **cli-json 扩展**：favorite / sync 等新契约；解释器白名单；Windows Job Object；stdout `errorCode` 映射到 `InvokeResult.errorCode`。
+- **能力与互调深化**：互调审计日志；bridge 层跨插件调用；自定义 key 的更细授权粒度。
+- **声明式数据**：声明式动作宿主内 `navigate` 通道；按需详情的更多形态；筛选 / 排序 / 分页在更多组件上复用。
+- **沙箱逃生舱**：bridge 补齐条目批量写、订阅 / 文件夹写通道；selection 等宿主主动事件落地。
+- **工具链**：`pack` / 发布辅助；更多脚手架模板；validate 规则与 conformance 的进一步对齐。
+- **K 残留风险**：按 §4 K 清单逐项排期清理。
 
-- 本批不改变进程 / 权限 / 沙箱隔离模型，不做插件间互调、自定义能力 key、外部 CLI 运行时（见 §4）。
+## 6. 边界与不做项
+
+- 本批不改变进程 / 权限 / 沙箱隔离模型；不把外部插件升级成受信任代码。
 - 事件不宣称全覆盖：除 OPML 导入 / 备份恢复外的批量路径仍无逐条事件（见 §2 D）。
-- 文档内引用的 SDK 函数名、issue code、事件载荷以集合树最终实现为准；若实现侧命名调整，文档需同步修订。
+- 文档引用的 SDK 函数名、issue code、事件载荷以集合树最终实现为准；若实现侧命名调整，文档需同步修订。
+- SDK 改动与 krss-plugins 仓 SDK 副本的同步状态见最终交付报告；未经允许不动插件仓。
