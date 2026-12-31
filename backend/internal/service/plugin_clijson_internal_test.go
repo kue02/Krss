@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -204,4 +205,103 @@ func TestResolveCliJSONCommand_NonExecutable(t *testing.T) {
 	_, err := resolveCliJSONCommand(dir, "./plain.sh")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "可执行权限")
+}
+
+// TestCliJSONAdapter_StdoutErrorCode stdout 报文的已知错误码应映射成结构化错误，
+// 可被 errors.As 取出，错误消息保留 [code] 前缀。
+func TestCliJSONAdapter_StdoutErrorCode(t *testing.T) {
+	dir := t.TempDir()
+	writeCLIFile(t, dir, "fail.sh", `cat >/dev/null
+printf '{"errorCode":"auth_expired","error":"登录态已过期"}\n'`)
+	spec := plugin.CliJSONSpec{Contract: plugin.CliJSONContractTranslate, Command: "./fail.sh"}
+	a := cliJSONTestAdapter(t, dir, spec)
+
+	payload, _ := json.Marshal(plugin.TranslateRequest{Texts: []string{"x"}, TargetLang: "zh"})
+	_, err := a.DispatchCapability(context.Background(), plugin.CapabilityRequest{Payload: payload})
+	require.Error(t, err)
+
+	var cliErr *cliJSONError
+	require.True(t, errors.As(err, &cliErr), "应可解析为 cliJSONError")
+	require.Equal(t, plugin.ErrorCodeAuthExpired, cliErr.Code)
+	require.Equal(t, "[auth_expired] 登录态已过期", err.Error())
+
+	// 诊断快照同源记录错误消息（已脱敏），不落设置值 / 凭证。
+	state := a.lastState()
+	require.False(t, state.LastOK)
+	require.Equal(t, "[auth_expired] 登录态已过期", state.LastError)
+}
+
+// TestCliJSONAdapter_StdoutErrorCodeRejected 命令自报的未知 / 非法 code 不落 Code，
+// 不把任意字符串当成合法前端引导码。
+func TestCliJSONAdapter_StdoutErrorCodeRejected(t *testing.T) {
+	dir := t.TempDir()
+	writeCLIFile(t, dir, "fail.sh", `cat >/dev/null
+printf '{"errorCode":"evil-code","error":"上游返回未知错误"}\n'`)
+	spec := plugin.CliJSONSpec{Contract: plugin.CliJSONContractTranslate, Command: "./fail.sh"}
+	a := cliJSONTestAdapter(t, dir, spec)
+
+	payload, _ := json.Marshal(plugin.TranslateRequest{Texts: []string{"x"}, TargetLang: "zh"})
+	_, err := a.DispatchCapability(context.Background(), plugin.CapabilityRequest{Payload: payload})
+	require.Error(t, err)
+
+	var cliErr *cliJSONError
+	require.True(t, errors.As(err, &cliErr))
+	require.Empty(t, cliErr.Code)
+	require.Equal(t, "上游返回未知错误", err.Error())
+}
+
+// TestCliJSONAdapter_StderrRedacted 退出码 stderr 中的 Bearer / api_key 凭证形态
+// 必须脱敏后再进错误消息与诊断快照，不能原样外泄。
+func TestCliJSONAdapter_StderrRedacted(t *testing.T) {
+	dir := t.TempDir()
+	writeCLIFile(t, dir, "fail.sh", `echo "Authorization: Bearer sec-abc-123456" >&2
+echo "api_key=secret-value-999" >&2
+exit 1`)
+	spec := plugin.CliJSONSpec{Contract: plugin.CliJSONContractTranslate, Command: "./fail.sh"}
+	a := cliJSONTestAdapter(t, dir, spec)
+
+	payload, _ := json.Marshal(plugin.TranslateRequest{Texts: []string{"x"}, TargetLang: "zh"})
+	_, err := a.DispatchCapability(context.Background(), plugin.CapabilityRequest{Payload: payload})
+	require.Error(t, err)
+
+	msg := err.Error()
+	require.Contains(t, msg, "退出码 1")
+	require.NotContains(t, msg, "sec-abc-123456")
+	require.NotContains(t, msg, "secret-value-999")
+	require.Contains(t, msg, "<redacted>")
+
+	state := a.lastState()
+	require.NotContains(t, state.LastError, "sec-abc-123456")
+	require.NotContains(t, state.LastError, "secret-value-999")
+	require.Contains(t, state.LastError, "<redacted>")
+}
+
+// TestCliJSONExampleScript_BatchCount 直接跑 examples/ 下的真实示例脚本：
+// 返回译文条数必须与输入 texts 条数一致（P3-7：原示例恒返 1 条）。
+func TestCliJSONExampleScript_BatchCount(t *testing.T) {
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	require.NoError(t, err)
+	src := filepath.Join(repoRoot, "examples", "cli-translate-demo", "translate.sh")
+	raw, err := os.ReadFile(src)
+	require.NoError(t, err, "示例脚本应存在: %s", src)
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "translate.sh"), raw, 0o755))
+
+	spec := plugin.CliJSONSpec{
+		Contract: plugin.CliJSONContractTranslate,
+		Command:  "./translate.sh",
+		Args:     []string{"--target", "{{targetLang}}", "--texts", "{{texts}}"},
+	}
+	a := cliJSONTestAdapter(t, dir, spec)
+
+	payload, _ := json.Marshal(plugin.TranslateRequest{
+		Texts:      []string{"第一条", "第二条", "第三条"},
+		TargetLang: "zh",
+	})
+	res, err := a.DispatchCapability(context.Background(), plugin.CapabilityRequest{Payload: payload})
+	require.NoError(t, err)
+	var out plugin.TranslateResponse
+	require.NoError(t, json.Unmarshal(res.Payload, &out))
+	require.Len(t, out.Texts, 3)
 }

@@ -4,15 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/kue02/krss/sdk/plugin"
 	"io"
 	"krss/backend/pkg/logger"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kue02/krss/sdk/plugin"
 )
 
 // cli-json 运行时宿主侧适配器（transport = "cli-json"）。
@@ -26,6 +28,86 @@ import (
 
 // cliJSONStderrMaxBytes 错误信息里保留的 stderr 上限（避免凭证 / 长日志灌进错误与诊断）。
 const cliJSONStderrMaxBytes = 4 << 10
+
+// cliJSONMessageMaxRunes 回传给上游 / 落诊断的错误文本保守长度上限（脱敏 + 截短后）。
+const cliJSONMessageMaxRunes = 512
+
+// cliJSONError cli-json 命令失败的结构化错误。
+//
+// Code 只取 SDK 已知错误码名单（plugin.ValidErrorCode）；命令自报的未知 / 非法 code 不落 Code，
+// 避免把任意字符串当成合法的前端引导码。Message 为脱敏后的可读原因。
+//
+// 边界说明：cli-json 走能力派发 / 翻译通道（DispatchCapability → TranslateResponse），
+// 不经过 InvokeResult.errorCode，因此该 Code 目前只供宿主侧 errors.As 识别，
+// 不会透传到前端 ActionErrorBanner 的四码引导；前端四码引导对 cli-json 通道不适用。
+type cliJSONError struct {
+	Code    string
+	Message string
+}
+
+func (e *cliJSONError) Error() string {
+	if e.Code == "" {
+		return e.Message
+	}
+	return fmt.Sprintf("[%s] %s", e.Code, e.Message)
+}
+
+// cliJSONErrorFromOutput 从 stdout 报文的 errorCode / error 构造结构化错误；code 非法则置空。
+func cliJSONErrorFromOutput(code, message string) *cliJSONError {
+	code = strings.TrimSpace(code)
+	if !plugin.ValidErrorCode(code) {
+		code = ""
+	}
+	return &cliJSONError{Code: code, Message: sanitizeCliJSONText(message)}
+}
+
+// cliJSONSecretPatterns stderr / 错误文本里需要脱敏的常见凭证形态。
+// 捕获组保留左半边（键名 / 前缀），右半边取值替换为 <redacted>。
+var cliJSONSecretPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(authorization\s*:\s*bearer\s+)\S+`),
+	regexp.MustCompile(`(?i)(authorization\s*:\s*basic\s+)\S+`),
+	regexp.MustCompile(`(?i)((?:x-)?api[-_]?key\s*[=:]\s*)\S+`),
+	regexp.MustCompile(`(?i)(access[-_]?token\s*[=:]\s*)\S+`),
+	regexp.MustCompile(`(?i)(secret\s*[=:]\s*)\S+`),
+	regexp.MustCompile(`(?i)(token\s*[=:]\s*)\S+`),
+	regexp.MustCompile(`(?i)(password\s*[=:]\s*)\S+`),
+	regexp.MustCompile(`(?i)(bearer\s+)\S+`),
+}
+
+// sanitizeCliJSONText 对命令回传的错误文本做保守裁剪：只留首个非空行、去除控制字符、
+// 脱敏常见凭证形态、截断到 cliJSONMessageMaxRunes。
+//
+// 边界：这是「尽力减少外泄面」的兜底，不是完整凭证扫描；命令自身把敏感信息拼进普通
+// 错误短语（如 `登录用户 alice 的口令已失效`）不在覆盖范围内。出网 / 凭证约束仍须在
+// 权限声明与文档中明确告知。
+func sanitizeCliJSONText(in string) string {
+	if in == "" {
+		return ""
+	}
+	// 只取首个非空行：堆栈 / 环境 dump / 多行日志常夹带敏感信息，首行通常是可读原因。
+	line := strings.TrimSpace(in)
+	if i := strings.IndexAny(line, "\r\n"); i >= 0 {
+		line = strings.TrimSpace(line[:i])
+	}
+	var b strings.Builder
+	for _, r := range line {
+		switch {
+		case r == '\t' || r == 127:
+			continue
+		case r >= 32:
+			b.WriteRune(r)
+		}
+	}
+	out := b.String()
+	for _, re := range cliJSONSecretPatterns {
+		out = re.ReplaceAllString(out, "${1}<redacted>")
+	}
+	runes := []rune(out)
+	if len(runes) > cliJSONMessageMaxRunes {
+		runes = runes[:cliJSONMessageMaxRunes]
+	}
+	return strings.TrimSpace(string(runes))
+}
 
 // cliJSONAdapter 一个 cli-json 插件的宿主侧适配器。
 type cliJSONAdapter struct {
@@ -157,11 +239,7 @@ func (a *cliJSONAdapter) invokeTranslate(ctx context.Context, payload json.RawMe
 		return plugin.TranslateResponse{}, fmt.Errorf("解析命令输出 JSON 失败: %w", err)
 	}
 	if strings.TrimSpace(out.Error) != "" {
-		msg := strings.TrimSpace(out.Error)
-		if out.ErrorCode != "" {
-			msg = fmt.Sprintf("[%s] %s", out.ErrorCode, msg)
-		}
-		return plugin.TranslateResponse{}, fmt.Errorf("%s", msg)
+		return plugin.TranslateResponse{}, cliJSONErrorFromOutput(out.ErrorCode, out.Error)
 	}
 	if len(out.Texts) != len(treq.Texts) {
 		return plugin.TranslateResponse{}, fmt.Errorf("命令返回 %d 条译文，期望 %d 条", len(out.Texts), len(treq.Texts))
@@ -229,7 +307,8 @@ func (a *cliJSONAdapter) runCommand(ctx context.Context, stdin []byte, args []st
 		return nil, stderr, fmt.Errorf("cli 调用超时（%s）", timeout)
 	}
 	if waitErr != nil {
-		return nil, stderr, fmt.Errorf("cli 退出码 %d: %s", exitCodeOf(waitErr), strings.TrimSpace(string(stderrHead(stderr))))
+		// stderr 保守裁剪 + 脱敏后再拼进错误消息；诊断 LastError 同源取错误消息，一并受约束。
+		return nil, stderr, fmt.Errorf("cli 退出码 %d: %s", exitCodeOf(waitErr), sanitizeCliJSONText(string(stderrHead(stderr))))
 	}
 	if int64(len(stdout)) > int64(a.spec.MaxOutputBytes) {
 		return nil, stderr, fmt.Errorf("cli 输出超过上限 %d 字节", a.spec.MaxOutputBytes)

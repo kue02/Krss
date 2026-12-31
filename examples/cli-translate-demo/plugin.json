@@ -13,6 +13,6 @@
       "id": "demo",
       "label": "本地 CLI 示例翻译"
     },
-    "args": ["--target", "{{targetLang}}"]
+    "args": ["--target", "{{targetLang}}", "--texts", "{{texts}}"]
   }
 }
