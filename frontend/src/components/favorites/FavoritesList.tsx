@@ -92,6 +92,7 @@ export function FavoritesList({
   const setAccountsBySource = useFavoriteFilterStore(
     (state) => state.setAccountsBySource,
   );
+  const setSourceNames = useFavoriteFilterStore((state) => state.setSourceNames);
   const [searchInput, setSearchInput] = useState("");
   const [query, setQuery] = useState("");
   const [, setClockTick] = useState(0);
@@ -217,11 +218,14 @@ export function FavoritesList({
   useEffect(() => {
     if (!statusData) return;
     const next: Record<string, FavoriteAccountInfo[]> = {};
+    const names: Record<string, string> = {};
     for (const item of statusData.sources) {
       next[item.source] = item.accounts ?? [];
+      if (item.name?.trim()) names[item.source] = item.name.trim();
     }
     setAccountsBySource(next);
-  }, [statusData, setAccountsBySource]);
+    setSourceNames(names);
+  }, [statusData, setAccountsBySource, setSourceNames]);
   const configuredCount = (statusData?.sources ?? []).filter(
     (s) => s.configured,
   ).length;
@@ -804,7 +808,8 @@ function FavoriteCard({
 }) {
   const { t } = useTranslation();
   const ai = useFavoriteItemAI(item.id, autoTranslate);
-  const meta = getFavoriteSourceMeta(item.source);
+  const sourceNames = useFavoriteFilterStore((state) => state.sourceNames);
+  const meta = getFavoriteSourceMeta(item.source, sourceNames[item.source]);
   const savedLabel = formatFavoriteDate(item.savedAt);
   const kind = item.kind ?? "other";
   const kindLabel = t(`favorites.kind_${kind}`);

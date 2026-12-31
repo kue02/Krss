@@ -3,6 +3,7 @@ import { Play } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useFavoriteItemAI } from "@/hooks/useFavorites";
 import type { FavoriteItem, FavoriteKind } from "@/types/favorites";
+import { useFavoriteFilterStore } from "@/stores/favorite-filter-store";
 import {
   favoriteKindBadgeClass,
   favoriteKindGradient,
@@ -97,7 +98,8 @@ function FavoriteMixedCard({
 }) {
   const { t } = useTranslation();
   const ai = useFavoriteItemAI(item.id, autoTranslate);
-  const meta = getFavoriteSourceMeta(item.source);
+  const sourceNames = useFavoriteFilterStore((state) => state.sourceNames);
+  const meta = getFavoriteSourceMeta(item.source, sourceNames[item.source]);
   const savedLabel = formatFavoriteDate(item.savedAt);
   const kind = item.kind ?? "other";
   const kindLabel = t(`favorites.kind_${kind}`);

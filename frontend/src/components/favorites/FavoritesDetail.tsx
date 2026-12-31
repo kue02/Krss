@@ -17,6 +17,7 @@ import {
 } from "@/hooks/useFavorites";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { showToast } from "@/stores/toast-store";
+import { useFavoriteFilterStore } from "@/stores/favorite-filter-store";
 import { BackToTopButton } from "@/components/entry-content/BackToTopButton";
 import { AiSummaryBox } from "@/components/entry-content/AiSummaryBox";
 import { BackIcon, BookmarkIcon } from "@/components/ui/icons";
@@ -93,6 +94,7 @@ export function FavoritesDetail({
     setShowTranslation(false);
   }
   const contentPanelBackground = useUISettingKey("contentPanelBackground") ?? true;
+  const sourceNames = useFavoriteFilterStore((state) => state.sourceNames);
   const panelBgClass = contentPanelBackground ? "bg-card" : "bg-background";
 
   const hasTranslation = Boolean(
@@ -196,7 +198,7 @@ export function FavoritesDetail({
     );
   }
 
-  const meta = getFavoriteSourceMeta(item.source);
+  const meta = getFavoriteSourceMeta(item.source, sourceNames[item.source]);
   const savedLabel = formatFavoriteDate(item.savedAt);
   const publishedLabel = formatFavoriteDate(item.publishedAt);
   const kind: FavoriteKind = item.kind ?? "other";

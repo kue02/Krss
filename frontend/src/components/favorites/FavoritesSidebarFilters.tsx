@@ -231,6 +231,7 @@ export function FavoritesSidebarFilters({
   const accountsBySource = useFavoriteFilterStore(
     (state) => state.accountsBySource,
   );
+  const sourceNames = useFavoriteFilterStore((state) => state.sourceNames);
   const total = useFavoriteFilterStore((state) => state.total);
   const loaded = useFavoriteFilterStore((state) => state.loaded);
   const setSource = useFavoriteFilterStore((state) => state.setSource);
@@ -283,7 +284,7 @@ export function FavoritesSidebarFilters({
     { key: null, label: t("favorites.all"), count: totalAll },
     ...Object.keys(counts).map((key) => ({
       key: key as FavoriteSource,
-      label: getFavoriteSourceMeta(key as FavoriteSource).label,
+      label: getFavoriteSourceMeta(key as FavoriteSource, sourceNames[key]).label,
       count: counts[key] ?? 0,
     })),
   ];
@@ -405,10 +406,10 @@ export function FavoritesSidebarFilters({
                       <span
                         className={cn(
                           "size-1.5 rounded-full",
-                          getFavoriteSourceMeta(group.source).dotClass,
+                          getFavoriteSourceMeta(group.source, sourceNames[group.source]).dotClass,
                         )}
                       />
-                      {getFavoriteSourceMeta(group.source).label}
+                      {getFavoriteSourceMeta(group.source, sourceNames[group.source]).label}
                     </div>
                   )}
                   {group.items.map((item) => {
