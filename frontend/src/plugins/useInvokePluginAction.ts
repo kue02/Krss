@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { showToast } from "@/stores/toast-store";
+import { invalidateEntryCardDecorations } from "./entry-card-decorations";
 import { exportPluginFiles, invokePluginAction } from "./api";
 import { openAreaView } from "./areaHostStore";
 import type { PageModalSpec } from "./areas";
@@ -142,8 +143,14 @@ export function useInvokePluginAction(contribution: PluginContribution) {
       const refresh = result.refresh ?? contribution.refresh ?? [];
       for (const name of refresh) {
         const queryKey = REFRESH_QUERY_KEYS[name];
-        if (!queryKey) continue;
-        void queryClient.invalidateQueries({ queryKey });
+        if (queryKey) {
+          void queryClient.invalidateQueries({ queryKey });
+        }
+        // 条目卡片装饰（整卡模糊等）是独立模块级仓，不在 react-query 树里；
+        // 插件动作回 refresh:["decorations"]（如标记 / 取消隐藏内容）时一并失效重取。
+        if (name === "decorations") {
+          invalidateEntryCardDecorations();
+        }
       }
     },
     onError: (error) => {

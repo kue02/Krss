@@ -22,6 +22,13 @@ const {
   mockPictureRefresh: vi.fn(async () => {}),
 }));
 
+vi.mock("@/plugins/entry-card-decorations", () => ({
+  useEntryCardDecoration: () => "clear",
+  getEntryCardDecorationState: () => "clear",
+  invalidateEntryCardDecorations: vi.fn(),
+  resetEntryCardDecorations: vi.fn(),
+}));
+
 vi.mock("@/hooks/useViewRefresh", () => ({
   useViewRefresh: () => ({
     onRefresh: mockPictureRefresh,

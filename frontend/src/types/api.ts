@@ -113,8 +113,6 @@ export interface Feed {
   articleMode?: FeedArticleMode | null;
   /** 旧布尔字段（兼容旧备份/旧客户端）：readerMode=true 等价 articleMode=reader；读新字段优先 */
   readerMode?: boolean | null;
-  /** R18 内容标记：该订阅的条目在列表/预览里会被整卡模糊（详情仍清晰） */
-  isR18?: boolean;
   /** 代理覆盖（14 批）：inherit = 跟随文件夹链 → 全局 / proxy = 走代理 / direct = 直连 */
   proxyMode?: ProxyMode;
   /** 订阅单独指定的一套代理（密码是掩码）；缺省 = 用全局那套 */

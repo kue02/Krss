@@ -605,7 +605,7 @@ describe("EditFeedDialog（三期：即时保存 / 层级文件夹 / 来自插�
   it("AI PATCH 与标题 PUT 共用串行队列，互不并发覆盖", async () => {
     const titlePending = deferred<Feed>();
     mocks.updateFeed.mockReturnValueOnce(titlePending.promise);
-    renderDialog(buildFeed({ autoTranslate: null, isR18: false }));
+    renderDialog(buildFeed({ autoTranslate: null }));
     const titleInput = screen.getByLabelText("feeds.feed_title");
     fireEvent.change(titleInput, { target: { value: "队列标题" } });
     fireEvent.blur(titleInput);
@@ -897,7 +897,6 @@ describe("EditFeedDialog（三期：即时保存 / 层级文件夹 / 来自插�
         qualityAutoScore: null,
         articleMode: null,
         readerMode: null,
-        isR18: false,
       }),
     );
     goToSection("feeds.edit_section_ai");
@@ -948,13 +947,6 @@ describe("EditFeedDialog（三期：即时保存 / 层级文件夹 / 来自插�
       expect(mocks.updateFeedAI).toHaveBeenCalledWith({
         id: "feed-1",
         articleMode: "reader",
-      }),
-    );
-    fireEvent.click(screen.getByRole("switch", { name: "feeds.r18_content" }));
-    await waitFor(() =>
-      expect(mocks.updateFeedAI).toHaveBeenCalledWith({
-        id: "feed-1",
-        isR18: true,
       }),
     );
 

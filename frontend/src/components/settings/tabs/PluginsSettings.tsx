@@ -98,6 +98,7 @@ import {
 import { marketPluginIconURL, PluginLogo } from "@/plugins/plugin-icon";
 import { PluginConsentDialog } from "@/plugins/PluginConsentDialog";
 import { refreshPluginAreas, usePluginAreas } from "@/plugins/useAreas";
+import { invalidateEntryCardDecorations } from "@/plugins/entry-card-decorations";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
 import { isSafeHref, pluginLang, resolveText } from "@/plugins/areas";
 import {
@@ -1319,6 +1320,7 @@ export function PluginsSettings() {
       // K0：区域贡献（settings.* / entry.* / sidebar / views）走的是独立的区域仓，
       // 不在 react-query 里；重扫后不重拉的话新扫进来的插件入口不会出现在挂点上。
       void refreshPluginAreas();
+      invalidateEntryCardDecorations();
     } catch (e: unknown) {
       setListError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1357,6 +1359,7 @@ export function PluginsSettings() {
         queryKey: PLUGIN_CONTRIBUTIONS_QUERY_KEY,
       });
       void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
+      invalidateEntryCardDecorations();
       // 上传装的包也可能在官方源里：重拉一次，免得发现页还劝你再装一遍。
       await refreshMarket().catch((e: unknown) => {
         setMarketError(e instanceof Error ? e.message : String(e));
@@ -1390,6 +1393,7 @@ export function PluginsSettings() {
         void queryClient.invalidateQueries({
           queryKey: PLUGIN_VIEWS_QUERY_KEY,
         });
+        invalidateEntryCardDecorations();
         // 重新拉市场，更新「已安装 / 可更新」标记
         await refreshMarket();
         // 更新后若新增了声明权限：插件保持停用，直接弹同一确认弹窗。
@@ -1440,6 +1444,7 @@ export function PluginsSettings() {
     void queryClient.invalidateQueries({ queryKey: SYNC_ADD_POLICY_QUERY_KEY });
     void queryClient.invalidateQueries({ queryKey: PLUGIN_CATALOG_QUERY_KEY });
     void refreshPluginAreas();
+    invalidateEntryCardDecorations();
   }, []);
 
   const setEnabled = useCallback(
@@ -1537,6 +1542,7 @@ export function PluginsSettings() {
       void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
       // 与启停同一套口径：卸载后区域贡献也要立刻从各挂点消失。
       void refreshPluginAreas();
+      invalidateEntryCardDecorations();
       setPendingUninstall(null);
       // 卸载后必须重拉市场：发现页那份清单还带着「已安装」，不重拉得手动搜索才更新。
       await refreshMarket().catch((e: unknown) => {

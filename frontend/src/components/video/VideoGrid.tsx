@@ -16,6 +16,7 @@ import {
 } from "@/hooks/useEntries";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useFolders } from "@/hooks/useFolders";
+import { getEntryCardDecorationState } from "@/plugins/entry-card-decorations";
 import {
   selectionToParams,
   isStarredSelection,
@@ -204,19 +205,9 @@ export function VideoGrid({
   const { resolveFor: resolveScrollRead, timingFor: scrollReadTimingFor } =
     useReadDecisionSetting();
   const scrollReadEnabled = resolveScrollRead(contentType);
-  const r18Protection = useUISettingKey("r18Protection");
-  const r18ProtectedFeedIds = useMemo(
-    () =>
-      new Set(
-        (r18Protection ? feeds.filter((feed) => feed.isR18) : []).map(
-          (feed) => feed.id,
-        ),
-      ),
-    [feeds, r18Protection],
-  );
   const shouldSkipScrollRead = useCallback(
-    (entry: Entry) => r18ProtectedFeedIds.has(entry.feedId),
-    [r18ProtectedFeedIds],
+    (entry: Entry) => getEntryCardDecorationState(entry.id) !== "clear",
+    [],
   );
   const { endPaddingHeight: scrollReadEndPaddingHeight } = useScrollMarkRead({
     surface: scrollSurface,

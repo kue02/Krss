@@ -129,21 +129,18 @@ afterEach(() => {
 });
 
 describe("FolderOverridesDialog", () => {
-  it("桌面双栏分区：AI 设置默认三行，切到阅读与网络显示正文/R18/代理", () => {
+  it("桌面双栏分区：AI 设置默认三行，切到阅读与网络显示正文/代理", () => {
     renderDialog();
     expect(screen.getByText("feeds.folder_overrides_menu")).toBeTruthy();
     expect(screen.getByText("feeds.auto_translate")).toBeTruthy();
     expect(screen.getByText("feeds.auto_summary")).toBeTruthy();
     expect(screen.getByText("feeds.quality_auto_score")).toBeTruthy();
-    expect(screen.queryByText("feeds.r18_content")).toBeNull();
     expect(mockT).toHaveBeenCalledWith("feeds.folder_overrides_feed_count", {
       count: 2,
     });
 
     goToSection("feeds.folder_overrides_section_reading_network");
     expect(screen.getByText("feeds.reader_mode")).toBeTruthy();
-    expect(screen.getByText("feeds.r18_content")).toBeTruthy();
-    expect(screen.getByText("feeds.r18_content_description")).toBeTruthy();
     expect(screen.getByText("proxy.override_label")).toBeTruthy();
     expect(screen.queryByText("feeds.auto_translate")).toBeNull();
   });
@@ -243,7 +240,6 @@ describe("FolderOverridesDialog", () => {
         autoSummary: undefined,
         qualityAutoScore: undefined,
         articleMode: undefined,
-        isR18: undefined,
         proxyMode: "proxy",
       });
     });
@@ -287,7 +283,6 @@ describe("FolderOverridesDialog", () => {
         autoSummary: undefined,
         qualityAutoScore: undefined,
         articleMode: "site",
-        isR18: undefined,
         proxyMode: undefined,
       });
     });
@@ -322,7 +317,7 @@ describe("FolderOverridesDialog", () => {
     expect(customDiff.textContent).toContain("feeds.off");
   });
 
-  it("六项组合 payload：确认后才提交，feedIds 只带实际变化的订阅（跳过已相同项）", async () => {
+  it("多字段组合 payload：确认后才提交，feedIds 只带实际变化的订阅（跳过已相同项）", async () => {
     const onOpenChange = vi.fn();
     const feeds = [
       feed({ id: "f1", title: "默认订阅" }),
@@ -334,7 +329,6 @@ describe("FolderOverridesDialog", () => {
         autoSummary: true,
         qualityAutoScore: true,
         articleMode: "rss",
-        isR18: true,
         proxyMode: "proxy",
       }),
       // 所有被选字段都与目标一致
@@ -345,7 +339,6 @@ describe("FolderOverridesDialog", () => {
         autoSummary: null,
         qualityAutoScore: true,
         articleMode: "rss",
-        isR18: true,
         proxyMode: "proxy",
       }),
     ];
@@ -356,7 +349,6 @@ describe("FolderOverridesDialog", () => {
     clickOptionInRow("feeds.quality_auto_score", "feeds.on");
     goToSection("feeds.folder_overrides_section_reading_network");
     clickOptionInRow("feeds.reader_mode", "feeds.reader_mode_off");
-    clickOptionInRow("feeds.r18_content", "feeds.on");
     clickOptionInRow("proxy.override_label", "proxy.use_proxy");
     await openConfirm();
 
@@ -383,7 +375,6 @@ describe("FolderOverridesDialog", () => {
         autoSummary: null,
         qualityAutoScore: true,
         articleMode: "rss",
-        isR18: true,
         proxyMode: "proxy",
       });
     });
@@ -394,7 +385,6 @@ describe("FolderOverridesDialog", () => {
     clickOptionInRow("feeds.auto_translate", "feeds.on");
     goToSection("feeds.folder_overrides_section_reading_network");
     clickOptionInRow("feeds.reader_mode", "feeds.reader_mode_on");
-    clickOptionInRow("feeds.r18_content", "feeds.on");
     clickOptionInRow("proxy.override_label", "proxy.direct");
 
     goToSection("feeds.edit_section_ai");
@@ -420,7 +410,6 @@ describe("FolderOverridesDialog", () => {
         autoSummary: undefined,
         qualityAutoScore: undefined,
         articleMode: "reader",
-        isR18: true,
         proxyMode: "direct",
       });
     });
@@ -479,7 +468,6 @@ describe("FolderOverridesDialog", () => {
     const { rerender } = renderDialog(defaultFeeds, onOpenChange);
     clickOptionInRow("feeds.auto_translate", "feeds.on");
     goToSection("feeds.folder_overrides_section_reading_network");
-    clickOptionInRow("feeds.r18_content", "feeds.on");
 
     rerender(
       <FolderOverridesDialog
@@ -863,7 +851,6 @@ describe("FolderOverridesDialog", () => {
           autoSummary: undefined,
           qualityAutoScore: undefined,
           articleMode: undefined,
-          isR18: undefined,
           proxyMode: undefined,
           pluginUpdates: [
             {
@@ -921,7 +908,6 @@ describe("FolderOverridesDialog", () => {
           autoSummary: undefined,
           qualityAutoScore: undefined,
           articleMode: undefined,
-          isR18: undefined,
           proxyMode: undefined,
           pluginUpdates: [
             {
@@ -967,7 +953,6 @@ describe("FolderOverridesDialog", () => {
           autoSummary: undefined,
           qualityAutoScore: undefined,
           articleMode: undefined,
-          isR18: undefined,
           proxyMode: undefined,
           pluginUpdates: [
             {
@@ -1040,7 +1025,6 @@ describe("FolderOverridesDialog", () => {
           autoSummary: undefined,
           qualityAutoScore: undefined,
           articleMode: undefined,
-          isR18: undefined,
           proxyMode: undefined,
           pluginUpdates: [
             {

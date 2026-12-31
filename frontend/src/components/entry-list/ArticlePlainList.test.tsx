@@ -5,8 +5,13 @@ import { translationActions } from "@/stores/translation-store";
 import { ArticlePlainListRow } from "./ArticlePlainList";
 import type { Entry, Feed } from "@/types/api";
 
-const r18State = vi.hoisted(() => ({ value: false }));
-vi.mock("@/hooks/useIsR18", () => ({ useIsR18: () => r18State.value }));
+const decorState = vi.hoisted(() => ({ value: "clear" as "clear" | "blur" }));
+vi.mock("@/plugins/entry-card-decorations", () => ({
+  useEntryCardDecoration: () => decorState.value,
+  getEntryCardDecorationState: () => decorState.value,
+  invalidateEntryCardDecorations: vi.fn(),
+  resetEntryCardDecorations: vi.fn(),
+}));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -65,7 +70,7 @@ function makeFeed(overrides: Partial<Feed>): Feed {
 
 describe("ArticlePlainListRow（文章「Inoreader列表」= inoreader）", () => {
   beforeEach(() => {
-    r18State.value = false;
+    decorState.value = "clear";
   });
 
   it("移动端长按行根按钮打开操作面板（不再因根是 button 而失效）", () => {
@@ -242,16 +247,15 @@ describe("ArticlePlainListRow（文章「Inoreader列表」= inoreader）", () =
     expect(screen.getByText("automation.exception_entry")).toBeTruthy();
   });
 
-  it("R18 订阅命中时整卡模糊且不显示文字标识", () => {
-    r18State.value = true;
+  it("命中卡片装饰时整卡模糊且不显示文字标识", () => {
+    decorState.value = "blur";
     const { container } = render(
       <ArticlePlainListRow
-        entry={makeEntry({ id: "r18-1", title: "R18 标题" })}
+        entry={makeEntry({ id: "blur-1", title: "隐藏标题" })}
         feed={makeFeed({})}
       />,
     );
-    expect(container.querySelector('[style*="blur(20px)"]')).not.toBeNull();
-    expect(screen.queryByText("entry.r18_badge")).toBeNull();
+    expect(container.querySelector("[data-entry-card-blur]")).not.toBeNull();
   });
 });
 
@@ -264,7 +268,7 @@ describe("ArticlePlainListRow 译文标题", () => {
   const ID = "tr-e1";
 
   beforeEach(() => {
-    r18State.value = false;
+    decorState.value = "clear";
   });
 
   afterEach(() => {
