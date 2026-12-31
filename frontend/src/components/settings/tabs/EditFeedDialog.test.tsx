@@ -215,6 +215,21 @@ vi.mock("@/plugins/AreaHost", () => ({
     </div>
   ),
 }));
+vi.mock("@/plugins/DeclarativePanel", () => ({
+  PluginDeclarativePanel: (props: {
+    plugin: string;
+    loadAction: string;
+    surface: string;
+    selection?: Record<string, unknown>;
+  }) => (
+    <div
+      data-testid={`mock-declarative-panel-${props.loadAction}`}
+      data-plugin={props.plugin}
+      data-surface={props.surface}
+      data-selection={JSON.stringify(props.selection ?? {})}
+    />
+  ),
+}));
 vi.mock("@/plugins/SandboxFrame", () => ({
   SandboxFrame: (props: {
     pluginId: string;
@@ -1352,6 +1367,36 @@ describe("EditFeedDialog（三期：即时保存 / 层级文件夹 / 来自插�
     expect(within(empty).getByText("feeds.edit_plugins_empty_title")).toBeTruthy();
     expect(within(empty).getByText("feeds.edit_plugins_empty_desc")).toBeTruthy();
     expect(screen.queryByText("only-action")).toBeNull();
+  });
+
+  it("来自插件：feed.edit 声明式面板按插件分组渲染，传入单订阅 feedIds", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      buildPluginMeta({ id: "r18guard", name: "R18 保护" }),
+    ]);
+    mocks.surfaceContribs.current = [
+      {
+        plugin: "r18guard",
+        id: "feed-panel",
+        surface: "feed.edit",
+        action: "feedPanel",
+        label: "标为 R18",
+        panel: true,
+        selection: "single",
+      },
+    ];
+    renderDialog(buildFeed({ id: "feed-1", title: "当前订阅" }));
+    goToSection("feeds.edit_section_plugins");
+    await waitFor(() => expect(screen.getByText("R18 保护")).toBeTruthy());
+    const section = document.querySelector<HTMLElement>(
+      'section[data-plugin-id="r18guard"]',
+    );
+    expect(section).not.toBeNull();
+    const panel = within(section!).getByTestId("feed-plugin-panel-feed-panel");
+    const declarative = within(panel).getByTestId("mock-declarative-panel-feedPanel");
+    expect(declarative.getAttribute("data-plugin")).toBe("r18guard");
+    expect(declarative.getAttribute("data-surface")).toBe("feed.edit");
+    expect(declarative.getAttribute("data-selection")).toBe('{"feedIds":["feed-1"]}');
+    expect(screen.queryByTestId("mock-sandbox-r18guard")).toBeNull();
   });
 
   it("来自插件：按 pluginId 合并统一 area 与沙箱 page，order/id 排序、selection feedIds、feed 上下文、折叠展开", async () => {

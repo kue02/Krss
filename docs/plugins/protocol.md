@@ -405,7 +405,7 @@ PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manif
 - 每条 `label` + `url` 由宿主渲染成只读输入框 + 复制按钮（`copyToClipboard`，带已复制反馈）；`open: true` 时仅在 URL 是绝对 `http://` / `https://` 才额外显示打开按钮（`window.open(..., "_blank", "noopener,noreferrer")`）。
 - URL 白名单：仅 `http://` / `https://` 或宿主相对路径（单 `/` 开头，禁止 `//host`、`\`、控制字符、超长），不合法时整份 `linkResult` 判非法、宿主回落通用结果提示。
 
-**`kind: "panel"`**：设置卡片内嵌的 host 渲染面板，需配合 `settings.section` 贡献项声明 `"panel": true` + `"action"`（`panel` 与 `page` 互斥，且只有 `settings.section` 接受 `panel`）；宿主在授权区下方的插件设置卡片里直接渲染（无 iframe、无独立滚动容器，整页只走设置抽屉一层滚动），按贡献 `order` 排序。`payload` 为 `PanelSpec`：
+**`kind: "panel"`**：宿主声明式内嵌面板，需配合 `settings.section`、`feed.edit` 或 `folder.edit` 贡献项声明 `"panel": true` + `"action"`（`panel` 与 `page` 互斥；`folder.edit` 只接受 `panel`）；在设置卡片 / 订阅编辑 / 文件夹编辑的「来自插件」区里由宿主直接渲染 HeroUI 原生控件（无 iframe；设置页整页只走设置抽屉一层滚动），按贡献 `order` 排序；面板动作结果可带 `refresh: ["decorations"]` 通知宿主失效条目装饰缓存。`payload` 为 `PanelSpec`：
 
 ```json
 {

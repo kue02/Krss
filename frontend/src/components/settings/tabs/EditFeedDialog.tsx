@@ -51,6 +51,7 @@ import { AreaEntry } from "@/plugins/AreaHost";
 import { fitsAreaSelection } from "@/plugins/area-selection";
 import { matchesPanel, normalizeMatch } from "@/plugins/panelSpec";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
+import { PluginDeclarativePanel } from "@/plugins/DeclarativePanel";
 import { PluginIcon } from "@/plugins/icons";
 import { isPluginIconName } from "@/plugins/icon-names";
 import { fetchPlugins } from "@/plugins/api";
@@ -60,6 +61,7 @@ import type { AreaContribution } from "@/plugins/areas";
 import type {
   PluginContribution,
   PluginMeta,
+  PluginSelection,
   SyncFeedField,
 } from "@/plugins/types";
 import { SyncFeedFieldControl } from "@/components/settings/SyncFeedFieldControl";
@@ -570,6 +572,10 @@ export function EditFeedDialog({
   const feedIdForPlugins = feed?.id == null ? "" : String(feed.id);
   const feedUrlForPlugins = feed?.url;
   const feedTypeForPlugins = feed?.type;
+  const feedPluginSelection = useMemo<PluginSelection>(
+    () => ({ feedIds: feedIdForPlugins ? [feedIdForPlugins] : [] }),
+    [feedIdForPlugins],
+  );
 
   // 来自插件：把统一 area 贡献与旧轨自定义页面贡献按 pluginId 合并成同一个插件分组，组内按 order/id 排序
   const pluginGroups = useMemo(() => {
@@ -605,7 +611,9 @@ export function EditFeedDialog({
       ensure(contribution.plugin).areas.push(contribution);
     }
     for (const contribution of surfaceFeedEditContributions) {
-      if (!contribution.plugin || !contribution.page || !panelEntry) continue;
+      if (!contribution.plugin || !panelEntry) continue;
+      if (!contribution.page && !contribution.panel) continue;
+      if (contribution.panel && !contribution.action) continue;
       if (
         !matchesPanel(
           normalizeMatch(contribution.matchSpec ?? contribution.match),
@@ -2336,13 +2344,29 @@ export function EditFeedDialog({
                         >
                           <AreaEntry
                             contribution={contribution}
-                            selection={{ feedIds: [String(feed?.id ?? "")] }}
+                            selection={feedPluginSelection}
                             variant={rawVariant === "block" ? "block" : "settings"}
                           />
                         </div>
                       );
                     }
                     const contribution = entry.contribution;
+                    if (contribution.panel) {
+                      return (
+                        <div
+                          key={`panel-${contribution.id}`}
+                          className="px-3.5 py-3 md:px-4"
+                          data-testid={`feed-plugin-panel-${contribution.id}`}
+                        >
+                          <PluginDeclarativePanel
+                            plugin={group.pluginId}
+                            loadAction={contribution.action}
+                            surface="feed.edit"
+                            selection={feedPluginSelection}
+                          />
+                        </div>
+                      );
+                    }
                     const sandboxTitle =
                       contribution.label ||
                       t("feeds.edit_plugins_custom_title", {

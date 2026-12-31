@@ -20,12 +20,13 @@
 | `app.command` | 设置 → 插件（已安装）页顶部「插件命令」区 |
 | `view.toolbar` | 条目列表工具栏 |
 | `entry.detail.footer` | 条目详情页底部富面板（沙箱 iframe，不是按钮） |
-| `feed.edit` | 订阅编辑弹窗富面板（沙箱 iframe，不是按钮） |
+| `feed.edit` | 订阅编辑弹窗「来自插件」面板（宿主声明式 `panel` 或沙箱 iframe，不是按钮；无 page/panel 的动作贡献被丢弃） |
+| `folder.edit` | 文件夹编辑弹窗「来自插件」面板（仅宿主声明式 `panel: true` + `action`，无 page） |
 | `add-feed.source` | 添加订阅源页面的插件来源入口（动作按钮 / 声明式 Modal / 沙箱面板；无条目上下文，`selection` 传空） |
 | `reader.sidebar` | 文章阅读器正文栏侧边区块（动作入口 / 沙箱面板，位于评论面板之上） |
 | `entry.detail.sidebar` | 条目详情页侧边区块（动作入口 / 沙箱面板，与 `entry.detail.footer` 并存、位于其上） |
 
-除富面板挂点外，其余挂点是「按钮 / 菜单项」，点下去走 `action` → `Invoke`；其中 `settings.section` 也可声明为**富面板**或**宿主声明式面板**（见下）。`entry.detail.footer` / `feed.edit` / `reader.sidebar` / `entry.detail.sidebar` / `add-feed.source` 可承载**富面板**：贡献带 `page` 指向插件自带的 HTML，宿主渲染成 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` 的 iframe；这些挂点上不带 `page` 的动作类贡献仍渲染为按钮入口。`page` 只允许出现在 `entry.detail.footer`、`settings.section`、`feed.edit`、`add-feed.source`、`reader.sidebar`、`entry.detail.sidebar`，塞进别的挂点（或 `feed.edit` 上不带 `page` 的动作类贡献）会被宿主丢弃并留一条 warn。`page` 富面板还要求插件声明 `ui:custom` 权限；`settings.section` 的宿主声明式面板（`"panel": true` + `action`）不需要 `ui:custom`，不加载 iframe，由宿主用 HeroUI 原生控件直接渲染。
+除富面板挂点外，其余挂点是「按钮 / 菜单项」，点下去走 `action` → `Invoke`；其中 `settings.section` 也可声明为**富面板**或**宿主声明式面板**（见下）。`entry.detail.footer` / `settings.section` / `feed.edit` / `reader.sidebar` / `entry.detail.sidebar` / `add-feed.source` 可承载**富面板**：贡献带 `page` 指向插件自带的 HTML，宿主渲染成 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` 的 iframe；这些挂点上不带 `page` 的动作类贡献仍渲染为按钮入口（`feed.edit` / `folder.edit` 例外：只接受面板，不带 page/panel 的贡献会被丢弃）。`page` 只允许出现在 `entry.detail.footer`、`settings.section`、`feed.edit`、`add-feed.source`、`reader.sidebar`、`entry.detail.sidebar`，塞进别的挂点会被宿主丢弃并留一条 warn。`page` 富面板还要求插件声明 `ui:custom` 权限；宿主声明式面板（`"panel": true` + `action`）不需要 `ui:custom`，不加载 iframe，由宿主用 HeroUI 原生控件直接渲染，可用于 `settings.section`、`feed.edit` 与 `folder.edit`（`folder.edit` 只接受声明式面板）。
 
 全部挂点前端都已接上渲染：
 
@@ -34,7 +35,8 @@
 - `app.command` → 「设置 → 插件 · 已安装」页顶部的「插件命令」区（应用级命令，无需选中对象）。
 - `view.toolbar` → 条目列表工具栏，接在宿主按钮之后（应用级动作，`selection` 传空）。
 - `entry.detail.footer` → 条目详情页底部富面板。
-- `feed.edit` → 订阅编辑弹窗内的富面板（`SandboxFrame`，`host:init` 带当前订阅上下文 `feed`）。
+- `feed.edit` → 订阅编辑弹窗「来自插件」页签：按插件分组渲染宿主声明式面板（`PluginDeclarativePanel`，`selection = { feedIds }`，动作结果带 `refresh: ["decorations"]` 时宿主失效条目装饰缓存并重拉面板）或沙箱页（`SandboxFrame`，`host:init` 带当前订阅上下文 `feed`）。
+- `folder.edit` → 文件夹编辑弹窗「来自插件」页签：按插件分组渲染宿主声明式面板（`PluginDeclarativePanel`，`selection = { folderId }`；未传 `folderId` 时不渲染），与同一插件的同步源字段合并为一张卡。
 - `add-feed.source` → 添加订阅源页面（`FeedUrlForm` 之后）的插件来源入口：动作按钮走 `PluginSlot`，沙箱面板走 `PluginPanel`；无条目 / 订阅上下文，`selection` 传空。
 - `reader.sidebar` → 文章阅读器正文栏侧边区块（`EntryContentBody` 内，评论面板之上；动作入口与沙箱面板，无贡献时整块不占位）。
 - `entry.detail.sidebar` → 视频 / 播客 / 收藏条目详情页侧边区块（`entry.detail.footer` 之上，与评论插件并存；动作入口与沙箱面板，无贡献时整块不占位）。
@@ -73,13 +75,13 @@
 | `selection` | `none` / `single` / `multi`，缺省 `none` |
 | `refresh` | 调用成功后前端失效哪些缓存 |
 | `page` | 富面板的 HTML 入口（相对 `/api/plugins/<id>/ui/`），只能配 `entry.detail.footer`、`settings.section`、`feed.edit`、`add-feed.source`、`reader.sidebar`、`entry.detail.sidebar` |
-| `panel` | 布尔值，仅 `settings.section`：声明为宿主声明式内嵌面板（配合 `action`，与 `page` 互斥、且不能带 `op`）；宿主调 `action` 取 `kind: "panel"` 的 `PanelSpec` 渲染 `form` / `linkList` / `info` / `tabs` 分段，不用 `ui:custom`、不渲染 iframe |
+| `panel` | 布尔值，可用于 `settings.section`、`feed.edit`、`folder.edit`：声明为宿主声明式内嵌面板（配合 `action`，与 `page` 互斥、且不能带 `op`；`folder.edit` 必填）；宿主调 `action` 取 `kind: "panel"` 的 `PanelSpec` 渲染 `form` / `linkList` / `info` / `tabs` 分段，不用 `ui:custom`、不渲染 iframe |
 | `order` | 可选排序；同一挂点内按升序排列（`settings.section` 的富面板用它定先后） |
 | `height` | 可选，仅 `settings.section` 富面板：建议 iframe 高度（px）；宿主收敛到 240–720，缺省 420 |
 | `match` | 主机后缀匹配（如 `bilibili.com`，可用逗号写多个 `youtube.com,youtu.be`）；前端取当前条目 URL 的 hostname，等于后缀或以 `.`+后缀结尾才命中（`evil-bilibili.com` 不算）；空 = 不限制。只对富面板有意义 |
 | `matchSpec` | 对象匹配谓词 `{types?, feedIds?, hosts?}`（与 `match` 二选一；`matchSpec` 优先）。三个维度同时满足才命中，空维度不限：`types` 内容类型白名单（article/picture/notification/social/video），`feedIds` 订阅源白名单，`hosts` 主机后缀白名单。旧字符串 `match` 仍被归一为 `{hosts: […]}` |
 
-`plugin` 与 `permissions` 两个字段由宿主注入，插件不要填。宿主丢弃贡献项时会打一条 warn 日志（`reason` 说明是未知 surface、空 id、富面板塞进按钮挂点、没声明 `ui:custom`、`panel` 挂到非 `settings.section` 或同时带 `page`/`op`/缺 `action`、普通挂点缺 `action`，还是同 surface 内 id 重复）。
+`plugin` 与 `permissions` 两个字段由宿主注入，插件不要填。宿主丢弃贡献项时会打一条 warn 日志（`reason` 说明是未知 surface、空 id、富面板塞进按钮挂点、没声明 `ui:custom`、`panel` 挂到不支持的挂点或同时带 `page`/`op`/缺 `action`、`folder.edit` 未用 `panel`、`feed.edit` 既无 `page` 也无 `panel`、普通挂点缺 `action`，还是同 surface 内 id 重复）。
 
 ### 宿主声明式 UI（不写 HTML 的首选路径）
 

@@ -1540,6 +1540,7 @@ function SidebarImpl({
         onOpenChange={(open) => {
           if (!open) setBulkOverridesFolderId(null);
         }}
+        folderId={bulkOverridesFolderId}
         folderName={
           allFolders.find((item) => item.id === bulkOverridesFolderId)?.name
         }

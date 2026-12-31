@@ -10,17 +10,23 @@ import {
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { Feed } from "@/types/api";
-import type { PluginMeta } from "@/plugins/types";
+import type { PluginContribution, PluginMeta } from "@/plugins/types";
 import { FolderOverridesDialog } from "./FolderOverridesDialog";
 
 // i18n 只做 key 透传，同时记录带参数的调用（用于断言摘要数量）
-const { mockMutateAsync, mockT, dialogContentProps, mockPluginsState } =
-  vi.hoisted(() => ({
-    mockMutateAsync: vi.fn(),
-    mockT: vi.fn((key: string, _params?: Record<string, unknown>) => key),
-    dialogContentProps: [] as Array<Record<string, unknown>>,
-    mockPluginsState: { current: [] as PluginMeta[] | undefined },
-  }));
+const {
+  mockMutateAsync,
+  mockT,
+  dialogContentProps,
+  mockPluginsState,
+  mockFolderPanelContribs,
+} = vi.hoisted(() => ({
+  mockMutateAsync: vi.fn(),
+  mockT: vi.fn((key: string, _params?: Record<string, unknown>) => key),
+  dialogContentProps: [] as Array<Record<string, unknown>>,
+  mockPluginsState: { current: [] as PluginMeta[] | undefined },
+  mockFolderPanelContribs: { current: [] as PluginContribution[] },
+}));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: mockT }),
@@ -44,6 +50,27 @@ vi.mock("@/plugins/usePluginCatalog", async (importOriginal) => {
     }),
   };
 });
+
+vi.mock("@/plugins/useContributions", () => ({
+  useContributions: (surface: string) =>
+    surface === "folder.edit" ? mockFolderPanelContribs.current : [],
+}));
+
+vi.mock("@/plugins/DeclarativePanel", () => ({
+  PluginDeclarativePanel: (props: {
+    plugin: string;
+    loadAction: string;
+    surface: string;
+    selection?: Record<string, unknown>;
+  }) => (
+    <div
+      data-testid={`mock-declarative-panel-${props.loadAction}`}
+      data-plugin={props.plugin}
+      data-surface={props.surface}
+      data-selection={JSON.stringify(props.selection ?? {})}
+    />
+  ),
+}));
 
 // FeedAvatar 只验证 iconPath 是否传下来
 vi.mock("@/components/ui/feed-avatar", () => ({
@@ -82,11 +109,16 @@ const defaultFeeds = [
   feed({ id: "f2", title: "订阅二", iconPath: "icon-two.png" }),
 ];
 
-function renderDialog(feeds: Feed[] = defaultFeeds, onOpenChange = vi.fn()) {
+function renderDialog(
+  feeds: Feed[] = defaultFeeds,
+  onOpenChange = vi.fn(),
+  folderId = "folder-1",
+) {
   return render(
     <FolderOverridesDialog
       open
       onOpenChange={onOpenChange}
+      folderId={folderId}
       folderName="技术"
       feeds={feeds}
     />,
@@ -122,6 +154,7 @@ beforeEach(() => {
   mockT.mockClear();
   dialogContentProps.length = 0;
   mockPluginsState.current = [];
+  mockFolderPanelContribs.current = [];
 });
 
 afterEach(() => {
@@ -738,6 +771,75 @@ describe("FolderOverridesDialog", () => {
         within(empty).getByText("feeds.folder_overrides_plugins_empty_desc"),
       ).toBeTruthy();
       expect(screen.queryByTestId("folder-overrides-plugins-pane")?.querySelector("svg")).not.toBeNull();
+    });
+
+    it("文件夹编辑弹窗「来自插件」渲染 folder.edit 声明式面板并传入 folderId", () => {
+      mockPluginsState.current = [
+        buildMinifluxMeta({
+          id: "r18guard",
+          name: "R18 保护",
+          description: "",
+          sync: undefined,
+        }),
+      ];
+      mockFolderPanelContribs.current = [
+        {
+          id: "folder-panel",
+          plugin: "r18guard",
+          surface: "folder.edit",
+          action: "folderPanel",
+          label: "文件夹 R18 保护",
+          panel: true,
+          selection: "none",
+          refresh: [],
+        },
+      ];
+      renderDialog(defaultFeeds, vi.fn(), "folder-9");
+      goToSection("feeds.edit_section_plugins");
+      const group = screen.getByTestId("folder-override-plugin-group-r18guard");
+      expect(within(group).getByText("R18 保护")).toBeTruthy();
+      const panel = within(group).getByTestId("mock-declarative-panel-folderPanel");
+      expect(panel.getAttribute("data-plugin")).toBe("r18guard");
+      expect(panel.getAttribute("data-surface")).toBe("folder.edit");
+      expect(panel.getAttribute("data-selection")).toBe('{"folderId":"folder-9"}');
+      // 纯面板插件分组不显示同步源订阅数徽标（只有同步源字段分组才带 feeds 计数）
+      expect(within(group).queryByText("feeds.folder_overrides_plugin_feed_count")).toBeNull();
+    });
+
+    it("同一插件的同步字段与 folder.edit 面板合并进同一张卡片；无 folderId 不渲染面板", () => {
+      mockPluginsState.current = [buildMinifluxMeta()];
+      mockFolderPanelContribs.current = [
+        {
+          id: "folder-panel",
+          plugin: "miniflux",
+          surface: "folder.edit",
+          action: "folderPanel",
+          label: "",
+          panel: true,
+          selection: "none",
+          refresh: [],
+        },
+      ];
+      const { rerender } = renderDialog(
+        [pluginFeed({ id: "f1", title: "订阅一" })],
+        vi.fn(),
+        "folder-7",
+      );
+      goToSection("feeds.edit_section_plugins");
+      expect(screen.getAllByTestId("folder-override-plugin-group-miniflux")).toHaveLength(1);
+      expect(screen.getByTestId("mock-declarative-panel-folderPanel").getAttribute("data-selection"))
+        .toBe('{"folderId":"folder-7"}');
+      expect(within(rowOf("采集规则")).getByRole("button", { name: "feeds.bulk_keep_unchanged" })).toBeTruthy();
+
+      rerender(
+        <FolderOverridesDialog
+          open
+          onOpenChange={vi.fn()}
+          folderName="技术"
+          feeds={[pluginFeed({ id: "f1", title: "订阅一" })]}
+        />,
+      );
+      expect(screen.queryByTestId("mock-declarative-panel-folderPanel")).toBeNull();
     });
 
     it("按插件分组渲染 contexts 含 edit 的字段与 help；不渲染 create-only 字段", () => {

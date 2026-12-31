@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   fetchPluginAreas: vi.fn(),
   showToast: vi.fn(),
   copyToClipboard: vi.fn(),
+  invalidateEntryCardDecorations: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -22,6 +23,10 @@ vi.mock("react-i18next", () => ({
 vi.mock("@/stores/toast-store", () => ({
   showToast: mocks.showToast,
   copyToClipboard: mocks.copyToClipboard,
+}));
+
+vi.mock("./entry-card-decorations", () => ({
+  invalidateEntryCardDecorations: mocks.invalidateEntryCardDecorations,
 }));
 
 vi.mock("./api", async (importOriginal) => ({
@@ -141,6 +146,7 @@ beforeEach(() => {
   mocks.fetchPluginAreas.mockReset().mockResolvedValue({ areas: [], dictionaries: {}, capabilities: [] });
   mocks.showToast.mockReset();
   mocks.copyToClipboard.mockReset().mockResolvedValue(true);
+  mocks.invalidateEntryCardDecorations.mockReset();
   resetPluginAreas();
 });
 
@@ -528,6 +534,64 @@ describe("PluginDeclarativePanel · info 分节", () => {
     expect(mocks.showToast).toHaveBeenCalledWith("设置已保存");
     const after = screen.getByRole("switch", { name: "启用 Google Reader API" }) as HTMLInputElement;
     expect(after.checked).toBe(false);
+  });
+
+  it("面板开关动作返回 refresh:decorations 时失效条目装饰仓，并按结果重拉面板", async () => {
+    let marked = false;
+    const specWith = (checked: boolean) => ({
+      sections: [
+        {
+          type: "info",
+          groups: [
+            {
+              key: "r18-feed",
+              title: "标为 R18",
+              toggle: {
+                key: "marked",
+                label: "R18 保护",
+                checked,
+                action: { action: "feedPanel" },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    mocks.invokePluginAction.mockImplementation(
+      async (_plugin: string, _action: string, input: { params?: Record<string, unknown> }) => {
+        if (input.params && "marked" in input.params) {
+          marked = Boolean(input.params.marked);
+          return { kind: "toast", message: "已将该订阅标记为 R18", refresh: ["decorations"] };
+        }
+        return { kind: "panel", payload: specWith(marked) };
+      },
+    );
+    render(
+      <PluginDeclarativePanel
+        plugin="r18guard"
+        loadAction="feedPanel"
+        surface="feed.edit"
+        selection={{ feedIds: ["3"] }}
+      />,
+    );
+    const sw = (await screen.findByRole("switch", { name: "R18 保护" })) as HTMLInputElement;
+    expect(sw.checked).toBe(false);
+    fireEvent.click(sw);
+    await waitFor(() => expect(mocks.invalidateEntryCardDecorations).toHaveBeenCalledTimes(1));
+    expect(mocks.invokePluginAction).toHaveBeenCalledWith(
+      "r18guard",
+      "feedPanel",
+      expect.objectContaining({
+        surface: "feed.edit",
+        selection: { feedIds: ["3"] },
+        params: { marked: true },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("switch", { name: "R18 保护" }) as HTMLInputElement).checked,
+      ).toBe(true),
+    );
   });
 
   it("分组动作失败后收起确认条并显示行内错误", async () => {
