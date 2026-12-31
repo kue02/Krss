@@ -57,6 +57,7 @@ var capabilityWords = map[string]bool{
 	PermissionMCPTool:          true,
 	PermissionSearchProvider:   true,
 	PermissionCommentsProvider: true,
+	PermissionEntryCardDecorate: true,
 }
 
 // IsCapabilityWord 该词是不是一个「按 key 派发」的能力词。

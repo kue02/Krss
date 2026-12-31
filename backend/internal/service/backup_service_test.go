@@ -52,8 +52,8 @@ func TestBackupService_RoundTrip(t *testing.T) {
 	_, err = srcFeeds.Update(ctx, socialFeed)
 	require.NoError(t, err)
 
-	// 根级图片订阅（R18：验证备份导出/导入保留该标记）
-	_, err = srcFeeds.Create(ctx, model.Feed{Title: "Pics", URL: "https://pics.example.com/rss", Type: "picture", SourceType: model.FeedSourceRSS, IsR18: true})
+	// 根级图片订阅（迁移 43 的 is_r18 列已不再由后端读写；这里仅作类型样例）
+	_, err = srcFeeds.Create(ctx, model.Feed{Title: "Pics", URL: "https://pics.example.com/rss", Type: "picture", SourceType: model.FeedSourceRSS})
 	require.NoError(t, err)
 
 	// 父文件夹里的 MCP 订阅（带 mcp_config）
@@ -101,15 +101,6 @@ func TestBackupService_RoundTrip(t *testing.T) {
 	require.Empty(t, exportedSocial.ProxyConfig.Password, "备份不落代理密码")
 	require.NotNil(t, exportedSocial.ArticleMode)
 	require.Equal(t, model.ArticleModeSite, *exportedSocial.ArticleMode, "导出保留正文打开方式三态")
-
-	// R18 标记随导出保留
-	var exportedPics service.BackupFeed
-	for _, f := range doc.Feeds {
-		if f.URL == "https://pics.example.com/rss" {
-			exportedPics = f
-		}
-	}
-	require.True(t, exportedPics.IsR18, "导出保留 R18 标记")
 
 	// ---- 导入到空库 ----
 	dstDB := testutil.NewTestDB(t)
@@ -166,7 +157,6 @@ func TestBackupService_RoundTrip(t *testing.T) {
 
 	pics := byURL["https://pics.example.com/rss"]
 	require.Equal(t, "picture", pics.Type)
-	require.True(t, pics.IsR18, "导入保留 R18 标记")
 
 	mcp := byURL["mcp://mcp.example.com/sse"]
 	require.Equal(t, model.FeedSourceMCP, mcp.SourceType)
@@ -223,6 +213,31 @@ func TestBackupService_Import_InvalidFormat(t *testing.T) {
 
 	_, err = svc.Import(ctx, bytes.NewReader([]byte(`not json`)))
 	require.ErrorIs(t, err, service.ErrInvalid)
+}
+
+// TestBackupService_Import_LegacyIsR18Ignored 旧备份里携带 isR18 字段时，后端结构体已无该字段，
+// json 反序列化自动忽略，导入照常成功且不报错。
+func TestBackupService_Import_LegacyIsR18Ignored(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.NewTestDB(t)
+	svc := service.NewBackupService(
+		repository.NewFolderRepository(db),
+		repository.NewFeedRepository(db),
+		repository.NewSettingsRepository(db),
+		repository.NewPluginRepository(db),
+		repository.NewMCPServerRepository(db),
+	)
+
+	payload := `{"format":"krss-backup","version":1,"feeds":[{"url":"https://legacy.example.com/rss","title":"Legacy","type":"picture","sourceType":"rss","isR18":true}],"sections":["subscriptions"]}`
+	result, err := svc.Import(ctx, bytes.NewReader([]byte(payload)))
+	require.NoError(t, err)
+	require.Equal(t, 1, result.FeedsCreated)
+
+	feeds := repository.NewFeedRepository(db)
+	list, err := feeds.List(ctx, nil)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.Equal(t, "https://legacy.example.com/rss", list[0].URL)
 }
 
 // TestBackupService_Export_SensitiveAndNeverKeys 断言默认导出不含敏感凭证与永不出导键，

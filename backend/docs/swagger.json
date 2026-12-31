@@ -867,6 +867,41 @@
                 }
             }
         },
+        "/api/entries/card-decorations": {
+            "get": {
+                "description": "按 ids 批量询问各启用且已授权的 entry.card.decorate 插件；单个插件 2s 超时，\n出错/超时/报文坏/未知 kind 一律跳过，返回的永远只是能画的那些。空 ids 返回空集合。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "批量条目卡片装饰（整卡模糊等）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "逗号分隔的条目 id（≤200，超出由宿主截断）",
+                        "name": "ids",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.entryCardDecorationsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/entries/search": {
             "get": {
                 "description": "Search entries by keyword with pagination, scope filters and relevance snippets (search_text based)",
@@ -1154,7 +1189,7 @@
         },
         "/api/feeds/{id}/ai": {
             "patch": {
-                "description": "Per-feed override for auto translate / auto summary / article mode / quality score / R18 (omitted = keep, null = follow global)",
+                "description": "Per-feed override for auto translate / auto summary / article mode / quality score (omitted = keep, null = follow global)",
                 "consumes": [
                     "application/json"
                 ],
@@ -9006,10 +9041,6 @@
                 "folderId": {
                     "type": "string"
                 },
-                "isR18": {
-                    "description": "IsR18 可选：订阅级 R18 内容标记（迁移 43），缺省 false。",
-                    "type": "boolean"
-                },
                 "mcpConfig": {
                     "$ref": "#/definitions/internal_handler.mcpFeedConfigReq"
                 },
@@ -9135,6 +9166,17 @@
                 },
                 "intervalSeconds": {
                     "type": "integer"
+                }
+            }
+        },
+        "internal_handler.entryCardDecorationsResponse": {
+            "type": "object",
+            "properties": {
+                "decorations": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/plugin.EntryCardDecoration"
+                    }
                 }
             }
         },
@@ -9515,10 +9557,6 @@
                 },
                 "id": {
                     "type": "string"
-                },
-                "isR18": {
-                    "description": "IsR18 订阅级 R18 内容标记（迁移 43）。",
-                    "type": "boolean"
                 },
                 "lastModified": {
                     "type": "string"
@@ -11986,12 +12024,6 @@
                     }
                 },
                 "autoTranslate": {
-                    "type": "array",
-                    "items": {
-                        "type": "integer"
-                    }
-                },
-                "isR18": {
                     "type": "array",
                     "items": {
                         "type": "integer"
@@ -15182,6 +15214,14 @@
                     "items": {
                         "type": "integer"
                     }
+                }
+            }
+        },
+        "plugin.EntryCardDecoration": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string"
                 }
             }
         },
