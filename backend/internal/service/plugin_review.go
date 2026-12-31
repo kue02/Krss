@@ -264,14 +264,21 @@ func (s *pluginService) loadReviewed(ctx context.Context) reviewedList {
 		if s.reviewedInflight != nil {
 			wait := s.reviewedInflight
 			s.reviewedMu.Unlock()
-			<-wait
-			continue
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				// 等的人自己取消了就立刻返回（失败的临时结果），不陪着等完。
+				return reviewedList{failed: true}
+			}
 		}
 		done := make(chan struct{})
 		s.reviewedInflight = done
 		s.reviewedMu.Unlock()
 
-		list := s.fetchReviewedList(ctx)
+		// leader 用不随调用方取消的 ctx（客户端断开不该让同时等待的其他请求拿到失败空清单）；
+		// 出网 client 自带 10s 超时兜底。
+		list := s.fetchReviewedList(context.WithoutCancel(ctx))
 
 		s.reviewedMu.Lock()
 		s.reviewedCache = &list

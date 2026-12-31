@@ -42,6 +42,10 @@ const marketCacheTTL = 5 * time.Minute
 // 而是 30 秒后允许再试一次（与审核清单失败短 TTL 同口径；成员 registry 失败刷新用 memberRegistryFailTTL）。
 const marketRefreshFailCooldown = 30 * time.Second
 
+// marketWaitRefreshTimeout 安装/更新定位等待后台刷新的上限：后台刷新含 topic 多仓探测，
+// 最坏可达数十秒；负向查找（目标不存在）最多等这么久就按旧清单返回，不拖到反代超时。
+const marketWaitRefreshTimeout = 25 * time.Second
+
 // DefaultPluginTopicAPI 用 GitHub topic 发现社区插件仓。命中仓库后读取其默认分支根目录的
 // registry.json（格式同官方仓），合并进市场清单，来源标 tier=community，可像官方插件一样安装/更新。
 const DefaultPluginTopicAPI = "https://api.github.com/search/repositories?q=topic:krss-plugin&per_page=50"
@@ -389,6 +393,8 @@ type memberRegistryCacheEntry struct {
 	// refreshFailed/refreshFailedAt 记录后台刷新失败（旧成功值保留），冷却 memberRegistryFailTTL 后再试。
 	refreshFailed   bool
 	refreshFailedAt time.Time
+	// gen 每次写入缓存（成功/失败冷缓存）自增，便于调用方判断调用 fetchMemberRegistry 期间缓存是否已更新。
+	gen uint64
 }
 
 // fetchMemberRegistry 拉取成员链接指向的 registry（复用 GitHub 镜像 / SSRF 守卫 / 4MB 上限 /
@@ -502,13 +508,21 @@ func (s *pluginService) fetchMemberRegistryRemote(ctx context.Context, baseURL s
 	return FetchPluginMarket(ctx, client, baseURL)
 }
 
+// memberRegistryVersion 返回某成员来源缓存的成功写入代次；调用前后对比可判断期间是否完成了刷新。
+func (s *pluginService) memberRegistryVersion(baseURL string) uint64 {
+	s.memberRegistryMu.Lock()
+	defer s.memberRegistryMu.Unlock()
+	return s.memberRegistryCache[baseURL].gen
+}
+
 func (s *pluginService) cacheMemberRegistry(baseURL string, items []MarketItem, err error, fail bool) {
 	s.memberRegistryMu.Lock()
 	if s.memberRegistryCache == nil {
 		s.memberRegistryCache = map[string]memberRegistryCacheEntry{}
 	}
+	s.memberRegistryGen++
 	s.memberRegistryCache[baseURL] = memberRegistryCacheEntry{
-		items: items, err: err, fetched: time.Now(), fail: fail,
+		items: items, err: err, fetched: time.Now(), fail: fail, gen: s.memberRegistryGen,
 	}
 	s.memberRegistryMu.Unlock()
 }
@@ -1927,7 +1941,10 @@ func (s *pluginService) locateMarketTarget(ctx context.Context, id, version, sou
 		if !marketHasTarget(items, id, version) {
 			retried := false
 			if s.market.isRefreshing() {
-				s.market.waitRefresh(ctx)
+				// 等待上限 marketWaitRefreshTimeout：负向查找不该被慢 topic 探测无限拖长。
+				waitCtx, cancel := context.WithTimeout(ctx, marketWaitRefreshTimeout)
+				s.market.waitRefresh(waitCtx)
+				cancel()
 				retried = true
 			} else if s.market.version() != marketGen {
 				retried = true
@@ -1949,15 +1966,27 @@ func (s *pluginService) locateMarketTarget(ctx context.Context, id, version, sou
 		}
 		return nil, ErrPluginMarketNotFound
 	}
+	memberGen := s.memberRegistryVersion(source)
 	items, err := s.fetchMemberRegistry(ctx, source)
 	if err != nil {
 		return nil, err
 	}
-	// 成员来源过期后返回的也是旧快照（后台刷新进行中）：找不到目标时等刷新结束重查一次。
-	if !memberRegistryHasTarget(items, id, version) && s.memberRegistryRefreshing(source) {
-		s.waitMemberRegistryRefresh(ctx, source)
-		if fresh, ferr := s.fetchMemberRegistry(ctx, source); ferr == nil {
-			items = fresh
+	// 成员来源过期后返回的也是旧快照（后台刷新进行中或刚完成）：找不到目标时等刷新结束/已完成后重查一次，
+	// 口径与市场分支一致（version 对比兜底「刷新恰好在检查前完成」的竞态）。
+	if !memberRegistryHasTarget(items, id, version) {
+		retried := false
+		if s.memberRegistryRefreshing(source) {
+			waitCtx, cancel := context.WithTimeout(ctx, marketWaitRefreshTimeout)
+			s.waitMemberRegistryRefresh(waitCtx, source)
+			cancel()
+			retried = true
+		} else if s.memberRegistryVersion(source) != memberGen {
+			retried = true
+		}
+		if retried {
+			if fresh, ferr := s.fetchMemberRegistry(ctx, source); ferr == nil {
+				items = fresh
+			}
 		}
 	}
 	var target *MarketItem

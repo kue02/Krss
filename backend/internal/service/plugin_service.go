@@ -144,6 +144,8 @@ type pluginService struct {
 	// memberRegistryMu 保护 memberRegistryCache：成员链接指向的来源 registry 解析缓存。
 	memberRegistryMu    sync.Mutex
 	memberRegistryCache map[string]memberRegistryCacheEntry
+	// memberRegistryGen 成员来源缓存成功写入的代次（受 memberRegistryMu 保护）。
+	memberRegistryGen uint64
 	// sites 站点共享凭证：显式 credentialSites 优先，否则从 network.hosts / credentialSiteFrom 推导。
 	// nil = 没装（该部署不返回站点凭证）。
 	sites SiteCredentialService

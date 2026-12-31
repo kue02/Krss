@@ -380,3 +380,242 @@ func TestMarket_ExpiredCacheReturnsFastWhileRefreshing(t *testing.T) {
 	}, 2*time.Second, 10*time.Millisecond, "后台刷新成功后应返回新清单")
 	require.Equal(t, int32(2), atomic.LoadInt32(&hits))
 }
+
+func newLocateTestService(t *testing.T, marketURL string, client *http.Client) *pluginService {
+	t.Helper()
+	db := testutil.NewTestDB(t)
+	return NewPluginService(
+		plugin.NewRegistry(),
+		repository.NewPluginRepository(db),
+		newReviewSettingsStub(),
+		WithPluginMarket(marketURL, client),
+		WithPluginTopic("off"),
+	).(*pluginService)
+}
+
+// R-4 市场分支：过期旧清单 + 后台刷新进行中时，定位新版本会等一次刷新并命中；真不存在的版本不重试、快速失败。
+func TestLocateMarketTarget_WaitsForStaleRefresh(t *testing.T) {
+	var hits int32
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	var slow atomic.Bool
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/registry.json":
+			n := atomic.AddInt32(&hits, 1)
+			if slow.Load() {
+				<-release
+			}
+			ver := "1.0.0"
+			if n > 1 {
+				ver = "2.0.0"
+			}
+			_, _ = fmt.Fprintf(w, `{"version":1,"plugins":[{"id":"demo","name":"Demo","version":"%s"}]}`, ver)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer func() {
+		unblock()
+		ts.Close()
+	}()
+
+	svc := newLocateTestService(t, ts.URL+"/registry.json", ts.Client())
+	first, err := svc.Market(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "1.0.0", first[0].Version)
+	require.Equal(t, int32(1), atomic.LoadInt32(&hits))
+
+	// 模拟过期 + 后台刷新挂起：先由一次 Market 触发后台刷新。
+	slow.Store(true)
+	svc.market.mu.Lock()
+	svc.market.fetched = time.Now().Add(-2 * time.Hour)
+	svc.market.mu.Unlock()
+	_, err = svc.Market(context.Background())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return atomic.LoadInt32(&hits) == 2 }, time.Second, 5*time.Millisecond)
+
+	type located struct {
+		target *MarketItem
+		err    error
+	}
+	done := make(chan located, 1)
+	go func() {
+		target, lerr := svc.locateMarketTarget(context.Background(), "demo", "2.0.0", "")
+		done <- located{target: target, err: lerr}
+	}()
+	select {
+	case got := <-done:
+		t.Fatalf("后台刷新未完成时定位不应提前返回: %+v", got)
+	case <-time.After(80 * time.Millisecond):
+	}
+	unblock()
+	select {
+	case got := <-done:
+		require.NoError(t, got.err)
+		require.NotNil(t, got.target)
+		require.Equal(t, "2.0.0", got.target.Version, "应等到刷新完成并命中新版本")
+	case <-time.After(2 * time.Second):
+		t.Fatal("刷新结束后定位应返回")
+	}
+	require.Equal(t, int32(2), atomic.LoadInt32(&hits))
+
+	// 版本确实不存在：无刷新在跑、gen 未变 → 不重查、不新增网络请求、快速失败。
+	start := time.Now()
+	_, err = svc.locateMarketTarget(context.Background(), "demo", "9.9.9", "")
+	require.ErrorIs(t, err, ErrPluginMarketNotFound)
+	require.Less(t, time.Since(start), 500*time.Millisecond)
+	require.Equal(t, int32(2), atomic.LoadInt32(&hits), "不存在的版本不应触发重查/出网")
+
+	// id 不存在：同样快速失败。
+	start = time.Now()
+	_, err = svc.locateMarketTarget(context.Background(), "missing", "", "")
+	require.ErrorIs(t, err, ErrPluginMarketNotFound)
+	require.Less(t, time.Since(start), 500*time.Millisecond)
+	require.Equal(t, int32(2), atomic.LoadInt32(&hits))
+}
+
+// R-4 成员来源分支：stale 刷新进行中时定位新条目会等刷新并命中；不存在的条目快速失败。
+func TestLocateMarketTarget_MemberSourceWaitsForRefresh(t *testing.T) {
+	var hits int32
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	var slow atomic.Bool
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/member-registry.json":
+			n := atomic.AddInt32(&hits, 1)
+			if slow.Load() {
+				<-release
+			}
+			if n == 1 {
+				_, _ = w.Write([]byte(`{"version":1,"plugins":[{"id":"p1","name":"P1","version":"1.0.0"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"version":1,"plugins":[{"id":"p2","name":"P2","version":"2.0.0"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer func() {
+		unblock()
+		ts.Close()
+	}()
+
+	svc := newLocateTestService(t, ts.URL+"/registry.json", ts.Client())
+	source := ts.URL + "/member-registry.json"
+	first, err := svc.fetchMemberRegistry(context.Background(), source)
+	require.NoError(t, err)
+	require.Equal(t, "p1", first[0].ID)
+	require.Equal(t, int32(1), atomic.LoadInt32(&hits))
+
+	// 过期 + 新一轮刷新挂起：先由一次 fetchMemberRegistry 返回旧值并触发后台刷新。
+	slow.Store(true)
+	svc.memberRegistryMu.Lock()
+	e := svc.memberRegistryCache[source]
+	e.fetched = time.Now().Add(-2 * time.Hour)
+	svc.memberRegistryCache[source] = e
+	svc.memberRegistryMu.Unlock()
+	stale, err := svc.fetchMemberRegistry(context.Background(), source)
+	require.NoError(t, err)
+	require.Equal(t, "p1", stale[0].ID)
+	require.Eventually(t, func() bool { return atomic.LoadInt32(&hits) == 2 }, time.Second, 5*time.Millisecond)
+
+	type located struct {
+		target *MarketItem
+		err    error
+	}
+	done := make(chan located, 1)
+	go func() {
+		target, lerr := svc.locateMarketTarget(context.Background(), "p2", "2.0.0", source)
+		done <- located{target: target, err: lerr}
+	}()
+	select {
+	case got := <-done:
+		t.Fatalf("成员来源后台刷新未完成时定位不应提前返回: %+v", got)
+	case <-time.After(80 * time.Millisecond):
+	}
+	unblock()
+	select {
+	case got := <-done:
+		require.NoError(t, got.err)
+		require.NotNil(t, got.target)
+		require.Equal(t, "p2", got.target.ID)
+		require.Equal(t, "2.0.0", got.target.Version, "应等到刷新完成并命中新条目")
+	case <-time.After(2 * time.Second):
+		t.Fatal("刷新结束后定位应返回")
+	}
+	require.Equal(t, int32(2), atomic.LoadInt32(&hits))
+
+	// 不存在的条目 / 版本：无刷新在跑 → 不重查、快速失败。
+	start := time.Now()
+	_, err = svc.locateMarketTarget(context.Background(), "p9", "", source)
+	require.ErrorIs(t, err, ErrPluginMarketNotFound)
+	require.Less(t, time.Since(start), 500*time.Millisecond)
+	_, err = svc.locateMarketTarget(context.Background(), "p2", "9.9.9", source)
+	require.ErrorIs(t, err, ErrPluginMarketNotFound)
+	require.Equal(t, int32(2), atomic.LoadInt32(&hits), "不存在的目标不应触发重查/出网")
+}
+
+// R-3 审核清单冷启动 singleflight：leader 用不随调用方取消的 ctx；等待者可响应自身取消；
+// 另补 R-2 的成员来源 gen 变化兜底判定。
+func TestLoadReviewed_ColdStartSingleflightContext(t *testing.T) {
+	var hits int32
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		<-release
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version": 1,
+			"plugins": []any{map[string]any{
+				"repo": "alice/foo", "id": "demo", "versions": []string{"1.0.0"},
+			}},
+		})
+	}))
+	defer func() {
+		unblock()
+		ts.Close()
+	}()
+
+	svc := &pluginService{marketURL: ts.URL + "/registry.json", marketClient: ts.Client()}
+
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	leaderCh := make(chan reviewedList, 1)
+	go func() { leaderCh <- svc.loadReviewed(leaderCtx) }()
+	require.Eventually(t, func() bool { return atomic.LoadInt32(&hits) == 1 }, time.Second, 5*time.Millisecond)
+
+	// 等待者（会加入 singleflight）先取消：应立刻返回失败临时结果，不陪着等完。
+	waiterCtx, cancelWaiter := context.WithCancel(context.Background())
+	waiterCh := make(chan reviewedList, 1)
+	go func() { waiterCh <- svc.loadReviewed(waiterCtx) }()
+	time.Sleep(20 * time.Millisecond)
+	cancelWaiter()
+	select {
+	case got := <-waiterCh:
+		require.True(t, got.failed)
+		require.Empty(t, got.entries)
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("等待者取消后应立即返回，不陪着等 leader")
+	}
+
+	// leader 的调用方取消后，拉取仍应完成并缓存成功清单，不让其他请求拿到失败空清单。
+	cancelLeader()
+	unblock()
+	select {
+	case got := <-leaderCh:
+		require.False(t, got.failed, "leader 不应被调用方取消打断")
+		require.Len(t, got.entries, 1)
+		require.Equal(t, "demo", got.entries[0].ID)
+	case <-time.After(2 * time.Second):
+		t.Fatal("leader 应在远端返回后结束")
+	}
+	// 后续调用命中已缓存的成功清单，不再出网。
+	again := svc.loadReviewed(context.Background())
+	require.False(t, again.failed)
+	require.Len(t, again.entries, 1)
+	require.Equal(t, int32(1), atomic.LoadInt32(&hits))
+}
