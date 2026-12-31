@@ -2857,6 +2857,21 @@ export async function saveSiteCredential(
   });
 }
 
+/**
+ * 按字段表保存站点凭证：fields 非空时写入对应字段（token / apiKey …）；
+ * 旧 Cookie 路径仍走 saveSiteCredential，后端保留未被本次覆盖的其它字段。
+ */
+export async function saveSiteCredentialFields(
+  site: FavoriteSource,
+  fields: Record<string, string>,
+  label?: string,
+): Promise<SiteCredential> {
+  return request<SiteCredential>(`/api/site-credentials/${site}`, {
+    method: "PUT",
+    body: JSON.stringify({ fields, label: label ?? "" }),
+  });
+}
+
 /** 删除站点下一个 Cookie 账号（删主账号时自动顺延）。 */
 export async function deleteSiteCredentialAccount(
   site: FavoriteSource,

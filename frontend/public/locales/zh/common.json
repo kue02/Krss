@@ -3136,7 +3136,15 @@
     "summarize": "总结",
     "summarize_failed": "总结失败",
     "stats_updated": "更新于 {{time}}",
-    "cookie_input_generic_placeholder": "粘贴 Cookie 或 Token"
+    "cookie_input_generic_placeholder": "粘贴 Cookie 或 Token",
+    "save_credential": "保存",
+    "credential_accounts_label": "账号",
+    "credential_input_generic_placeholder": "输入凭证值",
+    "credential_replace_placeholder": "已保存，输入新的值可替换",
+    "credential_saved": "已保存 {{label}}",
+    "credential_save_failed": "保存凭证失败",
+    "credential_configured": "已保存 {{label}}",
+    "credential_saved_label": "已保存 {{label}}"
   },
   "appearance_tabs": {
     "theme": "主题",
