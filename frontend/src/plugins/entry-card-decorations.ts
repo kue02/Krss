@@ -9,8 +9,8 @@ import { request } from "@/api";
  *
  * 状态机（每个条目一条）：
  * - `unknown`：装饰还没取回；卡片内容先占位（`opacity-0`），不闪现。
- * - `clear`：无装饰，正常显示；批量请求失败也降级到 `clear`（避免内容永远不可见），
- *   下一次订阅 / 失效后允许重新请求。
+ * - `clear`：无装饰，正常显示；批量请求失败会先短重试，仍失败才把「从未取到过状态」的
+ *   条目降级到 `clear`（避免内容永远不可见），已知为 `blur` 的条目保持模糊不泄露。
  * - `blur`：整卡模糊（当前唯一的装饰 kind）。
  *
  * 取数策略：组件按 entryId 订阅；同一 tick 内所有订阅 id 合并成一次请求，按 ≤200 分片；
@@ -26,6 +26,8 @@ export type EntryCardDecorationState = "unknown" | "clear" | "blur";
 const PAGE_SIZE = 200;
 /** 同 tick 合并窗口：下一宏任务一起发，避免一屏上百张卡各打一次请求 */
 const FLUSH_DELAY_MS = 0;
+/** 装饰批量请求失败后的重试退避（两次重试后仍失败才做降级兜底） */
+const FAILURE_RETRY_DELAYS_MS = [100, 300] as const;
 
 interface CardDecorationsResponse {
   decorations?: Record<string, { kind?: string }>;
@@ -36,8 +38,13 @@ const stateByEntryId = new Map<string, EntryCardDecorationState>();
 const subscriptionCounts = new Map<string, number>();
 /** 等待下一批 flush 的 entryId */
 const pending = new Set<string>();
+/** 请求失败后等待退避重试的 entryId */
+const retryIds = new Set<string>();
+/** entryId → 已失败次数（成功取回后清零） */
+const failureAttemptsByEntryId = new Map<string, number>();
 const listeners = new Set<() => void>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let inflight = 0;
 /** 状态版本号：每次装饰状态变化（批量返回 / invalidate）自增，供批量订阅 hook 触发重算 */
 let revision = 0;
@@ -76,6 +83,16 @@ function scheduleFlush(): void {
   }, FLUSH_DELAY_MS);
 }
 
+function scheduleRetry(delayMs: number): void {
+  if (retryTimer !== null) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    for (const id of retryIds) pending.add(id);
+    retryIds.clear();
+    scheduleFlush();
+  }, delayMs);
+}
+
 function chunk<T>(items: T[], size: number): T[][] {
   const chunks: T[][] = [];
   for (let i = 0; i < items.length; i += size) {
@@ -109,11 +126,28 @@ async function flush(): Promise<void> {
       chunks.map(async (part) => {
         try {
           const next = await fetchChunk(part);
-          for (const [id, state] of next) stateByEntryId.set(id, state);
+          for (const [id, state] of next) {
+            failureAttemptsByEntryId.delete(id);
+            stateByEntryId.set(id, state);
+          }
         } catch {
-          // 失败降级：这批 id 按「无装饰」显示，避免内容永远被遮住；
-          // 缓存仍保留为可重取状态，invalidate / 下次订阅会重新请求。
-          for (const id of part) stateByEntryId.set(id, "clear");
+          // 失败处理：先按退避重试；仍未成功时，只把从未取到过状态的条目降级为
+          // 「无装饰」（避免内容永远不可见），已知为 blur 的条目继续模糊，避免保护失效泄漏。
+          let retryDelay = 0;
+          let needsRetry = false;
+          for (const id of part) {
+            const attempts = (failureAttemptsByEntryId.get(id) ?? 0) + 1;
+            if (attempts <= FAILURE_RETRY_DELAYS_MS.length) {
+              failureAttemptsByEntryId.set(id, attempts);
+              retryIds.add(id);
+              retryDelay = Math.max(retryDelay, FAILURE_RETRY_DELAYS_MS[attempts - 1] ?? 0);
+              needsRetry = true;
+            } else {
+              failureAttemptsByEntryId.delete(id);
+              if (!stateByEntryId.has(id)) stateByEntryId.set(id, "clear");
+            }
+          }
+          if (needsRetry) scheduleRetry(retryDelay);
         }
       }),
     );
@@ -145,8 +179,21 @@ function subscribeEntry(entryId: string): () => void {
  * 列表模糊状态要立刻跟上，不能等下一次自然重拉。
  */
 export function invalidateEntryCardDecorations(): void {
+  // 保留当前仍订阅且已判定为 blur 的状态：刷新请求失败时不至于把受保护内容露出来；
+  // 其余（clear/unknown）回到 unknown 占位，等新结果回来再显示，避免标记后短暂露出。
+  const retainedBlur: string[] = [];
+  for (const entryId of subscriptionCounts.keys()) {
+    if (stateByEntryId.get(entryId) === "blur") retainedBlur.push(entryId);
+  }
   stateByEntryId.clear();
+  for (const entryId of retainedBlur) stateByEntryId.set(entryId, "blur");
   pending.clear();
+  retryIds.clear();
+  failureAttemptsByEntryId.clear();
+  if (retryTimer !== null) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
   for (const entryId of subscriptionCounts.keys()) pending.add(entryId);
   emit();
   scheduleFlush();
@@ -157,10 +204,16 @@ export function resetEntryCardDecorations(): void {
   stateByEntryId.clear();
   subscriptionCounts.clear();
   pending.clear();
+  retryIds.clear();
+  failureAttemptsByEntryId.clear();
   listeners.clear();
   if (flushTimer !== null) {
     clearTimeout(flushTimer);
     flushTimer = null;
+  }
+  if (retryTimer !== null) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
   }
   inflight = 0;
   revision = 0;

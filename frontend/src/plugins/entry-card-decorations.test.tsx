@@ -85,13 +85,53 @@ describe("entry-card-decorations 批量管理器", () => {
     expect(new Set([...first, ...second])).toHaveLength(201);
   });
 
-  it("请求失败整批降级为 clear，内容不被永久遮住", async () => {
+  it("请求失败会退避重试，重试成功则恢复正常状态", async () => {
+    requestMock
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce({ decorations: { x: { kind: "blur" } } });
+
+    renderProbe("x");
+
+    expect(getEntryCardDecorationState("x")).toBe("unknown");
+    await waitFor(
+      () => expect(getEntryCardDecorationState("x")).toBe("blur"),
+      { timeout: 1500 },
+    );
+    expect(requestMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("连续失败重试耗尽后才降级为 clear，内容不被永久遮住", async () => {
     requestMock.mockRejectedValue(new Error("boom"));
 
     renderProbe("x");
 
-    await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(1));
-    expect(getEntryCardDecorationState("x")).toBe("clear");
+    await waitFor(
+      () => expect(getEntryCardDecorationState("x")).toBe("clear"),
+      { timeout: 2000 },
+    );
+    expect(requestMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("invalidate 后刷新失败时，已知 blur 的条目继续保持模糊不泄露", async () => {
+    requestMock.mockResolvedValue({ decorations: { k: { kind: "blur" } } });
+    renderProbe("k");
+
+    await waitFor(() => expect(getEntryCardDecorationState("k")).toBe("blur"));
+    const beforeCalls = requestMock.mock.calls.length;
+    requestMock.mockRejectedValue(new Error("boom"));
+
+    act(() => {
+      invalidateEntryCardDecorations();
+    });
+
+    await waitFor(
+      () => expect(requestMock.mock.calls.length).toBeGreaterThan(beforeCalls),
+    );
+    // 即使刷新失败并耗尽重试，之前已确认的 blur 也不能退回 clear。
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+    });
+    expect(getEntryCardDecorationState("k")).toBe("blur");
   });
 
   it("invalidate 清缓存并重取当前仍在订阅的条目", async () => {
