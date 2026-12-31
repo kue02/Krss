@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kue02/krss/sdk/plugin"
 	"github.com/stretchr/testify/require"
@@ -199,4 +200,89 @@ func TestTranslateViaPluginChannel_NoTranslatorWired(t *testing.T) {
 	_, err := translateViaPluginChannel(context.Background(), "deepl", "deepl", []string{"hi"}, "zh-CN")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "no translator wired")
+}
+
+// 单段 8s / 批量 14s 的单次尝试超时要按请求文本数生效，避免某个上游挂起把请求拖死。
+func TestTranslateViaPluginChannel_AttemptTimeoutByTextCount(t *testing.T) {
+	oldSingle, oldBatch, oldTotal := pluginTranslateAttemptTimeout, pluginTranslateBatchAttemptTimeout, pluginTranslateTotalBudget
+	pluginTranslateAttemptTimeout = 80 * time.Millisecond
+	pluginTranslateBatchAttemptTimeout = 140 * time.Millisecond
+	pluginTranslateTotalBudget = 5 * time.Second
+	t.Cleanup(func() {
+		pluginTranslateAttemptTimeout, pluginTranslateBatchAttemptTimeout, pluginTranslateTotalBudget = oldSingle, oldBatch, oldTotal
+	})
+
+	var mu sync.Mutex
+	var remainings []time.Duration
+	SetPluginTextTranslator(func(ctx context.Context, _ string, _ string, req plugin.TranslateRequest) (plugin.TranslateResponse, error) {
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok, "插件翻译调用必须带 deadline")
+		mu.Lock()
+		remainings = append(remainings, time.Until(deadline))
+		mu.Unlock()
+		return plugin.TranslateResponse{Texts: req.Texts}, nil
+	})
+	t.Cleanup(func() { SetPluginTextTranslator(nil) })
+
+	_, err := translateViaPluginChannel(context.Background(), "deepl", "deepl", []string{"one"}, "zh-CN")
+	require.NoError(t, err)
+	_, err = translateViaPluginChannel(context.Background(), "deepl", "deepl", []string{"one", "two"}, "zh-CN")
+	require.NoError(t, err)
+	require.Len(t, remainings, 2)
+	require.Greater(t, remainings[0], 30*time.Millisecond)
+	require.Less(t, remainings[0], 130*time.Millisecond)
+	require.Greater(t, remainings[1], 90*time.Millisecond)
+	require.Less(t, remainings[1], 200*time.Millisecond)
+	require.Greater(t, remainings[1], remainings[0])
+}
+
+// 第一个通道超时后继续尝试后续通道，整体仍返回成功。
+func TestTranslateFreeTextChannelsMixed_FallsBackAfterAttemptTimeout(t *testing.T) {
+	oldSingle, oldTotal := pluginTranslateAttemptTimeout, pluginTranslateTotalBudget
+	pluginTranslateAttemptTimeout = 30 * time.Millisecond
+	pluginTranslateTotalBudget = 500 * time.Millisecond
+	t.Cleanup(func() {
+		pluginTranslateAttemptTimeout, pluginTranslateTotalBudget = oldSingle, oldTotal
+	})
+
+	SetPluginTextTranslator(func(ctx context.Context, pluginID, _ string, req plugin.TranslateRequest) (plugin.TranslateResponse, error) {
+		if pluginID == "slow" {
+			<-ctx.Done()
+			return plugin.TranslateResponse{}, ctx.Err()
+		}
+		return plugin.TranslateResponse{Texts: []string{"译文"}}, nil
+	})
+	t.Cleanup(func() { SetPluginTextTranslator(nil) })
+
+	start := time.Now()
+	out, used, err := translateFreeTextChannelsMixed(context.Background(), nil, []string{"plugin:slow.deepl", "plugin:fast.deepl"}, "hello", "zh-CN")
+	require.NoError(t, err)
+	require.Equal(t, "译文", out)
+	require.Equal(t, "plugin:fast.deepl", used)
+	require.Less(t, time.Since(start), 400*time.Millisecond)
+}
+
+// 所有通道都挂起时，整轮轮询受总预算约束，不能拖满每个通道的单次超时。
+func TestTranslateFreeTextChannelsMixed_TotalBudget(t *testing.T) {
+	oldSingle, oldTotal := pluginTranslateAttemptTimeout, pluginTranslateTotalBudget
+	pluginTranslateAttemptTimeout = 300 * time.Millisecond
+	pluginTranslateTotalBudget = 50 * time.Millisecond
+	t.Cleanup(func() {
+		pluginTranslateAttemptTimeout, pluginTranslateTotalBudget = oldSingle, oldTotal
+	})
+
+	var calls int
+	SetPluginTextTranslator(func(ctx context.Context, _ string, _ string, _ plugin.TranslateRequest) (plugin.TranslateResponse, error) {
+		calls++
+		<-ctx.Done()
+		return plugin.TranslateResponse{}, ctx.Err()
+	})
+	t.Cleanup(func() { SetPluginTextTranslator(nil) })
+
+	start := time.Now()
+	_, _, err := translateFreeTextChannelsMixed(context.Background(), nil, []string{"plugin:a.deepl", "plugin:b.deepl", "plugin:c.deepl"}, "hello", "zh-CN")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "all translate channels failed")
+	require.Less(t, time.Since(start), 400*time.Millisecond)
+	require.GreaterOrEqual(t, calls, 1)
 }

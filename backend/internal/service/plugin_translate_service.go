@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/service/ai"
@@ -20,6 +21,15 @@ import (
 
 // PluginTextTranslator 一次插件文本翻译调用。
 type PluginTextTranslator func(ctx context.Context, pluginID, providerID string, req plugin.TranslateRequest) (plugin.TranslateResponse, error)
+
+// 插件翻译超时预算（沿用旧内置免费通道的调度口径，防止某个上游挂起拖死整次翻译）：
+// 单段每次尝试 8s、批量每次尝试 14s、整轮所有通道合计最多 30s。
+// 变量形式便于测试缩小超时验证行为，生产不改。
+var (
+	pluginTranslateAttemptTimeout      = 8 * time.Second
+	pluginTranslateBatchAttemptTimeout = 14 * time.Second
+	pluginTranslateTotalBudget         = 30 * time.Second
+)
 
 var (
 	pluginTextTranslatorMu sync.RWMutex
@@ -94,8 +104,8 @@ func translateEntryFromCtx(ctx context.Context) (entryID, feedID int64) {
 type entryFeedLookup func(ctx context.Context, entryID int64) (feedID int64, ok bool)
 
 var (
-	entryFeedLookupMu  sync.RWMutex
-	entryFeedLookupFn  entryFeedLookup
+	entryFeedLookupMu sync.RWMutex
+	entryFeedLookupFn entryFeedLookup
 )
 
 // SetPluginTranslateEntryFeedLookup 装配 entryID → feedID 解析器（main.go 启动时调用；传 nil 复位）。
@@ -168,18 +178,24 @@ func translateViaPluginChannel(ctx context.Context, pluginID, providerID string,
 	if len(texts) == 0 {
 		return []string{}, nil
 	}
-	entryID, feedID := translateEntryFromCtx(ctx)
+	attemptTimeout := pluginTranslateAttemptTimeout
+	if len(texts) > 1 {
+		attemptTimeout = pluginTranslateBatchAttemptTimeout
+	}
+	attemptCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
+	defer cancel()
+	entryID, feedID := translateEntryFromCtx(attemptCtx)
 	if entryID > 0 && feedID == 0 {
 		entryFeedLookupMu.RLock()
 		lookup := entryFeedLookupFn
 		entryFeedLookupMu.RUnlock()
 		if lookup != nil {
-			if fid, ok := lookup(ctx, entryID); ok {
+			if fid, ok := lookup(attemptCtx, entryID); ok {
 				feedID = fid
 			}
 		}
 	}
-	resp, err := fn(ctx, pluginID, providerID, plugin.TranslateRequest{
+	resp, err := fn(attemptCtx, pluginID, providerID, plugin.TranslateRequest{
 		ProviderID: providerID,
 		Texts:      texts,
 		TargetLang: targetLang,
@@ -210,13 +226,15 @@ func translateFreeTextChannelsMixed(ctx context.Context, _ *http.Client, channel
 	if len(normalized) == 0 {
 		return "", "", fmt.Errorf("no translate channel configured")
 	}
+	budgetCtx, cancel := context.WithTimeout(ctx, pluginTranslateTotalBudget)
+	defer cancel()
 	var errs []string
 	for _, channel := range normalized {
 		pluginID, providerID, ok := ai.ParsePluginTranslateChannel(channel)
 		if !ok {
 			continue
 		}
-		out, err := translateViaPluginChannel(ctx, pluginID, providerID, []string{text}, targetLang)
+		out, err := translateViaPluginChannel(budgetCtx, pluginID, providerID, []string{text}, targetLang)
 		if err == nil {
 			return out[0], channel, nil
 		}
@@ -259,13 +277,15 @@ func translateFreeTextsChannelsMixed(ctx context.Context, _ *http.Client, channe
 		return nil
 	}
 
+	budgetCtx, cancel := context.WithTimeout(ctx, pluginTranslateTotalBudget)
+	defer cancel()
 	var errs []string
 	for _, channel := range normalized {
 		pluginID, providerID, ok := ai.ParsePluginTranslateChannel(channel)
 		if !ok {
 			continue
 		}
-		translated, err := translateViaPluginChannel(ctx, pluginID, providerID, nonEmpty, targetLang)
+		translated, err := translateViaPluginChannel(budgetCtx, pluginID, providerID, nonEmpty, targetLang)
 		if err == nil {
 			if fillErr := fill(translated); fillErr == nil {
 				return out, channel, nil
