@@ -285,7 +285,7 @@ const TimelineCard = memo(function TimelineCard({
         >
           <Ripple hoverOpacity={0} pressedOpacity={0.05} duration={100} />
 
-          <EntryCardBlur entryId={entry.id}>
+          <EntryCardBlur entryId={entry.id} className="p-3">
           {/* 来源行：favicon + 源名 + 计数（同桶多条时）+ 静音/星标 */}
           <div className="relative flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
             <UnreadIndicator unread={isUnread} count={feedUnreadCount}>

@@ -414,30 +414,29 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                       )}
                     >
                       {/* 订阅图标：条目只带 feedId，一眼看出「来自哪个订阅」（用户 2026-09-17 要求） */}
+                      <EntryCardBlur
+                        entryId={entry.id}
+                        className="flex min-w-0 flex-1 items-center justify-between gap-3 p-2"
+                      >
                       <FeedAvatar
                         iconPath={feedById.get(entry.feedId)?.iconPath}
                         size={20}
                         rounded="circle"
                       />
-                      <EntryCardBlur
-                        entryId={entry.id}
-                        className="min-w-0 flex-1"
-                      >
-                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <span className="min-w-0 truncate">
-                            {entry.title ? (
-                              <HighlightText text={entry.title} query={trimmed} />
-                            ) : (
-                              entry.url || entry.id
-                            )}
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="min-w-0 truncate">
+                          {entry.title ? (
+                            <HighlightText text={entry.title} query={trimmed} />
+                          ) : (
+                            entry.url || entry.id
+                          )}
+                        </span>
+                        {entry.snippet ? (
+                          <span className="min-w-0 truncate text-xs text-muted-foreground">
+                            <HighlightText text={entry.snippet} query={trimmed} />
                           </span>
-                          {entry.snippet ? (
-                            <span className="min-w-0 truncate text-xs text-muted-foreground">
-                              <HighlightText text={entry.snippet} query={trimmed} />
-                            </span>
-                          ) : null}
-                        </div>
-                      </EntryCardBlur>
+                        ) : null}
+                      </div>
                       {/* 来源名标签：条目只带 feedId，命中后要能一眼看出「来自哪个订阅」 */}
                       {feedById.get(entry.feedId)?.title ? (
                         <span className="shrink-0 rounded-[4px] border border-border/60 bg-secondary/40 px-1.5 py-px text-[11px] font-medium leading-4 text-muted-foreground">
@@ -460,6 +459,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                           )
                         }
                       />
+                      </EntryCardBlur>
                     </div>
                     </SelectableEntryRow>
                   ))}

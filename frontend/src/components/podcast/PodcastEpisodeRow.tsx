@@ -434,11 +434,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
         showContentTypeBadge={showContentTypeBadge}
         showFeedback={showFeedback}
         inlineHeader={mediaInlineHeader}
-        mediaSlot={
-          mediaInlineHeader ? (
-            <EntryCardBlur entryId={entry.id}>{coverNode}</EntryCardBlur>
-          ) : undefined
-        }
+        mediaSlot={mediaInlineHeader ? coverNode : undefined}
         rootProps={{
           ...longPress.touchHandlers,
           "data-entry-card": "",
@@ -449,16 +445,12 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
         }}
       >
         {mediaInlineHeader ? (
-          <div className="mt-1.5 min-w-0">
-            <EntryCardBlur entryId={entry.id}>{asideBody}</EntryCardBlur>
-          </div>
+          <div className="mt-1.5 min-w-0">{asideBody}</div>
         ) : (
-          <EntryCardBlur entryId={entry.id}>
-            <div className="mt-1.5 flex gap-2.5">
-              {coverNode}
-              {asideBody}
-            </div>
-          </EntryCardBlur>
+          <div className="mt-1.5 flex gap-2.5">
+            {coverNode}
+            {asideBody}
+          </div>
         )}
       </RecommendAvatarCard>
     );
@@ -487,7 +479,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
       <EntryCardBlur
         entryId={entry.id}
         className={cn(
-          "flex flex-1 gap-3.5 sm:gap-4",
+          "flex flex-1 gap-3.5 p-2.5 sm:gap-4",
         )}
       >
         {/* 封面 88px（紧凑态 64px） */}

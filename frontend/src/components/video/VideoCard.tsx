@@ -338,11 +338,7 @@ export const VideoCard = memo(function VideoCard({
             showContentTypeBadge={showContentTypeBadge}
             showFeedback={showFeedback}
             inlineHeader={mediaInlineHeader}
-            mediaSlot={
-              mediaInlineHeader ? (
-                <EntryCardBlur entryId={entry.id}>{thumbnail}</EntryCardBlur>
-              ) : undefined
-            }
+            mediaSlot={mediaInlineHeader ? thumbnail : undefined}
             rootProps={{
               ...longPress.touchHandlers,
               "data-entry-card": "",
@@ -356,18 +352,14 @@ export const VideoCard = memo(function VideoCard({
             }}
           >
             {mediaInlineHeader ? (
-              <div className="mt-1.5 min-w-0">
-                <EntryCardBlur entryId={entry.id}>{titleRow}</EntryCardBlur>
-              </div>
+              <div className="mt-1.5 min-w-0">{titleRow}</div>
             ) : (
-              <EntryCardBlur entryId={entry.id}>
-                <div className="mt-1.5 flex items-start gap-3">
-                  {thumbnail}
-                  <div className="flex min-w-0 flex-1 flex-col gap-1 justify-center">
-                    {titleRow}
-                  </div>
+              <div className="mt-1.5 flex items-start gap-3">
+                {thumbnail}
+                <div className="flex min-w-0 flex-1 flex-col gap-1 justify-center">
+                  {titleRow}
                 </div>
-              </EntryCardBlur>
+              </div>
             )}
           </RecommendAvatarCard>
         </ContextMenuTrigger>
@@ -407,7 +399,7 @@ export const VideoCard = memo(function VideoCard({
           <EntryCardBlur
             entryId={entry.id}
             className={cn(
-              isList ? "flex flex-1 flex-row gap-3" : "flex flex-1 flex-col",
+              isList ? "flex flex-1 flex-row gap-3 p-2" : "flex flex-1 flex-col",
             )}
           >
           {thumbnail}

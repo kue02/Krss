@@ -5,7 +5,6 @@ import { Layers, Play, ZoomIn } from "lucide-react";
 import { Chip } from "@heroui/react";
 import { cn } from "@/lib/utils";
 
-import { EntryCardBlur } from "@/components/entry-card/EntryCardBlur";
 import { useAuthedImageUrl } from "@/lib/use-authed-image";
 import { getEntryImages } from "@/lib/extract-images";
 import { getProxiedImageUrl } from "@/lib/image-proxy";
@@ -232,7 +231,6 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
         onClick: handleSelect,
       }}
     >
-      <EntryCardBlur entryId={entry.id}>
         <div data-testid="recommend-picture-body" className="mt-1.5">
           {/* 图片区域居中显示：相纸按原图比例不裁切，宽 ≤360（移动 ≤240）、高 ≤340；
               多图向上叠纸片 + 张数角标 */}
@@ -373,7 +371,6 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
             )}
           </div>
         </div>
-      </EntryCardBlur>
     </RecommendAvatarCard>
   );
 

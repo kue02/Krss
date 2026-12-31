@@ -49,23 +49,29 @@ export function EntryCardBlur({
   }
 
   return (
-    <div className={cn("relative overflow-hidden rounded-[inherit]", className)} data-entry-card-blur="">
+    <div
+      className={cn(
+        "relative overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm",
+        className,
+      )}
+      data-entry-card-blur=""
+    >
       <div
         aria-hidden
         inert
         className={cn("pointer-events-none select-none", fill && "h-full w-full")}
         style={{
-          filter: "blur(16px) saturate(0.85) brightness(0.98)",
-          transform: "scale(1.04)",
+          filter: "blur(10px) saturate(0.85) brightness(1.02)",
+          transform: "scale(1.03)",
           transformOrigin: "center",
         }}
       >
         {children}
       </div>
-      {/* 发丝线磨砂表面：对齐设置 SectionCard（rounded-2xl / border-border/60 / bg-card/30 / shadow-nf-sm） */}
+      {/* 磨砂表皮：对齐设置 SectionCard 的发丝线 / 半透明白底 / 轻阴影，不再压成一块灰方块 */}
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-0 rounded-[inherit] border border-border/60 bg-card/30 shadow-nf-sm backdrop-blur-xl"
+        className="pointer-events-none absolute inset-0 rounded-2xl bg-card/20 backdrop-blur-sm"
       />
     </div>
   );

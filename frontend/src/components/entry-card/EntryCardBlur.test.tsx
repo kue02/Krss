@@ -55,21 +55,26 @@ describe("EntryCardBlur", () => {
     );
     const root = container.querySelector("[data-entry-card-blur]");
     expect(root).not.toBeNull();
+    // 外层就是设置页 SectionCard 同款表皮：rounded-2xl / 发丝线 / 半透明白底 / 轻阴影
+    expect(root?.className).toContain("rounded-2xl");
+    expect(root?.className).toContain("border-border/60");
+    expect(root?.className).toContain("bg-card/30");
+    expect(root?.className).toContain("shadow-nf-sm");
 
     const inner = root!.firstElementChild as HTMLElement;
     expect(inner.getAttribute("aria-hidden")).toBe("true");
     expect(inner?.className).toContain("pointer-events-none");
     expect(inner?.className).toContain("select-none");
-    expect(inner?.style.filter).toContain("blur(16px)");
+    expect(inner?.style.filter).toContain("blur(10px)");
     // 标题与摘要都在同一个模糊内层里，没有被拆成多块
     expect(inner?.textContent).toContain("卡片标题");
     expect(inner?.textContent).toContain("摘要内容");
 
-    // 最上层磨砂表面与设置页卡片同风格，且不拦截点击
+    // 最上层磨砂表皮只做柔化、不拦截点击，也不带任何文字
     const overlay = root!.lastElementChild;
     expect(overlay?.className).toContain("pointer-events-none");
-    expect(overlay?.className).toContain("backdrop-blur-xl");
-    expect(overlay?.className).toContain("border-border/60");
+    expect(overlay?.className).toContain("backdrop-blur-sm");
+    expect(overlay?.textContent).toBe("");
   });
 
   it("fill 态内层撑满父容器", () => {

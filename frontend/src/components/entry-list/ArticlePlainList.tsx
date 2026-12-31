@@ -137,6 +137,10 @@ export function ArticlePlainListRow({
             unreadRowClass(isUnread, !!entry.starred, selected, unreadStyle),
           )}
         >
+          <EntryCardBlur
+            entryId={entry.id}
+            className="flex min-w-0 flex-1 items-center gap-2 p-2"
+          >
           {/* 已读/未读 + 星标：固定在来源图标左侧（用户 2026-11-24 要求） */}
           <RowQuickActions entry={entry} />
           {/* 未读标记沿用全站那套（设置 → 外观 → 阅读 →「未读标记」）：
@@ -158,7 +162,6 @@ export function ArticlePlainListRow({
             )}
           </UnreadIndicator>
 
-          <EntryCardBlur entryId={entry.id}>
             <div className="min-w-0 flex-1">
             {/* 标题 + 译文徽章：徽章不放进 truncate 的标题块内，否则长标题截断时
                 徽章会被一起裁掉；用 flex 让徽章始终可见、贴在标题行右端。 */}
@@ -196,11 +199,11 @@ export function ArticlePlainListRow({
                 {meta}
               </span>
             )}
-          </EntryCardBlur>
           <EntryFeedbackButtons
             entry={entry}
             className={cn("self-center", entryFeedbackHoverClass)}
           />
+          </EntryCardBlur>
         </div>
       </ContextMenuTrigger>
       <EntryContextMenuContent

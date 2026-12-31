@@ -312,10 +312,9 @@ const TimelineCard = memo(function TimelineCard({
             onMouseLeave: bodyOnHover ? () => onHoverLeave?.() : undefined,
           }}
         >
-          <EntryCardBlur entryId={entry.id}>
-            {/* 视图标签 / 理由 / 反馈已统一收到顶行，内容列不再重复；展开态隐藏卡片标题（内嵌正文页自带 h1）；悬停档不展开、标题保留。
-                一句话摘要已统一收到顶行订阅名下面（RecommendAvatarCard），不再放标题下面 */}
-            {bodyOnHover || !expanded ? (
+          {/* 视图标签 / 理由 / 反馈已统一收到顶行，内容列不再重复；展开态隐藏卡片标题（内嵌正文页自带 h1）；悬停档不展开、标题保留。
+              一句话摘要已统一收到顶行订阅名下面（RecommendAvatarCard），不再放标题下面 */}
+          {bodyOnHover || !expanded ? (
               <div
                 className={cn(
                   "mt-1.5 line-clamp-2 text-[14.5px] font-semibold leading-[1.45] tracking-[-0.01em] wrap-anywhere",
@@ -349,7 +348,6 @@ const TimelineCard = memo(function TimelineCard({
                 {translation?.content && <MachineTranslatedBadge />}
               </div>
             )}
-          </EntryCardBlur>
         </RecommendAvatarCard>
     );
 
@@ -413,7 +411,7 @@ const TimelineCard = memo(function TimelineCard({
         >
           <Ripple hoverOpacity={0} pressedOpacity={0.05} duration={100} />
 
-          <EntryCardBlur entryId={entry.id}>
+          <EntryCardBlur entryId={entry.id} className="p-3">
           {/* 来源行：favicon + 源名 + 计数（同桶多条时）+ 静音/星标 */}
           <div className="relative flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
             <UnreadIndicator unread={isUnread} count={feedUnreadCount}>

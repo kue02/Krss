@@ -120,8 +120,11 @@ export function ArticleRowsListRow({
             unreadRowClass(isUnread, !!entry.starred, selected, unreadStyle),
           )}
         >
+      <EntryCardBlur
+        entryId={entry.id}
+        className="flex min-w-0 flex-1 items-stretch gap-3 p-2"
+      >
       <RowQuickActions entry={entry} className="self-center" />
-      <EntryCardBlur entryId={entry.id} className="flex min-w-0 flex-1 items-stretch gap-3">
       <UnreadIndicator unread={isUnread} count={feedUnreadCount} className="shrink-0">
       <div className="relative size-16 shrink-0 overflow-hidden rounded-md bg-muted">
         {thumbnail ? (
@@ -165,11 +168,11 @@ export function ArticleRowsListRow({
           {time && <span className="shrink-0">{time}</span>}
         </div>
       </div>
-      </EntryCardBlur>
         <EntryFeedbackButtons
           entry={entry}
           className={cn("self-center", entryFeedbackHoverClass)}
         />
+      </EntryCardBlur>
         </div>
       </ContextMenuTrigger>
       <EntryContextMenuContent
