@@ -30,7 +30,7 @@ type aiSettingsResponse struct {
 	RateLimit         int            `json:"rateLimit"`
 	// TranslateChannel：旧的单值通道（兼容用，缺失时后端会从 TranslateChannels 推导）
 	TranslateChannel string `json:"translateChannel"`
-	// TranslateChannels：翻译通道轮询列表（内置免 key + 插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型
+	// TranslateChannels：翻译通道轮询列表（插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型
 	TranslateChannels []string `json:"translateChannels"`
 	// TranslationDisplayMode：译文展示方式 translated（仅译文，默认）| bilingual（双语对照）
 	TranslationDisplayMode string `json:"translationDisplayMode"`
@@ -67,7 +67,7 @@ type aiSettingsRequest struct {
 	RateLimit         int            `json:"rateLimit"`
 	// TranslateChannel：旧的单值通道（兼容用，缺失时后端会从 TranslateChannels 推导）
 	TranslateChannel string `json:"translateChannel"`
-	// TranslateChannels：翻译通道轮询列表（内置免 key + 插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型
+	// TranslateChannels：翻译通道轮询列表（插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型
 	TranslateChannels []string `json:"translateChannels"`
 	// TranslationDisplayMode：译文展示方式 translated（仅译文，默认）| bilingual（双语对照）
 	TranslationDisplayMode string `json:"translationDisplayMode"`
@@ -216,8 +216,9 @@ type SettingsHandler struct {
 	proxySources service.ProxySourceService
 }
 
-// isFreeTranslateChannel：免 key 翻译通道（直接复用 service/ai 的通道清单，避免两份硬编码漂移）
-func isFreeTranslateChannel(channel string) bool {
+// isPluginTranslateChannel：插件翻译通道引用 plugin:<pluginId>.<providerId>（直接复用 service/ai
+// 的通道清单，避免两份硬编码漂移）；内置免 key 裸名不再被接受。
+func isPluginTranslateChannel(channel string) bool {
 	return ai.IsTranslateChannel(channel)
 }
 
@@ -341,7 +342,7 @@ func (h *SettingsHandler) UpdateAISettings(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
 	}
-	// 选了免 key 翻译通道（google / youdao）时，provider / model 都不是必填：
+	// 选了插件翻译通道时，provider / model 都不是必填：
 	// 翻译能用，摘要才需要模型。前端表单里的 provider 默认就是 openai（`settings_service.go`
 	// 的默认值）且总是随包提交，所以这里**只看翻译通道**，不再要求 provider/model 同时为空
 	// —— 原来的写法在前端永远不成立，表现成「选了免费翻译也存不上」（用户 2026-10-12 报 47-3）。
@@ -353,9 +354,9 @@ func (h *SettingsHandler) UpdateAISettings(c echo.Context) error {
 			realProviderCount++
 		}
 	}
-	hasFreeChannels := isFreeTranslateChannel(req.TranslateChannel)
+	hasFreeChannels := isPluginTranslateChannel(req.TranslateChannel)
 	for _, c := range req.TranslateChannels {
-		if isFreeTranslateChannel(c) {
+		if isPluginTranslateChannel(c) {
 			hasFreeChannels = true
 			break
 		}

@@ -88,7 +88,7 @@ definitions:
         description: TranslateChannel：旧的单值通道（兼容用，缺失时后端会从 TranslateChannels 推导）
         type: string
       translateChannels:
-        description: TranslateChannels：翻译通道轮询列表（内置免 key + 插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型
+        description: TranslateChannels：翻译通道轮询列表（插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型
         items:
           type: string
         type: array
@@ -154,7 +154,7 @@ definitions:
         description: TranslateChannel：旧的单值通道（兼容用，缺失时后端会从 TranslateChannels 推导）
         type: string
       translateChannels:
-        description: TranslateChannels：翻译通道轮询列表（内置免 key + 插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型
+        description: TranslateChannels：翻译通道轮询列表（插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型
         items:
           type: string
         type: array
@@ -384,9 +384,6 @@ definitions:
     properties:
       folderId:
         type: string
-      isR18:
-        description: IsR18 可选：订阅级 R18 内容标记（迁移 43），缺省 false。
-        type: boolean
       mcpConfig:
         $ref: '#/definitions/internal_handler.mcpFeedConfigReq'
       sourceType:
@@ -468,6 +465,13 @@ definitions:
         type: string
       intervalSeconds:
         type: integer
+    type: object
+  internal_handler.entryCardDecorationsResponse:
+    properties:
+      decorations:
+        additionalProperties:
+          $ref: '#/definitions/plugin.EntryCardDecoration'
+        type: object
     type: object
   internal_handler.entryClearResponse:
     properties:
@@ -722,9 +726,6 @@ definitions:
         type: string
       id:
         type: string
-      isR18:
-        description: IsR18 订阅级 R18 内容标记（迁移 43）。
-        type: boolean
       lastModified:
         type: string
       mcpConfig:
@@ -2372,10 +2373,6 @@ definitions:
           type: integer
         type: array
       autoTranslate:
-        items:
-          type: integer
-        type: array
-      isR18:
         items:
           type: integer
         type: array
@@ -4587,6 +4584,11 @@ definitions:
           type: integer
         type: array
     type: object
+  plugin.EntryCardDecoration:
+    properties:
+      kind:
+        type: string
+    type: object
   plugin.ExportFile:
     properties:
       content:
@@ -5952,6 +5954,31 @@ paths:
       summary: 一条条目的正文装饰（各启用插件声明的段落样式区间）
       tags:
       - entries
+  /api/entries/card-decorations:
+    get:
+      description: |-
+        按 ids 批量询问各启用且已授权的 entry.card.decorate 插件；单个插件 2s 超时，
+        出错/超时/报文坏/未知 kind 一律跳过，返回的永远只是能画的那些。空 ids 返回空集合。
+      parameters:
+      - description: 逗号分隔的条目 id（≤200，超出由宿主截断）
+        in: query
+        name: ids
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.entryCardDecorationsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 批量条目卡片装饰（整卡模糊等）
+      tags:
+      - entries
   /api/entries/search:
     get:
       description: Search entries by keyword with pagination, scope filters and relevance
@@ -6035,7 +6062,7 @@ paths:
       consumes:
       - application/json
       description: Per-feed override for auto translate / auto summary / article mode
-        / quality score / R18 (omitted = keep, null = follow global)
+        / quality score (omitted = keep, null = follow global)
       parameters:
       - description: Feed ID
         in: path

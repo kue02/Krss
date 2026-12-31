@@ -36,6 +36,7 @@ const {
   listAIModels,
   scoreRecentQuality,
   getQualityHistory,
+  fetchProviders,
 } = vi.hoisted(() => ({
   getReadingProfile: vi.fn(async () => ({
     learned: "想看：\n- 独立游戏\n不想看：\n- 营销广告",
@@ -56,8 +57,8 @@ const {
     model: "gpt-4o-mini",
     requestOptions: {},
     summaryLanguage: "zh-CN",
-    translateChannel: "google",
-    translateChannels: ["google"],
+    translateChannel: "",
+    translateChannels: [],
     fallbackToModel: true,
     useProxy: false,
     autoTranslate: false,
@@ -72,6 +73,7 @@ const {
   listAIModels: vi.fn(async () => []),
   scoreRecentQuality: vi.fn(async () => ({})),
   getQualityHistory: vi.fn(async () => ({ items: [], total: 0 })),
+  fetchProviders: vi.fn(async () => []),
 }));
 
 vi.mock("@/api", () => ({
@@ -86,6 +88,10 @@ vi.mock("@/api", () => ({
   listAIModels,
   scoreRecentQuality,
   getQualityHistory,
+}));
+
+vi.mock("@/plugins/api", () => ({
+  fetchProviders: fetchProviders,
 }));
 
 function renderSettings() {
@@ -104,6 +110,7 @@ beforeEach(() => {
   clearReadingProfileLearned.mockClear();
   getAISettings.mockClear();
   updateAISettings.mockClear();
+  fetchProviders.mockClear().mockResolvedValue([]);
 });
 
 /** 切到「行为」子标签并等待核心行出现 */
@@ -439,7 +446,15 @@ describe("AISettings 行为分组与主树样式翻译通道", () => {
     }
   });
 
-  it("「免费翻译通道」直接展开在主树样式卡片里，说明只走问号不内联", async () => {
+  it("「翻译通道」直接展开在主树样式卡片里，说明只走问号不内联", async () => {
+    fetchProviders.mockResolvedValue(translateProviderList() as never);
+    const selected = translateChannelOf(TRANSLATE_PROVIDERS[0]!);
+    getAISettings.mockResolvedValueOnce(
+      recommendSceneSettings({
+        translateChannel: selected,
+        translateChannels: [selected],
+      }) as never,
+    );
     renderSettings();
     await waitFor(() => screen.getByText("ai_settings.providers"));
     await gotoBehavior();
@@ -452,7 +467,7 @@ describe("AISettings 行为分组与主树样式翻译通道", () => {
     ).toBeTruthy();
     expect(screen.queryByText("ai_settings.translate_channel_hint")).toBeNull();
     // 当前已选通道 + 移除按钮直接可见；上下箭头已移除，条目整行可拖动排序
-    const channelItem = screen.getByText("ai_settings.translate_channel_google");
+    const channelItem = screen.getByText("Google 翻译");
     expect(channelItem).toBeTruthy();
     expect(
       screen.queryAllByTitle("ai_settings.translate_channel_up"),
@@ -479,25 +494,11 @@ describe("AISettings 行为分组与主树样式翻译通道", () => {
     expect(screen.queryByText("settings.tts_description")).toBeNull();
   });
 
-  it("未启用免费通道时直接显示空态与未选通道添加按钮", async () => {
-    getAISettings.mockResolvedValueOnce({
-      provider: "openai",
-      apiKey: "",
-      baseUrl: "",
-      model: "gpt-4o-mini",
-      requestOptions: {},
-      summaryLanguage: "zh-CN",
-      translateChannel: "",
-      translateChannels: [],
-      fallbackToModel: true,
-      useProxy: false,
-      autoTranslate: false,
-      autoSummary: false,
-      qualityRescoreOnFullText: true,
-      rateLimit: 0,
-      providers: [],
-      activeProviderId: "",
-    });
+  it("未选通道时直接显示空态与未选通道添加按钮", async () => {
+    fetchProviders.mockResolvedValue(translateProviderList() as never);
+    getAISettings.mockResolvedValueOnce(
+      recommendSceneSettings({ translateChannel: "", translateChannels: [] }) as never,
+    );
     renderSettings();
     await waitFor(() => screen.getByText("ai_settings.providers"));
     await gotoBehavior();
@@ -505,41 +506,67 @@ describe("AISettings 行为分组与主树样式翻译通道", () => {
     expect(screen.getByText("ai_settings.translate_channels_empty")).toBeTruthy();
     expect(screen.queryByText("ai_settings.translate_channel_hint")).toBeNull();
     // 未选通道全部以添加按钮形式出现
-    for (const key of [
-      "ai_settings.translate_channel_google",
-      "ai_settings.translate_channel_youdao",
-      "ai_settings.translate_channel_microsoft",
-      "ai_settings.translate_channel_bilibili",
-    ]) {
-      expect(screen.getByText(key)).toBeTruthy();
+    for (const provider of TRANSLATE_PROVIDERS) {
+      expect(screen.getByText(provider.label)).toBeTruthy();
     }
   });
 
-  it("翻译通道列表整行直接拖动排序并保留删除按钮，上下箭头已移除", async () => {
-    getAISettings.mockResolvedValueOnce({
-      provider: "openai",
-      apiKey: "",
-      baseUrl: "",
-      model: "gpt-4o-mini",
-      requestOptions: {},
-      summaryLanguage: "zh-CN",
-      translateChannel: "google",
-      translateChannels: ["google", "youdao"],
-      fallbackToModel: true,
-      useProxy: false,
-      autoTranslate: false,
-      autoSummary: false,
-      qualityRescoreOnFullText: true,
-      rateLimit: 0,
-      providers: [],
-      activeProviderId: "",
-    });
+  it("无可用翻译插件时显示空态说明，不出现任何通道", async () => {
+    fetchProviders.mockResolvedValue([]);
+    getAISettings.mockResolvedValueOnce(
+      recommendSceneSettings({ translateChannel: "", translateChannels: [] }) as never,
+    );
     renderSettings();
     await waitFor(() => screen.getByText("ai_settings.providers"));
     await gotoBehavior();
 
-    const googleNode = screen.getByText("ai_settings.translate_channel_google");
-    const youdaoNode = screen.getByText("ai_settings.translate_channel_youdao");
+    expect(screen.getByText("ai_settings.translate_channels_no_provider")).toBeTruthy();
+    expect(screen.queryAllByTitle("ai_settings.translate_channel_remove")).toHaveLength(0);
+  });
+
+  it("插件停用后已选通道继续保留并标记不可用，打开设置不会自动删掉配置", async () => {
+    fetchProviders.mockResolvedValue(
+      translateProviderList([TRANSLATE_PROVIDERS[0]!]) as never,
+    );
+    const available = translateChannelOf(TRANSLATE_PROVIDERS[0]!);
+    const unavailable = "plugin:ghost.gone";
+    getAISettings.mockResolvedValueOnce(
+      recommendSceneSettings({
+        translateChannel: available,
+        translateChannels: [available, unavailable],
+      }) as never,
+    );
+    renderSettings();
+    await waitFor(() => screen.getByText("ai_settings.providers"));
+    await gotoBehavior();
+
+    expect(screen.getByText("Google 翻译")).toBeTruthy();
+    const unavailableNode = screen.getByText("ai_settings.translate_channel_unavailable");
+    expect(unavailableNode).toBeTruthy();
+    expect(unavailableNode.closest("li")!.className).toContain("opacity-65");
+    expect(screen.getAllByTitle("ai_settings.translate_channel_remove")).toHaveLength(2);
+
+    // 超过行为区自动保存防抖时间，确认不可用通道不会被静默剔除后落库
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(updateAISettings).not.toHaveBeenCalled();
+  });
+
+  it("翻译通道列表整行直接拖动排序并保留删除按钮，上下箭头已移除", async () => {
+    fetchProviders.mockResolvedValue(translateProviderList() as never);
+    const first = translateChannelOf(TRANSLATE_PROVIDERS[0]!);
+    const second = translateChannelOf(TRANSLATE_PROVIDERS[1]!);
+    getAISettings.mockResolvedValueOnce(
+      recommendSceneSettings({
+        translateChannel: first,
+        translateChannels: [first, second],
+      }) as never,
+    );
+    renderSettings();
+    await waitFor(() => screen.getByText("ai_settings.providers"));
+    await gotoBehavior();
+
+    const googleNode = screen.getByText("Google 翻译");
+    const youdaoNode = screen.getByText("有道翻译");
     expect(googleNode).toBeTruthy();
     expect(youdaoNode).toBeTruthy();
     // 上下箭头与独立拖拽手柄按钮都不再存在
@@ -562,8 +589,8 @@ describe("AISettings 行为分组与主树样式翻译通道", () => {
     expect(googleItem.className).toContain("select-none");
     expect(youdaoItem.className).toContain("cursor-grab");
     // 未选通道保留添加按钮
-    expect(screen.getByText("ai_settings.translate_channel_microsoft")).toBeTruthy();
-    expect(screen.getByText("ai_settings.translate_channel_bilibili")).toBeTruthy();
+    expect(screen.getByText("微软翻译")).toBeTruthy();
+    expect(screen.getByText("哔哩哔哩翻译")).toBeTruthy();
 
     // 点第一条的删除按钮：列表里只剩一条（Google 会回到下方添加按钮，因此用剩余删除按钮数判断）
     fireEvent.click(
@@ -595,6 +622,29 @@ const recommendSceneProviders = [
     apiKey: "sk-ts-masked",
   },
 ];
+
+const TRANSLATE_PROVIDERS = [
+  { pluginId: "google", id: "web", label: "Google 翻译" },
+  { pluginId: "youdao", id: "web", label: "有道翻译" },
+  { pluginId: "microsoft", id: "web", label: "微软翻译" },
+  { pluginId: "bilibili", id: "web", label: "哔哩哔哩翻译" },
+] as const;
+
+function translateProviderList(
+  selection: ReadonlyArray<{ pluginId: string; id: string; label: string }> = TRANSLATE_PROVIDERS,
+) {
+  return selection.map((p, index) => ({
+    kind: "translate" as const,
+    pluginId: p.pluginId,
+    id: p.id,
+    label: p.label,
+    order: index,
+    selected: false,
+  }));
+}
+
+const translateChannelOf = (p: { pluginId: string; id: string }) =>
+  `plugin:${p.pluginId}.${p.id}`;
 
 function recommendSceneSettings(overrides: Record<string, unknown> = {}) {
   return {
@@ -854,8 +904,15 @@ describe("AISettings 推荐场景与生效提供商提示", () => {
   });
 
   it("翻译选只用免费：自动保存 sceneTranslate=free 并禁用模型回落", async () => {
+    fetchProviders.mockResolvedValue(
+      translateProviderList([TRANSLATE_PROVIDERS[0]!]) as never,
+    );
+    const selected = translateChannelOf(TRANSLATE_PROVIDERS[0]!);
     getAISettings.mockResolvedValueOnce(
-      recommendSceneSettings({ translateChannels: ["google"] }) as never,
+      recommendSceneSettings({
+        translateChannel: selected,
+        translateChannels: [selected],
+      }) as never,
     );
     updateAISettings.mockImplementationOnce(async (payload) => payload);
     renderSettings();
@@ -990,6 +1047,7 @@ describe("AISettings 推荐场景与生效提供商提示", () => {
   });
 
   it("翻译选只用免费但未启用任何免费通道：空通道与生效提示都换成不可用说明", async () => {
+    fetchProviders.mockResolvedValue(translateProviderList() as never);
     getAISettings.mockResolvedValueOnce(
       recommendSceneSettings({
         sceneTranslate: "free",

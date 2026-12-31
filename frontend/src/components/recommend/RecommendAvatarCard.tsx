@@ -11,6 +11,7 @@ import { useUISettingKey } from "@/hooks/useUISettings";
 import { EntryBriefLine } from "@/components/entry-list/EntryBriefLine";
 import type { Entry, Feed } from "@/types/api";
 import { RecommendSourceRow } from "./RecommendSourceRow";
+import { EntryCardBlur } from "@/components/entry-card/EntryCardBlur";
 
 /**
  * 推荐视图混排流里「视频 / 播客 / 通知 / 图片」四类卡片共用的头像左列外壳。
@@ -161,6 +162,10 @@ export const RecommendAvatarCard = memo(
     >
       <Ripple hoverOpacity={0} pressedOpacity={0.05} duration={100} />
 
+      <EntryCardBlur
+        entryId={entry.id}
+        className="flex min-w-0 flex-1 flex-row items-start p-3"
+      >
       {inlineHeader ? (
         /* 预览模式：头像 + 顶行 + 一句话摘要都放进图片右侧的内容列 */
         <div data-entry-content-col="" className="min-w-0 flex-1">
@@ -217,6 +222,7 @@ export const RecommendAvatarCard = memo(
           </div>
         </>
       )}
+      </EntryCardBlur>
     </div>
   );
     },

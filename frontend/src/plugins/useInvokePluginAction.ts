@@ -1,5 +1,6 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { showToast } from "@/stores/toast-store";
+import { invalidateEntryCardDecorations } from "./entry-card-decorations";
 import { exportPluginFiles, invokePluginAction } from "./api";
 import { openAreaView } from "./areaHostStore";
 import type { PageModalSpec } from "./areas";
@@ -26,6 +27,27 @@ export const REFRESH_QUERY_KEYS: Record<string, readonly string[]> = {
   // 56-32：正文装饰（标注插件高亮后要立刻重画，否则得手动刷新才看得到）
   decorations: ["decorations"],
 };
+
+/**
+ * 按插件返回的 refresh 语义名失效宿主缓存；完整动作链与声明式面板共用。
+ * queryClient 允许缺省（如面板在无 QueryClient 的单元测试里）：装饰仓仍会失效。
+ */
+export function applyPluginRefresh(
+  names: readonly string[] | undefined,
+  queryClient?: Pick<QueryClient, "invalidateQueries">,
+): void {
+  for (const name of names ?? []) {
+    const queryKey = REFRESH_QUERY_KEYS[name];
+    if (queryKey && queryClient) {
+      void queryClient.invalidateQueries({ queryKey });
+    }
+    // 条目卡片装饰（整卡模糊等）是独立模块级仓，不在 react-query 树里；
+    // 插件动作回 refresh:["decorations"]（如标记 / 取消隐藏内容）时一并失效重取。
+    if (name === "decorations") {
+      invalidateEntryCardDecorations();
+    }
+  }
+}
 
 export type InvokePluginActionInput = {
   selection: PluginSelection;
@@ -140,11 +162,7 @@ export function useInvokePluginAction(contribution: PluginContribution) {
       }
 
       const refresh = result.refresh ?? contribution.refresh ?? [];
-      for (const name of refresh) {
-        const queryKey = REFRESH_QUERY_KEYS[name];
-        if (!queryKey) continue;
-        void queryClient.invalidateQueries({ queryKey });
-      }
+      applyPluginRefresh(refresh, queryClient);
     },
     onError: (error) => {
       showToast(error instanceof Error ? error.message : String(error));

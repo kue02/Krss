@@ -429,7 +429,7 @@ const (
 	freeTranslateGateWaitTimeout = 5 * time.Second
 )
 
-// translateFreeTextChannelsWithChannel 抽成变量：生产走 ai 包的免费通道调度器，
+// translateFreeTextChannelsWithChannel 抽成变量：生产走插件通道轮询，
 // service 层单测可替换成桩，验证成功/失败/分块拼接与不回落模型；读写由 freeTranslateStubMu 保护。
 var (
 	translateFreeTextChannelsWithChannel  = translateFreeTextChannelsMixed
@@ -484,8 +484,8 @@ func translateFreeTextsGated(ctx context.Context, client *http.Client, channels 
 	return fn(ctx, client, channels, texts, targetLang)
 }
 
-// translateSegmentsIndividuallyGated 是 ai.TranslateSegmentsIndividually 的网关版本：
-// 分隔符被翻译器改写时逐段重试，每段同样走全局并发额度。
+// translateSegmentsIndividuallyGated 逐段翻译网关版本：分隔符被翻译器改写时逐段重试，
+// 每段同样走全局并发额度。
 func translateSegmentsIndividuallyGated(ctx context.Context, client *http.Client, channels []string, blockHTML string, segments []string, targetLang string) (string, bool) {
 	if len(segments) == 0 {
 		return "", false
@@ -601,6 +601,7 @@ func (s *aiService) translateSummaryFreeFields(ctx context.Context, entryID, fee
 	if len(channels) == 0 {
 		return newTitle, newBody, false
 	}
+	ctx = WithTranslateEntryContext(ctx, entryID, feedID)
 	ctx, cancel := context.WithTimeout(ctx, summaryFreeTranslateTimeout)
 	defer cancel()
 	client := s.httpClientForTranslateFeed(ctx, feedID)
@@ -1333,11 +1334,13 @@ func (s *aiService) isModelFallbackEnabled(ctx context.Context) bool {
 	return setting.Value != "false"
 }
 
-// getFreeTranslateChannels 读「翻译通道」设置，返回按顺序轮询的免费通道列表：
+// getFreeTranslateChannels 读「翻译通道」设置，返回按顺序轮询的插件翻译通道列表：
 // 优先读 ai.translate_channels（JSON 数组，尊重用户勾选与顺序）；若它没有有效值则用旧
-// 单值 ai.translate_channel（B 方案：只保留该单值，不再自动补充其它通道）。
-// 仅当两个键都从未保存过（全新安装）才默认启用全部免费通道。
-// 返回空表示不走免费通道，翻译直接用配置的模型。
+// 单值 ai.translate_channel（只保留该单值，不再自动补充其它通道）。
+// 配置里的通道再按当前目录（已启用 + 已授权 translate.text + 已声明 translate kind）过滤；
+// 仅当两个键都从未保存过（全新安装）才默认勾选目录里全部可用通道。
+// 目录未装配（测试 / 极简部署）时不做可用性过滤，全新安装也不给默认通道。
+// 返回空表示不走插件通道，翻译直接用配置的模型。
 func (s *aiService) getFreeTranslateChannels(ctx context.Context) []string {
 	var configured []string
 	hasChannelsKey := false
@@ -1357,11 +1360,32 @@ func (s *aiService) getFreeTranslateChannels(ctx context.Context) []string {
 		legacy = setting.Value
 	}
 	channels := ai.EffectiveTranslateChannels(configured, legacy)
-	if channels == nil && !hasChannelsKey && !hasLegacyKey {
-		// 全新安装：从未保存过通道设置 → 默认启用全部免费通道
-		channels = ai.DefaultFreeTranslateChannels()
+	catalog := pluginTranslateProviders(ctx)
+	if len(catalog) == 0 {
+		return channels
 	}
-	return channels
+	available := make(map[string]bool, len(catalog))
+	for _, p := range catalog {
+		available[p.Channel] = true
+	}
+	if len(channels) == 0 {
+		if !hasChannelsKey && !hasLegacyKey {
+			// 全新安装：从未保存过通道设置 → 默认勾选全部当前可用插件翻译通道
+			out := make([]string, 0, len(catalog))
+			for _, p := range catalog {
+				out = append(out, p.Channel)
+			}
+			return out
+		}
+		return nil
+	}
+	filtered := make([]string, 0, len(channels))
+	for _, c := range channels {
+		if available[c] {
+			filtered = append(filtered, c)
+		}
+	}
+	return filtered
 }
 
 func (s *aiService) GetSummaryLanguage(ctx context.Context) string {
@@ -2308,7 +2332,7 @@ func (s *aiService) describeTranslateService(ctx context.Context) (service, prov
 
 // mergeTranslationUsage 合并「免费通道实际命中」与「模型兜底」的展示值。
 //   - 没有 fallback：原样返回（免费命中或纯模型都不改）；
-//   - 有 fallback 且有实际命中的免费通道：通道名后追加模型（“有道 / deepseek-chat”）；
+//   - 有 fallback 且有实际命中的插件通道：通道名后追加模型（“通道 / 模型”）；
 //   - 有 fallback 但没有实际命中（免费全失败）：直接用模型，**不能再拼一次**。
 func mergeTranslationUsage(baseService, baseProvider, baseModel, cfgModel, cfgProviderName string, hasChannel, fallback bool) (service, provider, model string) {
 	if !fallback {
@@ -2329,20 +2353,11 @@ func providerDisplayName(cfg ai.Config) string {
 	return cfg.Provider
 }
 
-// channelDisplayName 把免 key 通道 id 翻成用户能看懂的服务名 + 提供商。
+// channelDisplayName 把插件翻译通道引用翻成用户能看懂的服务名 + 提供商；
+// 目录里查不到 Label 时回退原始通道串。
 func channelDisplayName(channel string) (service, provider string) {
-	switch channel {
-	case "google":
-		return "Google 翻译", "Google"
-	case "youdao":
-		return "有道翻译", "有道"
-	case "microsoft":
-		return "微软翻译", "微软"
-	case "bilibili":
-		return "B站翻译", "哔哩哔哩"
-	default:
-		return channel, channel
-	}
+	label := pluginTranslateChannelLabel(channel)
+	return label, label
 }
 
 func (s *aiService) GetCachedTranslation(ctx context.Context, entryID int64, isReadability bool) (*model.AITranslation, error) {
@@ -2464,8 +2479,10 @@ func (s *aiService) TranslateBlocks(ctx context.Context, entryID int64, content,
 	// Create channels
 	resultCh := make(chan TranslateBlockResult)
 	errCh := make(chan error, len(blocks))
-	// 免 key 通道的客户端在这里建一次（按这条条目所属订阅取代理；一次翻译一个客户端，不是一次一块）
+	// 插件通道的客户端在这里建一次（按这条条目所属订阅取代理；一次翻译一个客户端，不是一次一块）
 	freeClient := s.httpClientForTranslateFeed(ctx, feedID)
+	// 条目上下文随 ctx 带进插件翻译请求（entryId / feedId）。
+	freeCtx := WithTranslateEntryContext(ctx, entryID, feedID)
 
 	// Start parallel translation
 	go func() {
@@ -2473,14 +2490,7 @@ func (s *aiService) TranslateBlocks(ctx context.Context, entryID int64, content,
 		defer close(errCh)
 
 		var wg sync.WaitGroup
-		// 有道对并发很敏感（并发压上去会大面积返回 errorCode=411）：仅当轮询首位是有道时串行。
-		// 首位是 google（含旧库 legacy 派生的 [google,youdao]）时保持并发 3，
-		// 否则历史 google 用户升级后会被静默降为 1（约 3 倍变慢）。
-		concurrency := 3
-		if len(freeChannels) > 0 && freeChannels[0] == ai.FreeChannelYoudao {
-			concurrency = 1
-		}
-		sem := make(chan struct{}, concurrency) // Limit concurrent translations
+		sem := make(chan struct{}, 3) // Limit concurrent translations
 
 		// Collect results for caching
 		var results []TranslateBlockResult
@@ -2543,7 +2553,7 @@ func (s *aiService) TranslateBlocks(ctx context.Context, entryID int64, content,
 						return
 					}
 
-					translatedText, usedChannel, freeErr := translateFreeTextGated(ctx, freeClient, freeChannels, payload, language)
+					translatedText, usedChannel, freeErr := translateFreeTextGated(freeCtx, freeClient, freeChannels, payload, language)
 					if freeErr == nil {
 						var html string
 						if segments != nil {
@@ -2557,7 +2567,7 @@ func (s *aiService) TranslateBlocks(ctx context.Context, entryID int64, content,
 								// 那会把 <br> 折行和多段结构压成一行，还会在页面留下字面 [[KRSS_SEP]]。
 								// 改为逐段单独翻译再按原树回填：不依赖分隔符，结构（含 <br>）保持原样。
 								logger.Warn("segmented free translate missing separators, retrying per segment", "module", "service", "action", "translate", "resource", "ai", "result", "degraded", "entry_id", entryID, "block", b.Index, "segments", len(segments))
-								if applied, ok := translateSegmentsIndividuallyGated(ctx, freeClient, freeChannels, b.HTML, segments, language); ok {
+								if applied, ok := translateSegmentsIndividuallyGated(freeCtx, freeClient, freeChannels, b.HTML, segments, language); ok {
 									html = applied
 								}
 							}
@@ -2713,8 +2723,8 @@ func (s *aiService) TranslateBlocks(ctx context.Context, entryID int64, content,
 			// 记录 done 与本次实际使用的服务：正文手动翻译（流式）也走这里，
 			// 这样列表悬浮能显示「机器翻译 · Google 翻译 · Google」，不会只剩「机器翻译」。
 			service, provider, modelName := s.describeTranslateService(ctx)
-			// 免费通道会按顺序回退（google → youdao），这里用**实际命中**的通道覆盖
-			// describeTranslateService 的预测值，避免把有道的结果记成 Google。
+			// 插件通道会按顺序回退，这里用**实际命中**的通道覆盖 describeTranslateService 的预测值，
+			// 避免把后一个通道的结果记成第一个通道。
 			hasChannel := false
 			for _, r := range results {
 				if r.UsedChannel != "" {
@@ -2856,11 +2866,13 @@ func (s *aiService) TranslateBatch(ctx context.Context, articles []BatchArticleI
 			go func(a BatchArticleInput, eID int64) {
 				defer wg.Done()
 				defer func() { <-sem }()
+				// 本条条目上下文随 ctx 带进插件翻译请求（entryId / feedId）。
+				itemCtx := WithTranslateEntryContext(ctx, eID, 0)
 
 				/**
 				 * 单段文字翻译：**优先免费通道**，失败再回退模型（54-10）。
 				 *
-				 * 为什么不能只看模型：用户常见配置是「翻译通道 = Google 免费」且压根没填模型
+				 * 为什么不能只看模型：用户常见配置是「翻译通道 = 插件翻译」且压根没填模型
 				 * （列表批量翻译原来在 getAIConfigForScene 就直接 500 了）。整篇正文走
 				 * TranslateBlocks 时对免费通道有降级，标题/摘要却没有 —— 表现就是
 				 * 「正文是中文、标题一直英文」。这里补上同一条免费通道。
@@ -2893,7 +2905,7 @@ func (s *aiService) TranslateBatch(ctx context.Context, articles []BatchArticleI
 						return "", nil
 					}
 					if len(freeChannels) > 0 {
-						translated, usedChannel, freeErr := translateFreeTextGated(ctx, freeClient, freeChannels, text, language)
+						translated, usedChannel, freeErr := translateFreeTextGated(itemCtx, freeClient, freeChannels, text, language)
 						if freeErr == nil {
 							// 通道会按顺序回退（google → youdao），必须用实际命中的通道，
 							// 不能用 freeChannels[0]，否则 Google 失败时会把有道误标成 Google。

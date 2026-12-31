@@ -137,7 +137,7 @@ func TestPluginHostWrite_EntryAndFeed(t *testing.T) {
 	require.ErrorIs(t, f.svc.PluginHostEntrySetRead(ctx, hostWritePluginID, "abc", true), service.ErrInvalid)
 
 	// 新建订阅。
-	f.feeds.EXPECT().Add(gomock.Any(), "https://x.example/rss", (*int64)(nil), "我的订阅", "article", false).
+	f.feeds.EXPECT().Add(gomock.Any(), "https://x.example/rss", (*int64)(nil), "我的订阅", "article").
 		Return(model.Feed{ID: 101, Title: "我的订阅", URL: "https://x.example/rss", Type: "article"}, nil)
 	feed, err := f.svc.PluginHostCreateFeed(ctx, hostWritePluginID, plugin.HostFeedInput{URL: "https://x.example/rss", Title: "我的订阅", FeedType: "article"})
 	require.NoError(t, err)

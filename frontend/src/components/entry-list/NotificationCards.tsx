@@ -34,8 +34,7 @@ import { useMarkAsRead } from "@/hooks/useEntries";
 import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { deferEntryRemoval } from "./deferred-removal";
 import { useUISettingKey } from "@/hooks/useUISettings";
-import { useIsR18 } from "@/hooks/useIsR18";
-import { R18Blur } from "@/components/r18/R18Blur";
+import { EntryCardBlur } from "@/components/entry-card/EntryCardBlur";
 import { useTranslationStore } from "@/stores/translation-store";
 import { RecommendAvatarCard } from "@/components/recommend/RecommendAvatarCard";
 import { resolveEntryAutoTranslate } from "@/lib/auto-translate";
@@ -179,7 +178,6 @@ const TimelineCard = memo(function TimelineCard({
   );
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const unreadStyle = useUISettingKey("unreadStyle");
-  const r18 = useIsR18(entry.feedId);
   const isUnread = !entry.read;
 
   const translation = useTranslationStore((state) =>
@@ -314,10 +312,9 @@ const TimelineCard = memo(function TimelineCard({
             onMouseLeave: bodyOnHover ? () => onHoverLeave?.() : undefined,
           }}
         >
-          <R18Blur active={r18}>
-            {/* 视图标签 / 理由 / 反馈已统一收到顶行，内容列不再重复；展开态隐藏卡片标题（内嵌正文页自带 h1）；悬停档不展开、标题保留。
-                一句话摘要已统一收到顶行订阅名下面（RecommendAvatarCard），不再放标题下面 */}
-            {bodyOnHover || !expanded ? (
+          {/* 视图标签 / 理由 / 反馈已统一收到顶行，内容列不再重复；展开态隐藏卡片标题（内嵌正文页自带 h1）；悬停档不展开、标题保留。
+              一句话摘要已统一收到顶行订阅名下面（RecommendAvatarCard），不再放标题下面 */}
+          {bodyOnHover || !expanded ? (
               <div
                 className={cn(
                   "mt-1.5 line-clamp-2 text-[14.5px] font-semibold leading-[1.45] tracking-[-0.01em] wrap-anywhere",
@@ -351,7 +348,6 @@ const TimelineCard = memo(function TimelineCard({
                 {translation?.content && <MachineTranslatedBadge />}
               </div>
             )}
-          </R18Blur>
         </RecommendAvatarCard>
     );
 
@@ -415,7 +411,7 @@ const TimelineCard = memo(function TimelineCard({
         >
           <Ripple hoverOpacity={0} pressedOpacity={0.05} duration={100} />
 
-          <R18Blur active={r18}>
+          <EntryCardBlur entryId={entry.id} className="p-3">
           {/* 来源行：favicon + 源名 + 计数（同桶多条时）+ 静音/星标 */}
           <div className="relative flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
             <UnreadIndicator unread={isUnread} count={feedUnreadCount}>
@@ -532,7 +528,7 @@ const TimelineCard = memo(function TimelineCard({
               )}
             </>
           )}
-          </R18Blur>
+          </EntryCardBlur>
         </div>
       </ContextMenuTrigger>
       <EntryContextMenuContent
