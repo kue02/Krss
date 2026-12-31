@@ -110,7 +110,7 @@ func NewFavoriteRepository(db *sql.DB) FavoriteRepository {
 	return &favoriteRepository{db: db}
 }
 
-const favoriteColumns = `id, source, source_item_id, title, url, author, author_url, cover_url, summary, content, folder, scope_key, kind, kind_source, published_at, saved_at, source_meta, created_at, updated_at`
+const favoriteColumns = `id, source, source_item_id, title, url, author, author_url, cover_url, summary, content, folder, scope_key, kind, kind_source, published_at, saved_at, source_meta, stats_json, created_at, updated_at`
 
 func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favorite) error {
 	if len(items) == 0 {
@@ -125,8 +125,8 @@ func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favor
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO favorites (
 			id, source, source_item_id, title, url, author, author_url, cover_url,
-			summary, content, folder, scope_key, kind, kind_source, published_at, saved_at, source_meta, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			summary, content, folder, scope_key, kind, kind_source, published_at, saved_at, source_meta, stats_json, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(source, source_item_id) DO UPDATE SET
 			title = excluded.title,
 			url = excluded.url,
@@ -145,6 +145,8 @@ func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favor
 			published_at = excluded.published_at,
 			saved_at = excluded.saved_at,
 			source_meta = excluded.source_meta,
+			-- 本次没带统计计数时保留上次存下来的，不要清空
+			stats_json = CASE WHEN excluded.stats_json != '' THEN excluded.stats_json ELSE favorites.stats_json END,
 			updated_at = excluded.updated_at
 	`)
 	if err != nil {
@@ -180,7 +182,7 @@ func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favor
 		if _, err := stmt.ExecContext(ctx,
 			id, item.Source, item.SourceItemID, item.Title, item.URL, item.Author, item.AuthorURL,
 			item.CoverURL, item.Summary, item.Content, item.Folder, item.ScopeKey, kind, kindSource, published, formatTime(item.SavedAt),
-			item.SourceMeta, formatTime(created), formatTime(now),
+			item.SourceMeta, item.Stats, formatTime(created), formatTime(now),
 		); err != nil {
 			return fmt.Errorf("upsert favorite %s/%s: %w", item.Source, item.SourceItemID, err)
 		}
@@ -342,7 +344,7 @@ func scanFavorite(row rowScanner) (model.Favorite, error) {
 	if err := row.Scan(
 		&item.ID, &item.Source, &item.SourceItemID, &item.Title, &item.URL, &item.Author,
 		&item.AuthorURL, &item.CoverURL, &item.Summary, &item.Content, &item.Folder, &item.ScopeKey, &item.Kind, &item.KindSource, &published,
-		&savedAt, &item.SourceMeta, &createdAt, &updatedAt,
+		&savedAt, &item.SourceMeta, &item.Stats, &createdAt, &updatedAt,
 	); err != nil {
 		return model.Favorite{}, fmt.Errorf("scan favorite: %w", err)
 	}
