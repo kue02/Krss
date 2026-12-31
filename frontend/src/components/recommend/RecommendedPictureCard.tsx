@@ -4,8 +4,7 @@ import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { Layers, Play, ZoomIn } from "lucide-react";
 import { Chip } from "@heroui/react";
 import { cn } from "@/lib/utils";
-import { useIsR18 } from "@/hooks/useIsR18";
-import { R18Blur } from "@/components/r18/R18Blur";
+
 import { useAuthedImageUrl } from "@/lib/use-authed-image";
 import { getEntryImages } from "@/lib/extract-images";
 import { getProxiedImageUrl } from "@/lib/image-proxy";
@@ -94,7 +93,7 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
   const openLightbox = useLightboxStore((state) => state.open);
   const setDimension = useImageDimensionsStore((state) => state.setDimension);
   const markFailed = useImageDimensionsStore((state) => state.markFailed);
-  const r18 = useIsR18(entry.feedId);
+  
   const feedMenu = useFeedMenuActions();
   const longPress = useMobileLongPress(
     isMobile,
@@ -232,7 +231,6 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
         onClick: handleSelect,
       }}
     >
-      <R18Blur active={r18}>
         <div data-testid="recommend-picture-body" className="mt-1.5">
           {/* 图片区域居中显示：相纸按原图比例不裁切，宽 ≤360（移动 ≤240）、高 ≤340；
               多图向上叠纸片 + 张数角标 */}
@@ -373,7 +371,6 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
             )}
           </div>
         </div>
-      </R18Blur>
     </RecommendAvatarCard>
   );
 

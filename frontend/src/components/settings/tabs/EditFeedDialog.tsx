@@ -51,6 +51,7 @@ import { AreaEntry } from "@/plugins/AreaHost";
 import { fitsAreaSelection } from "@/plugins/area-selection";
 import { matchesPanel, normalizeMatch } from "@/plugins/panelSpec";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
+import { PluginDeclarativePanel } from "@/plugins/DeclarativePanel";
 import { PluginIcon } from "@/plugins/icons";
 import { isPluginIconName } from "@/plugins/icon-names";
 import { fetchPlugins } from "@/plugins/api";
@@ -60,6 +61,7 @@ import type { AreaContribution } from "@/plugins/areas";
 import type {
   PluginContribution,
   PluginMeta,
+  PluginSelection,
   SyncFeedField,
 } from "@/plugins/types";
 import { SyncFeedFieldControl } from "@/components/settings/SyncFeedFieldControl";
@@ -242,8 +244,6 @@ export function EditFeedDialog({
   // 质量打分覆盖（issue #12）：三态 null=跟随全局类型范围 / true=开 / false=关
   const [qualityAutoScore, setQualityAutoScore] = useState<boolean | null>(null);
   const [articleMode, setArticleMode] = useState<FeedArticleMode | null>(null);
-  // R18 内容标记：该订阅条目在列表/预览里整卡模糊（详情仍清晰）
-  const [r18, setR18] = useState(false);
   // 14 批：代理覆盖（三态）+ 保存后回显的实际生效结果
   const [proxyMode, setProxyMode] = useState<ProxyMode>("inherit");
   const [proxySaving, setProxySaving] = useState(false);
@@ -332,13 +332,12 @@ export function EditFeedDialog({
   syncFieldsRef.current = syncFields;
   const syncFieldUnavailableRef = useRef(false);
   syncFieldUnavailableRef.current = syncPluginUnavailable;
-  // AI/R18 最近一次确认落库的值：串行队列下回滚只回到确认值，不回到可能已被覆盖的乐观旧值
+  // AI 最近一次确认落库的值：串行队列下回滚只回到确认值，不回到可能已被覆盖的乐观旧值
   const aiSavedRef = useRef({
     autoTranslate: null as boolean | null,
     autoSummary: null as boolean | null,
     qualityAutoScore: null as boolean | null,
     articleMode: null as FeedArticleMode | null,
-    isR18: false,
   });
   const badgeSavedRef = useRef<FeedIconBadgeOverrides | null>(null);
   const badgeDraftRef = useRef<FeedIconBadgeOverrides | null>(null);
@@ -459,7 +458,6 @@ export function EditFeedDialog({
       autoSummary: feed.autoSummary ?? null,
       qualityAutoScore: feed.qualityAutoScore ?? null,
       articleMode: getFeedArticleMode(feed),
-      isR18: feed.isR18 ?? false,
     };
     titleDraftRef.current = saved.title;
     promptDraftRef.current = saved.summaryPromptReminder;
@@ -476,7 +474,6 @@ export function EditFeedDialog({
     setAutoSummary(feed.autoSummary ?? null);
     setQualityAutoScore(feed.qualityAutoScore ?? null);
     setArticleMode(getFeedArticleMode(feed));
-    setR18(feed.isR18 ?? false);
     setProxyMode(feed.proxyMode ?? "inherit");
     setProxySaving(false);
     const initialBadgeOverrides = normalizeFeedBadgeOverrides(
@@ -575,6 +572,10 @@ export function EditFeedDialog({
   const feedIdForPlugins = feed?.id == null ? "" : String(feed.id);
   const feedUrlForPlugins = feed?.url;
   const feedTypeForPlugins = feed?.type;
+  const feedPluginSelection = useMemo<PluginSelection>(
+    () => ({ feedIds: feedIdForPlugins ? [feedIdForPlugins] : [] }),
+    [feedIdForPlugins],
+  );
 
   // 来自插件：把统一 area 贡献与旧轨自定义页面贡献按 pluginId 合并成同一个插件分组，组内按 order/id 排序
   const pluginGroups = useMemo(() => {
@@ -610,7 +611,9 @@ export function EditFeedDialog({
       ensure(contribution.plugin).areas.push(contribution);
     }
     for (const contribution of surfaceFeedEditContributions) {
-      if (!contribution.plugin || !contribution.page || !panelEntry) continue;
+      if (!contribution.plugin || !panelEntry) continue;
+      if (!contribution.page && !contribution.panel) continue;
+      if (contribution.panel && !contribution.action) continue;
       if (
         !matchesPanel(
           normalizeMatch(contribution.matchSpec ?? contribution.match),
@@ -1186,30 +1189,6 @@ export function EditFeedDialog({
         setArticleMode((cur) =>
           cur === next ? aiSavedRef.current.articleMode : cur,
         );
-        setError(t("feeds.update_failed"));
-        endSave(false, gen);
-      }
-    })();
-  };
-
-  const handleR18Change = (next: boolean) => {
-    if (!feed) return;
-    setError(null);
-    setR18(next);
-    const gen = sessionGenRef.current;
-    const feedIdAtStart = feed.id;
-    beginSave();
-    void (async () => {
-      try {
-        await enqueueWrite(() =>
-          updateFeedAI.mutateAsync({ id: feedIdAtStart, isR18: next }),
-        );
-        if (gen === sessionGenRef.current) aiSavedRef.current.isR18 = next;
-        endSave(true, gen);
-      } catch {
-        if (gen !== sessionGenRef.current) return;
-        const confirmed = aiSavedRef.current.isR18;
-        setR18((cur) => (cur === next ? confirmed : cur));
         setError(t("feeds.update_failed"));
         endSave(false, gen);
       }
@@ -2103,20 +2082,6 @@ export function EditFeedDialog({
             ]}
           />
         </div>
-        {/* R18 内容：开启后该订阅的条目在列表/预览里整卡模糊，点开详情才清晰 */}
-        <div className={rowClass}>
-          <div className="min-w-0">
-            <div className={rowLabelClass}>{t("feeds.r18_content")}</div>
-            <div className="mt-0.5 max-w-[360px] text-xs leading-relaxed text-muted-foreground max-md:max-w-none">
-              {t("feeds.r18_content_description")}
-            </div>
-          </div>
-          <HeroSwitch
-            isSelected={r18}
-            onChange={handleR18Change}
-            aria-label={t("feeds.r18_content")}
-          />
-        </div>
       </section>
       <section
         className={cn(cardClass, "divide-y divide-border/50 px-3.5 py-1 md:px-4")}
@@ -2379,13 +2344,29 @@ export function EditFeedDialog({
                         >
                           <AreaEntry
                             contribution={contribution}
-                            selection={{ feedIds: [String(feed?.id ?? "")] }}
+                            selection={feedPluginSelection}
                             variant={rawVariant === "block" ? "block" : "settings"}
                           />
                         </div>
                       );
                     }
                     const contribution = entry.contribution;
+                    if (contribution.panel) {
+                      return (
+                        <div
+                          key={`panel-${contribution.id}`}
+                          className="px-3.5 py-3 md:px-4"
+                          data-testid={`feed-plugin-panel-${contribution.id}`}
+                        >
+                          <PluginDeclarativePanel
+                            plugin={group.pluginId}
+                            loadAction={contribution.action}
+                            surface="feed.edit"
+                            selection={feedPluginSelection}
+                          />
+                        </div>
+                      );
+                    }
                     const sandboxTitle =
                       contribution.label ||
                       t("feeds.edit_plugins_custom_title", {

@@ -46,7 +46,7 @@
 | `apiRoutes` | 否 | 需鉴权的对外 API 路由前缀列表 `[{"prefix":"/reader"}]`，见下文 [apiRoutes](#apiroutes)。声明后仍需用户授予 `api:http` 才对外生效；宿主转发读写请求，鉴权与业务限流由插件自行处理。 |
 | `credentialSites` | 否 | 显式指定本插件的凭证站点 key 列表（如 `["cloudflare.com"]`）。声明后**只使用这里列出的站点**，不再从 `network.hosts` 自动推导——适合真实出网域名多于用户凭证站点的插件（如 Cloudflare Tunnel 访问 `cloudflare.com`/`trycloudflare.com`/`argotunnel.com`，但共享凭证只属于 `cloudflare.com`）。未声明时才自动推导，详见下文 [站点凭证与 credentialSites](#credentials)。 |
 | `credentialSiteFrom` | 否 | 自托管插件填写站点地址的设置字段 key（如 Miniflux 的 `"serverUrl"`、RSSHub 的 `"base_url"`、Bark 的 `"url"`）。宿主从该字段的用户输入 URL 推导站点键 `主机[:非默认端口]`（如 `reader.example.org`、`127.0.0.1:8080`），保留子域名与端口以区分不同实例；设置尚未落盘时回退读取该字段在 schema 中的 `default`。仅在未显式声明 `credentialSites`、且 `network.hosts` 无法推导固定站点（如 `*`）时使用。 |
-| `contributions` | 否 | 界面贡献声明，见 [ui.md](ui.md)。其中 `feed.edit` 仅接受富面板（`page`，需要 `ui:custom`），宿主在 `host:init` 里附带当前订阅身份 `feed: {id, title?, url?, type?}`；非 `page` 的 `feed.edit` 贡献会被丢弃并留 warn。 |
+| `contributions` | 否 | 界面贡献声明，见 [ui.md](ui.md)。其中 `feed.edit` 接受富面板（`page`，需要 `ui:custom`，宿主在 `host:init` 里附带当前订阅身份 `feed: {id, title?, url?, type?}`）或宿主声明式面板（`panel: true` + `action`），不带 page/panel 的动作贡献会被丢弃并留 warn；`folder.edit` 仅接受宿主声明式面板（`panel: true` + `action`）。 |
 | `views` | 否 | 视图声明，见 [ui.md](ui.md)。 |
 | `sync` | 否 | 同步源通用订阅能力声明（写操作、额外字段、文件夹约束、新增订阅路由），见下文 [sync](#sync)。 |
 | `settings` | 否 | 设置 schema（`settings.schema`，契约 v2 §3.2）。有它时设置页走通用表单渲染；缺省退回 `sections`。 |
@@ -96,8 +96,8 @@
 | `notify.send` | 充当通知推送通道：宿主把通知内容交给插件发出（`notify` Provider 类别）。 |
 | `theme:read` | 读取宿主主题库（列出 / 读取导入主题）。 |
 | `screen.write` | 设置整页显示效果（染色 / 纸纹 / 压暗 / 灰度）；经宿主效果 `screen.write` 通道下发中性参数，宿主不认识具体色调 / 面板语义。 |
-| `favorites.sync` | 提供收藏来源并分页拉取收藏（只读）；按 `favorites.sync` 能力派发。 |
-| `favorites.write` | 取消其收藏来源下的收藏；按 `favorites.write` 能力派发。 |
+| `favorites.sync` | 提供收藏来源并分页拉取收藏 / 范围分页 / 正文解析 / 公开账号刷新与拉取（只读）；按 `favorites.sync` 能力派发。 |
+| `favorites.write` | 取消其收藏来源下的收藏、解析公开主页账号；按 `favorites.write` 能力派发。 |
 | `mcp.tool` | 提供 MCP 出站工具：声明工具并响应 `call`；按 `mcp.tool` 能力派发。 |
 | `search.provider` | 提供条目搜索之外的补充结果 / 建议；按 `search.provider` 能力派发。 |
 | `comments.provider` | 提供评论数据（声明评论来源并响应顶层评论 / 楼中楼回复拉取）；按 `comments.provider` 能力派发，契约见 [go-api.md](go-api.md)「评论区来源」。 |
@@ -222,7 +222,8 @@
 `network.requestHeaders` 声明代抓请求允许附带的附加请求头名（数组，小写，如 `["x-zse-96"]`）：
 
 - 宿主合并「基础白名单（`referer` / `user-agent` / `content-type` / `accept` / `accept-language` / `origin` / `cookie` / `x-requested-with`）+ 插件声明项」后才透传；未在这里声明的附加头一律丢弃，不再按站点隐式放行（旧版曾内置知乎 `x-zse-93` / `x-zse-96`，已移除）。
-- 只接受合法 HTTP token 名；`host`、`cookie`、`authorization`、`proxy-*`、`content-length`、`transfer-encoding`、`connection` 等敏感 / 逐跳头即使声明也会被剔除。重复名去重保序。
+- 只接受合法 HTTP token 名；`host`、`cookie`、`proxy-*`、`content-length`、`transfer-encoding`、`connection` 等敏感 / 逐跳头即使声明也会被剔除。重复名去重保序。
+- `authorization` 特例：宿主不会向代抓请求注入自己的身份；插件向第三方 API 出示自己的凭证（如 GitHub PAT）时可在 `requestHeaders` 显式声明 `"authorization"`，未声明仍丢弃。
 
 ```json
 {
@@ -292,7 +293,7 @@
 
 `sdkVersion` / `minHostVersion` 是可选的向后兼容声明；缺省时宿主不据此拦截（声明字段之前的存量旧插件照常安装）。
 
-- `sdkVersion`：插件编译时所用的 SDK 版本。宿主内嵌 SDK 与它不兼容时拒绝安装/更新：major 必须一致；SDK 0.x 阶段 minor 也视为破坏性变更，必须一致；patch 段向前兼容。
+- `sdkVersion`：插件编译时所用的 SDK 版本。宿主内嵌 SDK 与它不兼容时拒绝安装/更新：major 必须一致；要求版本不能高于宿主 SDK；SDK 0.x 阶段允许一个向后兼容窗口——声明版本落在 `[SDKMinCompatibleVersion, 宿主 SDK]` 内即兼容（0.2.0 相对 0.1.7 对非收藏插件为纯增量兼容），低于基线按不兼容拒绝；1.x 及以后 major 相同即走 patch 向前兼容。
 - `minHostVersion`：插件要求的最低宿主应用版本。**只有当插件依赖某个宿主专属能力时才需要声明**，填首个包含该能力的开发版号；SDK 能力已经覆盖的功能不要写 `minHostVersion`。宿主版本低于它时拒绝安装/更新，提示升级宿主。
 - 校验发生在安装 / 更新时，市场安装与本地上传 zip 两条路径都走；已安装的存量插件不因新增字段被阻断。
 - **版本号写法（严格 SemVer 2.0.0）**：`MAJOR.MINOR.PATCH` 三段数字，可附 `-prerelease` 与 `+build` 元数据（如 `1.4.9`、`1.4.9-dev.54`、`1.5.0-alpha.1+build.123`）。禁止 `v` 前缀、四段版本、缺段 / 空段、非数字段与非法字符；形状非法时安装 / 上传会被明确拒绝并报错，不会静默通过或崩溃。比较时按 SemVer 规则：数字段按数值比较（`dev.9` < `dev.10`），稳定版高于同号预发布，构建元数据不参与优先级。

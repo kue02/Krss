@@ -39,8 +39,8 @@ import {
 } from "@/components/ui/context-menu";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { useReadingFontFace } from "@/hooks/useReadingFontFace";
-import { useIsR18 } from "@/hooks/useIsR18";
-import { R18Blur } from "@/components/r18/R18Blur";
+
+import { EntryCardBlur } from "@/components/entry-card/EntryCardBlur";
 import {
   UnreadIndicator,
   unreadRowClass,
@@ -744,7 +744,6 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
     const isLargeImage = cardImageSize === "large";
     const showThumbnail =
       cardImageSize !== "none" && Boolean(thumbnail) && !imageError;
-    const r18 = useIsR18(entry.feedId);
 
     /**
      * 推荐流统一左列用的 20px 订阅图标（文章卡 / 社媒推荐态共用；原生社媒视图仍是 32px 圆头像）。
@@ -929,6 +928,10 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                 />
               )}
 
+              <EntryCardBlur
+                entryId={entry.id}
+                className="flex min-w-0 flex-1 flex-row items-start p-3"
+              >
               {avatarAside ? (
                 /* 推荐流（avatarAside）：左列 20px 订阅图标，与其余五类卡同骨架 */
                 <div data-entry-avatar-col="" className="shrink-0">
@@ -980,7 +983,6 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                 data-entry-content-col={avatarAside ? "" : undefined}
                 className="ml-2 min-w-0 flex-1"
               >
-                <R18Blur active={r18}>
                 {avatarAside && (
                   <RecommendSourceRow
                     entry={entry}
@@ -1319,8 +1321,8 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                     )}
                   </span>
                 </div>
-                </R18Blur>
               </div>
+              </EntryCardBlur>
             </div>
           </ContextMenuTrigger>
           <EntryContextMenuContent
@@ -1393,7 +1395,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
 
     // 第二块：标题摘要 + 缩略图（小图 76×76 居文字右侧；大图档整宽在文字下方）
     const articleBody = (
-      <R18Blur active={r18}>
+      <>
         <div
           className={cn(
             isLargeImage ? "mt-3 flex flex-col gap-3" : "mt-1.5 flex items-center gap-3",
@@ -1526,7 +1528,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
             </div>
           )}
         </div>
-      </R18Blur>
+      </>
     );
 
     return (
@@ -1576,6 +1578,17 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
 
             {/* 24-7：第一行来源栏（头像 20px + 源名 + 时间贴右缘；源名超长截断跑马灯）。
                 avatarAside（推荐视图文章卡）：头像独立成左列，全部内容排在右侧内容列里。 */}
+            <EntryCardBlur
+              entryId={entry.id}
+              className={cn(
+                "p-3",
+                avatarAside
+                  ? "flex min-w-0 flex-1 flex-row items-start"
+                  : isLargeImage
+                    ? "flex flex-col gap-3"
+                    : "block",
+              )}
+            >
             {avatarAside && (
               <div data-entry-avatar-col="" className="shrink-0 self-start">
                 {asideSourceIcon}
@@ -1595,6 +1608,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                 {articleBody}
               </>
             )}
+            </EntryCardBlur>
 
           </div>
         </ContextMenuTrigger>

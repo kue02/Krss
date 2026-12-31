@@ -704,7 +704,10 @@ function parseInfoGroup(raw: unknown, keys: Set<string>): InfoGroupSpec | null {
   if (hasFields && (!Array.isArray(record.fields) || record.fields.length === 0 || record.fields.length > MAX_FORM_FIELDS)) {
     return null;
   }
-  if (rawItems.length === 0 && !hasFields) return null;
+  const hasToggle = record.toggle !== undefined && record.toggle !== null;
+  const hasActions = Array.isArray(record.actions) && record.actions.length > 0;
+  const hasDescription = asText(record.description) !== undefined;
+  if (rawItems.length === 0 && !hasFields && !hasToggle && !hasActions && !hasDescription) return null;
   if ((record.submit !== undefined && record.submit !== null) !== hasFields) return null;
 
   const group: InfoGroupSpec = { title, badges: [], items: [], actions: [] };

@@ -456,20 +456,30 @@ type LifecycleEvent struct {
 
 ## 收藏来源 FavoriteSourceProvider
 
-插件实现可选接口 `plugin.FavoriteSourceProvider`，把自己的收藏夹 / 书签源接入宿主收藏页，与内置来源（bilibili / zhihu / x）并列。
+插件实现可选接口 `plugin.FavoriteSourceProvider`，把自己的收藏夹 / 书签源接入宿主收藏页。
 
 ```go
 type FavoriteSourceProvider interface {
     FavoriteSources() []FavoriteSourceDescriptor
-    PullFavorites(ctx context.Context, sourceID, cursor string) (FavoriteList, error)
+    PullFavorites(ctx context.Context, req FavoritePullRequest) (FavoriteList, error)
     RemoveFavorite(ctx context.Context, sourceID string, ref FavoriteRef) error
 }
 ```
 
-- `FavoriteSources()` 声明来源（`ID` / `Label` / `Description` / `IconURL` / `Order`）；宿主用 `<pluginId>.<sourceId>` 作为仓储 `source` 值，内置 id 不被覆盖。
-- `PullFavorites` 分页拉取：`cursor` 为空 = 第一页；返回 `FavoriteList{Items, NextCursor, Done}`。宿主只在本轮成功拉完后清理上次未返回的条目。
-- `RemoveFavorite` 取消收藏：`ref` 带 `SourceID` / `ItemID` / `URL`；成功后宿主删除本地记录。
-- 权限：拉取 / 列出需 `favorites.sync`；取消收藏需 `favorites.write`（两道独立授权）。停用 / 卸载插件后其来源与条目从收藏页消失。
+- `FavoriteSources()` 声明来源（`ID` / `Label` / `Description` / `IconURL` / `Order` / `CredentialSite` / `LoginSite` / `SupportsPublicAccounts` / `SupportsScopes` / `CookieHint` / `CredentialInputs`）；宿主用 `<pluginId>.<sourceId>` 作为仓储 `source` 值。
+- `CredentialSite` 非空：宿主用站点凭证库的账号列表做来源账号、来源卡片复用 Cookie 输入 / 扫码登录（`LoginSite`），同步时逐账号调用插件并在请求里带 `AccountID`；插件用 `Host.CredentialAccounts` / `Host.CredentialsForAccount` 取该账号字段（需 `credentials` 权限）。
+- `CredentialInputs []FavoriteCredentialInput` 声明通用凭证输入（`Field` 字段名 / `Label` 标签 / `Placeholder` / `Help` / `Secret` 掩码 / `Multiline` 多行 / `Required` 必填）。未声明（空）时宿主按旧行为渲染 Cookie 多行输入并写入 `cookie` 字段；声明后宿主逐项渲染输入框，保存按字段表写入凭证库对应字段，插件在 `Pull` / `CredentialsForAccount` 按 `Field` 读取。
+- `PullFavorites(ctx, FavoritePullRequest{SourceID, AccountID, Cursor})` 分页拉取：`Cursor` 为空 = 第一页；返回 `FavoriteList{Items, NextCursor, Done, Truncated, Warnings}`。宿主只在本轮成功拉完后清理上次未返回的条目；`Truncated=true` 时保留未返回条目。
+- `FavoriteItem` 字段：`ID / Title / URL / Author / AuthorURL / FeedTitle / PublishedAt / SavedAt / Kind / Summary / ImageURL / Content / Meta / Stats`；`Meta` 落 `favorites.source_meta` 原样回传给 `FavoriteRef.Meta`；`SavedAt`（RFC3339，可选）为收藏时间，插件不提供时宿主保留已有值、新条目按同步时间递减兜底；`Kind`（可选）为插件声明的条目内容形态，取值 `video / article / picture / podcast / notification / social / other`（空或 `auto` = 宿主自动分类，非法值忽略并回退自动分类；用户手动标注仍优先且不被同步覆盖，可用 `model.FavoriteKindArticle` 等常量）；`Stats *FavoriteStats` 为展示元数据（语言 / 星标 / 协议 / 更新时间 / 最新版本 / `Platforms []string` 支持平台标识，按确定性顺序如 `macos/windows/linux/ios/android/docker/web/cli`）。
+- `RemoveFavorite` 取消收藏：`ref` 带 `SourceID / ItemID / URL / AccountID / Meta`；成功后宿主删除本地记录。
+- 结构化错误：返回 `*plugin.FavoriteError{Code, Message, RetryAfterSeconds}`（`login_required` / `risk_control` / `rate_limited` / `not_found` / `other`），宿主据此写冷却 / 登录提示。
+- 能力派发由 SDK 生成：`NewCapabilityHost` 自动为 `FavoriteSourceProvider` 注册 `favorites.sync`（`pull` / `scopes` / `scope_page` / `content` / `refresh_public_account` / `fetch_public_account`）与 `favorites.write`（`remove` / `parse_public_account`），插件无需手写 `CapabilityProvider`；失败写 `payload.error`。
+- 可选扩展点：
+  - `FavoriteScopeProvider`（`SupportsScopes=true`）：`FavoriteScopes(ctx, FavoriteScopeRequest) (FavoriteScopeList, error)` / `PullFavoriteScope(ctx, FavoriteScopePullRequest) (FavoriteScopePage, error)`，收藏夹 / 列表维度分页（`ScopeKey` / `Kind` / `Folder` / `Title` / `Total` / `HasMore` / `NextCursor` / `Meta`）。
+  - `FavoriteContentProvider`：`ResolveFavoriteContent(ctx, FavoriteContentRequest{SourceID, AccountID, ItemID, URL}) (FavoriteContent{Content, AudioURL, DurationSeconds, AudioReferer}, error)`，条目详情正文 / 音频解析。
+  - `FavoritePublicAccountProvider`（`SupportsPublicAccounts=true`）：`ParseFavoritePublicAccount(ctx, sourceID, input, label)` / `RefreshFavoritePublicAccount(ctx, sourceID, account)` / `FetchFavoritePublicAccount(ctx, sourceID, account)`，公开主页账号解析 / 刷新 / 拉取；账号由宿主持久化在 `favorites.public_accounts`（`FavoritePublicAccountSpec`：ID / Source / Input / Label / Name / Avatar / UID / Routes）。
+- 宿主 Host 新 API：`Host.CredentialAccounts(ctx, site)`（只读账号元信息）、`Host.CredentialsForAccount(ctx, site, accountID)`（accountID 空 = 当前默认账号）、`Host.RSSHubConfig(ctx)`（宿主 RSSHub `baseUrl` / `accessKey`）。
+- 权限：读类（拉取 / 范围 / 正文 / 公开账号刷新与拉取）需 `favorites.sync`；写类（取消收藏 / 解析公开账号）需 `favorites.write`；凭证与 RSSHub 读需 `credentials`（RSSHub 也允许 `favorites.sync` + 已声明 `network`）。停用 / 卸载插件后其来源与条目从收藏页消失。
 - 类型见 SDK `sdk/plugin/favorite_source.go`。
 
 ## MCP 工具 MCPToolProvider

@@ -24,8 +24,8 @@ import {
 import { EntryReasonChips } from "@/components/entry-list/EntryReasonChips";
 import { EntryBriefLine } from "@/components/entry-list/EntryBriefLine";
 import { ContentTypeBadge } from "@/components/ui/content-type-badge";
-import { useIsR18 } from "@/hooks/useIsR18";
-import { R18Blur } from "@/components/r18/R18Blur";
+
+import { EntryCardBlur } from "@/components/entry-card/EntryCardBlur";
 import { useMobileLongPress } from "@/hooks/useMobileLongPress";
 import { formatDuration } from "@/components/video/video-duration";
 import { showToast } from "@/stores/toast-store";
@@ -102,7 +102,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
   const { t } = useTranslation();
   const [thumbError, setThumbError] = useState(false);
   const [iconError, setIconError] = useState(false);
-  const r18 = useIsR18(entry.feedId);
+  
   const feedMenu = useFeedMenuActions();
   const longPress = useMobileLongPress(
     isMobile && !preview,
@@ -434,11 +434,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
         showContentTypeBadge={showContentTypeBadge}
         showFeedback={showFeedback}
         inlineHeader={mediaInlineHeader}
-        mediaSlot={
-          mediaInlineHeader ? (
-            <R18Blur active={r18}>{coverNode}</R18Blur>
-          ) : undefined
-        }
+        mediaSlot={mediaInlineHeader ? coverNode : undefined}
         rootProps={{
           ...longPress.touchHandlers,
           "data-entry-card": "",
@@ -449,16 +445,12 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
         }}
       >
         {mediaInlineHeader ? (
-          <div className="mt-1.5 min-w-0">
-            <R18Blur active={r18}>{asideBody}</R18Blur>
-          </div>
+          <div className="mt-1.5 min-w-0">{asideBody}</div>
         ) : (
-          <R18Blur active={r18}>
-            <div className="mt-1.5 flex gap-2.5">
-              {coverNode}
-              {asideBody}
-            </div>
-          </R18Blur>
+          <div className="mt-1.5 flex gap-2.5">
+            {coverNode}
+            {asideBody}
+          </div>
         )}
       </RecommendAvatarCard>
     );
@@ -484,10 +476,10 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
       )}
       onClick={handleOpen}
     >
-      <R18Blur
-        active={r18}
+      <EntryCardBlur
+        entryId={entry.id}
         className={cn(
-          "flex flex-1 gap-3.5 sm:gap-4",
+          "flex flex-1 gap-3.5 p-2.5 sm:gap-4",
         )}
       >
         {/* 封面 88px（紧凑态 64px） */}
@@ -579,7 +571,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
 
           {progressNode}
         </div>
-      </R18Blur>
+      </EntryCardBlur>
 
       {/* 右侧：加入队列 + 播放钮（同一行、中心对齐；时长在元信息行） */}
       {actionButtons}

@@ -765,6 +765,8 @@ func runMigrations(db *sql.DB) error {
 
 	// Migration 43: R18 内容标记（订阅级）—— feeds.is_r18，0=普通 1=R18 内容。
 	// 视频视图先占了迁移 42，这里顺延为 43。
+	// 遗留列：迁移 93 已把存量标记迁出到 r18guard 插件的 plugin_data，此后后端不再读写该列；
+	// 列本身保留不删（老库 schema 兼容），不再有新代码写入。
 	if err := addColumnIfMissing(db, "feeds", "is_r18", `ALTER TABLE feeds ADD COLUMN is_r18 INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
@@ -1577,6 +1579,187 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 94: 宿主 R18 专属标记迁出 → r18guard 插件的 plugin_data（幂等，不覆盖插件后来改的值）。
+	if err := migrateR18MarkedToPlugin(db); err != nil {
+		return fmt.Errorf("migrate r18 marked to plugin: %w", err)
+	}
+
+	// Migration 95: 内置免 key 翻译通道整体插件化 —— 把 settings 里的旧内置名映射为固定插件通道引用。
+	if err := migrateTranslateChannelsToPlugins(db); err != nil {
+		return fmt.Errorf("migrate translate channels to plugins: %w", err)
+	}
+
+	// Migration 96: 收藏来源插件化 —— 条目展示元数据（stats_json）+ 旧内置来源数据重键。
+	//   - favorites.stats_json：插件随条目返回的结构化计数（点赞/收藏/转发/评论/星标等）JSON 原文；
+	//     空串 = 无统计；同步时插件未返回则保留旧值（仓储层 CASE WHEN 兜底）。
+	//   - 旧内置来源（bilibili / zhihu / x）历史条目、账号归属、范围记录、同步状态与公开账号
+	//     重键到插件来源键（<pluginId>.<sourceId>）；幂等：已是新键的行不动。
+	if err := addColumnIfMissing(db, "favorites", "stats_json", `ALTER TABLE favorites ADD COLUMN stats_json TEXT NOT NULL DEFAULT ''`); err != nil {
+		return fmt.Errorf("add favorites.stats_json column: %w", err)
+	}
+	if err := migrateFavoriteSourceRekey(db); err != nil {
+		return err
+	}
+
+	// Migration 97: 收藏 AI 译文 / 摘要缓存。
+	//   favorite_ai_translations：标题 / 摘要 / 正文译文，按 (favorite_id, language) 唯一；
+	//   favorite_ai_summaries：AI 摘要，按 (favorite_id, language) 唯一。
+	//   source_hash = 输入纯文本哈希，原文变化后缓存自动失效；收藏被删除时由仓储层清表。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS favorite_ai_translations (
+			favorite_id INTEGER NOT NULL,
+			language    TEXT NOT NULL,
+			source_hash TEXT NOT NULL DEFAULT '',
+			title       TEXT NOT NULL DEFAULT '',
+			summary     TEXT NOT NULL DEFAULT '',
+			content     TEXT NOT NULL DEFAULT '',
+			updated_at  TEXT NOT NULL,
+			PRIMARY KEY (favorite_id, language)
+		)
+	`); err != nil {
+		return fmt.Errorf("create favorite_ai_translations table: %w", err)
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS favorite_ai_summaries (
+			favorite_id INTEGER NOT NULL,
+			language    TEXT NOT NULL,
+			source_hash TEXT NOT NULL DEFAULT '',
+			summary     TEXT NOT NULL DEFAULT '',
+			updated_at  TEXT NOT NULL,
+			PRIMARY KEY (favorite_id, language)
+		)
+	`); err != nil {
+		return fmt.Errorf("create favorite_ai_summaries table: %w", err)
+	}
+
+	return nil
+}
+
+// favoriteSourceRekey 旧内置来源键 → 插件来源键（插件 id 与描述符 id 用点号拼接）。
+var favoriteSourceRekey = map[string]string{
+	"bilibili": "bilibilifavorites.bilibili",
+	"zhihu":    "zhihufavorites.zhihu",
+	"x":        "xfavorites.x",
+}
+
+// migrateFavoriteSourceRekey 把旧内置来源的历史收藏 / 账号归属 / 范围记录 / 同步状态 / 公开账号
+// 重键到插件来源键。幂等：每条 UPDATE 只命中仍是旧键的行；重复执行不会二次改写。
+func migrateFavoriteSourceRekey(db *sql.DB) error {
+	rekey := func(old, fresh string) error {
+		stmt, err := db.Prepare(`UPDATE favorites SET source = ? WHERE source = ?`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		if _, err := stmt.Exec(fresh, old); err != nil {
+			return err
+		}
+		stmt2, err := db.Prepare(`UPDATE favorite_accounts SET source = ? WHERE source = ?`)
+		if err != nil {
+			return err
+		}
+		defer stmt2.Close()
+		if _, err := stmt2.Exec(fresh, old); err != nil {
+			return err
+		}
+		stmt3, err := db.Prepare(`UPDATE favorite_scopes SET source = ? WHERE source = ?`)
+		if err != nil {
+			return err
+		}
+		defer stmt3.Close()
+		if _, err := stmt3.Exec(fresh, old); err != nil {
+			return err
+		}
+		stmt4, err := db.Prepare(`UPDATE favorite_scope_items SET source = ? WHERE source = ?`)
+		if err != nil {
+			return err
+		}
+		defer stmt4.Close()
+		if _, err := stmt4.Exec(fresh, old); err != nil {
+			return err
+		}
+		// 同步状态存在 settings 表，键前缀 favorites.sync.<source>；重键改名旧键 → 新键。
+		rows, err := db.Query(`SELECT key, value FROM settings WHERE key = ?`, "favorites.sync."+old)
+		if err != nil {
+			return err
+		}
+		type row struct{ key, value string }
+		oldRows := make([]row, 0)
+		for rows.Next() {
+			var r row
+			if err := rows.Scan(&r.key, &r.value); err != nil {
+				rows.Close()
+				return err
+			}
+			oldRows = append(oldRows, r)
+		}
+		rows.Close()
+		for _, r := range oldRows {
+			if _, err := db.Exec(`DELETE FROM settings WHERE key = ?`, r.key); err != nil {
+				return err
+			}
+			if _, err := db.Exec(`INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)`,
+				"favorites.sync."+fresh, r.value, time.Now().Format("2006-01-02 15:04:05")); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for old, fresh := range favoriteSourceRekey {
+		if err := rekey(old, fresh); err != nil {
+			return fmt.Errorf("rekey favorite source %s: %w", old, err)
+		}
+	}
+	// 公开账号清单存在 settings 表 favorites.public_accounts（[]FavoritePublicAccount JSON），
+	// 逐条把 source 字段重键；读改写在 Go 侧做，SQLite 不便原地改数组元素。
+	rows, err := db.Query(`SELECT key, value FROM settings WHERE key = 'favorites.public_accounts'`)
+	if err != nil {
+		return err
+	}
+	type publicAccount struct {
+		ID     string   `json:"id"`
+		Source string   `json:"source"`
+		Input  string   `json:"input"`
+		Label  string   `json:"label"`
+		Name   string   `json:"name,omitempty"`
+		Avatar string   `json:"avatar,omitempty"`
+		UID    string   `json:"uid,omitempty"`
+		Routes []string `json:"routes"`
+	}
+	accountRows := make([]string, 0)
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			rows.Close()
+			return err
+		}
+		accountRows = append(accountRows, value)
+	}
+	rows.Close()
+	for _, raw := range accountRows {
+		var accounts []publicAccount
+		if err := json.Unmarshal([]byte(raw), &accounts); err != nil {
+			continue // 坏 JSON 不动，留给上层兜底
+		}
+		changed := false
+		for i := range accounts {
+			if fresh, ok := favoriteSourceRekey[accounts[i].Source]; ok {
+				accounts[i].Source = fresh
+				changed = true
+			}
+		}
+		if !changed {
+			continue
+		}
+		encoded, err := json.Marshal(accounts)
+		if err != nil {
+			return err
+		}
+		if _, err := db.Exec(`UPDATE settings SET value = ?, updated_at = ? WHERE key = 'favorites.public_accounts'`,
+			string(encoded), time.Now().Format("2006-01-02 15:04:05")); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -2897,6 +3080,62 @@ func setMigrationMarker(db *sql.DB, key string) error {
 	return err
 }
 
+// migrateR18MarkedToPlugin（Migration 94）把老库里 is_r18=1 的订阅 id 按升序迁出到 r18guard 插件的 plugin_data：
+// 宿主从此不再读写 R18 专属标记，整卡模糊等装饰判定由插件接管。迁移只跑一次（marker 防重）；
+// 目标数据行若已被插件自己改过，本迁移不覆盖。is_r18 列本身保留为 legacy 列，不再由后端读写。
+func migrateR18MarkedToPlugin(db *sql.DB) error {
+	const marker = "migration.r18_marked_to_r18guard"
+	if migrationMarkerSet(db, marker) {
+		return nil
+	}
+
+	rows, err := db.Query(`SELECT id FROM feeds WHERE is_r18 = 1 ORDER BY id ASC`)
+	if err != nil {
+		return fmt.Errorf("read r18 marked feeds: %w", err)
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan feed id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate r18 marked feeds: %w", err)
+	}
+
+	if len(ids) > 0 {
+		var existing int
+		if err := db.QueryRow(
+			`SELECT COUNT(*) FROM plugin_data WHERE plugin_id = 'r18guard' AND collection = 'feeds' AND entry_id = 0 AND key = 'marked'`,
+		).Scan(&existing); err != nil {
+			return fmt.Errorf("check existing plugin data: %w", err)
+		}
+		if existing == 0 {
+			marked := make([]string, 0, len(ids))
+			for _, id := range ids {
+				marked = append(marked, strconv.FormatInt(id, 10))
+			}
+			payload, err := json.Marshal(marked)
+			if err != nil {
+				return fmt.Errorf("marshal r18 ids: %w", err)
+			}
+			_, err = db.Exec(
+				`INSERT INTO plugin_data (plugin_id, collection, entry_id, key, value, updated_at) VALUES ('r18guard', 'feeds', 0, 'marked', ?, ?)`,
+				string(payload), time.Now().Unix(),
+			)
+			if err != nil {
+				return fmt.Errorf("write plugin data: %w", err)
+			}
+		}
+	}
+
+	return setMigrationMarker(db, marker)
+}
+
 func backfillCookieAccountID(cookie string) string {
 	sum := sha1.Sum([]byte(cookie))
 	return "ck_" + hex.EncodeToString(sum[:6])
@@ -3463,6 +3702,105 @@ func migrateAppearanceAddAllview(db *sql.DB) error {
 		}
 	} else if err != nil && err != sql.ErrNoRows {
 		return err
+	}
+	return setMigrationMarker(db, marker)
+}
+
+// migrateTranslateChannelsToPlugins 把旧内置免 key 翻译通道名（google / youdao / microsoft / bilibili）
+// 映射为固定官方插件通道引用（plugin:<pluginId>.<providerId>）。
+// 覆盖 settings 的 ai.translate_channels（JSON 数组）与 ai.translate_channel（单值）：
+// 保序去重，无法映射的内置名 / 未知项丢弃；数组全无效写回 []；仅有旧单值时同步写进数组保持选中。
+// 幂等：已是 plugin: 引用原样保留，第二次跑不产生变化。
+func migrateTranslateChannelsToPlugins(db *sql.DB) error {
+	const marker = "migration.translate_channels_plugins"
+	if migrationMarkerSet(db, marker) {
+		return nil
+	}
+
+	const (
+		keyChannels = "ai.translate_channels"
+		keyChannel  = "ai.translate_channel"
+	)
+	legacyMap := map[string]string{
+		"google":    "plugin:google-translate.google",
+		"youdao":    "plugin:youdao-translate.youdao",
+		"microsoft": "plugin:microsoft-translate.microsoft",
+		"bilibili":  "plugin:bilibili-translate.bilibili",
+	}
+	normalize := func(value string) string {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return ""
+		}
+		if strings.HasPrefix(value, "plugin:") {
+			return value
+		}
+		return legacyMap[value]
+	}
+
+	read := func(key string) (string, bool, error) {
+		var raw string
+		err := db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&raw)
+		if err == sql.ErrNoRows {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		return raw, true, nil
+	}
+
+	arrayRaw, arrayExists, err := read(keyChannels)
+	if err != nil {
+		return fmt.Errorf("read ai.translate_channels: %w", err)
+	}
+	var array []string
+	if arrayExists && strings.TrimSpace(arrayRaw) != "" {
+		_ = json.Unmarshal([]byte(arrayRaw), &array)
+	}
+	legacyRaw, legacyExists, err := read(keyChannel)
+	if err != nil {
+		return fmt.Errorf("read ai.translate_channel: %w", err)
+	}
+	legacy := normalize(legacyRaw)
+
+	seen := make(map[string]bool, len(array)+1)
+	migratedArray := make([]string, 0, len(array)+1)
+	for _, item := range array {
+		mapped := normalize(item)
+		if mapped == "" || seen[mapped] {
+			continue
+		}
+		seen[mapped] = true
+		migratedArray = append(migratedArray, mapped)
+	}
+	if legacy != "" && !seen[legacy] {
+		migratedArray = append(migratedArray, legacy)
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	upsert := func(key, value string) error {
+		_, err := db.Exec(
+			`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+			key, value, now)
+		return err
+	}
+
+	arrayPayload, err := json.Marshal(migratedArray)
+	if err != nil {
+		return fmt.Errorf("marshal translate channels: %w", err)
+	}
+	// 全新安装（两个键都不存在）不写 []，避免压掉之后的目录默认值。
+	if arrayExists || len(migratedArray) > 0 {
+		if err := upsert(keyChannels, string(arrayPayload)); err != nil {
+			return fmt.Errorf("write ai.translate_channels: %w", err)
+		}
+	}
+	if legacyExists {
+		if err := upsert(keyChannel, legacy); err != nil {
+			return fmt.Errorf("write ai.translate_channel: %w", err)
+		}
 	}
 	return setMigrationMarker(db, marker)
 }

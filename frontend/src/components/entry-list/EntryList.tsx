@@ -33,6 +33,7 @@ import {
   syncEntriesHeadOnActivate,
 } from "@/lib/entries-head-sync";
 import { getRefreshStatus, isRefreshInProgress, refreshAllFeeds, refreshFeeds } from "@/api";
+import { getEntryCardDecorationState } from "@/plugins/entry-card-decorations";
 import { showToast, showKeyedToast } from "@/stores/toast-store";
 import { REFRESH_TOAST_KEY } from "@/stores/refresh-report-store";
 import { useFolders } from "@/hooks/useFolders";
@@ -808,23 +809,13 @@ export function EntryList({
   }, [feeds]);
 
   /**
-   * R18 保护：被模糊的订阅条目**不参与**「滚动/停留自动标已读」——
+   * 卡片装饰：被整卡模糊的条目**不参与**「滚动/停留自动标已读」——
    * 用户只是把内容滑过去、并没有真的消费，除非主动点进正文，否则不该变成已读。
    * 显式操作（点进详情、手动标已读、批量已读）不受影响。
    */
-  const r18Protection = useUISettingKey("r18Protection");
-  const r18ProtectedFeedIds = useMemo(
-    () =>
-      new Set(
-        (r18Protection ? feeds.filter((feed) => feed.isR18) : []).map(
-          (feed) => feed.id,
-        ),
-      ),
-    [feeds, r18Protection],
-  );
   const shouldSkipScrollRead = useCallback(
-    (entry: Entry) => r18ProtectedFeedIds.has(entry.feedId),
-    [r18ProtectedFeedIds],
+    (entry: Entry) => getEntryCardDecorationState(entry.id) !== "clear",
+    [],
   );
   /**
    * 推荐视图「跟随所属视图」：按条目的订阅内容类型解析滚动判定时机；

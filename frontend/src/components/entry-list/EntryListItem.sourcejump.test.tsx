@@ -3,7 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import { EntryListItem } from "./EntryListItem";
 import type { Entry, Feed } from "@/types/api";
 
-vi.mock("@/hooks/useIsR18", () => ({ useIsR18: () => false }));
+vi.mock("@/plugins/entry-card-decorations", () => ({
+  useEntryCardDecoration: () => "clear",
+  getEntryCardDecorationState: () => "clear",
+  invalidateEntryCardDecorations: vi.fn(),
+  resetEntryCardDecorations: vi.fn(),
+}));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string, options?: Record<string, unknown>) =>

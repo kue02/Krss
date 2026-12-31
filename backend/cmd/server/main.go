@@ -268,6 +268,7 @@ func main() {
 	var siteCredentialService service.SiteCredentialService
 	// 收藏仓储先于插件服务创建：收藏详情评论目标（favorite:<id>）按收藏原站 URL 匹配评论来源。
 	favoriteRepo := repository.NewFavoriteRepository(dbConn)
+	favoriteAIRepo := repository.NewFavoriteAIRepository(dbConn)
 	pluginService := service.NewPluginService(pluginRegistry, pluginRepo, settingsRepo,
 		service.WithPluginHost(pluginHost),
 		// 界面直调（56-5）要按选择补条目/订阅/规则明细；只读 GetByID，走现成仓储。
@@ -340,6 +341,16 @@ func main() {
 		// P4-4 扩展类别：summary / quality / classify / asr / theme / notify 选中 Provider 通用派发。
 		service.SetProviderInvoker(service.NewProviderInvoker(providerService, invoker.InvokeCapability))
 	}
+	// 翻译通道目录：当前可用插件翻译 Provider 清单（设置默认通道 / 展示名解析 / 可用性过滤共用）。
+	if catalog, ok := pluginService.(service.PluginTranslateCatalog); ok {
+		service.SetPluginTranslateCatalog(catalog)
+	}
+	// entryID → feedID 解析：翻译请求里带 feedId，供插件做条目级上下文 / 代理解析。
+	if feeder, ok := pluginService.(interface {
+		EntryFeedID(ctx context.Context, entryID int64) (int64, bool)
+	}); ok {
+		service.SetPluginTranslateEntryFeedLookup(feeder.EntryFeedID)
+	}
 	// P4-1 级联：条目批量删除 / 合并订阅删掉重复条目后，清掉残留的条目级插件数据。
 	entryService.WithPluginDataCleaner(pluginService)
 	feedService.WithPluginDataCleaner(pluginService)
@@ -408,7 +419,7 @@ func main() {
 
 	pluginHandler := handler.NewPluginHandler(pluginService)
 	exportHandler := handler.NewExportHandler(service.NewExportService(settingsService))
-	backupHandler := handler.NewBackupHandler(service.NewBackupService(folderRepo, feedRepo, settingsRepo, pluginRepo, mcpServerRepo))
+	backupHandler := handler.NewBackupHandler(service.NewBackupService(folderRepo, feedRepo, settingsRepo, pluginRepo, mcpServerRepo, pluginDataRepo))
 	// 检查自身更新 + 容器内自更新（通道选择 / 下载校验解包备份切换）。
 	// 版本信息默认取 config.App*（ldflags 注入）；只有 entrypoint 注入 KRSS_UPDATE_MODE=managed 才允许自更新。
 	updateService := service.NewUpdateService(clientFactory,
@@ -458,8 +469,9 @@ func main() {
 	bilibiliPlayService.SetSiteCredential(siteCredentialService)
 	favoriteService := service.FavoriteService(service.NewFavoriteService(favoriteRepo, settingsRepo, siteCredentialService, clientFactory).
 		WithReadability(readabilityService).
-		WithAudioResolver(bilibiliPlayService).
 		WithSiteProfileResolver(service.NewHTTPSiteProfileResolver(clientFactory)).
+		WithAIService(aiService).
+		WithFavoriteAIRepo(favoriteAIRepo).
 		// 首次同步后自动后台补齐各收藏夹全部页（限速、风控冷却后自动续跑、重启后按持久化游标续拉）。
 		WithAutoBackfill(backfillCtx))
 	siteCredentialHandler := handler.NewSiteCredentialHandler(favoriteService)

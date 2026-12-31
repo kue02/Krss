@@ -145,7 +145,7 @@ func TestPluginHandler_ListIncludesRequirementsAndCompatibility(t *testing.T) {
 			ID:             "future",
 			Name:           "Future",
 			Version:        "1.0.0",
-			SDKVersion:     "0.2.0",
+			SDKVersion:     "0.1.0",
 			MinHostVersion: "99.99.99",
 		},
 		Enabled: true,
@@ -167,7 +167,7 @@ func TestPluginHandler_ListIncludesRequirementsAndCompatibility(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	require.Len(t, resp.Plugins, 1)
-	require.Equal(t, "0.2.0", resp.Plugins[0].SDKVersion)
+	require.Equal(t, "0.1.0", resp.Plugins[0].SDKVersion)
 	require.Equal(t, "99.99.99", resp.Plugins[0].MinHostVersion)
 	require.False(t, resp.Plugins[0].Compatibility.Compatible)
 	require.Len(t, resp.Plugins[0].Compatibility.Issues, 2)

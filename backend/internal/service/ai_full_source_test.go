@@ -162,15 +162,15 @@ func TestAIService_TranslateBlocks_UsesFullContentFromDBWhenRequestIsTruncatedPr
 		payloads = append(payloads, text)
 		mu.Unlock()
 		if strings.Contains(text, "UNIQUE_TAIL_MARKER") {
-			return "尾部块译文", "google", nil
+			return "尾部块译文", "plugin:google-translate.google", nil
 		}
-		return "译文", "google", nil
+		return "译文", "plugin:google-translate.google", nil
 	})
 	t.Cleanup(restore)
 
 	settings := newSettingsRepoStub()
 	settings.data["ai.scene_translate"] = "free"
-	settings.data["ai.translate_channels"] = `["google"]`
+	settings.data["ai.translate_channels"] = `["plugin:google-translate.google"]`
 	settings.data["ai.summary_language"] = "zh-CN"
 	svc := service.NewAIServiceWithFeedContext(
 		&summaryRepoStub{}, &translationRepoStub{}, &listTranslationRepoStub{},
@@ -351,15 +351,15 @@ func TestAIService_WarmTranslation_TruncatedRequestSavesFullTranslation(t *testi
 		payloads = append(payloads, text)
 		mu.Unlock()
 		if strings.Contains(text, "UNIQUE_TAIL_MARKER") {
-			return "TAIL_BLOCK_TRANSLATED", "google", nil
+			return "TAIL_BLOCK_TRANSLATED", "plugin:google-translate.google", nil
 		}
-		return "普通译文", "google", nil
+		return "普通译文", "plugin:google-translate.google", nil
 	})
 	t.Cleanup(restore)
 
 	settings := newSettingsRepoStub()
 	settings.data["ai.scene_translate"] = "free"
-	settings.data["ai.translate_channels"] = `["google"]`
+	settings.data["ai.translate_channels"] = `["plugin:google-translate.google"]`
 	settings.data["ai.summary_language"] = "zh-CN"
 	transRepo := &capturingTranslationRepo{
 		translationRepoStub: &translationRepoStub{},

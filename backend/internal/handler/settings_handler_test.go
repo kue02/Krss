@@ -129,10 +129,10 @@ func TestSettingsHandler_UpdateAISettings_EmptyProvidersAllowsNoModel(t *testing
 	require.Equal(t, http.StatusOK, rec.Code)
 }
 
-// 47-3（用户 2026-10-12）：选了免 key 的免费翻译通道（google / youdao）时，
+// 选了插件翻译通道（plugin:<pluginId>.<providerId>）时，
 // 没有模型 / 密钥也必须存得下来 —— 前端表单的 provider 默认就是 openai 且总会一起提交。
 func TestSettingsHandler_UpdateAISettings_FreeTranslateChannelWithoutModel(t *testing.T) {
-	for _, channel := range []string{"google", "youdao"} {
+	for _, channel := range []string{"plugin:google-translate.google", "plugin:youdao-translate.youdao"} {
 		t.Run(channel, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			defer ctrl.Finish()
@@ -168,7 +168,7 @@ func TestSettingsHandler_UpdateAISettings_FreeTranslateChannelWithoutModel(t *te
 	}
 }
 
-// 新增键 translateChannels（通道轮询列表）里只要有一个合法免 key 通道，
+// 新增键 translateChannels（通道轮询列表）里只要有一个合法插件翻译通道，
 // 没有模型 / 密钥也必须存得下来（与旧的单值 translateChannel 行为一致）。
 func TestSettingsHandler_UpdateAISettings_FreeTranslateChannelsWithoutModel(t *testing.T) {
 	ctrl := gomock.NewController(t)
@@ -181,7 +181,7 @@ func TestSettingsHandler_UpdateAISettings_FreeTranslateChannelsWithoutModel(t *t
 	reqBody := map[string]interface{}{
 		"provider":          "openai",
 		"model":             "",
-		"translateChannels": []string{"youdao"},
+		"translateChannels": []string{"plugin:youdao-translate.youdao"},
 		"useProxy":          true,
 	}
 	req := newJSONRequest(http.MethodPut, "/settings/ai", reqBody)
@@ -190,12 +190,12 @@ func TestSettingsHandler_UpdateAISettings_FreeTranslateChannelsWithoutModel(t *t
 	mockService.EXPECT().
 		SetAISettings(gomock.Any(), gomock.Any()).
 		DoAndReturn(func(_ context.Context, settings *service.AISettings) error {
-			require.Equal(t, []string{"youdao"}, settings.TranslateChannels)
+			require.Equal(t, []string{"plugin:youdao-translate.youdao"}, settings.TranslateChannels)
 			return nil
 		})
 	mockService.EXPECT().
 		GetAISettings(gomock.Any()).
-		Return(&service.AISettings{Provider: "openai", TranslateChannels: []string{"youdao"}}, nil)
+		Return(&service.AISettings{Provider: "openai", TranslateChannels: []string{"plugin:youdao-translate.youdao"}}, nil)
 
 	err := h.UpdateAISettings(c)
 	require.NoError(t, err)
@@ -214,7 +214,7 @@ func TestSettingsHandler_UpdateAISettings_TranslationDisplayMode(t *testing.T) {
 	reqBody := map[string]interface{}{
 		"provider":               "openai",
 		"model":                  "",
-		"translateChannels":      []string{"youdao"},
+		"translateChannels":      []string{"plugin:youdao-translate.youdao"},
 		"translationDisplayMode": "bilingual",
 		"useProxy":               true,
 	}
@@ -231,7 +231,7 @@ func TestSettingsHandler_UpdateAISettings_TranslationDisplayMode(t *testing.T) {
 		GetAISettings(gomock.Any()).
 		Return(&service.AISettings{
 			Provider:               "openai",
-			TranslateChannels:      []string{"youdao"},
+			TranslateChannels:      []string{"plugin:youdao-translate.youdao"},
 			TranslationDisplayMode: "bilingual",
 		}, nil)
 
@@ -288,7 +288,7 @@ func TestSettingsHandler_UpdateAISettings_InvalidTranslateChannelsDoNotBypass(t 
 	reqBody := map[string]interface{}{
 		"provider":          "openai",
 		"model":             "",
-		"translateChannels": []string{"bogus"},
+		"translateChannels": []string{"bogus", "google", "youdao", "microsoft", "bilibili"},
 		"providers": []map[string]interface{}{
 			{"id": "p1", "provider": "openai", "model": ""},
 		},

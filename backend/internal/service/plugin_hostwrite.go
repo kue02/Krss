@@ -218,7 +218,7 @@ func (s *pluginService) PluginHostCreateFeed(ctx context.Context, pluginID strin
 		}
 		folderID = &id
 	}
-	feed, err := deps.Feeds.Add(ctx, feedURL, folderID, strings.TrimSpace(in.Title), strings.TrimSpace(in.FeedType), false)
+	feed, err := deps.Feeds.Add(ctx, feedURL, folderID, strings.TrimSpace(in.Title), strings.TrimSpace(in.FeedType))
 	if err != nil {
 		return plugin.HostFeed{}, err
 	}

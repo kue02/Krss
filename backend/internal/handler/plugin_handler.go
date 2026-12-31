@@ -147,7 +147,10 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/:id/host/entry-ids", h.PluginHostEntryIDs)
 	// 站点凭证（插件 token 域，复用站点共享凭证层）：GET 读声明站点字段，PUT 写字段。
 	g.GET("/plugins/:id/host/credentials", h.PluginHostCredentials)
+	g.GET("/plugins/:id/host/credentials/accounts", h.PluginHostCredentialAccounts)
 	g.PUT("/plugins/:id/host/credentials", h.PluginHostSaveCredentials)
+	// 宿主 RSSHub 实例配置（baseUrl / accessKey）。
+	g.GET("/plugins/:id/host/rsshub", h.PluginHostRSSHub)
 	// 通用宿主写 API（插件 token 域）：条目状态 / 订阅 / 文件夹 / 规则，按权限门执行。
 	g.POST("/plugins/:id/host/entries/state", h.PluginHostEntryBulkState)
 	g.POST("/plugins/:id/host/entries/mark-all-read", h.PluginHostEntryMarkAllRead)
@@ -198,6 +201,8 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	// 聚合逻辑却属插件域（要注册表 + 各插件），所以由 PluginHandler 注册 ——
 	// 为它把 PluginService 塞进 EntryHandler 要动 NewEntryHandler/NewRouter 的签名与既有测试，不值当。
 	g.GET("/entries/:id/decorations", h.ListEntryDecorations)
+	// 条目卡片装饰批量聚合（整卡模糊等）：静态段排在 :id 之前，避免被参数路由抢匹配。
+	g.GET("/entries/card-decorations", h.ListEntryCardDecorations)
 	// 沙箱界面资源（56-24）：插件自带 HTML/JS，宿主按同源路径服务（iframe 侧是 opaque origin）。
 	// 两条路由：`/ui` 与 `/ui/*` —— 前者让 `<iframe src="…/ui">` 少一次 301（FileServer 的目录重定向），
 	// 两条都走同一个 handler；`*` 拿到的是不带前导斜杠的相对路径（空串 = 目录根）。
@@ -1542,6 +1547,63 @@ func (h *PluginHandler) ListEntryDecorations(c echo.Context) error {
 		items = []plugin.Decoration{}
 	}
 	return c.JSON(http.StatusOK, entryDecorationsResponse{Decorations: items})
+}
+
+// entryCardDecorationsResponse 批量条目卡片装饰：键是条目 id 的十进制字符串，没列出的条目 = 不装饰。
+type entryCardDecorationsResponse struct {
+	Decorations map[string]plugin.EntryCardDecoration `json:"decorations"`
+}
+
+// ListEntryCardDecorations godoc
+// @Summary 批量条目卡片装饰（整卡模糊等）
+// @Description 按 ids 批量询问各启用且已授权的 entry.card.decorate 插件；单个插件 2s 超时，
+// @Description 出错/超时/报文坏/未知 kind 一律跳过，返回的永远只是能画的那些。空 ids 返回空集合。
+// @Tags entries
+// @Produce json
+// @Param ids query string true "逗号分隔的条目 id（≤200，超出由宿主截断）"
+// @Success 200 {object} entryCardDecorationsResponse
+// @Failure 400 {object} errorResponse
+// @Router /api/entries/card-decorations [get]
+func (h *PluginHandler) ListEntryCardDecorations(c echo.Context) error {
+	raw := strings.TrimSpace(c.QueryParam("ids"))
+	ids, err := parseEntryCardIDList(raw)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid ids"})
+	}
+	if len(ids) == 0 {
+		return c.JSON(http.StatusOK, entryCardDecorationsResponse{Decorations: map[string]plugin.EntryCardDecoration{}})
+	}
+
+	dec, err := h.service.EntryCardDecorations(c.Request().Context(), ids)
+	if err != nil {
+		logger.Error("entry card decorations failed", "module", "handler", "action", "entry_card_decorate", "resource", "entry", "result", "failed", "error", err)
+		return writeServiceError(c, err)
+	}
+	out := make(map[string]plugin.EntryCardDecoration, len(dec))
+	for id, decoration := range dec {
+		out[strconv.FormatInt(id, 10)] = decoration
+	}
+	return c.JSON(http.StatusOK, entryCardDecorationsResponse{Decorations: out})
+}
+
+// parseEntryCardIDList 解析逗号分隔的条目 id；空白段跳过，非法段（非数字 / ≤0）直接报错。
+func parseEntryCardIDList(raw string) ([]int64, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	ids := make([]int64, 0)
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		id, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || id <= 0 {
+			return nil, errors.New("invalid entry id: " + part)
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 // uiIndexFile 目录访问的默认文件（访问 /ui/ 或 /ui 时补上）。

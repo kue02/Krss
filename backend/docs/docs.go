@@ -874,6 +874,41 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/entries/card-decorations": {
+            "get": {
+                "description": "按 ids 批量询问各启用且已授权的 entry.card.decorate 插件；单个插件 2s 超时，\n出错/超时/报文坏/未知 kind 一律跳过，返回的永远只是能画的那些。空 ids 返回空集合。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "批量条目卡片装饰（整卡模糊等）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "逗号分隔的条目 id（≤200，超出由宿主截断）",
+                        "name": "ids",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.entryCardDecorationsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/entries/search": {
             "get": {
                 "description": "Search entries by keyword with pagination, scope filters and relevance snippets (search_text based)",
@@ -1123,6 +1158,158 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/favorites/{id}/ai": {
+            "get": {
+                "description": "返回已缓存的译文与摘要；未生成过的字段为空字符串，不触发模型调用。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "收藏"
+                ],
+                "summary": "读取收藏 AI 缓存",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "收藏 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.FavoriteAIView"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/api/favorites/{id}/summarize": {
+            "post": {
+                "description": "复用宿主 AI 配置生成收藏摘要；缓存命中且原文未变直接返回，force=true 重算。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "收藏"
+                ],
+                "summary": "总结收藏",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "收藏 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "重算开关",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.favoriteAIRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.FavoriteAISummaryResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/api/favorites/{id}/translate": {
+            "post": {
+                "description": "复用宿主 AI 配置翻译收藏标题、摘要、正文；缓存命中且原文未变直接返回，force=true 重算。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "收藏"
+                ],
+                "summary": "翻译收藏",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "收藏 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "重算开关",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.favoriteAIRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.FavoriteAITranslationResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/api/feeds/merge-preview": {
             "get": {
                 "description": "Preview merging a subscription into the one that already owns the target URL",
@@ -1161,7 +1348,7 @@ const docTemplate = `{
         },
         "/api/feeds/{id}/ai": {
             "patch": {
-                "description": "Per-feed override for auto translate / auto summary / article mode / quality score / R18 (omitted = keep, null = follow global)",
+                "description": "Per-feed override for auto translate / auto summary / article mode / quality score (omitted = keep, null = follow global)",
                 "consumes": [
                     "application/json"
                 ],
@@ -8588,7 +8775,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "translateChannels": {
-                    "description": "TranslateChannels：翻译通道轮询列表（内置免 key + 插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型",
+                    "description": "TranslateChannels：翻译通道轮询列表（插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -8682,7 +8869,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "translateChannels": {
-                    "description": "TranslateChannels：翻译通道轮询列表（内置免 key + 插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型",
+                    "description": "TranslateChannels：翻译通道轮询列表（插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -9033,10 +9220,6 @@ const docTemplate = `{
                 "folderId": {
                     "type": "string"
                 },
-                "isR18": {
-                    "description": "IsR18 可选：订阅级 R18 内容标记（迁移 43），缺省 false。",
-                    "type": "boolean"
-                },
                 "mcpConfig": {
                     "$ref": "#/definitions/internal_handler.mcpFeedConfigReq"
                 },
@@ -9162,6 +9345,17 @@ const docTemplate = `{
                 },
                 "intervalSeconds": {
                     "type": "integer"
+                }
+            }
+        },
+        "internal_handler.entryCardDecorationsResponse": {
+            "type": "object",
+            "properties": {
+                "decorations": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/plugin.EntryCardDecoration"
+                    }
                 }
             }
         },
@@ -9357,6 +9551,15 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.favoriteAIRequest": {
+            "type": "object",
+            "properties": {
+                "force": {
+                    "description": "Force 为 true 时忽略缓存重新生成；缺省 false。",
+                    "type": "boolean"
+                }
+            }
+        },
         "internal_handler.feedConflictResponse": {
             "type": "object",
             "properties": {
@@ -9542,10 +9745,6 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "string"
-                },
-                "isR18": {
-                    "description": "IsR18 订阅级 R18 内容标记（迁移 43）。",
-                    "type": "boolean"
                 },
                 "lastModified": {
                     "type": "string"
@@ -12018,12 +12217,6 @@ const docTemplate = `{
                         "type": "integer"
                     }
                 },
-                "isR18": {
-                    "type": "array",
-                    "items": {
-                        "type": "integer"
-                    }
-                },
                 "qualityAutoScore": {
                     "type": "array",
                     "items": {
@@ -12569,6 +12762,48 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.FavoriteAISummaryResult": {
+            "type": "object",
+            "properties": {
+                "summary": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.FavoriteAITranslationResult": {
+            "type": "object",
+            "properties": {
+                "translatedContent": {
+                    "type": "string"
+                },
+                "translatedSummary": {
+                    "type": "string"
+                },
+                "translatedTitle": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.FavoriteAIView": {
+            "type": "object",
+            "properties": {
+                "sourceHash": {
+                    "type": "string"
+                },
+                "summary": {
+                    "type": "string"
+                },
+                "translatedContent": {
+                    "type": "string"
+                },
+                "translatedSummary": {
+                    "type": "string"
+                },
+                "translatedTitle": {
                     "type": "string"
                 }
             }
@@ -15209,6 +15444,14 @@ const docTemplate = `{
                     "items": {
                         "type": "integer"
                     }
+                }
+            }
+        },
+        "plugin.EntryCardDecoration": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string"
                 }
             }
         },

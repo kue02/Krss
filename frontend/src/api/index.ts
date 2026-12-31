@@ -100,6 +100,7 @@ import type {
   MCPToolsResponse,
 } from "@/types/mcp";
 import type {
+  FavoriteAIState,
   FavoriteContent,
   FavoriteCountResponse,
   FavoriteItem,
@@ -647,7 +648,6 @@ export async function createFeed(payload: {
   folderId?: string;
   title?: string;
   type?: ContentType;
-  isR18?: boolean;
   /** 同步源额外字段（contexts 含 create 的声明字段；后端暂未消费时忽略） */
   syncFields?: Record<string, string>;
 }): Promise<Feed> {
@@ -721,7 +721,6 @@ export async function updateFeedAI(
     qualityAutoScore?: boolean | null;
     articleMode?: FeedArticleMode | null;
     readerMode?: boolean | null;
-    isR18?: boolean | null;
   },
 ): Promise<Feed> {
   return request<Feed>(`/api/feeds/${id}/ai`, {
@@ -2756,6 +2755,33 @@ export async function getFavoriteContent(
   );
 }
 
+/** 读取收藏已有的 AI 翻译 / 总结缓存（不触发生成）。 */
+export async function getFavoriteAI(id: string): Promise<FavoriteAIState> {
+  return request<FavoriteAIState>(`/api/favorites/${encodeURIComponent(id)}/ai`);
+}
+
+/** 翻译收藏：force=true 跳过缓存重新生成；返回译文标题 / 摘要 / 正文。 */
+export async function translateFavorite(
+  id: string,
+  force = false,
+): Promise<FavoriteAIState> {
+  return request<FavoriteAIState>(
+    `/api/favorites/${encodeURIComponent(id)}/translate`,
+    { method: "POST", body: JSON.stringify({ force }) },
+  );
+}
+
+/** 总结收藏：force=true 跳过缓存重新生成；返回摘要文本。 */
+export async function summarizeFavorite(
+  id: string,
+  force = false,
+): Promise<{ summary: string }> {
+  return request<{ summary: string }>(
+    `/api/favorites/${encodeURIComponent(id)}/summarize`,
+    { method: "POST", body: JSON.stringify({ force }) },
+  );
+}
+
 /** 侧栏收藏图标角标用的总数。 */
 export async function getFavoriteCount(): Promise<FavoriteCountResponse> {
   return request<FavoriteCountResponse>("/api/favorites/count");
@@ -2826,6 +2852,21 @@ export async function saveSiteCredential(
   return request<SiteCredential>(`/api/site-credentials/${site}`, {
     method: "PUT",
     body: JSON.stringify({ cookie, label: label ?? "" }),
+  });
+}
+
+/**
+ * 按字段表保存站点凭证：fields 非空时写入对应字段（token / apiKey …）；
+ * 旧 Cookie 路径仍走 saveSiteCredential，后端保留未被本次覆盖的其它字段。
+ */
+export async function saveSiteCredentialFields(
+  site: FavoriteSource,
+  fields: Record<string, string>,
+  label?: string,
+): Promise<SiteCredential> {
+  return request<SiteCredential>(`/api/site-credentials/${site}`, {
+    method: "PUT",
+    body: JSON.stringify({ fields, label: label ?? "" }),
   });
 }
 

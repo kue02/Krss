@@ -44,19 +44,20 @@ const (
 // entry.process / render.decorate 这类内部 key 不在里面 —— 它们由宿主在固定时机调用，
 // 不该被前端当成通用能力随便打。
 var capabilityWords = map[string]bool{
-	PermissionThemeWrite:       true,
-	PermissionSyncSource:       true,
-	PermissionTranslateText:    true,
-	PermissionSummaryGenerate:  true,
-	PermissionQualityJudge:     true,
-	PermissionClassifyTag:      true,
-	PermissionASRTranscribe:    true,
-	PermissionNotifySend:       true,
-	PermissionFavoritesSync:    true,
-	PermissionFavoritesWrite:   true,
-	PermissionMCPTool:          true,
-	PermissionSearchProvider:   true,
-	PermissionCommentsProvider: true,
+	PermissionThemeWrite:        true,
+	PermissionSyncSource:        true,
+	PermissionTranslateText:     true,
+	PermissionSummaryGenerate:   true,
+	PermissionQualityJudge:      true,
+	PermissionClassifyTag:       true,
+	PermissionASRTranscribe:     true,
+	PermissionNotifySend:        true,
+	PermissionFavoritesSync:     true,
+	PermissionFavoritesWrite:    true,
+	PermissionMCPTool:           true,
+	PermissionSearchProvider:    true,
+	PermissionCommentsProvider:  true,
+	PermissionEntryCardDecorate: true,
 }
 
 // IsCapabilityWord 该词是不是一个「按 key 派发」的能力词。
@@ -205,6 +206,16 @@ func NewCapabilityHost(ctx context.Context, p Plugin, pluginID string) (*Capabil
 	// CommentProvider 自动登记 comments.provider：顶层 / 楼中楼拉取走同一能力派发。
 	if cp, ok := p.(CommentProvider); ok && cp != nil {
 		if err := registrar.Register(PermissionCommentsProvider, commentCapabilityHandler(cp)); err != nil {
+			regErrs = append(regErrs, err)
+		}
+	}
+	// FavoriteSourceProvider 自动登记 favorites.sync / favorites.write：拉取 / 范围 / 正文 / 公开账号走 sync，
+	// 取消收藏 / 解析公开账号走 write（插件作者无需手写 CapabilityProvider；见 favorite_capability.go）。
+	if fp, ok := p.(FavoriteSourceProvider); ok && fp != nil {
+		if err := registrar.Register(PermissionFavoritesSync, favoriteSyncCapabilityHandler(fp)); err != nil {
+			regErrs = append(regErrs, err)
+		}
+		if err := registrar.Register(PermissionFavoritesWrite, favoriteWriteCapabilityHandler(fp)); err != nil {
 			regErrs = append(regErrs, err)
 		}
 	}

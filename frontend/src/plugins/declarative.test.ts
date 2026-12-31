@@ -403,6 +403,34 @@ describe("声明式面板 info 分节", () => {
     expect(group?.actions).toHaveLength(1);
     expect(group?.actions[0]).toMatchObject({ id: "rotateGReaderPassword", action: "rotateGReaderPassword" });
 
+    // 仅 toggle 或仅 action 的分组也视为有内容（R18 开关面板）；空分组仍拒绝
+    expect(
+      parsePanelSpec({
+        sections: [
+          infoSection({
+            groups: [
+              {
+                key: "r18-feed",
+                title: "标为 R18",
+                toggle: { key: "marked", label: "R18 保护", checked: false, action: { action: "feedPanel" } },
+              },
+            ],
+          }),
+        ],
+      }),
+    ).not.toBeNull();
+    expect(parsePanelSpec({ sections: [infoSection({ groups: [{ key: "empty", title: "空" }] })] })).toBeNull();
+    // 仅有文案的分组（如空文件夹 R18 面板）也是有效内容
+    expect(
+      parsePanelSpec({
+        sections: [
+          infoSection({
+            groups: [{ key: "empty-desc", title: "空", description: "该文件夹下没有订阅。" }],
+          }),
+        ],
+      }),
+    ).not.toBeNull();
+
     // 非法 toggle：checked 非布尔 / key 非法 / 与 item key 重复 / action 缺失
     const baseGroup = { key: "g", title: "G", items: [{ key: "row", label: "L", value: "v" }] };
     for (const badToggle of [

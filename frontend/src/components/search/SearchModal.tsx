@@ -5,8 +5,7 @@ import { cn } from "@/lib/utils";
 import { searchEntries, type SearchEntriesOptions } from "@/api";
 import { HighlightText } from "@/lib/highlight";
 import { useFeeds } from "@/hooks/useFeeds";
-import { useUISettingKey } from "@/hooks/useUISettings";
-import { R18Blur } from "@/components/r18/R18Blur";
+import { EntryCardBlur } from "@/components/entry-card/EntryCardBlur";
 import { useFolders } from "@/hooks/useFolders";
 import { useCategoryActions } from "@/hooks/useCategoryState";
 import { useMarkAsRead } from "@/hooks/useEntries";
@@ -57,7 +56,6 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
   const entrySelectionActive = useFilterEntrySelectionStore((state) => state.active);
   const toggleEntry = useFilterEntrySelectionStore((state) => state.toggleEntry);
   const { data: feeds } = useFeeds();
-  const r18Protection = useUISettingKey("r18Protection");
   const { data: folders } = useFolders();
   const { mutate: markAsRead } = useMarkAsRead();
 
@@ -68,14 +66,13 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
   const feedById = useMemo(() => {
     const map = new Map<
       string,
-      { title: string; iconPath?: string; folderId?: string; isR18: boolean }
+      { title: string; iconPath?: string; folderId?: string }
     >();
     for (const feed of feeds ?? []) {
       map.set(feed.id, {
         title: feed.title,
         iconPath: feed.iconPath,
         folderId: feed.folderId,
-        isR18: feed.isR18 === true,
       });
     }
     return map;
@@ -417,33 +414,29 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                       )}
                     >
                       {/* 订阅图标：条目只带 feedId，一眼看出「来自哪个订阅」（用户 2026-09-17 要求） */}
+                      <EntryCardBlur
+                        entryId={entry.id}
+                        className="flex min-w-0 flex-1 items-center justify-between gap-3 p-2"
+                      >
                       <FeedAvatar
                         iconPath={feedById.get(entry.feedId)?.iconPath}
                         size={20}
                         rounded="circle"
                       />
-                      <R18Blur
-                        active={
-                          r18Protection &&
-                          feedById.get(entry.feedId)?.isR18 === true
-                        }
-                        className="min-w-0 flex-1"
-                      >
-                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <span className="min-w-0 truncate">
-                            {entry.title ? (
-                              <HighlightText text={entry.title} query={trimmed} />
-                            ) : (
-                              entry.url || entry.id
-                            )}
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="min-w-0 truncate">
+                          {entry.title ? (
+                            <HighlightText text={entry.title} query={trimmed} />
+                          ) : (
+                            entry.url || entry.id
+                          )}
+                        </span>
+                        {entry.snippet ? (
+                          <span className="min-w-0 truncate text-xs text-muted-foreground">
+                            <HighlightText text={entry.snippet} query={trimmed} />
                           </span>
-                          {entry.snippet ? (
-                            <span className="min-w-0 truncate text-xs text-muted-foreground">
-                              <HighlightText text={entry.snippet} query={trimmed} />
-                            </span>
-                          ) : null}
-                        </div>
-                      </R18Blur>
+                        ) : null}
+                      </div>
                       {/* 来源名标签：条目只带 feedId，命中后要能一眼看出「来自哪个订阅」 */}
                       {feedById.get(entry.feedId)?.title ? (
                         <span className="shrink-0 rounded-[4px] border border-border/60 bg-secondary/40 px-1.5 py-px text-[11px] font-medium leading-4 text-muted-foreground">
@@ -466,6 +459,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                           )
                         }
                       />
+                      </EntryCardBlur>
                     </div>
                     </SelectableEntryRow>
                   ))}
