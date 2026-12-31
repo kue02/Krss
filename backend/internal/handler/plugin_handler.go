@@ -147,7 +147,10 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/:id/host/entry-ids", h.PluginHostEntryIDs)
 	// 站点凭证（插件 token 域，复用站点共享凭证层）：GET 读声明站点字段，PUT 写字段。
 	g.GET("/plugins/:id/host/credentials", h.PluginHostCredentials)
+	g.GET("/plugins/:id/host/credentials/accounts", h.PluginHostCredentialAccounts)
 	g.PUT("/plugins/:id/host/credentials", h.PluginHostSaveCredentials)
+	// 宿主 RSSHub 实例配置（baseUrl / accessKey）。
+	g.GET("/plugins/:id/host/rsshub", h.PluginHostRSSHub)
 	// 通用宿主写 API（插件 token 域）：条目状态 / 订阅 / 文件夹 / 规则，按权限门执行。
 	g.POST("/plugins/:id/host/entries/state", h.PluginHostEntryBulkState)
 	g.POST("/plugins/:id/host/entries/mark-all-read", h.PluginHostEntryMarkAllRead)
