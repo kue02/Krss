@@ -27,6 +27,14 @@ type EntryHandler struct {
 	profileLearner service.ProfileLearner
 	// embedding 语义检索服务（issue #23）：语义搜索 / 找相似；未装配时搜索回退关键词、找相似返回 503。
 	embedding service.EmbeddingService
+	// recommendationSignals 推荐隐式反馈（曝光 / 停留）；未装配时接口返回 503。
+	recommendationSignals service.RecommendationSignalService
+}
+
+// WithRecommendationSignals 装配推荐曝光 / 停留时长上报服务（迁移 95）。
+func (h *EntryHandler) WithRecommendationSignals(signals service.RecommendationSignalService) *EntryHandler {
+	h.recommendationSignals = signals
+	return h
 }
 
 func NewEntryHandler(service service.EntryService, readabilityService service.ReadabilityService, qualityScorer ...service.QualityAutoScorer) *EntryHandler {
@@ -60,6 +68,9 @@ func (h *EntryHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/entries/count", h.Count)
 	// 注意：/entries/search 必须注册在 /entries/:id 之前，否则会被 :id 吃掉
 	g.GET("/entries/search", h.Search)
+	// 推荐隐式反馈：曝光批量上报（固定段，必须在 /entries/:id 之前）与单条停留累计。
+	g.POST("/entries/impressions", h.RecordImpressions)
+	g.POST("/entries/:id/dwell", h.RecordDwell)
 	g.GET("/entries/:id/similar", h.Similar)
 	g.GET("/entries/:id", h.GetByID)
 	g.PATCH("/entries/read", h.UpdateManyReadStatus)
@@ -645,6 +656,7 @@ func parseRecommendPaging(c echo.Context) (limit, offset int) {
 func parseRecommendQuery(c echo.Context) (service.RecommendQuery, error) {
 	query := service.RecommendQuery{
 		UnreadOnly: parseBoolQuery(c.QueryParam("unreadOnly")),
+		Refresh:    parseBoolQuery(c.QueryParam("refresh")),
 	}
 	if raw := c.QueryParam("feedId"); raw != "" {
 		id, err := strconv.ParseInt(raw, 10, 64)
@@ -1218,6 +1230,65 @@ func (h *EntryHandler) Unmute(c echo.Context) error {
 
 	logger.Info("entry unmuted", "module", "handler", "action", "update", "resource", "entry", "result", "ok", "entry_id", id)
 	return c.NoContent(http.StatusNoContent)
+}
+
+type recordImpressionsRequest struct {
+	EntryIDs []string `json:"entryIds"`
+}
+
+type recordImpressionsResponse struct {
+	Recorded int `json:"recorded"`
+}
+
+// RecordImpressions 推荐列表曝光批量上报：一屏一条请求，同一请求内重复 id 去重，单次最多 200 条。
+func (h *EntryHandler) RecordImpressions(c echo.Context) error {
+	if h.recommendationSignals == nil {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommendation signals unavailable"})
+	}
+	var req recordImpressionsRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request body"})
+	}
+	ids := make([]int64, 0, len(req.EntryIDs))
+	for _, raw := range req.EntryIDs {
+		id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		if err != nil || id <= 0 {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entry id"})
+		}
+		ids = append(ids, id)
+	}
+	recorded, err := h.recommendationSignals.RecordImpressions(c.Request().Context(), ids)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, recordImpressionsResponse{Recorded: recorded})
+}
+
+type recordDwellRequest struct {
+	DwellMs int64 `json:"dwellMs"`
+}
+
+type recordDwellResponse struct {
+	Recorded bool `json:"recorded"`
+}
+
+// RecordDwell 累计单条条目的详情停留时长（毫秒）；前端仅在页面可见且 30s 内有操作时上报。
+func (h *EntryHandler) RecordDwell(c echo.Context) error {
+	if h.recommendationSignals == nil {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommendation signals unavailable"})
+	}
+	id, err := parseIDParam(c, "id")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid id"})
+	}
+	var req recordDwellRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request body"})
+	}
+	if err := h.recommendationSignals.AddDwell(c.Request().Context(), id, req.DwellMs); err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, recordDwellResponse{Recorded: true})
 }
 
 // MarkOpened 记录一次详情打开：open_count 累加、opened_at 刷新（每次调用累加计数，幂等语义）。

@@ -272,3 +272,112 @@ func (h *Host) HostSimilarEntries(ctx context.Context, q plugin.HostSimilarQuery
 	}
 	return out, nil
 }
+
+func (h *Host) hostDataPOST(ctx context.Context, path string, body any, out any) error {
+	if !h.Usable() {
+		return fmt.Errorf("宿主通道不可用：宿主没有注入 KRSS_PLUGIN_API/TOKEN/ID")
+	}
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = strings.NewReader(string(raw))
+	}
+	target := h.api + "/api/plugins/" + url.PathEscape(h.pluginID) + "/host/" + path
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, reader)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Krss-Plugin-Token", h.token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := h.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if resp.StatusCode >= 400 {
+		var failure struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(raw, &failure)
+		reason := strings.TrimSpace(failure.Error)
+		if reason == "" {
+			reason = strings.TrimSpace(string(raw))
+		}
+		return &HostError{Op: "host/" + path, Status: resp.StatusCode, Reason: reason}
+	}
+	if out != nil && len(raw) > 0 {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// HostTags 列出 Jev 受控标签库（需 entries:read）；includeCandidates=true 连候选标签一起。
+func (h *Host) HostTags(ctx context.Context, includeCandidates bool) ([]plugin.HostTag, error) {
+	query := url.Values{}
+	if includeCandidates {
+		query.Set("includeCandidates", "true")
+	}
+	var out struct {
+		Tags []plugin.HostTag `json:"tags"`
+	}
+	if err := h.hostDataGET(ctx, "tags", query, &out); err != nil {
+		return nil, err
+	}
+	if out.Tags == nil {
+		out.Tags = []plugin.HostTag{}
+	}
+	return out.Tags, nil
+}
+
+// HostEntryTags 读取某条目的标签（需 entries:read）。
+func (h *Host) HostEntryTags(ctx context.Context, entryID string) ([]plugin.HostEntryTag, error) {
+	var out struct {
+		Tags []plugin.HostEntryTag `json:"tags"`
+	}
+	if err := h.hostDataGET(ctx, "entries/"+url.PathEscape(strings.TrimSpace(entryID))+"/tags", nil, &out); err != nil {
+		return nil, err
+	}
+	if out.Tags == nil {
+		out.Tags = []plugin.HostEntryTag{}
+	}
+	return out.Tags, nil
+}
+
+// HostRecommendPreferences 读取推荐设置（需 entries:read；只读）。
+func (h *Host) HostRecommendPreferences(ctx context.Context) (plugin.HostRecommendPreferences, error) {
+	var out plugin.HostRecommendPreferences
+	if err := h.hostDataGET(ctx, "recommend-preferences", nil, &out); err != nil {
+		return plugin.HostRecommendPreferences{}, err
+	}
+	if out.TopicLevels == nil {
+		out.TopicLevels = map[string]string{}
+	}
+	if out.FeedLevels == nil {
+		out.FeedLevels = map[string]string{}
+	}
+	return out, nil
+}
+
+// HostRecordImpressions 上报推荐列表曝光（需 entries:write）；返回实际记录的条数。
+func (h *Host) HostRecordImpressions(ctx context.Context, entryIDs []string) (int, error) {
+	var out struct {
+		Recorded int `json:"recorded"`
+	}
+	if err := h.hostDataPOST(ctx, "entries/impressions", map[string]any{"entryIds": entryIDs}, &out); err != nil {
+		return 0, err
+	}
+	return out.Recorded, nil
+}
+
+// HostRecordDwell 上报条目停留时长（毫秒，需 entries:write；后端上限 10 分钟）。
+func (h *Host) HostRecordDwell(ctx context.Context, entryID string, dwellMs int64) error {
+	return h.hostDataPOST(ctx, "entries/"+url.PathEscape(strings.TrimSpace(entryID))+"/dwell", map[string]any{"dwellMs": dwellMs}, nil)
+}

@@ -126,7 +126,7 @@ type HostSemanticHit struct {
 // HostSemanticSearchResponse 语义搜索结果。
 type HostSemanticSearchResponse struct {
 	Query          string            `json:"query"`
-	Mode           string            `json:"mode"` // semantic | keyword
+	Mode           string            `json:"mode"`               // semantic | keyword
 	Fallback       string            `json:"fallback,omitempty"` // 空=语义正常；"keyword"=已回退关键词
 	FallbackReason string            `json:"fallbackReason,omitempty"`
 	Total          int               `json:"total"`
@@ -202,4 +202,39 @@ var HostViewKeys = []string{"article", "picture", "notification", "social", "vid
 func IsHostViewKey(key string) bool {
 	_, ok := HostViewKeyNames[key]
 	return ok
+}
+
+// HostTag Jev 受控标签库中的标签（迁移 95）。
+type HostTag struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Slug        string   `json:"slug"`
+	Type        string   `json:"type"`
+	Aliases     []string `json:"aliases"`
+	Description string   `json:"description,omitempty"`
+	RefCount    int      `json:"refCount"`
+	Status      string   `json:"status"`
+	MergedInto  string   `json:"mergedInto,omitempty"`
+	Preference  string   `json:"preference,omitempty"`
+	FirstSeenAt string   `json:"firstSeenAt,omitempty"`
+	CreatedAt   string   `json:"createdAt,omitempty"`
+	UpdatedAt   string   `json:"updatedAt,omitempty"`
+}
+
+// HostEntryTag 条目上的标签关联。
+type HostEntryTag struct {
+	Tag        HostTag `json:"tag"`
+	Source     string  `json:"source"`
+	Confidence float64 `json:"confidence"`
+}
+
+// HostRecommendPreferences 推荐设置（只读快照；插件可据此展示当前档位）。
+type HostRecommendPreferences struct {
+	TopicLevels         map[string]string `json:"topicLevels"`
+	FeedLevels          map[string]string `json:"feedLevels"`
+	DailySourceCap      int               `json:"dailySourceCap"`
+	ExplorationEnabled  bool              `json:"explorationEnabled"`
+	NewSourceEnabled    bool              `json:"newSourceEnabled"`
+	RevisitEnabled      bool              `json:"revisitEnabled"`
+	SessionStableMinute int               `json:"sessionStableMinutes"`
 }

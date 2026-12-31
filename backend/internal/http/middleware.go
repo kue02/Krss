@@ -293,7 +293,7 @@ func pluginTokenPathID(path string) (string, bool) {
 	if id, tail, ok := strings.Cut(rest, "/host/"); ok && id != "" && !strings.Contains(id, "/") {
 		seg := strings.SplitN(tail, "/", 2)
 		switch seg[0] {
-		case "feeds", "folders", "filters", "entries", "stats", "entry-ids", "credentials", "themes", "semantic-search", "embedding-status":
+		case "feeds", "folders", "filters", "entries", "stats", "entry-ids", "credentials", "themes", "semantic-search", "embedding-status", "tags", "recommend-preferences":
 			return id, true
 		}
 		return "", false

@@ -33,6 +33,9 @@ type pluginHostDataService interface {
 	PluginHostSemanticSearch(ctx context.Context, pluginID string, q plugin.HostSemanticSearchQuery) (plugin.HostSemanticSearchResponse, error)
 	PluginHostSimilar(ctx context.Context, pluginID string, q plugin.HostSimilarQuery) (plugin.HostSimilarResponse, error)
 	PluginHostEmbeddingStatus(ctx context.Context, pluginID string) (plugin.HostEmbeddingStatus, error)
+	PluginHostTags(ctx context.Context, pluginID string, includeCandidates bool) ([]plugin.HostTag, error)
+	PluginHostEntryTags(ctx context.Context, pluginID, entryID string) ([]plugin.HostEntryTag, error)
+	PluginHostRecommendPreferences(ctx context.Context, pluginID string) (plugin.HostRecommendPreferences, error)
 }
 
 func (h *PluginHandler) hostDataService(c echo.Context) (pluginHostDataService, bool) {
@@ -324,4 +327,56 @@ func (h *PluginHandler) PluginHostSimilar(c echo.Context) error {
 		resp.Hits = []plugin.HostSemanticHit{}
 	}
 	return c.JSON(http.StatusOK, resp)
+}
+
+// PluginHostTags 列出 Jev 受控标签库（entries:read）。
+//
+//	GET /api/plugins/:id/host/tags?includeCandidates=true
+func (h *PluginHandler) PluginHostTags(c echo.Context) error {
+	svc, ok := h.hostDataService(c)
+	if !ok {
+		return nil
+	}
+	include := strings.EqualFold(c.QueryParam("includeCandidates"), "true") || c.QueryParam("includeCandidates") == "1"
+	tags, err := svc.PluginHostTags(c.Request().Context(), strings.TrimSpace(c.Param("id")), include)
+	if err != nil {
+		return h.writeHostDataError(c, err)
+	}
+	if tags == nil {
+		tags = []plugin.HostTag{}
+	}
+	return c.JSON(http.StatusOK, map[string]any{"tags": tags})
+}
+
+// PluginHostEntryTags 读取条目标签（entries:read）。
+//
+//	GET /api/plugins/:id/host/entries/:entryId/tags
+func (h *PluginHandler) PluginHostEntryTags(c echo.Context) error {
+	svc, ok := h.hostDataService(c)
+	if !ok {
+		return nil
+	}
+	tags, err := svc.PluginHostEntryTags(c.Request().Context(), strings.TrimSpace(c.Param("id")), strings.TrimSpace(c.Param("entryId")))
+	if err != nil {
+		return h.writeHostDataError(c, err)
+	}
+	if tags == nil {
+		tags = []plugin.HostEntryTag{}
+	}
+	return c.JSON(http.StatusOK, map[string]any{"tags": tags})
+}
+
+// PluginHostRecommendPreferences 读取推荐设置快照（entries:read；只读）。
+//
+//	GET /api/plugins/:id/host/recommend-preferences
+func (h *PluginHandler) PluginHostRecommendPreferences(c echo.Context) error {
+	svc, ok := h.hostDataService(c)
+	if !ok {
+		return nil
+	}
+	prefs, err := svc.PluginHostRecommendPreferences(c.Request().Context(), strings.TrimSpace(c.Param("id")))
+	if err != nil {
+		return h.writeHostDataError(c, err)
+	}
+	return c.JSON(http.StatusOK, prefs)
 }

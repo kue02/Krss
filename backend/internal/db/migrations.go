@@ -1595,6 +1595,57 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create entry_embeddings status index: %w", err)
 	}
 
+	// Migration 95: 推荐反馈信号与 Jev 受控标签库（借鉴 NewsNest / Syntopica / Horizon）。
+	//   entry_signals —— 推荐曝光与停留时长，独立表避免给 entries 的每一条 SELECT 加列；
+	//   tags / entry_tags —— 受控标签资产（candidate → active 门槛、别名、合并归档）。
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS entry_signals (
+		entry_id      INTEGER PRIMARY KEY,
+		shown_count   INTEGER NOT NULL DEFAULT 0,
+		last_shown_at TEXT,
+		dwell_ms      INTEGER NOT NULL DEFAULT 0,
+		FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+	)`); err != nil {
+		return fmt.Errorf("create entry_signals table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_entry_signals_last_shown ON entry_signals(last_shown_at)`); err != nil {
+		return fmt.Errorf("create entry_signals last shown index: %w", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS tags (
+		id            INTEGER PRIMARY KEY,
+		name          TEXT NOT NULL,
+		slug          TEXT NOT NULL UNIQUE,
+		type          TEXT NOT NULL DEFAULT 'topic',
+		aliases       TEXT NOT NULL DEFAULT '[]',
+		description   TEXT NOT NULL DEFAULT '',
+		ref_count     INTEGER NOT NULL DEFAULT 0,
+		status        TEXT NOT NULL DEFAULT 'candidate',
+		merged_into   INTEGER,
+		preference    TEXT NOT NULL DEFAULT '',
+		first_seen_at TEXT NOT NULL,
+		created_at    TEXT NOT NULL,
+		updated_at    TEXT NOT NULL
+	)`); err != nil {
+		return fmt.Errorf("create tags table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_tags_status ON tags(status)`); err != nil {
+		return fmt.Errorf("create tags status index: %w", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS entry_tags (
+		entry_id   INTEGER NOT NULL,
+		tag_id     INTEGER NOT NULL,
+		source     TEXT NOT NULL DEFAULT 'jev',
+		confidence REAL NOT NULL DEFAULT 1,
+		created_at TEXT NOT NULL,
+		PRIMARY KEY (entry_id, tag_id),
+		FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE,
+		FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
+	)`); err != nil {
+		return fmt.Errorf("create entry_tags table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_entry_tags_tag ON entry_tags(tag_id)`); err != nil {
+		return fmt.Errorf("create entry_tags tag index: %w", err)
+	}
+
 	return nil
 }
 

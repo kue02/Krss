@@ -41,6 +41,7 @@ func NewRouter(
 	staticDir string,
 	enableSwagger bool,
 	syncSourceHandler *handler.SyncSourceHandler,
+	tagHandler *handler.TagHandler,
 ) *echo.Echo {
 	e := echo.New()
 	e.HideBanner = true
@@ -104,6 +105,10 @@ func NewRouter(
 	// 同步源（sync.source）：状态查询 + 立即同步（插件化 Miniflux 地基）
 	if syncSourceHandler != nil {
 		syncSourceHandler.RegisterRoutes(api)
+	}
+	// Jev 受控标签库（迁移 95）：标签列表/新建/偏好/合并/条目分页与条目手动打标。
+	if tagHandler != nil {
+		tagHandler.RegisterRoutes(api)
 	}
 
 	// MCP 出向端点 /mcp：**不走 JWT** —— 它用长期 token（MCP 客户端只会带这个）

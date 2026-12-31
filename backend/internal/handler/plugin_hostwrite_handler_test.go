@@ -54,6 +54,12 @@ func (f *fakeHostWriteAPI) PluginHostMarkAllRead(_ context.Context, _ string, in
 	f.gotMarkAll = in
 	return f.err
 }
+func (f *fakeHostWriteAPI) PluginHostRecordImpressions(_ context.Context, _ string, _ []string) (int, error) {
+	return 0, f.err
+}
+func (f *fakeHostWriteAPI) PluginHostRecordDwell(_ context.Context, _, _ string, _ int64) error {
+	return f.err
+}
 func (f *fakeHostWriteAPI) PluginHostCreateFeed(_ context.Context, _ string, in plugin.HostFeedInput) (plugin.HostFeed, error) {
 	f.gotFeed = in
 	return plugin.HostFeed{ID: "101", Title: in.Title}, f.err
