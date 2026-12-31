@@ -1123,6 +1123,158 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/favorites/{id}/ai": {
+            "get": {
+                "description": "返回已缓存的译文与摘要；未生成过的字段为空字符串，不触发模型调用。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "收藏"
+                ],
+                "summary": "读取收藏 AI 缓存",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "收藏 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.FavoriteAIView"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/api/favorites/{id}/summarize": {
+            "post": {
+                "description": "复用宿主 AI 配置生成收藏摘要；缓存命中且原文未变直接返回，force=true 重算。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "收藏"
+                ],
+                "summary": "总结收藏",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "收藏 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "重算开关",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.favoriteAIRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.FavoriteAISummaryResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/api/favorites/{id}/translate": {
+            "post": {
+                "description": "复用宿主 AI 配置翻译收藏标题、摘要、正文；缓存命中且原文未变直接返回，force=true 重算。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "收藏"
+                ],
+                "summary": "翻译收藏",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "收藏 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "重算开关",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.favoriteAIRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.FavoriteAITranslationResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/api/feeds/merge-preview": {
             "get": {
                 "description": "Preview merging a subscription into the one that already owns the target URL",
@@ -9357,6 +9509,15 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.favoriteAIRequest": {
+            "type": "object",
+            "properties": {
+                "force": {
+                    "description": "Force 为 true 时忽略缓存重新生成；缺省 false。",
+                    "type": "boolean"
+                }
+            }
+        },
         "internal_handler.feedConflictResponse": {
             "type": "object",
             "properties": {
@@ -12569,6 +12730,48 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.FavoriteAISummaryResult": {
+            "type": "object",
+            "properties": {
+                "summary": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.FavoriteAITranslationResult": {
+            "type": "object",
+            "properties": {
+                "translatedContent": {
+                    "type": "string"
+                },
+                "translatedSummary": {
+                    "type": "string"
+                },
+                "translatedTitle": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.FavoriteAIView": {
+            "type": "object",
+            "properties": {
+                "sourceHash": {
+                    "type": "string"
+                },
+                "summary": {
+                    "type": "string"
+                },
+                "translatedContent": {
+                    "type": "string"
+                },
+                "translatedSummary": {
+                    "type": "string"
+                },
+                "translatedTitle": {
                     "type": "string"
                 }
             }

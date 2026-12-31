@@ -1589,6 +1589,37 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 95: 收藏 AI 译文 / 摘要缓存。
+	//   favorite_ai_translations：标题 / 摘要 / 正文译文，按 (favorite_id, language) 唯一；
+	//   favorite_ai_summaries：AI 摘要，按 (favorite_id, language) 唯一。
+	//   source_hash = 输入纯文本哈希，原文变化后缓存自动失效；收藏被删除时由仓储层清表。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS favorite_ai_translations (
+			favorite_id INTEGER NOT NULL,
+			language    TEXT NOT NULL,
+			source_hash TEXT NOT NULL DEFAULT '',
+			title       TEXT NOT NULL DEFAULT '',
+			summary     TEXT NOT NULL DEFAULT '',
+			content     TEXT NOT NULL DEFAULT '',
+			updated_at  TEXT NOT NULL,
+			PRIMARY KEY (favorite_id, language)
+		)
+	`); err != nil {
+		return fmt.Errorf("create favorite_ai_translations table: %w", err)
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS favorite_ai_summaries (
+			favorite_id INTEGER NOT NULL,
+			language    TEXT NOT NULL,
+			source_hash TEXT NOT NULL DEFAULT '',
+			summary     TEXT NOT NULL DEFAULT '',
+			updated_at  TEXT NOT NULL,
+			PRIMARY KEY (favorite_id, language)
+		)
+	`); err != nil {
+		return fmt.Errorf("create favorite_ai_summaries table: %w", err)
+	}
+
 	return nil
 }
 

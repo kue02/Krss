@@ -138,6 +138,12 @@ type FavoriteService interface {
 	SetPrimaryCredentialAccount(ctx context.Context, site, accountID string) error
 	// UpdateSiteCredentialAccountFields 凭证库页替换/清除某账号的字段（空值清除；不发明文）。
 	UpdateSiteCredentialAccountFields(ctx context.Context, site, accountID string, values map[string]string) (FavoriteCookieAccount, error)
+	// TranslateFavorite 翻译一条收藏（标题/摘要/正文），结果按收藏 + 语言缓存。
+	TranslateFavorite(ctx context.Context, favoriteID int64, force bool) (FavoriteAITranslationResult, error)
+	// SummarizeFavorite 总结一条收藏；优先以已缓存译文作为输入。
+	SummarizeFavorite(ctx context.Context, favoriteID int64, force bool) (FavoriteAISummaryResult, error)
+	// GetFavoriteAI 只读 AI 缓存（译文 / 摘要），不触发生成。
+	GetFavoriteAI(ctx context.Context, favoriteID int64) (FavoriteAIView, error)
 }
 
 type favoriteSourceDef struct {
@@ -228,6 +234,10 @@ type favoriteService struct {
 	// 公开主页资料 / B站公开收藏夹直连 API 的域名（测试可替换）。
 	bilibiliAPIBase string
 	zhihuAPIBase    string
+
+	// AI 译文 / 摘要：复用宿主 AI 服务（配置 / 模型 / 语言），缓存落在收藏 AI 表。
+	ai    favoriteAIClient
+	aiRepo repository.FavoriteAIRepository
 }
 
 func NewFavoriteService(
