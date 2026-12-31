@@ -78,6 +78,8 @@ type pluginManifest struct {
 	// 56-31：界面贡献 / 视图 / 权限以 manifest 为准（宿主信任边界在磁盘文件上，
 	// 不信插件进程自报的 /meta）；内置轨用代码声明，外部轨用这份声明。
 	Permissions []string `json:"permissions"`
+	// Provides 声明对外派发的能力 key（内置词或本插件命名空间的自定义 key）；加载时校验。
+	Provides []string `json:"provides,omitempty"`
 	// Replaces 插件申请接管的宿主核心设施（如 ["core.readability"]）。磁盘 manifest 是信任边界：
 	// 不信插件进程自报的 /meta；声明后仍需用户在授权页显式同意才生效。
 	Replaces      []string              `json:"replaces,omitempty"`
@@ -493,6 +495,9 @@ func (h *PluginHost) readManifestLocked(dirName string) (pluginManifest, error) 
 	if len(manifest.APIRoutes) > 0 && !manifestHasPermission(manifest.Permissions, plugin.PermissionAPIHTTP) {
 		return pluginManifest{}, fmt.Errorf("插件 %s 的 apiRoutes 无效: 声明 apiRoutes 必须同时声明 api:http 权限", manifest.ID)
 	}
+	if err := validateManifestProvides(manifest.ID, manifest.Provides); err != nil {
+		return pluginManifest{}, err
+	}
 	if err := plugin.ValidatePublicAPIRouteSet(
 		map[string][]plugin.PublicRoute{manifest.ID: manifest.PublicRoutes},
 		map[string][]plugin.APIRoute{manifest.ID: manifest.APIRoutes},
@@ -505,6 +510,28 @@ func (h *PluginHost) readManifestLocked(dirName string) (pluginManifest, error) 
 	}
 	manifest.Dependencies = deps
 	return manifest, nil
+}
+
+// validateManifestProvides 校验 manifest.provides：内置词直接放行；自定义 key 必须格式合法且归属本插件命名空间；
+// 其余一律拒装（与 publicRoutes / apiRoutes 的既有校验口径一致，不在加载期放宽）。
+func validateManifestProvides(pluginID string, provides []string) error {
+	for _, raw := range provides {
+		key := strings.TrimSpace(raw)
+		if key == "" {
+			continue
+		}
+		switch {
+		case plugin.IsBuiltinCapabilityKey(key):
+			// 内置词：是否出现在 Permissions 里由授权链路判。
+		case plugin.IsCustomCapabilityKey(key):
+			if !plugin.CustomCapabilityOwnedBy(pluginID, key) {
+				return fmt.Errorf("插件 %s 的 provides 无效: 自定义能力 key %q 不属于本插件命名空间 %q", pluginID, key, pluginID)
+			}
+		default:
+			return fmt.Errorf("插件 %s 的 provides 无效: 能力 key %q 不是宿主内置词，也不是合法自定义 key（<pluginId>.<name>）", pluginID, key)
+		}
+	}
+	return nil
 }
 
 func manifestHasPermission(perms []string, want string) bool {
@@ -690,6 +717,7 @@ func newShellPlugin(manifest pluginManifest) plugin.Plugin {
 		Builtin:        false,
 		Transport:      plugin.TransportHTTP,
 		Permissions:    manifest.Permissions,
+		Provides:       manifest.Provides,
 		Network:        manifest.Network,
 		// 停用壳也带 manifest 里的设置 schema / 字典 / 标题：停用态下设置页仍能渲染表单
 		// （勾回来之前先填好配置，比如远程访问插件的 token），而不是整块消失。
@@ -1028,6 +1056,7 @@ func (h *PluginHost) registerLocked(p *externalPluginProcess) error {
 	remote = plugin.AttachEvents(remote, p.manifest.Events)
 	remote = plugin.AttachDependencies(remote, p.manifest.Dependencies)
 	remote = plugin.AttachBadges(remote, p.manifest.Badges)
+	remote = plugin.AttachProvides(remote, p.manifest.Provides)
 	h.registry.Unregister(p.id) // 幂等：换一份适配器（旧 client 可能已死）
 	if err := h.registry.Register(remote); err != nil {
 		return fmt.Errorf("注册外部插件失败: %w", err)

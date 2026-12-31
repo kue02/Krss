@@ -662,6 +662,21 @@ func (mr *MockpluginGrantsServiceMockRecorder) InvokeCapability(ctx, pluginID, k
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InvokeCapability", reflect.TypeOf((*MockpluginGrantsService)(nil).InvokeCapability), ctx, pluginID, key, payload)
 }
 
+// InvokePluginCapabilityFrom mocks base method.
+func (m *MockpluginGrantsService) InvokePluginCapabilityFrom(ctx context.Context, callerID, targetID, key string, payload json.RawMessage) (plugin.CapabilityResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InvokePluginCapabilityFrom", ctx, callerID, targetID, key, payload)
+	ret0, _ := ret[0].(plugin.CapabilityResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// InvokePluginCapabilityFrom indicates an expected call of InvokePluginCapabilityFrom.
+func (mr *MockpluginGrantsServiceMockRecorder) InvokePluginCapabilityFrom(ctx, callerID, targetID, key, payload any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InvokePluginCapabilityFrom", reflect.TypeOf((*MockpluginGrantsService)(nil).InvokePluginCapabilityFrom), ctx, callerID, targetID, key, payload)
+}
+
 // PluginGrants mocks base method.
 func (m *MockpluginGrantsService) PluginGrants(ctx context.Context, pluginID string) (service.PluginGrants, error) {
 	m.ctrl.T.Helper()
