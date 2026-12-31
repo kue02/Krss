@@ -119,6 +119,8 @@ type pluginManifest struct {
 	MinHostVersion string `json:"minHostVersion,omitempty"`
 	// Dependencies 插件声明的依赖（manifest "dependencies"）：宿主据此做启用/停用/卸载门禁与启动排序。
 	Dependencies []plugin.PluginDependency `json:"dependencies,omitempty"`
+	// CLI 声明式 CLI 运行时（transport = "cli-json"）的命令声明；其它传输形态忽略。
+	CLI *plugin.CliJSONSpec `json:"cli,omitempty"`
 }
 
 // PluginHostState 一个外部插件的运行时状态（排障 / 测试 / 未来 UI 用）。
@@ -166,6 +168,10 @@ type PluginHost struct {
 
 	mu    sync.Mutex // 护 procs + registry 注册/摘除的先后顺序
 	procs map[string]*externalPluginProcess
+	// cliJSON 已启用的 cli-json 适配器（无常驻进程；每次调用短生命周期拉起命令）。
+	cliJSON map[string]*cliJSONAdapter
+	// cliJSONFails 启动 / 注册失败的最近一次错误（诊断用；不含设置值 / 凭证）。
+	cliJSONFails map[string]string
 
 	readyTimeout time.Duration
 	backoffBase  time.Duration
@@ -264,6 +270,8 @@ func NewPluginHost(registry *plugin.Registry, plugins repository.PluginRepositor
 		plugins:                plugins,
 		dir:                    dir,
 		procs:                  make(map[string]*externalPluginProcess),
+		cliJSON:                make(map[string]*cliJSONAdapter),
+		cliJSONFails:           make(map[string]string),
 		readyTimeout:           defaultPluginReadyTimeout,
 		backoffBase:            defaultPluginBackoffBase,
 		backoffMax:             defaultPluginBackoffMax,
@@ -335,6 +343,11 @@ func (h *PluginHost) syncLocked(ctx context.Context) error {
 			h.stopLocked(id)
 		}
 	}
+	for id := range h.cliJSON {
+		if _, ok := manifests[id]; !ok {
+			h.stopLocked(id)
+		}
+	}
 
 	states, err := h.plugins.List(ctx)
 	if err != nil {
@@ -370,19 +383,16 @@ func (h *PluginHost) syncLocked(ctx context.Context) error {
 		// 停用 ≠ 消失：注册一个 manifest 空壳（无扩展点），保证清单里看得见、勾得回来。
 		// 真身（/meta 拿到的名字/动作/字段）在启用时由 registerLocked 摘壳换上。
 		// 壳没有动作 ⇒ 规则编辑器不会列出它的动作（停用的插件本就不该被引用）。
-		if _, ok := h.registry.Meta(id); !ok {
-			if err := h.registry.Register(newShellPlugin(manifest)); err != nil {
-				logger.Warn("register disabled plugin shell failed",
-					"module", "service", "action", "register", "resource", "plugin", "result", "failed",
-					"plugin_id", id, "error", err)
-			}
-		}
+		h.registerShellLocked(manifest)
 	}
 	// 启用态：按依赖拓扑序启动（依赖先启），只拉还没在跑/没判死的；成环/缺依赖时按 id 兜底。
 	for _, id := range orderManifestIDsByDependencies(manifests, enabled) {
 		manifest := manifests[id]
 		if p, running := h.procs[id]; running {
 			_ = p // 在跑或已判死（crashed）都交给看护/人工，别在这儿反复拉
+			continue
+		}
+		if _, registered := h.cliJSON[id]; registered {
 			continue
 		}
 		if err := h.startLocked(ctx, manifest); err != nil {
@@ -448,8 +458,17 @@ func (h *PluginHost) readManifestLocked(dirName string) (pluginManifest, error) 
 	if manifest.Transport == "" {
 		manifest.Transport = plugin.TransportHTTP
 	}
-	if manifest.Transport != plugin.TransportHTTP {
-		return pluginManifest{}, fmt.Errorf("插件 %s 的 transport=%q 不支持（v1 只有 http）", manifest.ID, manifest.Transport)
+	switch manifest.Transport {
+	case plugin.TransportHTTP, plugin.TransportCLIJSON:
+	default:
+		return pluginManifest{}, fmt.Errorf("插件 %s 的 transport=%q 不支持（仅 http / cli-json）", manifest.ID, manifest.Transport)
+	}
+	if manifest.Transport == plugin.TransportCLIJSON {
+		spec, err := plugin.NormalizeCliJSONSpec(manifest.CLI)
+		if err != nil {
+			return pluginManifest{}, fmt.Errorf("插件 %s 的 cli 段无效: %w", manifest.ID, err)
+		}
+		manifest.CLI = spec
 	}
 	manifest.Network = plugin.NormalizeNetworkConfig(manifest.Network)
 	// 图标是插件作者声明的资源：manifest.icon 可为包内相对路径或外部 https 网址，
@@ -642,6 +661,22 @@ func (h *PluginHost) State(id string) (PluginHostState, bool) {
 	}, true
 }
 
+// CLIJSONState 取 cli-json 适配器的最近调用快照；不是 cli-json 插件 / 未调用过返回 ok=false。
+func (h *PluginHost) CLIJSONState(id string) (cliJSONRuntimeState, bool) {
+	if h == nil {
+		return cliJSONRuntimeState{}, false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if a, ok := h.cliJSON[id]; ok {
+		return a.lastState(), true
+	}
+	if fail, ok := h.cliJSONFails[id]; ok {
+		return cliJSONRuntimeState{LastOK: false, LastError: fail}, true
+	}
+	return cliJSONRuntimeState{}, false
+}
+
 // Start 拉起（或重新拉起）一个外部插件。已就绪的幂等返回 nil；crashed 的会清状态重试。
 func (h *PluginHost) Start(ctx context.Context, id string) error {
 	if h == nil {
@@ -688,7 +723,7 @@ func newShellPlugin(manifest pluginManifest) plugin.Plugin {
 		SDKVersion:     manifest.SDKVersion,
 		MinHostVersion: manifest.MinHostVersion,
 		Builtin:        false,
-		Transport:      plugin.TransportHTTP,
+		Transport:      manifest.Transport,
 		Permissions:    manifest.Permissions,
 		Network:        manifest.Network,
 		// 停用壳也带 manifest 里的设置 schema / 字典 / 标题：停用态下设置页仍能渲染表单
@@ -701,6 +736,7 @@ func newShellPlugin(manifest pluginManifest) plugin.Plugin {
 		PublicRoutes: manifest.PublicRoutes,
 		Dependencies: manifest.Dependencies,
 		APIRoutes:    manifest.APIRoutes,
+		CLI:          manifest.CLI,
 	}}
 }
 
@@ -712,8 +748,11 @@ func (p shellPlugin) FetchClassifiers() []plugin.FetchClassifier { return nil }
 
 // startLocked spawn + 等就绪 + 注册 + 叫上看护。失败时也留 state（lastError 给 UI 看）。
 func (h *PluginHost) startLocked(ctx context.Context, manifest pluginManifest) error {
-	if existing, ok := h.registry.Meta(manifest.ID); ok && existing.Transport != plugin.TransportHTTP {
+	if existing, ok := h.registry.Meta(manifest.ID); ok && existing.Builtin {
 		return fmt.Errorf("插件 id %q 与内置插件冲突，拒绝启动", manifest.ID)
+	}
+	if manifest.Transport == plugin.TransportCLIJSON {
+		return h.startCliJSONLocked(manifest)
 	}
 	p := &externalPluginProcess{
 		id:         manifest.ID,
@@ -740,6 +779,77 @@ func (h *PluginHost) startLocked(ctx context.Context, manifest pluginManifest) e
 		"plugin_id", manifest.ID, "pid", p.pid, "transport", plugin.TransportHTTP, "socket", p.socketPath)
 	go h.supervise(p, nil)
 	return nil
+}
+
+// startCliJSONLocked 注册 cli-json 适配器（无常驻进程；命令在每次调用时短生命周期拉起）。
+func (h *PluginHost) startCliJSONLocked(manifest pluginManifest) error {
+	dir := filepath.Join(h.dir, manifest.ID)
+	dataDir := h.DataDir(manifest.ID)
+	if dataDir != "" {
+		if err := os.MkdirAll(dataDir, 0o700); err != nil {
+			h.cliJSONFails[manifest.ID] = err.Error()
+			return fmt.Errorf("创建插件数据目录失败: %w", err)
+		}
+	}
+	adapter := newCliJSONAdapter(cliJSONAdapterMeta(manifest), *manifest.CLI, dir, dataDir)
+	h.registry.Unregister(manifest.ID)
+	if err := h.registry.Register(adapter); err != nil {
+		h.cliJSONFails[manifest.ID] = err.Error()
+		h.registerShellLocked(manifest)
+		return fmt.Errorf("注册 cli-json 插件失败: %w", err)
+	}
+	delete(h.cliJSONFails, manifest.ID)
+	h.cliJSON[manifest.ID] = adapter
+	logger.Info("cli-json plugin registered",
+		"module", "service", "action", "start", "resource", "plugin", "result", "ok",
+		"plugin_id", manifest.ID, "transport", plugin.TransportCLIJSON)
+	return nil
+}
+
+// registerShellLocked 注册停用占位壳（已在册则不动）。
+func (h *PluginHost) registerShellLocked(manifest pluginManifest) {
+	if _, ok := h.registry.Meta(manifest.ID); ok {
+		return
+	}
+	if err := h.registry.Register(newShellPlugin(manifest)); err != nil {
+		logger.Warn("register disabled plugin shell failed",
+			"module", "service", "action", "register", "resource", "plugin", "result", "failed",
+			"plugin_id", manifest.ID, "error", err)
+	}
+}
+
+// cliJSONAdapterMeta 构造 cli-json 适配器进注册表的 Meta（权限 / 网络 / 设置声明与 http 轨同源）。
+func cliJSONAdapterMeta(manifest pluginManifest) plugin.Meta {
+	name := strings.TrimSpace(manifest.Name)
+	if name == "" {
+		name = manifest.ID
+	}
+	description := strings.TrimSpace(manifest.Description)
+	if description == "" {
+		description = "CLI 插件（声明式外部命令）。"
+	}
+	return plugin.Meta{
+		ID:             manifest.ID,
+		Name:           name,
+		Description:    description,
+		Version:        manifest.Version,
+		Icon:           manifest.Icon,
+		SDKVersion:     manifest.SDKVersion,
+		MinHostVersion: manifest.MinHostVersion,
+		Builtin:        false,
+		Transport:      plugin.TransportCLIJSON,
+		Permissions:    manifest.Permissions,
+		Network:        manifest.Network,
+		Settings:       manifest.Settings,
+		I18n:           manifest.I18n,
+		Title:          manifest.Title,
+		Sync:           manifest.Sync,
+		Badges:         manifest.Badges,
+		PublicRoutes:   manifest.PublicRoutes,
+		Dependencies:   manifest.Dependencies,
+		APIRoutes:      manifest.APIRoutes,
+		CLI:            manifest.CLI,
+	}
 }
 
 // failStartLocked 统一处理「spawn / register 失败」：记录 lastError、摘注册表，再决定是否看护。
@@ -1368,8 +1478,17 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	if manifest.Transport == "" {
 		manifest.Transport = plugin.TransportHTTP
 	}
-	if manifest.Transport != plugin.TransportHTTP {
-		return "", fmt.Errorf("%w：transport=%q 不支持（v1 只有 http）", ErrPluginPackageInvalid, manifest.Transport)
+	switch manifest.Transport {
+	case plugin.TransportHTTP, plugin.TransportCLIJSON:
+	default:
+		return "", fmt.Errorf("%w：transport=%q 不支持（仅 http / cli-json）", ErrPluginPackageInvalid, manifest.Transport)
+	}
+	if manifest.Transport == plugin.TransportCLIJSON {
+		spec, err := plugin.NormalizeCliJSONSpec(manifest.CLI)
+		if err != nil {
+			return "", fmt.Errorf("%w：cli 段无效：%v", ErrPluginPackageInvalid, err)
+		}
+		manifest.CLI = spec
 	}
 	// 兼容声明形状校验：sdkVersion / minHostVersion 必须是严格 SemVer（缺省放行旧插件）；
 	// 非法形状在安装前就拒收并给出明确错误，而不是静默通过或走到分段比较时崩。
@@ -1426,20 +1545,38 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	if meta, ok := h.registry.Meta(manifest.ID); ok && meta.Builtin {
 		return "", fmt.Errorf("%w：id %s 是内置插件，不能覆盖", ErrPluginPackageExists, manifest.ID)
 	}
-	entrypoint := strings.TrimSpace(manifest.Entrypoint)
-	cleanEntrypoint := filepath.Clean(entrypoint)
-	if entrypoint == "" || filepath.IsAbs(entrypoint) || cleanEntrypoint == ".." || strings.HasPrefix(cleanEntrypoint, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("%w：entrypoint 必须是插件目录内的相对路径", ErrPluginPackageInvalid)
-	}
-	entryPath := filepath.Join(root, cleanEntrypoint)
-	entryInfo, err := os.Stat(entryPath)
-	if err != nil || entryInfo.IsDir() {
-		return "", fmt.Errorf("%w：entrypoint 必须是存在的普通文件：%s", ErrPluginPackageInvalid, entrypoint)
-	}
-	// Windows 打的 zip 常丢可执行位；插件入口至少要给 owner 执行权限，否则 spawn 会 permission denied。
-	if entryInfo.Mode().Perm()&0o111 == 0 {
-		if err := os.Chmod(entryPath, entryInfo.Mode().Perm()|0o111); err != nil {
-			return "", fmt.Errorf("设置 entrypoint 可执行权限失败：%w", err)
+	if manifest.Transport == plugin.TransportCLIJSON {
+		cleanCmd, err := plugin.SafePluginRelPath(manifest.CLI.Command)
+		if err != nil {
+			return "", fmt.Errorf("%w：cli.command 非法: %v", ErrPluginPackageInvalid, err)
+		}
+		cmdPath := filepath.Join(root, cleanCmd)
+		cmdInfo, err := os.Stat(cmdPath)
+		if err != nil || cmdInfo.IsDir() {
+			return "", fmt.Errorf("%w：cli.command 必须是存在的普通文件：%s", ErrPluginPackageInvalid, manifest.CLI.Command)
+		}
+		// 打包常丢可执行位；至少给 owner 执行权限，否则拉起命令会 permission denied。
+		if cmdInfo.Mode().Perm()&0o111 == 0 {
+			if err := os.Chmod(cmdPath, cmdInfo.Mode().Perm()|0o111); err != nil {
+				return "", fmt.Errorf("设置 cli.command 可执行权限失败：%w", err)
+			}
+		}
+	} else {
+		entrypoint := strings.TrimSpace(manifest.Entrypoint)
+		cleanEntrypoint := filepath.Clean(entrypoint)
+		if entrypoint == "" || filepath.IsAbs(entrypoint) || cleanEntrypoint == ".." || strings.HasPrefix(cleanEntrypoint, ".."+string(filepath.Separator)) {
+			return "", fmt.Errorf("%w：entrypoint 必须是插件目录内的相对路径", ErrPluginPackageInvalid)
+		}
+		entryPath := filepath.Join(root, cleanEntrypoint)
+		entryInfo, err := os.Stat(entryPath)
+		if err != nil || entryInfo.IsDir() {
+			return "", fmt.Errorf("%w：entrypoint 必须是存在的普通文件：%s", ErrPluginPackageInvalid, entrypoint)
+		}
+		// Windows 打的 zip 常丢可执行位；插件入口至少要给 owner 执行权限，否则 spawn 会 permission denied。
+		if entryInfo.Mode().Perm()&0o111 == 0 {
+			if err := os.Chmod(entryPath, entryInfo.Mode().Perm()|0o111); err != nil {
+				return "", fmt.Errorf("设置 entrypoint 可执行权限失败：%w", err)
+			}
 		}
 	}
 
@@ -1495,6 +1632,14 @@ func isArchiveMetadataPath(name string) bool {
 }
 
 func (h *PluginHost) stopLocked(id string) {
+	if _, ok := h.cliJSON[id]; ok {
+		delete(h.cliJSON, id)
+		h.registry.Unregister(id)
+		logger.Info("cli-json plugin stopped",
+			"module", "service", "action", "stop", "resource", "plugin", "result", "ok",
+			"plugin_id", id)
+		return
+	}
 	p, ok := h.procs[id]
 	if !ok {
 		return
@@ -1558,7 +1703,7 @@ func (p placeholderPlugin) Meta() plugin.Meta {
 		SDKVersion:         p.manifest.SDKVersion,
 		MinHostVersion:     p.manifest.MinHostVersion,
 		Builtin:            false,
-		Transport:          plugin.TransportHTTP,
+		Transport:          p.manifest.Transport,
 		Permissions:        p.manifest.Permissions,
 		Network:            p.manifest.Network,
 		CredentialSites:    p.manifest.CredentialSites,
@@ -1571,6 +1716,7 @@ func (p placeholderPlugin) Meta() plugin.Meta {
 		PublicRoutes: p.manifest.PublicRoutes,
 		Dependencies: p.manifest.Dependencies,
 		APIRoutes:    p.manifest.APIRoutes,
+		CLI:          p.manifest.CLI,
 	}
 }
 func (placeholderPlugin) Actions() []plugin.Action                   { return nil }

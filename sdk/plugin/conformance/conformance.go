@@ -84,6 +84,7 @@ func Run(ctx context.Context, p plugin.Plugin, opts Options) Report {
 	c.checkCapabilities(ctx, p, meta)
 	c.checkNetwork(meta, opts.Hosts)
 	c.checkTasks(p)
+	c.checkCLIJSON(meta)
 	return c.report
 }
 
@@ -98,9 +99,9 @@ func (c *checker) checkMeta(meta plugin.Meta) {
 	}
 	c.check()
 	switch meta.Transport {
-	case "", plugin.TransportBuiltin, plugin.TransportHTTP:
+	case "", plugin.TransportBuiltin, plugin.TransportHTTP, plugin.TransportCLIJSON:
 	default:
-		c.fail("Meta.Transport %q 宿主不支持（只有 builtin / http）", meta.Transport)
+		c.fail("Meta.Transport %q 宿主不支持（只有 builtin / http / cli-json）", meta.Transport)
 	}
 	c.check()
 	if strings.TrimSpace(meta.Name) == "" {

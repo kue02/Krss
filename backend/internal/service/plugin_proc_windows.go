@@ -126,3 +126,9 @@ func processAlive(pid int) bool {
 	syscall.CloseHandle(h)
 	return true
 }
+
+// killPluginGroup Windows 无 POSIX 进程组语义：一次性命令的孙进程回收不在此路径承接
+// （cli-json 命令为短生命周期派生，残留风险可接受；与 Job Object 路径后续可再挂接）。
+func killPluginGroup(pid int) {
+	_ = pid
+}

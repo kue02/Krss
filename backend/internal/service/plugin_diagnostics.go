@@ -54,12 +54,14 @@ type PluginDiagnosticsPlugin struct {
 }
 
 type PluginDiagnosticsRuntime struct {
-	Running   bool   `json:"running"`
-	PID       int    `json:"pid,omitempty"`
-	Restarts  int    `json:"restarts"`
-	Crashed   bool   `json:"crashed"`
-	LastError string `json:"lastError,omitempty"`
-	StartedAt string `json:"startedAt,omitempty"`
+	Running   bool                  `json:"running"`
+	PID       int                   `json:"pid,omitempty"`
+	Restarts  int                   `json:"restarts"`
+	Crashed   bool                  `json:"crashed"`
+	LastError string                `json:"lastError,omitempty"`
+	StartedAt string                `json:"startedAt,omitempty"`
+	// CLIJSON 仅 cli-json 传输形态有值：最近一次命令调用的契约 / 命令 / 成败与原因。
+	CLIJSON *cliJSONRuntimeState `json:"cliJson,omitempty"`
 }
 
 type PluginDiagnosticsPermission struct {
@@ -132,6 +134,12 @@ func (s *pluginService) PluginDiagnostics(ctx context.Context, id string) (*Plug
 			}
 			if !st.StartedAt.IsZero() {
 				diag.Runtime.StartedAt = st.StartedAt.UTC().Format(time.RFC3339)
+			}
+		}
+		if cliSt, ok := s.host.CLIJSONState(id); ok {
+			diag.Runtime.CLIJSON = &cliSt
+			if cliSt.LastError != "" {
+				diag.Runtime.LastError = cliSt.LastError
 			}
 		}
 	}

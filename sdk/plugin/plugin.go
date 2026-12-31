@@ -83,6 +83,8 @@ type Meta struct {
 	APIRoutes []APIRoute `json:"apiRoutes,omitempty"`
 	// Dependencies 插件声明的依赖（manifest 的 dependencies；宿主按声明校验启停 / 卸载门禁）。
 	Dependencies []PluginDependency `json:"dependencies,omitempty"`
+	// CLI 声明式 CLI 运行时（transport = "cli-json"）的命令声明；仅该传输形态使用。
+	CLI *CliJSONSpec `json:"cli,omitempty"`
 }
 
 // NetworkConfig 插件 manifest 的网络策略。插件只能声明「怎么走」（模式），
