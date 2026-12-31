@@ -10,9 +10,8 @@ import (
 
 // 收藏来源扩展点宿主侧（favorites.sync / favorites.write）。
 //
-// 注册表枚举 + 授权门禁都在这里；内置 cookie 来源（bilibili/zhihu/x）仍走旧 adapter 链路，
-// 这里只接插件来源。来源在仓储里的 source 列值 = `<pluginId>.<sourceId>`，与内置 id 不冲突
-// （内置 id 不含点号），也不允许覆盖内置 id。
+// 注册表枚举 + 授权门禁都在这里；收藏来源全部由插件提供，宿主只做存取与桥接派发。
+// 来源在仓储里的 source 列值 = `<pluginId>.<sourceId>`。
 
 // pluginFavoriteSourceKey 合成仓储 source 列值。
 func pluginFavoriteSourceKey(pluginID, sourceID string) string {

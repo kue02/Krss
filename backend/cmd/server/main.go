@@ -459,7 +459,6 @@ func main() {
 	bilibiliPlayService.SetSiteCredential(siteCredentialService)
 	favoriteService := service.FavoriteService(service.NewFavoriteService(favoriteRepo, settingsRepo, siteCredentialService, clientFactory).
 		WithReadability(readabilityService).
-		WithAudioResolver(bilibiliPlayService).
 		WithSiteProfileResolver(service.NewHTTPSiteProfileResolver(clientFactory)).
 		WithAIService(aiService).
 		WithFavoriteAIRepo(favoriteAIRepo).

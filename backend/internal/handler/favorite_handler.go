@@ -232,7 +232,7 @@ func (h *FavoriteHandler) RefreshAccount(c echo.Context) error {
 	return c.JSON(http.StatusOK, result)
 }
 
-// PublicAccounts 列出已配置的 RSSHub 公开主页/收藏夹来源。
+// PublicAccounts 列出已配置的公开主页/收藏夹来源。
 func (h *FavoriteHandler) PublicAccounts(c echo.Context) error {
 	accounts, err := h.service.ListPublicAccounts(c.Request().Context())
 	if err != nil {
@@ -241,7 +241,7 @@ func (h *FavoriteHandler) PublicAccounts(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{"accounts": accounts})
 }
 
-// AddPublicAccount 添加公开主页来源（B站/知乎主页链接或 RSSHub 路由）。
+// AddPublicAccount 添加公开主页来源（由插件解析）。
 func (h *FavoriteHandler) AddPublicAccount(c echo.Context) error {
 	var req favoritePublicAccountRequest
 	if err := c.Bind(&req); err != nil {
