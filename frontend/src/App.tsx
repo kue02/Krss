@@ -1061,10 +1061,18 @@ function AuthenticatedApp() {
    * 前者给空底避免「先画内置列表再跳」，后者把回落交给 `PluginViewOutlet` 的 fallback。
    */
   if (pluginViewRoute.resolution.status !== "none") {
-    /** 沙箱里的「切视图 / 打开条目」：条目走宿主的选中（会离开插件视图），视图就地在插件内切 */
-    const handlePluginNavigate = (target: { viewId?: string; entryId?: string }) => {
+    /** 沙箱里的「切视图 / 打开条目 / 打开设置」：条目走宿主的选中（会离开插件视图），视图就地在插件内切，设置打开宿主设置弹窗的插件标签页 */
+    const handlePluginNavigate = (target: {
+      viewId?: string;
+      entryId?: string;
+      settings?: boolean;
+    }) => {
       if (target.entryId) {
         selectEntry(target.entryId);
+        return;
+      }
+      if (target.settings) {
+        useSettingsModalStore.getState().openWithTab("plugins");
         return;
       }
       if (!target.viewId) return;
