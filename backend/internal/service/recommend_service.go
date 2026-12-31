@@ -27,8 +27,6 @@ const (
 	recommendListMaxLimit      = 100
 	// 会话内排序稳定默认 30 分钟（NewsNest：列表进入时排一次，阅读期间不重排）。
 	recommendSessionStableMinutes = 30
-
-// removed = 30 * time.Minute
 )
 
 // 打分权重（设计稿 §2.2）：集中一处，前后端不要另造数字。

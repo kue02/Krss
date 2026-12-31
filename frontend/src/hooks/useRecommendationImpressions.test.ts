@@ -93,6 +93,32 @@ describe("useRecommendationImpressions", () => {
     root.remove();
   });
 
+  it("持续失败最多重试 2 次且卸载后停止", async () => {
+    vi.useFakeTimers();
+    vi.mocked(recordRecommendationImpressions).mockRejectedValue(new Error("offline"));
+    const root = document.createElement("div");
+    root.innerHTML = '<div data-entry-id="e10"></div>';
+    document.body.appendChild(root);
+    const view = renderHook(() => {
+      const ref = useRef<HTMLDivElement | null>(root);
+      useRecommendationImpressions(ref, true);
+    });
+    act(() => {
+      observerCallback?.([{ target: root.querySelector("[data-entry-id]")!, isIntersecting: true }]);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20000);
+    });
+    expect(recordRecommendationImpressions).toHaveBeenCalledTimes(3);
+    view.unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000);
+    });
+    expect(recordRecommendationImpressions).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
+    root.remove();
+  });
+
   it("未启用时不观察也不上报", () => {
     const root = document.createElement("div");
     renderHook(() => {

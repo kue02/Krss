@@ -25,27 +25,37 @@ export function useRecommendationImpressions(
 
     let pending = new Set<string>();
     let flushTimer: number | null = null;
+    let retryTimer: number | null = null;
+    let retryCount = 0;
+    let disposed = false;
     const observed = new WeakSet<Element>();
 
     const flush = () => {
       flushTimer = null;
-      if (pending.size === 0) return;
+      if (pending.size === 0 || disposed) return;
       const batch = Array.from(pending).slice(0, 200);
       batch.forEach((id) => pending.delete(id));
       batch.forEach((id) => reportedEntryIds.add(id));
       void recordRecommendationImpressions(batch)
+        .then(() => {
+          retryCount = 0;
+        })
         .catch(() => {
           batch.forEach((id) => reportedEntryIds.delete(id));
-          // 失败后 2 秒把整批重新放回队列重试（节点仍在视口内 IO 不会再触发，审查 P1-5）。
-          window.setTimeout(() => {
+          // 失败后线性退避重试，最多 2 次；timer 受组件生命周期管理，卸载或持续失败不会无限轮询（复核 P1-新）。
+          if (disposed || retryCount >= 2 || retryTimer !== null) return;
+          retryCount += 1;
+          retryTimer = window.setTimeout(() => {
+            retryTimer = null;
+            if (disposed) return;
             batch.forEach((id) => {
               if (!reportedEntryIds.has(id)) pending.add(id);
             });
             if (pending.size > 0) scheduleFlush();
-          }, 2000);
+          }, 2000 * retryCount);
         })
         .finally(() => {
-          if (pending.size > 0) scheduleFlush();
+          if (!disposed && pending.size > 0) scheduleFlush();
         });
     };
 
@@ -82,7 +92,9 @@ export function useRecommendationImpressions(
     mutationObserver.observe(root, { childList: true, subtree: true });
 
     return () => {
+      disposed = true;
       if (flushTimer !== null) window.clearTimeout(flushTimer);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
       observer.disconnect();
       mutationObserver.disconnect();
     };
