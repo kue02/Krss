@@ -178,8 +178,10 @@ func profileNeedsLearning(profile *ReadingProfile, latest *time.Time) bool {
 
 // summarize 把两类样本拼成提示词，调聊天模型归纳「想看 / 不想看」画像；返回规范化后的文本（≤200 字）。
 func (s *profileLearnerService) summarize(ctx context.Context, positive, negative []repository.FeedbackSample) (string, error) {
-	system := "你是读者阅读画像助手。根据用户最近的正例（星标 / 读完 / 感兴趣）与负例（静音 / 折叠 / 不感兴趣）的文章，" +
-		"归纳用户同时包含「想看」与「不想看」两面的中文阅读画像。\n" +
+	system := "你是读者阅读画像助手。根据用户最近的正例（星标 / 读完 / 感兴趣 / 长停留）与负例（静音 / 折叠 / 不感兴趣 / 多次曝光未打开）的文章，" +
+		"结合条目附带的已有标签，归纳用户同时包含「想看」与「不想看」两面的中文阅读画像。\n" +
+		"显式反馈（星标 / 读完 / 感兴趣 / 静音 / 折叠 / 不感兴趣）比隐式信号（长停留 / 多次曝光未打开）可靠；" +
+		"隐式信号只作补充，单条不要过度解读；标签用于理解主题，不要把标签名直接堆成画像。\n" +
 		"严格按以下格式输出：\n" +
 		"想看：\n- 2–4 条，每条 ≤20 字，写用户偏好的主题 / 领域 / 内容类型\n" +
 		"不想看：\n- 1–3 条，每条 ≤20 字，写用户想避开的内容 / 营销 / 标题党等\n" +
@@ -196,28 +198,67 @@ func (s *profileLearnerService) summarize(ctx context.Context, positive, negativ
 	return learned, nil
 }
 
-// buildSamplesPrompt 拼正例 / 负例清单；负例附命中规则名（能拿到 filter_name 就拿）。
+// buildSamplesPrompt 拼正例 / 负例清单：标注信号来源、已有标签与命中规则名，
+// 让模型能区分显式反馈与隐式信号，并按标签体系归纳主题。
 func buildSamplesPrompt(positive, negative []repository.FeedbackSample) string {
 	var b strings.Builder
-	b.WriteString("【正例：星标 / 读完 / 感兴趣】\n")
+	b.WriteString("【正例：星标 / 读完 / 感兴趣 / 长停留】\n")
 	if len(positive) == 0 {
 		b.WriteString("（无）\n")
 	}
 	for i, sample := range positive {
-		fmt.Fprintf(&b, "%d. 《%s》%s\n", i+1, sample.Title, sample.FeedTitle)
+		fmt.Fprintf(&b, "%d. 《%s》%s", i+1, sample.Title, sample.FeedTitle)
+		writeFeedbackSampleMeta(&b, sample)
+		b.WriteString("\n")
 	}
-	b.WriteString("\n【负例：静音 / 折叠 / 不感兴趣】\n")
+	b.WriteString("\n【负例：静音 / 折叠 / 不感兴趣 / 多次曝光未打开】\n")
 	if len(negative) == 0 {
 		b.WriteString("（无）\n")
 	}
 	for i, sample := range negative {
 		fmt.Fprintf(&b, "%d. 《%s》%s", i+1, sample.Title, sample.FeedTitle)
-		if strings.TrimSpace(sample.FilterName) != "" {
-			fmt.Fprintf(&b, "（规则：%s）", sample.FilterName)
-		}
+		writeFeedbackSampleMeta(&b, sample)
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// writeFeedbackSampleMeta 追加样本的信号来源、标签与规则名。
+func writeFeedbackSampleMeta(b *strings.Builder, sample repository.FeedbackSample) {
+	switch sample.Kind {
+	case repository.FeedbackKindStarred:
+		b.WriteString("（星标）")
+	case repository.FeedbackKindReadCompleted:
+		b.WriteString("（读完）")
+	case repository.FeedbackKindInterested:
+		b.WriteString("（感兴趣）")
+	case repository.FeedbackKindLongDwell:
+		sec := sample.DwellMs / 1000
+		if sec < 1 {
+			sec = 1
+		}
+		fmt.Fprintf(b, "（长停留 %ds）", sec)
+	case repository.FeedbackKindMuted:
+		b.WriteString("（静音）")
+	case repository.FeedbackKindFolded:
+		b.WriteString("（折叠）")
+	case repository.FeedbackKindNotInterested:
+		b.WriteString("（不感兴趣）")
+	case repository.FeedbackKindShownUnopened:
+		fmt.Fprintf(b, "（曝光 %d 次未打开）", sample.ShownCount)
+	}
+	if strings.TrimSpace(sample.FilterName) != "" {
+		fmt.Fprintf(b, "（规则：%s）", sample.FilterName)
+	}
+	filtered := make([]string, 0, len(sample.Tags))
+	for _, tag := range sample.Tags {
+		if trimmed := strings.TrimSpace(tag); trimmed != "" {
+			filtered = append(filtered, trimmed)
+		}
+	}
+	if len(filtered) > 0 {
+		fmt.Fprintf(b, "（标签：%s）", strings.Join(filtered, "、"))
+	}
 }
 
 // cleanLearnedLine 去行首编号 / 项目符号与空白。

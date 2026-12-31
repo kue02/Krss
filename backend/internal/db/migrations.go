@@ -1646,6 +1646,12 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create entry_tags tag index: %w", err)
 	}
 
+	// Migration 96: 阅读画像学习补齐隐式信号时间——停留更新时间 last_dwell_at 让
+	// 「24h 且有新信号才重学」能感知长停留；不加 entries 列，避免每条条目 SELECT 变宽。
+	if err := addColumnIfMissing(db, "entry_signals", "last_dwell_at", `ALTER TABLE entry_signals ADD COLUMN last_dwell_at TEXT`); err != nil {
+		return err
+	}
+
 	return nil
 }
 
