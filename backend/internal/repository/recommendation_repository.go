@@ -80,11 +80,16 @@ func (r *recommendationRepository) AddDwell(ctx context.Context, entryID int64, 
 	if entryID <= 0 || dwellMs <= 0 {
 		return nil
 	}
+	if at.IsZero() {
+		at = time.Now()
+	}
 	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO entry_signals (entry_id, shown_count, last_shown_at, dwell_ms)
-		 SELECT id, 0, NULL, ? FROM entries WHERE id = ?
-		 ON CONFLICT(entry_id) DO UPDATE SET dwell_ms = dwell_ms + excluded.dwell_ms`,
-		dwellMs, entryID,
+		`INSERT INTO entry_signals (entry_id, shown_count, last_shown_at, dwell_ms, last_dwell_at)
+		 SELECT id, 0, NULL, ?, ? FROM entries WHERE id = ?
+		 ON CONFLICT(entry_id) DO UPDATE SET
+		   dwell_ms = dwell_ms + excluded.dwell_ms,
+		   last_dwell_at = excluded.last_dwell_at`,
+		dwellMs, formatTime(at), entryID,
 	)
 	if err != nil {
 		return fmt.Errorf("add dwell: %w", err)
