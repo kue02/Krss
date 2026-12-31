@@ -655,7 +655,8 @@ func (s *siteCredentialService) ClearAccounts(ctx context.Context, site string) 
 			return err
 		}
 	}
-	if err := s.setCanonicalCookieMirror(ctx, site, ""); err != nil {
+	// 清掉这些账号管辖过的全部字段（cookie / token 等），站点级历史非账号字段原样保留。
+	if err := s.mirrorPrimaryAccount(ctx, site, all, kept); err != nil {
 		return err
 	}
 	s.notifyAccountsChanged(ctx, site)

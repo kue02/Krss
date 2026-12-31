@@ -282,6 +282,27 @@ func TestFavoriteAccounts_SaveBlankFieldsLogsOut(t *testing.T) {
 	require.Empty(t, view.Accounts)
 }
 
+// TestFavoriteAccounts_LogoutClearsTokenFields 非 cookie 凭证退出（或空字段保存）后，
+// 账号与规范字段表里的 token 一并清空，避免插件兜底读到残留 Token。
+func TestFavoriteAccounts_LogoutClearsTokenFields(t *testing.T) {
+	ctx := context.Background()
+	fav, _, creds := newFavoriteAccountService(t)
+
+	_, err := fav.SaveCredentialFields(ctx, "github.com", "GitHub PAT", "plugin:githubstars", map[string]string{
+		"token": "ghp_secret",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "ghp_secret", creds.GetField(ctx, "github.com", "token"))
+
+	require.NoError(t, fav.LogoutSiteCookieAccounts(ctx, "github.com"))
+	view, err := fav.GetCredentialView(ctx, "github.com")
+	require.NoError(t, err)
+	require.False(t, view.Configured)
+	require.Empty(t, view.Accounts)
+	require.Empty(t, creds.GetField(ctx, "github.com", "token"))
+	require.Empty(t, view.Fields["token"])
+}
+
 // TestFavoriteAccounts_ProfileEnrichment 昵称/头像补全结果落在收藏模型记录上。
 func TestFavoriteAccounts_ProfileEnrichment(t *testing.T) {
 	ctx := context.Background()
