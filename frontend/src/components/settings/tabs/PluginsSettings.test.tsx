@@ -1786,7 +1786,7 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       const member = await screen.findByTestId("bundle-member-bili");
       const single = screen.getByTestId("plugin-market-item-bark");
 
-      // 两处共用 PluginListRow：同一组列槽位 + 同一份桌面列栅格类名
+      // 两处共用 PluginListRow：同一组行槽位 + 同一份「名称后紧跟徽章/版本号、单行不换行」样式
       for (const slot of [
         "plugin-row-meta",
         "plugin-row-name",
@@ -1802,11 +1802,33 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       const singleMeta = single.querySelector('[data-slot="plugin-row-meta"]')!;
       const header = screen.getByTestId("plugin-bundle-header-starter");
       const headerMeta = header.querySelector('[data-slot="plugin-row-meta"]')!;
-      expect(memberMeta.className).toContain(
-        "lg:grid-cols-[minmax(0,168px)_52px_64px_44px]",
-      );
+      for (const meta of [memberMeta, singleMeta, headerMeta]) {
+        expect(meta.className).toContain("flex-nowrap");
+        expect(meta.className).toContain("whitespace-nowrap");
+        expect(meta.className).not.toContain("grid");
+      }
       expect(singleMeta.className).toBe(memberMeta.className);
       expect(headerMeta.className).toBe(memberMeta.className);
+      // 空类型槽位退化为 hidden 不占位；插件包包头才显示「插件包」徽章
+      expect(member.querySelector('[data-slot="plugin-row-kind"]')!.className).toContain(
+        "hidden",
+      );
+      expect(single.querySelector('[data-slot="plugin-row-kind"]')!.className).toContain(
+        "hidden",
+      );
+      expect(header.querySelector('[data-slot="plugin-row-kind"]')!.className).toContain(
+        "inline-flex",
+      );
+      for (const row of [member, single, header]) {
+        const tier = row.querySelector('[data-slot="plugin-row-tier"]')!;
+        expect(tier.className).toContain("flex-nowrap");
+        expect(tier.className).toContain("whitespace-nowrap");
+        expect(tier.className).not.toContain("flex-wrap");
+      }
+      const tierBadges = header.querySelector('[data-testid="plugin-tier-badges"]')!;
+      expect(tierBadges.className).toContain("flex-nowrap");
+      expect(tierBadges.className).toContain("whitespace-nowrap");
+      expect(tierBadges.className).not.toContain("flex-wrap");
 
       // 包内成员 compact：图标盒与名称字号比外面的单插件小一号
       const memberName = member.querySelector('[data-slot="plugin-row-name"]')!;
@@ -1828,7 +1850,7 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       );
     });
 
-    it("英文界面的来源徽章列放宽到 96px，避免社区/未审核长徽章压到版本号", async () => {
+    it("英文界面的社区/未审核徽章保持单行不换行", async () => {
       mocks.lang = "en";
       mocks.fetchPlugins.mockResolvedValue([]);
       mocks.fetchPluginMarket.mockResolvedValue([
@@ -1850,9 +1872,13 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       fireEvent.click(screen.getByText("plugins.tab_discover"));
       const row = await screen.findByTestId("plugin-market-item-bark");
       const meta = row.querySelector('[data-slot="plugin-row-meta"]')!;
-      expect(meta.className).toContain(
-        "lg:grid-cols-[minmax(0,168px)_52px_96px_44px]",
-      );
+      expect(meta.className).toContain("flex-nowrap");
+      expect(meta.className).not.toContain("grid");
+      const tierBadges = row.querySelector('[data-testid="plugin-tier-badges"]')!;
+      expect(tierBadges.className).toContain("flex-nowrap");
+      expect(tierBadges.children).toHaveLength(2);
+      expect(within(row).getByText("plugins.tier_community")).toBeTruthy();
+      expect(within(row).getByText("plugins.tier_unreviewed")).toBeTruthy();
     });
 
     it("搜索命中的包按社区审核徽章展示，与发现列表口径一致", async () => {
@@ -2028,7 +2054,10 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       fireEvent.click(screen.getByText("plugins.tab_discover"));
       const card = await screen.findByTestId("plugin-bundle-item-starter");
       expect(within(card).getByText("开箱即用")).toBeTruthy();
-      expect(within(card).getByText("plugins.bundle_badge")).toBeTruthy();
+      const bundleBadge = within(card).getByText("plugins.bundle_badge");
+      expect(bundleBadge).toBeTruthy();
+      // 「插件包」徽章带 Package 图标，与官方/社区/审核徽章的图标规格一致
+      expect(bundleBadge.querySelector("svg")).toBeTruthy();
       expect(
         within(card).getByText("plugins.bundle_members_count(count=3)"),
       ).toBeTruthy();
