@@ -691,6 +691,8 @@
     "provider_typesafe_desc": "For quality scoring and reading decisions",
     "provider_modal_next": "Next",
     "provider_modal_back": "Back",
+    "collapse_editor": "Collapse editor",
+    "draft_unsaved_switch_hint": "Save or cancel the current edit before switching.",
     "save_and_activate": "Save & use",
     "provider_no_model": "No default model",
     "default_model_badge": "Default",

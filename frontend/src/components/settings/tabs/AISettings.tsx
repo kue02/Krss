@@ -22,7 +22,6 @@ import {
   Button,
   Chip,
   Input,
-  Modal,
   Pagination,
   Radio,
   RadioGroup,
@@ -421,6 +420,8 @@ export function AISettings() {
   >("idle");
   const behaviorBaselineRef = useRef<string | null>(null);
   const providerDirtyRef = useRef(false);
+  /** 行内提供商编辑区：打开/切换时滚到可见位置 */
+  const providerEditorRef = useRef<HTMLDivElement | null>(null);
   /** 分场景模型区块：阅读画像卡片里的「去设置场景」滚动定位用 */
   const sceneSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -756,7 +757,30 @@ export function AISettings() {
     setTranslateChannels(translateChannels.filter((item) => item !== channel));
   };
 
-  // ---------- 提供商编辑 ----------
+  // ---------- 提供商编辑（行内展开，不再用弹窗） ----------
+
+  const isDraftDirty = () =>
+    draft !== null &&
+    draftBaseline !== null &&
+    draftSnapshot(draft) !== draftBaseline;
+
+  const scrollToEditor = () => {
+    if (typeof window === "undefined") return;
+    window.requestAnimationFrame?.(() => {
+      providerEditorRef.current?.scrollIntoView?.({
+        block: "nearest",
+        behavior: "smooth",
+      });
+    });
+  };
+
+  /** 正在编辑且草稿有改动时，不允许直接切到别的提供商/新建，避免无提示丢改动 */
+  const ensureDraftReplaceable = () => {
+    if (!isDraftDirty()) return true;
+    setError(t("ai_settings.draft_unsaved_switch_hint"));
+    scrollToEditor();
+    return false;
+  };
 
   const openDraft = (entry: AIProviderConfig) => {
     const next = draftOf(entry);
@@ -770,15 +794,27 @@ export function AISettings() {
     setTestResult(null);
     setSuccessMessage(null);
     setError(null);
+    scrollToEditor();
   };
 
   const handleSelectProvider = (id: string) => {
+    // 再点当前正在编辑的行：没改动就收起，有改动保持展开
+    if (draft?.id === id) {
+      if (!isDraftDirty()) handleCancelDraft();
+      return;
+    }
+    if (!ensureDraftReplaceable()) return;
     const entry = providers.find((item) => item.id === id);
     if (!entry) return;
     openDraft(entry);
   };
 
   const handleStartCreate = () => {
+    if (draft?.id === null) {
+      scrollToEditor();
+      return;
+    }
+    if (!ensureDraftReplaceable()) return;
     const next = emptyDraft(t("ai_settings.new_provider"));
     setDraft(next);
     setDraftBaseline(draftSnapshot(next));
@@ -790,6 +826,7 @@ export function AISettings() {
     setTestResult(null);
     setSuccessMessage(null);
     setError(null);
+    scrollToEditor();
   };
 
   const handleCancelDraft = () => {
@@ -800,6 +837,7 @@ export function AISettings() {
     setProbeError(null);
     setNewModelInput("");
     setTestResult(null);
+    setError(null);
   };
 
   const patchDraft = (patch: Partial<ProviderDraft>) => {
@@ -1284,8 +1322,8 @@ export function AISettings() {
       ? t("ai_settings.quality_preview_summary", { count: qualityRows.length })
       : t("ai_settings.quality_preview_summary_empty");
 
-  /** 提供商表单：新建与编辑共用同一套两步弹窗（连接信息 → 模型）。 */
-  const renderProviderModal = () => {
+  /** 提供商表单：新建与编辑共用同一套两步行内编辑区（连接信息 → 模型）。 */
+  const renderProviderEditor = () => {
     if (!draft) return null;
     const isNew = draft.id === null;
     const step = providerStep;
@@ -1318,33 +1356,51 @@ export function AISettings() {
     const labelClass = "text-xs font-medium text-foreground";
 
     return (
-      <Modal>
-        <Modal.Backdrop
-          isOpen
-          isDismissable={!providerDirty}
-          isKeyboardDismissDisabled={providerDirty}
-          onOpenChange={(open) => {
-            if (!open) handleCancelDraft();
-          }}
-        >
-          <Modal.Container placement="center" scroll="inside" size="lg">
-            <Modal.Dialog
-              className="max-w-2xl"
-              data-testid="provider-editor-dialog"
+      <div
+        ref={providerEditorRef}
+        data-testid="provider-editor-panel"
+        data-step={step}
+        className={cn(
+          "bg-secondary/25 px-4 py-4",
+          isNew ? "border-b border-border/50" : "border-t border-border/50",
+        )}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <span
+              className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-primary/10 text-primary"
+              aria-hidden
             >
-              <Modal.CloseTrigger />
-              <Modal.Header>
-                <Modal.Heading>
-                  {isNew
-                    ? t("ai_settings.add_provider_title")
-                    : t("ai_settings.edit_provider_title")}
-                </Modal.Heading>
-                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  {t("ai_settings.provider_modal_desc")}
-                </p>
-              </Modal.Header>
+              {isNew ? (
+                <Plus className="size-4" />
+              ) : (
+                <Pencil className="size-3.5" />
+              )}
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-foreground">
+                {isNew
+                  ? t("ai_settings.add_provider_title")
+                  : t("ai_settings.edit_provider_title")}
+              </h3>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                {t("ai_settings.provider_modal_desc")}
+              </p>
+            </div>
+          </div>
+          <Button
+            isIconOnly
+            size="sm"
+            variant="ghost"
+            aria-label={t("ai_settings.collapse_editor")}
+            className="-mr-1 -mt-1 size-8 min-w-8 shrink-0 text-muted-foreground hover:text-foreground"
+            onPress={handleCancelDraft}
+          >
+            <X className="size-4" aria-hidden />
+          </Button>
+        </div>
 
-              <Modal.Body className="space-y-5">
+        <div className="mt-4 space-y-4">
                 {/* 两步指示：连接信息 → 模型；第一步完成后可随时回看修改 */}
                 <ol
                   className="flex items-center gap-2"
@@ -1383,7 +1439,7 @@ export function AISettings() {
                       </span>
                     </button>
                   </li>
-                  <li aria-hidden className="h-px min-w-4 flex-1 bg-border/70" />
+                  <li aria-hidden className="h-px w-4 bg-border/70 sm:w-8" />
                   <li className="shrink-0">
                     <button
                       type="button"
@@ -1777,9 +1833,9 @@ export function AISettings() {
                     </div>
                   </div>
                 )}
-              </Modal.Body>
+        </div>
 
-              <Modal.Footer className="flex flex-col gap-2 border-t border-border/50 sm:flex-row sm:items-center">
+        <div className="mt-4 flex flex-col gap-2 border-t border-border/50 pt-3 sm:flex-row sm:items-center">
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                   {step === "models" && (
                     <Button
@@ -1858,11 +1914,8 @@ export function AISettings() {
                     </Button>
                   )}
                 </div>
-              </Modal.Footer>
-            </Modal.Dialog>
-          </Modal.Container>
-        </Modal.Backdrop>
-      </Modal>
+        </div>
+      </div>
     );
   };
 
@@ -1890,7 +1943,7 @@ export function AISettings() {
     >
       {aiSubTab === "models" ? (
         <>
-      {/* 提供商（连接）：一个提供商可挂多个模型 */}
+      {/* 提供商（连接）：一个提供商可挂多个模型；添加/编辑在卡片里行内展开，不弹窗 */}
       <SectionCard
         icon={<Sparkles className="size-4" />}
         title={t("ai_settings.providers")}
@@ -1903,7 +1956,7 @@ export function AISettings() {
           </Button>
         }
       >
-        {realProviders.length === 0 ? (
+        {realProviders.length === 0 && !draft ? (
           <div
             data-testid="providers-empty"
             className="flex flex-col items-center gap-2 px-4 py-8 text-center"
@@ -1929,11 +1982,13 @@ export function AISettings() {
           </div>
         ) : (
           <div
-            className="divide-y divide-border/50"
+            className="-mx-3 -my-1.5"
             data-testid="provider-list"
           >
+            {draft?.id === null && renderProviderEditor()}
             {realProviders.map((item) => {
               const isActive = item.id === activeProviderId;
+              const isEditing = draft?.id === item.id;
               const models = providerModels(item);
               // 名字就是协议名（后端合成 / 用户没改名）时用本地化协议名，别显示两遍
               const protocolLabel = t(`ai_settings.provider_${item.provider}`);
@@ -1950,182 +2005,190 @@ export function AISettings() {
               return (
                 <div
                   key={item.id}
-                  data-testid={`provider-item-${item.id}`}
-                  data-active={isActive ? "true" : "false"}
-                  className={cn(
-                    "flex flex-col gap-2.5 px-1 py-3 sm:flex-row sm:items-center sm:gap-3",
-                    isActive && "bg-primary/[0.025]",
-                  )}
+                  className="border-b border-border/50 last:border-b-0"
                 >
-                  <button
-                    type="button"
-                    onClick={() => handleSelectProvider(item.id)}
-                    className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  <div
+                    data-testid={`provider-item-${item.id}`}
+                    data-active={isActive ? "true" : "false"}
+                    data-editing={isEditing ? "true" : "false"}
+                    className={cn(
+                      "flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:gap-3",
+                      isEditing
+                        ? "bg-default/30"
+                        : isActive && "bg-primary/[0.025]",
+                    )}
                   >
-                    <span
-                      data-slot="provider-avatar"
-                      className={cn(
-                        "flex size-9 shrink-0 items-center justify-center rounded-[10px] text-sm font-semibold",
-                        isActive
-                          ? "bg-primary text-primary-foreground"
-                          : "border border-border/60 bg-secondary/50 text-muted-foreground",
-                      )}
-                      aria-hidden
+                    <button
+                      type="button"
+                      aria-expanded={isEditing}
+                      onClick={() => handleSelectProvider(item.id)}
+                      className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                     >
-                      {providerGlyph(displayName)}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="truncate text-sm font-medium text-foreground">
-                          {displayName}
-                        </span>
-                        {displayName !== protocolLabel && (
-                          <span className="shrink-0 rounded-full border border-border px-1.5 py-px text-[10px] leading-4 text-muted-foreground">
-                            {protocolLabel}
-                          </span>
+                      <span
+                        data-slot="provider-avatar"
+                        className={cn(
+                          "flex size-9 shrink-0 items-center justify-center rounded-[10px] text-sm font-semibold",
+                          isActive
+                            ? "bg-primary text-primary-foreground"
+                            : "border border-border/60 bg-secondary/50 text-muted-foreground",
                         )}
-                        {isActive && (
-                          <span
-                            data-slot="provider-active-badge"
-                            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium leading-4 text-primary"
-                          >
-                            <Check className="size-3" aria-hidden />
-                            {t("ai_settings.active_badge")}
-                          </span>
-                        )}
+                        aria-hidden
+                      >
+                        {providerGlyph(displayName)}
                       </span>
-                      <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs leading-relaxed text-muted-foreground tabular-nums">
-                        {subtitleParts.map((part, index) => (
-                          <span
-                            key={`${item.id}-sub-${index}`}
-                            className="inline-flex min-w-0 max-w-full items-center gap-1.5"
-                          >
-                            {index > 0 && (
-                              <span
-                                aria-hidden
-                                className="text-muted-foreground/40"
-                              >
-                                ·
-                              </span>
-                            )}
-                            <span
-                              className={cn(
-                                index === 2 && "truncate",
-                                index === 0 && "font-medium text-foreground/80",
-                              )}
-                            >
-                              {part}
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="truncate text-sm font-medium text-foreground">
+                            {displayName}
+                          </span>
+                          {displayName !== protocolLabel && (
+                            <span className="shrink-0 rounded-full border border-border px-1.5 py-px text-[10px] leading-4 text-muted-foreground">
+                              {protocolLabel}
                             </span>
-                          </span>
-                        ))}
+                          )}
+                          {isActive && (
+                            <span
+                              data-slot="provider-active-badge"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium leading-4 text-primary"
+                            >
+                              <Check className="size-3" aria-hidden />
+                              {t("ai_settings.active_badge")}
+                            </span>
+                          )}
+                        </span>
+                        <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs leading-relaxed text-muted-foreground tabular-nums">
+                          {subtitleParts.map((part, index) => (
+                            <span
+                              key={`${item.id}-sub-${index}`}
+                              className="inline-flex min-w-0 max-w-full items-center gap-1.5"
+                            >
+                              {index > 0 && (
+                                <span
+                                  aria-hidden
+                                  className="text-muted-foreground/40"
+                                >
+                                  ·
+                                </span>
+                              )}
+                              <span
+                                className={cn(
+                                  index === 2 && "truncate",
+                                  index === 0 && "font-medium text-foreground/80",
+                                )}
+                              >
+                                {part}
+                              </span>
+                            </span>
+                          ))}
+                        </span>
                       </span>
-                    </span>
-                  </button>
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5 pl-12 sm:pl-0">
-                    {!isActive && canBeActiveProvider(item.provider) && (
+                    </button>
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5 pl-12 sm:pl-0">
+                      {!isActive && canBeActiveProvider(item.provider) && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="h-8"
+                          onPress={() => void handleSetActiveProvider(item.id)}
+                        >
+                          {t("ai_settings.set_active")}
+                        </Button>
+                      )}
                       <Button
                         size="sm"
-                        variant="secondary"
-                        className="h-8"
-                        onPress={() => void handleSetActiveProvider(item.id)}
+                        variant={isEditing ? "secondary" : "ghost"}
+                        aria-expanded={isEditing}
+                        className="h-8 gap-1.5 px-2.5"
+                        onPress={() => handleSelectProvider(item.id)}
                       >
-                        {t("ai_settings.set_active")}
+                        <Pencil className="size-3.5" aria-hidden />
+                        {t("actions.edit")}
                       </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-8 gap-1.5 px-2.5"
-                      onPress={() => handleSelectProvider(item.id)}
-                    >
-                      <Pencil className="size-3.5" aria-hidden />
-                      {t("actions.edit")}
-                    </Button>
-                    <Tooltip>
-                      <TooltipTrigger>
-                        <Button
-                          isIconOnly
-                          size="sm"
-                          variant="ghost"
-                          aria-label={t("ai_settings.delete_provider")}
-                          data-testid={`provider-delete-${item.id}`}
-                          className="size-8 min-w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                          onPress={() =>
-                            setPendingDeleteProvider({
-                              id: item.id,
-                              name: displayName,
-                            })
-                          }
-                        >
-                          <Trash2 className="size-3.5" aria-hidden />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        {t("ai_settings.delete_provider")}
-                      </TooltipContent>
-                    </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger>
+                          <Button
+                            isIconOnly
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t("ai_settings.delete_provider")}
+                            data-testid={`provider-delete-${item.id}`}
+                            className="size-8 min-w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                            onPress={() =>
+                              setPendingDeleteProvider({
+                                id: item.id,
+                                name: displayName,
+                              })
+                            }
+                          >
+                            <Trash2 className="size-3.5" aria-hidden />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          {t("ai_settings.delete_provider")}
+                        </TooltipContent>
+                      </Tooltip>
+                    </div>
                   </div>
+
+                  {/* 编辑区：紧贴当前提供商行下方展开 */}
+                  {isEditing && renderProviderEditor()}
+
+                  {/* 删除确认：同样行内展开，不弹 AlertDialog */}
+                  {pendingDeleteProvider?.id === item.id && (
+                    <div
+                      data-testid={`provider-delete-confirm-${item.id}`}
+                      role="group"
+                      aria-label={t("ai_settings.delete_provider_title")}
+                      className="border-t border-border/50 bg-destructive/[0.04] px-4 py-3"
+                    >
+                      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-foreground">
+                            {t("ai_settings.delete_provider_title")}
+                          </p>
+                          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                            {t("ai_settings.delete_provider_desc", {
+                              name: displayName,
+                            })}
+                          </p>
+                          {isActive && (
+                            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                              {t("ai_settings.delete_provider_active_hint")}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center justify-end gap-2">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-8"
+                            onPress={() => setPendingDeleteProvider(null)}
+                          >
+                            {t("actions.cancel")}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            className="h-8"
+                            isDisabled={isSaving}
+                            onPress={() => {
+                              const target = pendingDeleteProvider;
+                              setPendingDeleteProvider(null);
+                              if (target) void handleDeleteProvider(target.id);
+                            }}
+                          >
+                            {t("ai_settings.delete_provider")}
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
         )}
       </SectionCard>
-
-      {renderProviderModal()}
-
-      {/* 删除提供商二次确认（破坏性操作，避免误点行尾垃圾桶） */}
-      <AlertDialog>
-        <Button className="hidden" aria-hidden />
-        <AlertDialog.Backdrop
-          isOpen={pendingDeleteProvider !== null}
-          onOpenChange={(open) => {
-            if (!open) setPendingDeleteProvider(null);
-          }}
-        >
-          <AlertDialog.Container>
-            <AlertDialog.Dialog className="max-w-md">
-              <AlertDialog.Header>
-                <AlertDialog.Heading>
-                  {t("ai_settings.delete_provider_title")}
-                </AlertDialog.Heading>
-              </AlertDialog.Header>
-              <AlertDialog.Body>
-                <p className="text-sm leading-relaxed text-muted-foreground">
-                  {t("ai_settings.delete_provider_desc", {
-                    name: pendingDeleteProvider?.name ?? "",
-                  })}
-                </p>
-                {pendingDeleteProvider?.id === activeProviderId && (
-                  <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                    {t("ai_settings.delete_provider_active_hint")}
-                  </p>
-                )}
-              </AlertDialog.Body>
-              <AlertDialog.Footer>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onPress={() => setPendingDeleteProvider(null)}
-                >
-                  {t("actions.cancel")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  onPress={() => {
-                    const target = pendingDeleteProvider;
-                    setPendingDeleteProvider(null);
-                    if (target) void handleDeleteProvider(target.id);
-                  }}
-                >
-                  {t("ai_settings.delete_provider")}
-                </Button>
-              </AlertDialog.Footer>
-            </AlertDialog.Dialog>
-          </AlertDialog.Container>
-        </AlertDialog.Backdrop>
-      </AlertDialog>
 
       {/* 分场景模型：翻译 / 摘要 / 自动化 / 质量打分 / 推荐画像生成 / 推荐阅读判定各可用不同提供商的某个模型 */}
       <div ref={sceneSectionRef} data-testid="scene-section">

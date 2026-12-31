@@ -245,7 +245,7 @@ describe("AI 子标签结构", () => {
     expect(toggleBack.getAttribute("data-state")).toBe("checked");
   });
 
-  it("添加提供商走两步弹窗：先填连接信息，再挑模型并保存", async () => {
+  it("添加提供商走两步行内编辑：先填连接信息，再挑模型并保存", async () => {
     renderSettings();
     await waitFor(() => screen.getByText("ai_settings.providers"));
 
@@ -253,8 +253,10 @@ describe("AI 子标签结构", () => {
       screen.getByRole("button", { name: "ai_settings.add_provider" }),
     );
     await waitFor(() =>
-      expect(screen.getByTestId("provider-editor-dialog")).toBeTruthy(),
+      expect(screen.getByTestId("provider-editor-panel")).toBeTruthy(),
     );
+    // 行内展开，不弹 Modal
+    expect(screen.queryByRole("dialog")).toBeNull();
 
     // 第一步：Base URL 未填时不能进入下一步
     const nextButton = screen.getByRole("button", {
@@ -301,11 +303,11 @@ describe("AI 子标签结构", () => {
     expect(savedProviders[0]?.model).toBe("gpt-4o");
     expect((payload.providers as unknown[]).length).toBe(1);
     await waitFor(() =>
-      expect(screen.queryByTestId("provider-editor-dialog")).toBeNull(),
+      expect(screen.queryByTestId("provider-editor-panel")).toBeNull(),
     );
   });
 
-  it("提供商列表展示名称、协议、模型与当前标记，点编辑打开弹窗", async () => {
+  it("提供商列表展示名称、协议、模型与当前标记，点编辑在行内展开编辑区", async () => {
     getAISettings.mockResolvedValueOnce({
       provider: "openai",
       apiKey: "sk-test",
@@ -344,7 +346,7 @@ describe("AI 子标签结构", () => {
 
     fireEvent.click(within(row).getByRole("button", { name: "actions.edit" }));
     await waitFor(() =>
-      expect(screen.getByTestId("provider-editor-dialog")).toBeTruthy(),
+      expect(screen.getByTestId("provider-editor-panel")).toBeTruthy(),
     );
     expect(
       (
@@ -354,7 +356,7 @@ describe("AI 子标签结构", () => {
       ).value,
     ).toBe("主力");
   });
-  it("删除提供商先弹二次确认，确认后移除并把当前使用切到剩余可用提供商", async () => {
+  it("编辑有未保存改动时，点别的行或新建都不切换，并提示先保存或取消", async () => {
     getAISettings.mockResolvedValueOnce({
       provider: "openai",
       apiKey: "sk-a",
@@ -395,23 +397,114 @@ describe("AI 子标签结构", () => {
     renderSettings();
     await waitFor(() => expect(screen.getByTestId("provider-item-p1")).toBeTruthy());
 
-    // 点垃圾桶只打开确认弹窗；取消不落库
-    fireEvent.click(screen.getByTestId("provider-delete-p1"));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("ai_settings.delete_provider_title")).toBeTruthy();
+    const row1 = screen.getByTestId("provider-item-p1");
+    const row2 = screen.getByTestId("provider-item-p2");
+    fireEvent.click(within(row1).getByRole("button", { name: "actions.edit" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-editor-panel")).toBeTruthy(),
+    );
+
+    fireEvent.change(
+      screen.getByPlaceholderText("ai_settings.provider_name_placeholder"),
+      { target: { value: "主力改" } },
+    );
+    // 已有未保存改动：点另一行不切换
+    fireEvent.click(within(row2).getAllByRole("button")[0]!);
+    expect(screen.getByTestId("provider-item-p1").getAttribute("data-editing")).toBe("true");
+    expect(screen.getByTestId("provider-item-p2").getAttribute("data-editing")).toBe("false");
+    expect(screen.getAllByText("ai_settings.draft_unsaved_switch_hint").length).toBeGreaterThan(0);
+
+    // 点新建也不切换
+    fireEvent.click(
+      screen.getByRole("button", { name: "ai_settings.add_provider" }),
+    );
+    expect(screen.getByTestId("provider-item-p1").getAttribute("data-editing")).toBe("true");
     expect(
-      within(dialog).getByText("ai_settings.delete_provider_active_hint"),
+      (
+        screen.getByPlaceholderText(
+          "ai_settings.provider_name_placeholder",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("主力改");
+
+    // 取消丢弃改动后，可切到另一行
+    fireEvent.click(screen.getByRole("button", { name: "ai_settings.collapse_editor" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("provider-editor-panel")).toBeNull(),
+    );
+    fireEvent.click(within(row2).getAllByRole("button")[0]!);
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-item-p2").getAttribute("data-editing")).toBe("true"),
+    );
+    expect(
+      (
+        screen.getByPlaceholderText(
+          "ai_settings.provider_name_placeholder",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("备用");
+  });
+
+  it("删除提供商先在行内二次确认，确认后移除并把当前使用切到剩余可用提供商", async () => {
+    getAISettings.mockResolvedValueOnce({
+      provider: "openai",
+      apiKey: "sk-a",
+      baseUrl: "https://api.openai.com/v1",
+      model: "gpt-4o-mini",
+      requestOptions: {},
+      summaryLanguage: "zh-CN",
+      translateChannel: "google",
+      translateChannels: ["google"],
+      fallbackToModel: true,
+      useProxy: false,
+      autoTranslate: false,
+      autoSummary: false,
+      qualityRescoreOnFullText: true,
+      rateLimit: 0,
+      activeProviderId: "p1",
+      providers: [
+        {
+          id: "p1",
+          provider: "openai",
+          name: "主力",
+          apiKey: "sk-a",
+          baseUrl: "https://api.openai.com/v1",
+          model: "gpt-4o-mini",
+          models: ["gpt-4o-mini"],
+        },
+        {
+          id: "p2",
+          provider: "compatible",
+          name: "备用",
+          apiKey: "sk-b",
+          baseUrl: "https://openrouter.ai/api/v1",
+          model: "deepseek-chat",
+          models: ["deepseek-chat"],
+        },
+      ],
+    } as never);
+    renderSettings();
+    await waitFor(() => expect(screen.getByTestId("provider-item-p1")).toBeTruthy());
+
+    // 点垃圾桶只在行内展开确认条；取消不落库
+    fireEvent.click(screen.getByTestId("provider-delete-p1"));
+    const confirm = await screen.findByTestId("provider-delete-confirm-p1");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(within(confirm).getByText("ai_settings.delete_provider_title")).toBeTruthy();
+    expect(
+      within(confirm).getByText("ai_settings.delete_provider_active_hint"),
     ).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "actions.cancel" }));
+    fireEvent.click(within(confirm).getByRole("button", { name: "actions.cancel" }));
     expect(updateAISettings).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("provider-delete-confirm-p1")).toBeNull();
     expect(screen.getByTestId("provider-item-p1")).toBeTruthy();
 
     // 确认删除：p1 被移除，当前使用切到 p2
     fireEvent.click(screen.getByTestId("provider-delete-p1"));
-    const confirmDialog = await screen.findByRole("alertdialog");
+    const confirmAgain = await screen.findByTestId("provider-delete-confirm-p1");
     updateAISettings.mockResolvedValueOnce(await getAISettings());
     fireEvent.click(
-      within(confirmDialog).getByRole("button", {
+      within(confirmAgain).getByRole("button", {
         name: "ai_settings.delete_provider",
       }),
     );

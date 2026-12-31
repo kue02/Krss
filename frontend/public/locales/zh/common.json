@@ -691,6 +691,8 @@
     "provider_typesafe_desc": "质量打分与阅读判定专用",
     "provider_modal_next": "下一步",
     "provider_modal_back": "上一步",
+    "collapse_editor": "收起编辑区",
+    "draft_unsaved_switch_hint": "当前编辑还没保存，先保存或取消后再切换。",
     "save_and_activate": "保存并设为当前",
     "provider_no_model": "未选择默认模型",
     "default_model_badge": "默认",
