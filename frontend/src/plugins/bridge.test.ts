@@ -35,6 +35,8 @@ const mocks = vi.hoisted(() => ({
   fetchPluginTask: vi.fn(),
   cancelPluginTask: vi.fn(),
   fetchPluginGrants: vi.fn(),
+  setPluginEntryRead: vi.fn(),
+  setPluginEntryStarred: vi.fn(),
 }));
 
 vi.mock("./api", () => ({
@@ -56,6 +58,8 @@ vi.mock("./api", () => ({
   fetchPluginTask: mocks.fetchPluginTask,
   cancelPluginTask: mocks.cancelPluginTask,
   fetchPluginGrants: mocks.fetchPluginGrants,
+  setPluginEntryRead: mocks.setPluginEntryRead,
+  setPluginEntryStarred: mocks.setPluginEntryStarred,
 }));
 
 vi.mock("@/api", () => ({
@@ -1234,5 +1238,91 @@ describe("plugin:hostEffects.apply/read：宿主效果通用通道", () => {
         "*",
       ),
     );
+  });
+});
+
+describe("createPluginBridge · 条目状态写入与设置跳转", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("plugin:entries.setRead 成功：按 entries:write 门禁写已读，回 value=true", async () => {
+    mocks.setPluginEntryRead.mockResolvedValue(undefined);
+    const { bridge, frame } = setup({ permissions: ["entries:write"] });
+    bridge.handleMessage(
+      pluginMessage("plugin:entries.setRead", { id: "r1", entryId: "e1", read: true }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:data.result", payload: { id: "r1", value: true } },
+        "*",
+      ),
+    );
+    expect(mocks.setPluginEntryRead).toHaveBeenCalledWith("annotate", "e1", true);
+    expect(mocks.setPluginEntryStarred).not.toHaveBeenCalled();
+  });
+
+  it("plugin:entries.setStarred 非 true 一律按 false 归一", async () => {
+    mocks.setPluginEntryStarred.mockResolvedValue(undefined);
+    const { bridge, frame } = setup({ permissions: ["entries:write"] });
+    bridge.handleMessage(
+      pluginMessage("plugin:entries.setStarred", { id: "s1", entryId: "e2", starred: "yes" }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:data.result", payload: { id: "s1", value: true } },
+        "*",
+      ),
+    );
+    expect(mocks.setPluginEntryStarred).toHaveBeenCalledWith("annotate", "e2", false);
+  });
+
+  it("没有 entries:write 权限 → permission denied，不打接口", async () => {
+    const { bridge, frame } = setup({ permissions: ["entries:read"] });
+    bridge.handleMessage(
+      pluginMessage("plugin:entries.setRead", { id: "r2", entryId: "e1", read: false }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:data.result", payload: { id: "r2", error: "permission denied: entries:write" } },
+        "*",
+      ),
+    );
+    expect(mocks.setPluginEntryRead).not.toHaveBeenCalled();
+  });
+
+  it("缺 entryId → error，不打接口", async () => {
+    const { bridge, frame } = setup({ permissions: ["entries:write"] });
+    bridge.handleMessage(
+      pluginMessage("plugin:entries.setStarred", { id: "s2", starred: true }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:data.result", payload: { id: "s2", error: "entryId is required" } },
+        "*",
+      ),
+    );
+    expect(mocks.setPluginEntryStarred).not.toHaveBeenCalled();
+  });
+
+  it("plugin:navigate settings: true 打开宿主设置；viewId / entryId 优先", () => {
+    const navigate = vi.fn();
+    const { bridge, frame } = setup({ navigate });
+
+    bridge.handleMessage(pluginMessage("plugin:navigate", { settings: true }, frame.win));
+    expect(navigate).toHaveBeenLastCalledWith({ settings: true });
+
+    bridge.handleMessage(pluginMessage("plugin:navigate", { entryId: "e9", settings: true }, frame.win));
+    expect(navigate).toHaveBeenLastCalledWith({ entryId: "e9" });
+
+    bridge.handleMessage(pluginMessage("plugin:navigate", { viewId: "stats", entryId: "e9" }, frame.win));
+    expect(navigate).toHaveBeenLastCalledWith({ viewId: "stats" });
+  });
+
+  it("未接 navigate 回调时忽略，不抛错", () => {
+    const { bridge, frame } = setup();
+    expect(() =>
+      bridge.handleMessage(pluginMessage("plugin:navigate", { settings: true }, frame.win)),
+    ).not.toThrow();
   });
 });
