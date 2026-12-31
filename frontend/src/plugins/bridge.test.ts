@@ -1305,6 +1305,68 @@ describe("createPluginBridge · 条目状态写入与设置跳转", () => {
     expect(mocks.setPluginEntryStarred).not.toHaveBeenCalled();
   });
 
+  it("plugin:entries.setStarred 无 entries:write 权限 → 拒绝且不打星标接口", async () => {
+    const { bridge, frame } = setup({ permissions: ["entries:read"] });
+    bridge.handleMessage(
+      pluginMessage("plugin:entries.setStarred", { id: "s3", entryId: "e2", starred: true }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:data.result", payload: { id: "s3", error: "permission denied: entries:write" } },
+        "*",
+      ),
+    );
+    expect(mocks.setPluginEntryStarred).not.toHaveBeenCalled();
+    expect(mocks.setPluginEntryRead).not.toHaveBeenCalled();
+  });
+
+  it("plugin:entries.setRead 显式 false 原样透传给写接口", async () => {
+    mocks.setPluginEntryRead.mockResolvedValue(undefined);
+    const { bridge, frame } = setup({ permissions: ["entries:write"] });
+    bridge.handleMessage(
+      pluginMessage("plugin:entries.setRead", { id: "r3", entryId: "e1", read: false }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:data.result", payload: { id: "r3", value: true } },
+        "*",
+      ),
+    );
+    expect(mocks.setPluginEntryRead).toHaveBeenCalledWith("annotate", "e1", false);
+  });
+
+  it("plugin:entries.setStarred 真值路径：true 透传写接口并回 value=true", async () => {
+    mocks.setPluginEntryStarred.mockResolvedValue(undefined);
+    const { bridge, frame } = setup({ permissions: ["entries:write"] });
+    bridge.handleMessage(
+      pluginMessage("plugin:entries.setStarred", { id: "s4", entryId: "e2", starred: true }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        { type: "host:data.result", payload: { id: "s4", value: true } },
+        "*",
+      ),
+    );
+    expect(mocks.setPluginEntryStarred).toHaveBeenCalledWith("annotate", "e2", true);
+  });
+
+  it("写接口 reject → 错误回传到回执，不吞掉", async () => {
+    mocks.setPluginEntryRead.mockRejectedValue(new Error("network down"));
+    const { bridge, frame } = setup({ permissions: ["entries:write"] });
+    bridge.handleMessage(
+      pluginMessage("plugin:entries.setRead", { id: "r4", entryId: "e1", read: true }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        {
+          type: "host:data.result",
+          payload: { id: "r4", error: "network down" },
+        },
+        "*",
+      ),
+    );
+  });
+
   it("plugin:navigate settings: true 打开宿主设置；viewId / entryId 优先", () => {
     const navigate = vi.fn();
     const { bridge, frame } = setup({ navigate });

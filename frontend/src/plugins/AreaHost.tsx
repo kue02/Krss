@@ -65,6 +65,7 @@ import {
   useAreaHostStore,
   type AreaView,
 } from "./areaHostStore";
+import { createPluginNavigate } from "./plugin-navigate";
 import {
   REFRESH_QUERY_KEYS,
   writeOrDownload,
@@ -838,10 +839,13 @@ function AreaQueryPanelBody({
       if (sortOption) {
         params.sort = { key: sortOption.key, direction: sortOption.direction ?? "asc" };
       }
+      if (source.pageSize && source.pageSize > 0) {
+        params.pageSize = source.pageSize;
+      }
       if (cursorValue) params.cursor = cursorValue;
       return params;
     },
-    [source.params, source.filters, source.sortOptions],
+    [source.params, source.filters, source.sortOptions, source.pageSize],
   );
 
   const runQuery = useCallback(
@@ -1047,7 +1051,8 @@ function AreaQueryPanelBody({
       try {
         const { outcome } = await invoke({
           action: detail.action,
-          params: source.params,
+          // 详情动作同样带上当前筛选与排序（与列表查询同形的 filters / sort，不带游标）；行数据字段留在 payload，不冲突。
+          params: buildParams(),
           query: input,
           payload: item.props ? { key: item.key, props: item.props } : { key: item.key },
         });
@@ -1057,7 +1062,7 @@ function AreaQueryPanelBody({
         setRowError(describeInvokeError(caught, t));
       }
     },
-    [input, invoke, present, source.detail, source.params, t],
+    [buildParams, input, invoke, present, source.detail, t],
   );
 
   const rows = useMemo(
@@ -1186,6 +1191,7 @@ function AreaQueryPanelBody({
                   <Button
                     key={option.value}
                     size="sm"
+                    className="min-h-11 sm:min-h-0"
                     variant={filterValues[filter.key] === option.value ? "primary" : "ghost"}
                     onPress={() => changeFilter(filter.key, option.value)}
                   >
@@ -1560,6 +1566,8 @@ function AreaModalShell({
 function AreaPageModalView({ view }: { view: PageModalView }) {
   const close = useAreaHostStore((state) => state.pop);
   const title = view.spec.title;
+  // 页面模态框没有列表上下文：只接 settings 分支；entryId / viewId 在这层没有对应依赖，静默忽略。
+  const navigate = useMemo(() => createPluginNavigate({}), []);
   return (
     <PluginModal
       isOpen
@@ -1579,6 +1587,7 @@ function AreaPageModalView({ view }: { view: PageModalView }) {
           permissions={view.permissions}
           context={view.spec.context}
           onRequestClose={close}
+          onNavigate={navigate}
           className="h-full w-full"
         />
       </div>

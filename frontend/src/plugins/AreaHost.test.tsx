@@ -8,6 +8,7 @@ import { listImportedThemes, upsertImportedTheme } from "@/themes/imported-theme
 import { AreaEntryList, AreaHostDialog, AreaQueryPanel } from "./AreaHost";
 import { openAreaView, useAreaHostStore } from "./areaHostStore";
 import { normalizeArea, type AreaContribution } from "./areas";
+import { useSettingsModalStore } from "@/stores/settings-modal-store";
 import { emptyGrants } from "./grants";
 import { resetPluginAreas } from "./useAreas";
 import type { PluginSelection } from "./types";
@@ -179,6 +180,7 @@ function press(element: Element) {
 beforeEach(() => {
   vi.clearAllMocks();
   useAreaHostStore.getState().clear();
+  useSettingsModalStore.setState({ open: false, initialTab: null, focusPluginId: null });
   window.localStorage.clear();
   // 贡献表是模块级小仓：每个用例从「还没拉过」开始，别让上一个用例的字典漏过来
   resetPluginAreas();
@@ -1299,6 +1301,7 @@ describe("查询筛选 / 排序 / 游标分页 / 按需详情", () => {
           params: expect.objectContaining({
             filters: { status: "active" },
             sort: { key: "updated", direction: "desc" },
+            pageSize: 20,
           }),
         }),
       ),
@@ -1378,10 +1381,48 @@ describe("查询筛选 / 排序 / 游标分页 / 按需详情", () => {
         "feed-health",
         "detail",
         expect.objectContaining({
+          params: expect.objectContaining({
+            filters: { status: "active" },
+            sort: { key: "updated", direction: "desc" },
+          }),
           payload: { key: "a", props: ROW_A.props },
         }),
       ),
     );
     await screen.findByText("详情：订阅源 A");
+  });
+
+  it("页面模态框沙箱的 navigate settings 同样打开设置弹窗的插件标签页", async () => {
+    renderHost(<div />);
+    act(() => {
+      openAreaView({
+        kind: "pageModal",
+        plugin: "share-links",
+        spec: {
+          title: "分享文件夹",
+          page: "dialog.html",
+          size: "md",
+          context: {},
+        },
+        permissions: ["ui:custom"],
+      });
+    });
+    const dialog = await screen.findByTestId("plugin-page-modal");
+    const iframe = screen.getByTitle("分享文件夹") as HTMLIFrameElement;
+    const win = iframe.contentWindow as Window;
+    fireEvent.load(iframe);
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: win,
+          data: { type: "plugin:navigate", payload: { settings: true } },
+        }),
+      );
+    });
+
+    expect(dialog.textContent).toContain("分享文件夹");
+    expect(useSettingsModalStore.getState().open).toBe(true);
+    expect(useSettingsModalStore.getState().initialTab).toBe("plugins");
   });
 });

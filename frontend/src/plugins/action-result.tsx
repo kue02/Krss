@@ -281,7 +281,7 @@ function ActionErrorBanner({
           size="sm"
           variant="secondary"
           onPress={openPluginSettings}
-          className="h-7 rounded-lg px-2.5 text-xs"
+          className="min-h-11 rounded-lg px-2.5 text-xs sm:h-7 sm:min-h-0"
         >
           {t(meta.actionLabelKey)}
         </Button>

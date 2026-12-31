@@ -73,6 +73,7 @@ import { ConvertToLocalDialogHost } from "@/plugins/ConvertToLocalDialog";
 import { AreaHostDialog } from "@/plugins/AreaHost";
 import { EntryViewOptionsPanel } from "@/components/entry-list/EntryViewOptions";
 import { PluginViewOutlet } from "@/plugins/PluginViewPane";
+import { createPluginNavigate } from "@/plugins/plugin-navigate";
 import { usePluginViewRoute } from "@/plugins/usePluginViewRoute";
 import { SettingsModal, ProfileModal } from "@/components/settings";
 import { EditFeedDialog } from "@/components/settings/tabs/EditFeedDialog";
@@ -1062,26 +1063,16 @@ function AuthenticatedApp() {
    */
   if (pluginViewRoute.resolution.status !== "none") {
     /** 沙箱里的「切视图 / 打开条目 / 打开设置」：条目走宿主的选中（会离开插件视图），视图就地在插件内切，设置打开宿主设置弹窗的插件标签页 */
-    const handlePluginNavigate = (target: {
-      viewId?: string;
-      entryId?: string;
-      settings?: boolean;
-    }) => {
-      if (target.entryId) {
-        selectEntry(target.entryId);
-        return;
-      }
-      if (target.settings) {
-        useSettingsModalStore.getState().openWithTab("plugins");
-        return;
-      }
-      if (!target.viewId) return;
-      const owner =
-        pluginViewRoute.resolution.status === "resolved"
-          ? pluginViewRoute.resolution.view.plugin
-          : "";
-      if (owner) pluginViewRoute.openView(`${owner}:${target.viewId}`);
-    };
+    const handlePluginNavigate = createPluginNavigate({
+      selectEntry,
+      openView: (viewId) => {
+        const owner =
+          pluginViewRoute.resolution.status === "resolved"
+            ? pluginViewRoute.resolution.view.plugin
+            : "";
+        if (owner) pluginViewRoute.openView(`${owner}:${viewId}`);
+      },
+    });
 
     const pluginOutlet = (
       <PluginViewOutlet
