@@ -57,9 +57,15 @@ const (
 	defaultEmbeddingReqTimeout    = 60 * time.Second
 )
 
+// defaultEmbeddingRetryDelays 重试退避档位：1/2/4/8 分钟，共 5 次尝试（首次 + 4 次退避重试）。
 var defaultEmbeddingRetryDelays = []time.Duration{
-	time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute,
+	time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute,
 }
+
+// embeddingReindexConcurrency 限制正文 / 摘要变更触发的异步重嵌入 goroutine 并发。
+const embeddingReindexConcurrency = 32
+
+var embeddingReindexSem = make(chan struct{}, embeddingReindexConcurrency)
 
 // EntryEmbeddingEnqueuer 入库路径把新条目投递进语义索引队列的窄接口。
 // refresh_service.saveEntries / feed_service.Add / 同步源入库在保存后调用。
@@ -75,6 +81,9 @@ type SemanticSearchParams struct {
 	FeedID      *int64
 	UnreadOnly  bool
 	StarredOnly bool
+	// PublishedAfter 可选时间下界（发布时间，缺失时落 created_at）：下推到 vec0 元数据过滤，
+	// 避免出范围条目占用 KNN 名额（MCP search_semantic 的 days 参数走这里）。
+	PublishedAfter *time.Time
 }
 
 // SemanticSearchHit 一条语义命中：条目 + 相似度（1 - cosine 距离，越大越像）。
@@ -147,6 +156,17 @@ func EmbeddingErrorReason(err error) string {
 
 func embeddingUnavailable(reason, message string) error {
 	return &EmbeddingUnavailableError{Reason: reason, Message: message}
+}
+
+// embeddingEntryTimestamp 写入 vec0 元数据的时间戳：优先 published_at，缺失时回落 created_at（与范围查询口径一致）。
+func embeddingEntryTimestamp(entry model.Entry) int64 {
+	if entry.PublishedAt != nil && !entry.PublishedAt.IsZero() {
+		return entry.PublishedAt.Unix()
+	}
+	if !entry.CreatedAt.IsZero() {
+		return entry.CreatedAt.Unix()
+	}
+	return 0
 }
 
 // EmbeddingServiceDeps 语义检索服务依赖。
@@ -840,6 +860,40 @@ func (s *embeddingService) loop(ctx context.Context) {
 }
 
 // sweep 兜底扫描：入库投递丢失（队列满 / 进程重启）时把范围内缺失的条目补入队。
+// enforceMaxEntries 把向量总量压回 maxEntries 以内：优先按发布时间 / 创建时间淘汰最旧的非星标条目；
+// 星标条目豁免（全部为星标时允许暂时超出上限，不清用户主动保留的内容）。
+func (s *embeddingService) enforceMaxEntries(ctx context.Context, maxEntries int) {
+	if maxEntries <= 0 {
+		return
+	}
+	for {
+		counts, err := s.repo.Counts(ctx)
+		if err != nil {
+			return
+		}
+		excess := counts.Embedded - maxEntries
+		if excess <= 0 {
+			return
+		}
+		limit := min(excess, 200)
+		ids, err := s.repo.ListEvictableEntryIDs(ctx, limit)
+		if err != nil || len(ids) == 0 {
+			return
+		}
+		deleted := 0
+		for _, id := range ids {
+			if err := s.repo.DeleteVector(ctx, id); err != nil {
+				continue
+			}
+			s.clearRetry(id)
+			deleted++
+		}
+		if deleted == 0 {
+			return
+		}
+	}
+}
+
 func (s *embeddingService) sweep(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
@@ -865,6 +919,8 @@ func (s *embeddingService) sweep(ctx context.Context) {
 	}
 	modelKey := s.modelKey(settings, backend)
 	s.reconcileChangedEntries(ctx, settings, modelKey)
+	// 超出 maxEntries 时按时间淘汰最旧的非星标向量，防止存量只增不减（P2-3）。
+	s.enforceMaxEntries(ctx, settings.maxEntries)
 	counts, err := s.repo.Counts(ctx)
 	if err != nil {
 		return
@@ -1173,10 +1229,7 @@ func (s *embeddingService) processBatch(ctx context.Context, settings embeddingS
 		return
 	}
 	for i, item := range items {
-		publishedAt := int64(0)
-		if item.entry.PublishedAt != nil {
-			publishedAt = item.entry.PublishedAt.Unix()
-		}
+		publishedAt := embeddingEntryTimestamp(item.entry)
 		rec := repository.EmbeddingRecord{
 			EntryID:     item.entry.ID,
 			Model:       returnedKey,
@@ -1205,6 +1258,8 @@ func (s *embeddingService) processBatch(ctx context.Context, settings embeddingS
 			logger.Warn("persist embedding model/dim failed", "module", "service", "action", "embedding", "error", err)
 		}
 	}
+	// 批处理落库后立刻压上限，避免回填/持续更新把总量顶过 maxEntries 等下一轮 sweep。
+	s.enforceMaxEntries(ctx, settings.maxEntries)
 	s.clearLastError()
 }
 
@@ -1563,10 +1618,15 @@ func (s *embeddingService) Search(ctx context.Context, params SemanticSearchPara
 		offset = 0
 	}
 	// 未读 / 星标不能下推到 vec0（状态会变），先 k×4 过取再回表过滤；不够就放大 k 重查（上限 200）。
+	var publishedAfter *int64
+	if params.PublishedAfter != nil && !params.PublishedAfter.IsZero() {
+		ts := params.PublishedAfter.Unix()
+		publishedAfter = &ts
+	}
 	k := min(max((limit+offset)*4, 20), embeddingMaxKNN)
 	var filtered []SemanticSearchHit
 	for {
-		matches, err := s.repo.Search(ctx, qvec, k, params.FeedID, nil)
+		matches, err := s.repo.Search(ctx, qvec, k, params.FeedID, publishedAfter)
 		if err != nil {
 			return SemanticSearchResult{}, embeddingUnavailable("search_failed", err.Error())
 		}
@@ -1641,10 +1701,7 @@ func (s *embeddingService) Similar(ctx context.Context, entryID int64, limit int
 			}
 		}
 		if dimErr == nil {
-			publishedAt := int64(0)
-			if entry.PublishedAt != nil {
-				publishedAt = entry.PublishedAt.Unix()
-			}
+			publishedAt := embeddingEntryTimestamp(entry)
 			dimErr = s.repo.SaveVector(ctx, repository.EmbeddingRecord{
 				EntryID:     entry.ID,
 				Model:       modelKey,
@@ -1720,7 +1777,15 @@ func notifyEntryContentChanged(ctx context.Context, entryID int64) {
 	if fn == nil || entryID <= 0 {
 		return
 	}
+	// 并发上限保护：大量摘要 / 正文同时落库时超出并发的事件直接跳过，
+	// 由 sweep 的 hash 巡检兜底重算（不无限起 goroutine）。
+	select {
+	case embeddingReindexSem <- struct{}{}:
+	default:
+		return
+	}
 	go func() {
+		defer func() { <-embeddingReindexSem }()
 		callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		fn(callCtx, entryID)

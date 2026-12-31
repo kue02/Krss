@@ -312,6 +312,7 @@ func TestOutbound_SearchSemanticContractAndFallback(t *testing.T) {
 	stub := &hostEmbeddingStub{
 		searchFn: func(_ context.Context, p service.SemanticSearchParams) (service.SemanticSearchResult, error) {
 			require.Equal(t, "三件小事", p.Query)
+			require.Nil(t, p.PublishedAfter)
 			return service.SemanticSearchResult{
 				Total: 1,
 				Hits: []service.SemanticSearchHit{{
@@ -335,6 +336,25 @@ func TestOutbound_SearchSemanticContractAndFallback(t *testing.T) {
 	first := entries[0].(map[string]any)
 	require.InDelta(t, 0.877, first["score"].(float64), 1e-9)
 	require.InDelta(t, 0.877, first["similarity"].(float64), 1e-9)
+
+	// 带 days 时下推到语义检索参数，而不是只做事后过滤。
+	var gotAfter *time.Time
+	cutoffStub := &hostEmbeddingStub{
+		searchFn: func(_ context.Context, p service.SemanticSearchParams) (service.SemanticSearchResult, error) {
+			gotAfter = p.PublishedAfter
+			return service.SemanticSearchResult{Hits: []service.SemanticSearchHit{{
+				Entry: model.Entry{ID: fixture.entryID, FeedID: fixture.feedID, Title: stringPtr("今天的三件小事"), PublishedAt: ptrTime(time.Now().Add(-time.Hour))},
+				Score: 0.7,
+			}}}, nil
+		},
+	}
+	outWithDays, _ := newOutboundFixture(t)
+	outWithDays = attachEmbedding(t, outWithDays, cutoffStub)
+	res, err = outWithDays.CallTool(ctx, "search_semantic", map[string]any{"query": "三件小事", "days": float64(3)})
+	require.NoError(t, err)
+	require.NotNil(t, gotAfter)
+	require.WithinDuration(t, time.Now().AddDate(0, 0, -3), *gotAfter, 2*time.Second)
+	require.Contains(t, string(res.StructuredContent), `"mode":"semantic"`)
 
 	// 语义失败：回退关键词，fallback="keyword"，reason 用原因码而非上游原始错误。
 	failStub := &hostEmbeddingStub{
@@ -366,3 +386,5 @@ func TestOutbound_SearchSemanticContractAndFallback(t *testing.T) {
 	require.Equal(t, "keyword", payload["fallback"])
 	require.Equal(t, "not_configured", payload["reason"])
 }
+
+func ptrTime(t time.Time) *time.Time { return &t }

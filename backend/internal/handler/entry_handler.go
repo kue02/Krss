@@ -346,6 +346,12 @@ func (h *EntryHandler) Search(c echo.Context) error {
 					entryResp.Similarity = &score
 					response.Entries[i] = entryResp
 				}
+				// 插件搜索扩展来源补充命中（search.provider）：语义档同样回填，不因走向量而丢失。
+				if ext, ok := h.service.(interface {
+					SearchProviderHits(context.Context, string) []plugin.SearchHit
+				}); ok {
+					response.ProviderHits = ext.SearchProviderHits(c.Request().Context(), keyword)
+				}
 				return c.JSON(http.StatusOK, response)
 			}
 			degradedCode = service.EmbeddingErrorReason(semanticErr)
@@ -410,6 +416,7 @@ type similarErrorResponse struct {
 // @Success 200 {object} entryListResponse
 // @Failure 400 {object} errorResponse
 // @Failure 404 {object} errorResponse
+// @Failure 409 {object} similarErrorResponse
 // @Failure 503 {object} similarErrorResponse
 // @Router /entries/{id}/similar [get]
 func (h *EntryHandler) Similar(c echo.Context) error {

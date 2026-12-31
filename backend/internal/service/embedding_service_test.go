@@ -627,3 +627,96 @@ func TestEmbeddingService_ScopeDaysExcludesOldButKeepsStarred(t *testing.T) {
 	require.NotNil(t, rec)
 	require.Equal(t, "ok", rec.Status)
 }
+
+func TestEmbeddingText_SanitizesControlCharacters(t *testing.T) {
+	title := "标题\x00带控制符"
+	content := "第一段\r\n第二段\x07响铃\x1b转义\u0085下一行"
+	e := model.Entry{Title: &title, Content: &content}
+	text := service.BuildEmbeddingText(e, 300)
+	require.NotContains(t, text, "\x00")
+	require.NotContains(t, text, "\x07")
+	require.NotContains(t, text, "\x1b")
+	require.NotContains(t, text, "\u0085")
+	require.NotContains(t, text, "\r")
+	require.Contains(t, text, "第一段")
+	require.Contains(t, text, "第二段")
+	require.Contains(t, text, "下一行")
+}
+
+func TestEmbeddingService_SearchPublishedAfterPushdown(t *testing.T) {
+	server := newFakeEmbeddingServer(t)
+	fx := newEmbeddingFixture(t, nil, func(context.Context, string) *http.Client { return server.server.Client() })
+	ctx := context.Background()
+	fx.start(t)
+	fx.configureAI(t, server, "fake-embed")
+	require.NoError(t, fx.settings.SetMany(ctx, map[string]string{"ai.embedding_scope_days": "0", "ai.embedding_min_similarity": "0"}))
+	queued, err := fx.svc.Backfill(ctx, 0, false)
+	require.NoError(t, err)
+	require.Equal(t, 4, queued)
+	fx.waitEmbedded(t, 4)
+
+	// 不加时间下界时 cat-a 在结果内；下推 1 小时下界后 cat-a（-3h）、cat-b（-2h）被 vec0 元数据过滤掉。
+	res, err := fx.svc.Search(ctx, service.SemanticSearchParams{Query: "猫粮怎么选 猫咪零食", Limit: 10})
+	require.NoError(t, err)
+	var allIDs []int64
+	for _, h := range res.Hits {
+		allIDs = append(allIDs, h.Entry.ID)
+	}
+	require.Contains(t, allIDs, fx.ids["cat-a"])
+
+	cutoff := time.Now().UTC().Add(-90 * time.Minute)
+	res, err = fx.svc.Search(ctx, service.SemanticSearchParams{Query: "猫粮怎么选 猫咪零食", Limit: 10, PublishedAfter: &cutoff})
+	require.NoError(t, err)
+	for _, h := range res.Hits {
+		require.NotEqual(t, fx.ids["cat-a"], h.Entry.ID, "出时间范围条目不应占用 KNN 名额")
+		require.NotEqual(t, fx.ids["cat-b"], h.Entry.ID)
+	}
+	require.NotEmpty(t, res.Hits)
+}
+
+func TestEmbeddingService_MaxEntriesEvictsOldestNonStarred(t *testing.T) {
+	server := newFakeEmbeddingServer(t)
+	fx := newEmbeddingFixture(t, func(deps service.EmbeddingServiceDeps) service.EmbeddingService {
+		deps.DisableSweep = false
+		deps.SweepInterval = time.Second
+		return service.NewEmbeddingService(deps)
+	}, func(context.Context, string) *http.Client { return server.server.Client() })
+	ctx := context.Background()
+	fx.configureAI(t, server, "fake-embed")
+	require.NoError(t, fx.settings.SetMany(ctx, map[string]string{
+		"ai.embedding_scope_days": "0", "ai.embedding_max_entries": "200", "ai.embedding_batch_size": "50",
+	}))
+
+	// 再加 105 条（共 109 条），让总量先到 109；把最旧的 cat-a 标星，验证压缩上限时星标豁免。
+	base := time.Now().UTC()
+	for i := 0; i < 105; i++ {
+		title := fmt.Sprintf("批量文章 %d", i)
+		content := fmt.Sprintf("猫粮与日常记录 %d", i)
+		urlStr := fmt.Sprintf("https://e.example/bulk-%d", i)
+		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(urlStr)))
+		pub := base.Add(time.Duration(i) * time.Second)
+		require.NoError(t, fx.entries.CreateOrUpdate(ctx, model.Entry{FeedID: fx.feed1, Title: &title, URL: &urlStr, Content: &content, Hash: hash, PublishedAt: &pub}))
+	}
+	_, err := fx.db.ExecContext(ctx, `UPDATE entries SET starred = 1 WHERE id = ?`, fx.ids["cat-a"])
+	require.NoError(t, err)
+	queued, err := fx.svc.Backfill(ctx, 0, false)
+	require.NoError(t, err)
+	require.Equal(t, 109, queued)
+	// 队列先攒齐再启动 worker，避免启动时立即 sweep 抢跑造成数量不确定。
+	fx.start(t)
+	fx.waitEmbedded(t, 109)
+
+	// 上限收紧到 100：sweep 按时间淘汰最旧的 9 条非星标；cat-a 星标保留，cat-b（第二旧）被删。
+	require.NoError(t, fx.settings.Set(ctx, "ai.embedding_max_entries", "100"))
+	require.Eventually(t, func() bool {
+		st := fx.svc.Status(ctx)
+		return st.Embedded == 100 && !st.Running
+	}, 5*time.Second, 30*time.Millisecond, "应压缩到 maxEntries=100")
+
+	rec, err := fx.repo.Get(ctx, fx.ids["cat-a"])
+	require.NoError(t, err)
+	require.NotNil(t, rec, "星标条目豁免淘汰")
+	rec, err = fx.repo.Get(ctx, fx.ids["cat-b"])
+	require.NoError(t, err)
+	require.Nil(t, rec, "最旧的非星标条目应被淘汰")
+}

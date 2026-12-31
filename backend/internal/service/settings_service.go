@@ -91,6 +91,13 @@ type AISettings struct {
 	EmbeddingQueryPrefix   string  `json:"embeddingQueryPrefix"`
 	EmbeddingDocPrefix     string  `json:"embeddingDocPrefix"`
 	EmbeddingMinSimilarity float64 `json:"embeddingMinSimilarity"`
+	// 以下 *Set 仅由 HTTP handler 根据请求体是否带该字段填充（json:"-"），用于区分「显式传 0」与「未传」；
+	// 直接调用 SetAISettings 的旧代码仍按非零值判断（值 != 0 即视为已传）。
+	EmbeddingScopeDaysSet     bool `json:"-"`
+	EmbeddingMaxEntriesSet    bool `json:"-"`
+	EmbeddingBatchSizeSet     bool `json:"-"`
+	EmbeddingTextCharsSet     bool `json:"-"`
+	EmbeddingMinSimilaritySet bool `json:"-"`
 	// QualityRescoreOnFullText 获取全文后是否重新打质量分（issue #12 阶段三）：默认 true。
 	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
@@ -726,24 +733,32 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 		values[scene.key] = stored
 	}
 
-	// 语义检索参数：整组字段都没传（旧客户端 / 测试构造的空结构体）时按默认值落库；
-	// 传了任意一个就按夹紧后的值写（scopeDays=0 表示不限时间，minSimilarity=0 表示不过滤）。
-	embeddingGroupPresent := settings.EmbeddingMaxEntries != 0 || settings.EmbeddingBatchSize != 0 || settings.EmbeddingTextChars != 0 || settings.EmbeddingScopeDays != 0 || settings.EmbeddingMinSimilarity != 0
-	if !embeddingGroupPresent {
-		values[keyAIEmbeddingScopeDays] = strconv.Itoa(DefaultEmbeddingScopeDays)
-		values[keyAIEmbeddingMaxEntries] = strconv.Itoa(DefaultEmbeddingMaxEntries)
-		values[keyAIEmbeddingBatchSize] = strconv.Itoa(DefaultEmbeddingBatchSize)
-		values[keyAIEmbeddingTextChars] = strconv.Itoa(DefaultEmbeddingTextChars)
-		values[keyAIEmbeddingMinSimilarity] = strconv.FormatFloat(DefaultEmbeddingMinSimilarity, 'f', -1, 64)
-	} else {
-		scopeDays := settings.EmbeddingScopeDays
+	// 语义检索参数：逐字段区分「未传」（使用默认值）与「显式传 0」——
+	// scopeDays=0 表示不限时间，minSimilarity=0 表示不过滤；handler 通过 *Set 标记显式 0。
+	// 直接调用 SetAISettings 的旧调用方没有 *Set，仍按非零值视为已传（兼容既有行为）。
+	// 兼容直接调用 SetAISettings 的旧代码：没有任何 *Set 标记且整组存在非零值时，按旧语义视为整组已传
+	// （其中显式 0 的 scopeDays / minSimilarity 仍保留为 0）；HTTP handler 总会为请求里的字段置 *Set。
+	anySetFlag := settings.EmbeddingScopeDaysSet || settings.EmbeddingMaxEntriesSet || settings.EmbeddingBatchSizeSet || settings.EmbeddingTextCharsSet || settings.EmbeddingMinSimilaritySet
+	legacyGroupPresent := !anySetFlag && (settings.EmbeddingScopeDays != 0 || settings.EmbeddingMaxEntries != 0 || settings.EmbeddingBatchSize != 0 || settings.EmbeddingTextChars != 0 || settings.EmbeddingMinSimilarity != 0)
+	scopeDaysPresent := settings.EmbeddingScopeDaysSet || legacyGroupPresent || settings.EmbeddingScopeDays != 0
+	maxEntriesPresent := settings.EmbeddingMaxEntriesSet || legacyGroupPresent || settings.EmbeddingMaxEntries != 0
+	batchSizePresent := settings.EmbeddingBatchSizeSet || legacyGroupPresent || settings.EmbeddingBatchSize != 0
+	textCharsPresent := settings.EmbeddingTextCharsSet || legacyGroupPresent || settings.EmbeddingTextChars != 0
+	minSimilarityPresent := settings.EmbeddingMinSimilaritySet || legacyGroupPresent || settings.EmbeddingMinSimilarity != 0
+
+	scopeDays := DefaultEmbeddingScopeDays
+	if scopeDaysPresent {
+		scopeDays = settings.EmbeddingScopeDays
 		if scopeDays < 0 {
 			scopeDays = DefaultEmbeddingScopeDays
 		}
 		if scopeDays > 36500 {
 			scopeDays = 36500
 		}
-		maxEntries := settings.EmbeddingMaxEntries
+	}
+	maxEntries := DefaultEmbeddingMaxEntries
+	if maxEntriesPresent {
+		maxEntries = settings.EmbeddingMaxEntries
 		if maxEntries <= 0 {
 			maxEntries = DefaultEmbeddingMaxEntries
 		}
@@ -753,14 +768,20 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 		if maxEntries > 200000 {
 			maxEntries = 200000
 		}
-		batchSize := settings.EmbeddingBatchSize
+	}
+	batchSize := DefaultEmbeddingBatchSize
+	if batchSizePresent {
+		batchSize = settings.EmbeddingBatchSize
 		if batchSize <= 0 {
 			batchSize = DefaultEmbeddingBatchSize
 		}
 		if batchSize > MaxEmbeddingBatchSize {
 			batchSize = MaxEmbeddingBatchSize
 		}
-		textChars := settings.EmbeddingTextChars
+	}
+	textChars := DefaultEmbeddingTextChars
+	if textCharsPresent {
+		textChars = settings.EmbeddingTextChars
 		if textChars <= 0 {
 			textChars = DefaultEmbeddingTextChars
 		}
@@ -770,19 +791,22 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 		if textChars > 8000 {
 			textChars = 8000
 		}
-		minSimilarity := settings.EmbeddingMinSimilarity
+	}
+	minSimilarity := DefaultEmbeddingMinSimilarity
+	if minSimilarityPresent {
+		minSimilarity = settings.EmbeddingMinSimilarity
 		if minSimilarity < 0 {
 			minSimilarity = 0
 		}
 		if minSimilarity > 1 {
 			minSimilarity = 1
 		}
-		values[keyAIEmbeddingScopeDays] = strconv.Itoa(scopeDays)
-		values[keyAIEmbeddingMaxEntries] = strconv.Itoa(maxEntries)
-		values[keyAIEmbeddingBatchSize] = strconv.Itoa(batchSize)
-		values[keyAIEmbeddingTextChars] = strconv.Itoa(textChars)
-		values[keyAIEmbeddingMinSimilarity] = strconv.FormatFloat(minSimilarity, 'f', -1, 64)
 	}
+	values[keyAIEmbeddingScopeDays] = strconv.Itoa(scopeDays)
+	values[keyAIEmbeddingMaxEntries] = strconv.Itoa(maxEntries)
+	values[keyAIEmbeddingBatchSize] = strconv.Itoa(batchSize)
+	values[keyAIEmbeddingTextChars] = strconv.Itoa(textChars)
+	values[keyAIEmbeddingMinSimilarity] = strconv.FormatFloat(minSimilarity, 'f', -1, 64)
 	values[keyAIEmbeddingQueryPrefix] = truncateEmbeddingSettingText(settings.EmbeddingQueryPrefix)
 	values[keyAIEmbeddingDocPrefix] = truncateEmbeddingSettingText(settings.EmbeddingDocPrefix)
 

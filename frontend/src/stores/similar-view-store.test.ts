@@ -16,7 +16,7 @@ import { ApiError } from "@/api";
 import type { Entry } from "@/types/api";
 import { useSimilarViewStore } from "./similar-view-store";
 
-const entry = { id: 7, title: "猫咪零食" } as Entry;
+const entry = { id: 7, title: "猫咪零食" } as unknown as Entry;
 
 describe("similar-view-store", () => {
   beforeEach(() => {

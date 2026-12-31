@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Inbox, RotateCcw, Radar } from "lucide-react";
 import { useFeeds } from "@/hooks/useFeeds";
@@ -47,6 +47,12 @@ export function SimilarEntriesPane({
   const entries = useSimilarViewStore((state) => state.entries);
   const chainDepth = useSimilarViewStore((state) => state.chainDepth);
   const reset = useSimilarViewStore((state) => state.reset);
+  // 点击条目后乐观标记已读（列表条目不订阅 entries 列表缓存，等后端 refetch 前先给即时反馈）。
+  const [locallyRead, setLocallyRead] = useState<Set<string>>(() => new Set());
+  const anchorId = anchor?.id;
+  useEffect(() => {
+    setLocallyRead(new Set());
+  }, [anchorId]);
 
   const feedById = useMemo(() => {
     const map = new Map<string, { title: string; iconPath?: string }>();
@@ -79,7 +85,15 @@ export function SimilarEntriesPane({
   }, [scopeKey, reset]);
 
   const openEntry = (entry: Entry) => {
-    if (!entry.read) markAsRead({ id: entry.id, read: true });
+    if (!entry.read) {
+      setLocallyRead((prev) => {
+        if (prev.has(entry.id)) return prev;
+        const next = new Set(prev);
+        next.add(entry.id);
+        return next;
+      });
+      markAsRead({ id: entry.id, read: true });
+    }
     onSelectEntry(entry.id);
   };
 
@@ -193,7 +207,7 @@ export function SimilarEntriesPane({
                     <div
                       className={cn(
                         "line-clamp-2 text-sm leading-snug",
-                        entry.read
+                        entry.read || locallyRead.has(entry.id)
                           ? "text-muted-foreground"
                           : "font-semibold text-foreground",
                       )}

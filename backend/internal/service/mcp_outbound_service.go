@@ -759,12 +759,17 @@ func (s *mcpOutboundService) callSearchSemantic(ctx context.Context, args map[st
 	}
 	fallbackReason := ""
 	if s.embedding != nil {
-		result, err := s.embedding.Search(ctx, SemanticSearchParams{
+		params := SemanticSearchParams{
 			Query:  query,
 			Limit:  limit,
 			Offset: 0,
 			FeedID: feedID,
-		})
+		}
+		if days > 0 {
+			// days 下推到 vec0 元数据过滤：出范围条目不占 KNN 名额（P2-1）。
+			params.PublishedAfter = &cutoff
+		}
+		result, err := s.embedding.Search(ctx, params)
 		if err == nil {
 			entries := make([]model.Entry, 0, len(result.Hits))
 			items := make([]map[string]any, 0, len(result.Hits))

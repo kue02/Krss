@@ -277,6 +277,23 @@ func (s *entryService) runEntryProcessors(ctx context.Context, entry model.Entry
 	return entry
 }
 
+// SearchProviderHits 只取插件搜索扩展来源（search.provider）的补充命中，不跑本地 FTS。
+// 供语义搜索分支使用，让语义档也保留插件来源补充（P2-5）。
+func (s *entryService) SearchProviderHits(ctx context.Context, keyword string) []plugin.SearchHit {
+	if strings.TrimSpace(keyword) == "" {
+		return nil
+	}
+	bridge := pluginExtBridge()
+	if bridge == nil {
+		return nil
+	}
+	hits, err := bridge.SearchQuery(ctx, keyword)
+	if err != nil {
+		return nil
+	}
+	return hits
+}
+
 // Search 关键词检索（FTS5）。
 func (s *entryService) Search(ctx context.Context, keyword string, limit int) ([]model.Entry, error) {
 	if strings.TrimSpace(keyword) == "" {

@@ -98,13 +98,13 @@ type aiSettingsRequest struct {
 	SceneRecommendJudge string `json:"sceneRecommendJudge"`
 	SceneEmbedding      string `json:"sceneEmbedding"`
 
-	EmbeddingScopeDays     int     `json:"embeddingScopeDays"`
-	EmbeddingMaxEntries    int     `json:"embeddingMaxEntries"`
-	EmbeddingBatchSize     int     `json:"embeddingBatchSize"`
-	EmbeddingTextChars     int     `json:"embeddingTextChars"`
-	EmbeddingQueryPrefix   string  `json:"embeddingQueryPrefix"`
-	EmbeddingDocPrefix     string  `json:"embeddingDocPrefix"`
-	EmbeddingMinSimilarity float64 `json:"embeddingMinSimilarity"`
+	EmbeddingScopeDays     *int     `json:"embeddingScopeDays"`
+	EmbeddingMaxEntries    *int     `json:"embeddingMaxEntries"`
+	EmbeddingBatchSize     *int     `json:"embeddingBatchSize"`
+	EmbeddingTextChars     *int     `json:"embeddingTextChars"`
+	EmbeddingQueryPrefix   string   `json:"embeddingQueryPrefix"`
+	EmbeddingDocPrefix     string   `json:"embeddingDocPrefix"`
+	EmbeddingMinSimilarity *float64 `json:"embeddingMinSimilarity"`
 	// QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。
 	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
@@ -408,36 +408,41 @@ func (h *SettingsHandler) UpdateAISettings(c echo.Context) error {
 	}
 
 	settings := &service.AISettings{
-		Provider:                 req.Provider,
-		APIKey:                   req.APIKey,
-		BaseURL:                  req.BaseURL,
-		Model:                    req.Model,
-		RequestOptions:           req.RequestOptions,
-		SummaryLanguage:          req.SummaryLanguage,
-		AutoTranslate:            req.AutoTranslate,
-		AutoSummary:              req.AutoSummary,
-		EntryBriefEnabled:        req.EntryBriefEnabled,
-		RateLimit:                req.RateLimit,
-		TranslateChannel:         req.TranslateChannel,
-		TranslateChannels:        req.TranslateChannels,
-		TranslationDisplayMode:   req.TranslationDisplayMode,
-		SceneTranslate:           req.SceneTranslate,
-		SceneSummary:             req.SceneSummary,
-		SceneAutomation:          req.SceneAutomation,
-		SceneQuality:             req.SceneQuality,
-		SceneRecommendProfile:    req.SceneRecommendProfile,
-		SceneRecommendJudge:      req.SceneRecommendJudge,
-		SceneEmbedding:           req.SceneEmbedding,
-		EmbeddingScopeDays:       req.EmbeddingScopeDays,
-		EmbeddingMaxEntries:      req.EmbeddingMaxEntries,
-		EmbeddingBatchSize:       req.EmbeddingBatchSize,
-		EmbeddingTextChars:       req.EmbeddingTextChars,
-		EmbeddingQueryPrefix:     req.EmbeddingQueryPrefix,
-		EmbeddingDocPrefix:       req.EmbeddingDocPrefix,
-		EmbeddingMinSimilarity:   req.EmbeddingMinSimilarity,
-		QualityRescoreOnFullText: req.QualityRescoreOnFullText,
-		FallbackToModel:          req.FallbackToModel,
-		UseProxy:                 useProxy,
+		EmbeddingScopeDays:        intPtrValue(req.EmbeddingScopeDays),
+		EmbeddingMaxEntries:       intPtrValue(req.EmbeddingMaxEntries),
+		EmbeddingBatchSize:        intPtrValue(req.EmbeddingBatchSize),
+		EmbeddingTextChars:        intPtrValue(req.EmbeddingTextChars),
+		EmbeddingMinSimilarity:    floatPtrValue(req.EmbeddingMinSimilarity),
+		Provider:                  req.Provider,
+		APIKey:                    req.APIKey,
+		BaseURL:                   req.BaseURL,
+		Model:                     req.Model,
+		RequestOptions:            req.RequestOptions,
+		SummaryLanguage:           req.SummaryLanguage,
+		AutoTranslate:             req.AutoTranslate,
+		AutoSummary:               req.AutoSummary,
+		EntryBriefEnabled:         req.EntryBriefEnabled,
+		RateLimit:                 req.RateLimit,
+		TranslateChannel:          req.TranslateChannel,
+		TranslateChannels:         req.TranslateChannels,
+		TranslationDisplayMode:    req.TranslationDisplayMode,
+		SceneTranslate:            req.SceneTranslate,
+		SceneSummary:              req.SceneSummary,
+		SceneAutomation:           req.SceneAutomation,
+		SceneQuality:              req.SceneQuality,
+		SceneRecommendProfile:     req.SceneRecommendProfile,
+		SceneRecommendJudge:       req.SceneRecommendJudge,
+		SceneEmbedding:            req.SceneEmbedding,
+		EmbeddingScopeDaysSet:     req.EmbeddingScopeDays != nil,
+		EmbeddingMaxEntriesSet:    req.EmbeddingMaxEntries != nil,
+		EmbeddingBatchSizeSet:     req.EmbeddingBatchSize != nil,
+		EmbeddingTextCharsSet:     req.EmbeddingTextChars != nil,
+		EmbeddingMinSimilaritySet: req.EmbeddingMinSimilarity != nil,
+		EmbeddingQueryPrefix:      req.EmbeddingQueryPrefix,
+		EmbeddingDocPrefix:        req.EmbeddingDocPrefix,
+		QualityRescoreOnFullText:  req.QualityRescoreOnFullText,
+		FallbackToModel:           req.FallbackToModel,
+		UseProxy:                  useProxy,
 
 		Providers:        req.Providers,
 		ActiveProviderID: req.ActiveProviderID,
@@ -1106,4 +1111,18 @@ func uiSettingsToResponse(settings *service.UISettings) uiSettingsResponse {
 
 func itoa(i int) string {
 	return strconv.Itoa(i)
+}
+
+func intPtrValue(v *int) int {
+	if v == nil {
+		return 0
+	}
+	return *v
+}
+
+func floatPtrValue(v *float64) float64 {
+	if v == nil {
+		return 0
+	}
+	return *v
 }

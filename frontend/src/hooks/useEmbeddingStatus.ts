@@ -16,6 +16,13 @@ let cache: {
 
 const CACHE_TTL = 15 * 1000;
 
+/** 所有已挂载 hook 的同步回调：缓存更新 / 失败或 refetch 成功时广播，避免多个组件状态各说各话。 */
+const listeners = new Set<() => void>();
+
+function emitEmbeddingStatus() {
+  for (const listener of listeners) listener();
+}
+
 export function useEmbeddingStatus(options?: {
   /** 有值则按该间隔轮询（设置页展开状态卡 / 重建进度） */
   refetchInterval?: number | false;
@@ -25,13 +32,21 @@ export function useEmbeddingStatus(options?: {
   const refetchInterval = options?.refetchInterval ?? false;
   const [data, setData] = useState<EmbeddingStatus | undefined>(cache.data);
   const [isLoading, setIsLoading] = useState(enabled && !cache.data);
-  const [isError, setIsError] = useState(!cache.data && Boolean(cache.error));
+  const [isError, setIsError] = useState(Boolean(cache.error));
   const activeRef = useRef(true);
 
   useEffect(() => {
     activeRef.current = true;
+    const syncFromCache = () => {
+      if (!activeRef.current) return;
+      setData(cache.data);
+      setIsError(Boolean(cache.error));
+      setIsLoading(false);
+    };
+    listeners.add(syncFromCache);
     return () => {
       activeRef.current = false;
+      listeners.delete(syncFromCache);
     };
   }, []);
 
@@ -57,6 +72,7 @@ export function useEmbeddingStatus(options?: {
       cache.data = next;
       cache.error = undefined;
       cache.fetchedAt = Date.now();
+      emitEmbeddingStatus();
       if (activeRef.current) {
         setData(next);
         setIsError(false);
@@ -64,6 +80,7 @@ export function useEmbeddingStatus(options?: {
       }
     } catch (err) {
       cache.error = err instanceof Error ? err.message : "error";
+      emitEmbeddingStatus();
       if (activeRef.current) {
         setIsError(true);
         setIsLoading(false);

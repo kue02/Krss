@@ -269,3 +269,33 @@ func TestEmbeddingRepository_ScopeStarredAndStaleCleanup(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, stale, eRecent)
 }
+
+func TestEmbeddingRepository_ListEvictableEntryIDsOrdersOldestNonStarred(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := repository.NewEmbeddingRepository(db)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	feed := testutil.SeedFeed(t, db, model.Feed{Title: "Evict Feed", URL: "https://evict.example/feed"})
+	old := now.AddDate(0, 0, -30)
+	mid := now.AddDate(0, 0, -10)
+	recent := now.Add(-time.Hour)
+	eOld := seedEmbeddingEntry(t, db, feed, "https://evict.example/old", "旧", &old)
+	eMid := seedEmbeddingEntry(t, db, feed, "https://evict.example/mid", "中", &mid)
+	eRecent := seedEmbeddingEntry(t, db, feed, "https://evict.example/recent", "新", &recent)
+	eOldStarred := seedEmbeddingEntry(t, db, feed, "https://evict.example/old-starred", "旧星标", &old)
+	_, err := db.ExecContext(ctx, `UPDATE entries SET starred = 1 WHERE id = ?`, eOldStarred)
+	require.NoError(t, err)
+
+	require.NoError(t, repo.CreateVecTable(ctx, 2))
+	for _, id := range []int64{eOld, eMid, eRecent, eOldStarred} {
+		require.NoError(t, repo.SaveVector(ctx, repository.EmbeddingRecord{EntryID: id, Model: "m1", Dim: 2, ContentHash: "h", Status: "ok"}, []float32{1, 0}, feed, old.Unix()))
+	}
+	// 只淘汰非星标，按发布时间 / 创建时间从旧到新。
+	evict, err := repo.ListEvictableEntryIDs(ctx, 2)
+	require.NoError(t, err)
+	require.Equal(t, []int64{eOld, eMid}, evict)
+	evict, err = repo.ListEvictableEntryIDs(ctx, 10)
+	require.NoError(t, err)
+	require.Equal(t, []int64{eOld, eMid, eRecent}, evict, "星标不进入淘汰候选")
+}

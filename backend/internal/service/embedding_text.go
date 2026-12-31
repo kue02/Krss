@@ -31,25 +31,25 @@ func BuildEmbeddingTextWithSummary(entry model.Entry, summary string, maxRunes i
 	if maxRunes <= 0 {
 		maxRunes = DefaultEmbeddingTextChars
 	}
-	title := strings.TrimSpace(textutil.PlainText(derefEmbeddingString(entry.Title)))
+	title := normalizeEmbeddingText(textutil.PlainText(derefEmbeddingString(entry.Title)))
 
 	body := ""
 	if entry.ReadableContent != nil {
-		body = strings.TrimSpace(textutil.PlainText(*entry.ReadableContent))
+		body = normalizeEmbeddingText(textutil.PlainText(*entry.ReadableContent))
 	}
 	if body == "" && entry.Content != nil {
-		body = strings.TrimSpace(textutil.PlainText(*entry.Content))
+		body = normalizeEmbeddingText(textutil.PlainText(*entry.Content))
 	}
 	// 阅读模式正文有时只是全文的一小段摘录：feed 正文更长时优先用更长的那个，
 	// 让「头中尾」采样拿到完整行文结构。
 	if entry.Content != nil {
-		raw := strings.TrimSpace(textutil.PlainText(*entry.Content))
+		raw := normalizeEmbeddingText(textutil.PlainText(*entry.Content))
 		if len([]rune(raw)) > len([]rune(body)) {
 			body = raw
 		}
 	}
 
-	summary = strings.TrimSpace(textutil.PlainText(summary))
+	summary = normalizeEmbeddingText(textutil.PlainText(summary))
 	if summary != "" {
 		if body != "" {
 			body = summary + "\n" + body
@@ -73,6 +73,26 @@ func BuildEmbeddingTextWithSummary(entry model.Entry, summary string, maxRunes i
 		return title + "\n" + sampleHeadMiddleTail(body, maxBody)
 	}
 	return sampleHeadMiddleTail(body, maxRunes)
+}
+
+// normalizeEmbeddingText 清洗控制字符（设计 §8）：C0/C1 控制符与孤立代理对（Go 解码为 U+FFFD）
+// 一律换成空格，保留换行与制表；孤立代理对解码出的 U+FFFD 也清掉，避免脏文本干扰向量。
+func normalizeEmbeddingText(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range raw {
+		switch {
+		case r == '\n' || r == '\t':
+			b.WriteRune(r)
+		case r == '\r':
+			// 统一换行，避免 \r\n 产生重复空行
+		case r < 0x20 || (r >= 0x7f && r <= 0x9f) || r == '\uFFFD':
+			b.WriteByte(' ')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // hashEmbeddingText sha256(嵌入文本) 十六进制串。

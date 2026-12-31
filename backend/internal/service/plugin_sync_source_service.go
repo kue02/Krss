@@ -1073,14 +1073,16 @@ func (s *syncSourceService) ingestEntries(
 		}
 
 		accum := acc(feed.ID)
+		contentChanged := oldEntry == nil || !entryContentEqual(*oldEntry, entry)
 		if oldEntry == nil {
 			accum.newCount++
 			entry.ID = targetEntryID
 			accum.newEntries = append(accum.newEntries, entry)
-		} else if !entryContentEqual(*oldEntry, entry) {
+		} else if contentChanged {
 			accum.updatedCnt++
 		}
-		if s.deps.Embedding != nil && entry.Hash != "" {
+		// 仅新增或内容变化时入队；远端状态未变的老条目每轮同步不再重复投递（worker 本身也有 queued 去重）。
+		if s.deps.Embedding != nil && entry.Hash != "" && contentChanged {
 			s.deps.Embedding.EnqueueEntries(ctx, feed.ID, []string{entry.Hash})
 		}
 

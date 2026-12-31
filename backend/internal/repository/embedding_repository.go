@@ -82,6 +82,8 @@ type EmbeddingRepository interface {
 	ListScopeEntryIDs(ctx context.Context, since time.Time, limit int) ([]int64, error)
 	// ListStaleVectorEntryIDs 已超出范围 / 已静音 / 条目已删除的向量记录 id（sweep 清理孤儿向量用）。
 	ListStaleVectorEntryIDs(ctx context.Context, since time.Time) ([]int64, error)
+	// ListEvictableEntryIDs 超出 maxEntries 时按时间从旧到新返回可淘汰的非星标已向量化条目。
+	ListEvictableEntryIDs(ctx context.Context, limit int) ([]int64, error)
 	// ListVerifiedEntryIDs 当前模型下已 ok 的条目 id（按 id 升序、从 afterID 之后取，供 sweep 轮转核对内容哈希）。
 	ListVerifiedEntryIDs(ctx context.Context, model string, afterID int64, limit int) ([]int64, error)
 	// DeleteAllVectors 清空 entry_embeddings 元数据（重建用；vec_entries 由调用方 Drop / 重建）。
@@ -428,6 +430,32 @@ func (r *embeddingRepository) ListStaleVectorEntryIDs(ctx context.Context, since
 	return r.queryIDs(ctx, query, args...)
 }
 
+// ListEvictableEntryIDs 超出 maxEntries 时按时间从旧到新返回可淘汰的非星标已向量化条目（用于压缩总量）。
+func (r *embeddingRepository) ListEvictableEntryIDs(ctx context.Context, limit int) ([]int64, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT e.id FROM entry_embeddings ee
+		JOIN entries e ON e.id = ee.entry_id
+		WHERE ee.status = 'ok' AND COALESCE(e.starred, 0) = 0
+		ORDER BY COALESCE(e.published_at, e.created_at) ASC, e.id ASC
+		LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list evictable entry ids: %w", err)
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan evictable entry id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func (r *embeddingRepository) ListVerifiedEntryIDs(ctx context.Context, model string, afterID int64, limit int) ([]int64, error) {
 	if limit <= 0 {
 		return nil, nil
@@ -463,4 +491,3 @@ func (r *embeddingRepository) DeleteAllVectors(ctx context.Context) error {
 	}
 	return nil
 }
-
