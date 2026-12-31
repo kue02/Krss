@@ -46,8 +46,9 @@ const (
 	pluginNetRatePerMinute = 60
 	pluginNetBurst         = 20
 	// pluginNetRelaxedRatePerMinute / pluginNetRelaxedBurst 已授予 sync.source（订阅源）或
-	// translate.text（翻译通道）权限的插件放宽到每分钟 600 次、突发 120：订阅源要轮询多个源，
-	// 翻译插件一次正文翻译要发多段请求，普通评论插件那档会误伤正常刷新（§2.5 限速分支）。
+	// sync.source（订阅源）、translate.text（翻译通道）与 favorites.sync（收藏来源）权限的插件
+	// 放宽到每分钟 600 次、突发 120：订阅源要轮询多个源、翻译插件一次正文翻译要发多段请求、
+	// 收藏来源要批量拉取（例如一页 100 个 GitHub 仓库逐个补最新 release），普通评论插件那档会误伤正常刷新（§2.5 限速分支）。
 	pluginNetRelaxedRatePerMinute = 600
 	pluginNetRelaxedBurst         = 120
 	// pluginNetCooldown 撞到限速后的冷却窗口：窗口内该插件的代抓一律拒。
@@ -446,7 +447,9 @@ func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req Plugi
 	}
 	// 限速与冷却（K0 · F2）：sync.source / translate.text 已授权的插件放宽额度，其余走普通档。
 	ratePerMinute, burst := s.ratePerMinute, s.burst
-	if s.permissionProbe != nil && (s.permissionProbe(ctx, pluginID, permSyncSource) || s.permissionProbe(ctx, pluginID, permTranslateText)) {
+	if s.permissionProbe != nil && (s.permissionProbe(ctx, pluginID, permSyncSource) ||
+		s.permissionProbe(ctx, pluginID, permTranslateText) ||
+		s.permissionProbe(ctx, pluginID, plugin.PermissionFavoritesSync)) {
 		ratePerMinute, burst = pluginNetRelaxedRatePerMinute, pluginNetRelaxedBurst
 	}
 	if retryAfter, allowed := s.limiterFor(pluginID).allow(start, ratePerMinute, burst, s.cooldown); !allowed {

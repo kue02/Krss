@@ -5,10 +5,12 @@ import { Clock3, LoaderCircle, Play, Settings2, TriangleAlert, X } from "lucide-
 import { cn } from "@/lib/utils";
 import {
   useFavorites,
+  useFavoriteItemAI,
   useFavoriteStatus,
   useLoadMoreFavoriteScope,
   useSyncFavorites,
 } from "@/hooks/useFavorites";
+import { useAISettings } from "@/hooks/useAISettings";
 import { showToast } from "@/stores/toast-store";
 import { MobilePullToRefresh } from "@/components/mobile/MobilePullToRefresh";
 import { BookmarkIcon, MenuIcon, RefreshIcon, SearchIcon } from "@/components/ui/icons";
@@ -16,13 +18,13 @@ import { useFavoriteFilterStore } from "@/stores/favorite-filter-store";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { EntryViewOptions } from "@/components/entry-list/EntryViewOptions";
 import { FavoriteMixedStream } from "./FavoriteMixedStream";
+import { FavoriteStatsMeta, FavoriteStatsTags } from "./FavoriteStatsRow";
 import type {
   FavoriteAccountInfo,
   FavoriteItem,
   FavoriteScopeProgress,
 } from "@/types/favorites";
 import {
-  FAVORITE_SOURCE_ORDER,
   favoriteKindBadgeClass,
   favoriteKindGradient,
   favoriteKindIcons,
@@ -90,6 +92,7 @@ export function FavoritesList({
   const setAccountsBySource = useFavoriteFilterStore(
     (state) => state.setAccountsBySource,
   );
+  const setSourceNames = useFavoriteFilterStore((state) => state.setSourceNames);
   const [searchInput, setSearchInput] = useState("");
   const [query, setQuery] = useState("");
   const [, setClockTick] = useState(0);
@@ -118,6 +121,8 @@ export function FavoritesList({
     query,
   });
   const { data: statusData } = useFavoriteStatus();
+  const aiSettings = useAISettings();
+  const autoTranslate = aiSettings.data?.autoTranslate ?? false;
   const syncMutation = useSyncFavorites();
   const {
     mutateAsync: loadMoreScope,
@@ -141,10 +146,7 @@ export function FavoritesList({
     () => data?.pages[0]?.counts ?? {},
     [data],
   );
-  const totalAll = FAVORITE_SOURCE_ORDER.reduce(
-    (sum, key) => sum + (counts[key] ?? 0),
-    0,
-  );
+  const totalAll = Object.values(counts).reduce((sum, count) => sum + count, 0);
   const kindCounts = useMemo<Record<string, number>>(
     () => data?.pages[0]?.kindCounts ?? {},
     [data],
@@ -216,11 +218,14 @@ export function FavoritesList({
   useEffect(() => {
     if (!statusData) return;
     const next: Record<string, FavoriteAccountInfo[]> = {};
+    const names: Record<string, string> = {};
     for (const item of statusData.sources) {
       next[item.source] = item.accounts ?? [];
+      if (item.name?.trim()) names[item.source] = item.name.trim();
     }
     setAccountsBySource(next);
-  }, [statusData, setAccountsBySource]);
+    setSourceNames(names);
+  }, [statusData, setAccountsBySource, setSourceNames]);
   const configuredCount = (statusData?.sources ?? []).filter(
     (s) => s.configured,
   ).length;
@@ -655,6 +660,7 @@ export function FavoritesList({
                 items={items}
                 selectedFavoriteId={selectedFavoriteId}
                 onSelectFavorite={onSelectFavorite}
+                autoTranslate={autoTranslate}
               />
             ) : (
               <div className="divide-y divide-border/45">
@@ -664,6 +670,7 @@ export function FavoritesList({
                     item={item}
                     selected={selectedFavoriteId === item.id}
                     onSelect={() => onSelectFavorite(item.id)}
+                    autoTranslate={autoTranslate}
                   />
                 ))}
               </div>
@@ -792,17 +799,24 @@ function FavoriteCard({
   item,
   selected,
   onSelect,
+  autoTranslate = false,
 }: {
   item: FavoriteItem;
   selected: boolean;
   onSelect: () => void;
+  autoTranslate?: boolean;
 }) {
   const { t } = useTranslation();
-  const meta = getFavoriteSourceMeta(item.source);
+  const ai = useFavoriteItemAI(item.id, autoTranslate);
+  const sourceNames = useFavoriteFilterStore((state) => state.sourceNames);
+  const meta = getFavoriteSourceMeta(item.source, sourceNames[item.source]);
   const savedLabel = formatFavoriteDate(item.savedAt);
   const kind = item.kind ?? "other";
   const kindLabel = t(`favorites.kind_${kind}`);
   const KindIcon = favoriteKindIcons[kind] ?? favoriteKindIcons.other;
+  const translatedTitle = ai?.translatedTitle?.trim();
+  const translatedSummary = ai?.translatedSummary?.trim();
+  const title = translatedTitle || item.title || item.url;
   return (
     <button
       type="button"
@@ -869,14 +883,24 @@ function FavoriteCard({
           </span>
           {item.folder && <span className="truncate">{item.folder}</span>}
         </div>
-        <div className="mt-1 line-clamp-2 text-[0.8125rem] font-medium leading-snug text-foreground">
-          {item.title || item.url}
+        <div
+          className="mt-1 line-clamp-2 text-[0.8125rem] font-medium leading-snug text-foreground"
+          title={translatedTitle ? item.title : undefined}
+        >
+          {title}
         </div>
+        {translatedSummary && (
+          <div className="mt-0.5 line-clamp-1 text-[0.6875rem] text-muted-foreground">
+            {translatedSummary}
+          </div>
+        )}
         <div className="mt-1 flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
           {item.author && <span className="max-w-[45%] truncate">{item.author}</span>}
           {item.author && savedLabel && <span aria-hidden>·</span>}
           {savedLabel && <span className="shrink-0">{savedLabel}</span>}
         </div>
+        <FavoriteStatsMeta stats={item.stats} className="mt-1" />
+        <FavoriteStatsTags stats={item.stats} className="mt-1.5" />
       </div>
     </button>
   );

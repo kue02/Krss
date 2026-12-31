@@ -69,7 +69,7 @@ SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实�
 }
 ```
 
-`capabilities` 由 SDK 按插件实际实现的接口自动推导，取值有 `ui`（`UIAssets`）、`decorator`（`RenderDecorator`）、`feed-icon`（`FeedIconProvider`）、`feed-badges`（`FeedBadgeProvider`）、`readability`（`ReadabilityExtractor`）、`original-site`（`OriginalSiteRenderer`）、`remote-access`（`RemoteAccessProvider`）、`public-http`（`PublicHTTPProvider`）、`api-http`（`APIHTTPProvider`）、`comments-provider`（`CommentProvider`）等，插件不用手写。
+`capabilities` 由 SDK 按插件实际实现的接口自动推导，取值有 `ui`（`UIAssets`）、`decorator`（`RenderDecorator`）、`feed-icon`（`FeedIconProvider`）、`feed-badges`（`FeedBadgeProvider`）、`readability`（`ReadabilityExtractor`）、`original-site`（`OriginalSiteRenderer`）、`remote-access`（`RemoteAccessProvider`）、`public-http`（`PublicHTTPProvider`）、`api-http`（`APIHTTPProvider`）、`comments-provider`（`CommentProvider`）、`favorite-source`（`FavoriteSourceProvider`）等，插件不用手写。
 
 订阅图标角标在 manifest 的 `badges` 段声明，每项为 `{id,label,description,icon?,lifecycle?}`：`label` 与 `description` 必填（悬浮提示的标题与解释，上限 64 / 280 字符）；`lifecycle` 取 `persistent`（默认，持续显示、不消费）或 `oneshot`（一次性：悬浮看过说明后沉底，有新变化再置顶），非法值会被宿主拒绝。动态内容通过 `FeedBadgeProvider.FeedBadges` 返回的 `[]FeedBadgeHit{id,label?,description?,revision?}` 覆盖，宿主按 `label`/`description`/`revision` 或新出现判定新变化并刷新 `badges[].changedAt` 排序；`sync` 角标固定 `oneshot`，`icon`/`view` 固定 `persistent`。
 
@@ -79,8 +79,14 @@ SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实�
 
 | 能力 key | 权限 | `op` | 载荷 | 响应 |
 | --- | --- | --- | --- | --- |
-| `favorites.sync` | `favorites.sync` | `pull` | `{op:"pull", sourceId, cursor}` | `{items:[{id,title,url,author,feedTitle,publishedAt,summary,imageUrl}], nextCursor, done}` |
-| `favorites.write` | `favorites.write` | `remove` | `{op:"remove", sourceId, ref:{itemId,url}}` | `{error}`（空 = 成功） |
+| `favorites.sync` | `favorites.sync` | `pull` | `{op:"pull", sourceId, accountId?, cursor?}` | `{items:[{id,title,url,author,authorUrl,feedTitle,publishedAt,summary,imageUrl,content,meta,stats}], nextCursor, done, truncated?, warnings?}`；失败 `{error:{code,message,retryAfterSeconds}}` |
+| `favorites.sync` | `favorites.sync` | `scopes` | `{op:"scopes", sourceId, accountId?}` | `{scopes:[{scopeKey,kind,folder,title,total,hasMore,nextCursor,meta}], complete, warnings?}` |
+| `favorites.sync` | `favorites.sync` | `scope_page` | `{op:"scope_page", sourceId, accountId?, scopeKey, cursor?, meta?}` | `{items, nextCursor, hasMore, total, folder, title, meta, warnings?}` |
+| `favorites.sync` | `favorites.sync` | `content` | `{op:"content", sourceId, accountId?, itemId, url?}` | `{content, audioUrl, durationSeconds, audioReferer}` |
+| `favorites.sync` | `favorites.sync` | `refresh_public_account` | `{op:"refresh_public_account", sourceId, account}` | `{account:{id,source,input,label,name,avatar,uid,routes}}` |
+| `favorites.sync` | `favorites.sync` | `fetch_public_account` | `{op:"fetch_public_account", sourceId, account}` | `{items, nextCursor, done, truncated?, warnings?}` |
+| `favorites.write` | `favorites.write` | `remove` | `{op:"remove", sourceId, ref:{itemId,url,accountId?,meta?}}` | `{error?}`（空 = 成功） |
+| `favorites.write` | `favorites.write` | `parse_public_account` | `{op:"parse_public_account", sourceId, input, label?}` | `{account:{...}}` |
 | `mcp.tool` | `mcp.tool` | `call` | `{op:"call", toolId, args}` | `{content:[...], error}` |
 | `search.provider` | `search.provider` | `search` | `{op:"search", query}` | `{hits:[{id,title,url,summary,author,sourceLabel}]}` |
 | `comments.provider` | `comments.provider` | `list` | `{op:"list", list:{providerId,target:{entryId,url,title,feedId,contentType},sort,cursor,limit}}` | `{page:{items:[{id,rootId,author:{id,name,avatarUrl,profileUrl},content,createdAt,createdAtText,likeCount,likeText,replyCount,repliesCursor}],total,nextCursor,hasMore,sort}}` |
@@ -88,7 +94,7 @@ SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实�
 
 宿主在调用前先校验插件已启用且已授权对应权限；停用 / 卸载插件后其清单条目不再下发。MCP 工具名在宿主侧加 `<pluginId>.<toolId>` 前缀；搜索命中在条目搜索响应 `providerHits` 字段返回，单个插件失败 / 超时只跳过。
 
-评论来源（`comments.provider`）的失败不另起 RPC 错误：能力 handler 一律回 `Go error=nil`，失败归类写进 `payload.error`（`kind` / `message` / `retryable`）；成功 `payload.page` 的 `items` 恒非 null。
+评论来源（`comments.provider`）与收藏来源（`favorites.sync` / `favorites.write`）的失败同样不另起 RPC 错误：能力 handler 一律回 `Go error=nil`，失败归类写进 `payload.error`（评论 `kind` / `message` / `retryable`；收藏 `code` / `message` / `retryAfterSeconds`）；成功 `items` 恒非 null。收藏来源的能力 handler 由 SDK 按实现的接口自动生成（`FavoriteSourceProvider` 必须，`FavoriteScopeProvider` / `FavoriteContentProvider` / `FavoritePublicAccountProvider` 可选），插件无需手写 `CapabilityProvider`。
 
 宿主校验 `apiVersion`；不匹配时拒绝启动该插件（不进入崩溃重启循环）。
 

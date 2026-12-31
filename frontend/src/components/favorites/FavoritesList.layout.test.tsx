@@ -49,12 +49,17 @@ vi.mock("@/hooks/useFavorites", () => ({
     isFetchingNextPage: false,
   }),
   useFavoriteStatus: () => ({ data: { sources: [] } }),
+  useFavoriteItemAI: () => undefined,
   useLoadMoreFavoriteScope: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useSyncFavorites: () => ({
     mutate: vi.fn(),
     mutateAsync: vi.fn(async () => {}),
     isPending: false,
   }),
+}));
+
+vi.mock("@/hooks/useAISettings", () => ({
+  useAISettings: () => ({ data: undefined }),
 }));
 
 import { FavoritesList } from "./FavoritesList";
