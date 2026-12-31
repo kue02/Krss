@@ -40,7 +40,7 @@ import {
   HostLinkRow,
   type ResolveText,
 } from "./DeclarativeUI";
-import { PluginIcon } from "./icons";
+import { PluginIcon, PluginIconProvider } from "./icons";
 import { usePluginText } from "./useAreas";
 import { applyPluginRefresh } from "./useInvokePluginAction";
 import type { PluginInvokeResult, PluginSelection } from "./types";
@@ -1144,6 +1144,7 @@ export function DeclarativePanel({
   const { t } = useTranslation();
   return (
     <PanelActionResultContext.Provider value={onActionResult}>
+      <PluginIconProvider pluginId={plugin}>
       <div className="space-y-5" data-slot="plugin-declarative-panel">
       {reloadError && (
         <HostInlineError
@@ -1169,6 +1170,7 @@ export function DeclarativePanel({
         />
       ))}
       </div>
+      </PluginIconProvider>
     </PanelActionResultContext.Provider>
   );
 }

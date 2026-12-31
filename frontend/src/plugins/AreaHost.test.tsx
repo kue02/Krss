@@ -1249,3 +1249,19 @@ describe("AreaHostDialog · formModal / linkResult（宿主原生声明式弹框
     }
   });
 });
+
+describe("AreaHost · 资产路径图标", () => {
+  it("贡献声明的包内资产图标渲染为 img，src 指向宿主资产地址", async () => {
+    renderHost(
+      <AreaEntryList
+        area="sidebar"
+        contributions={[actionArea({ icon: "icons/logo.svg", area: "sidebar" })]}
+        variant="block"
+      />,
+    );
+    await screen.findByText("订阅源健康检查");
+    expect(document.querySelector("img")?.getAttribute("src")).toBe(
+      "/api/plugin-icons/feed-health/assets/icons/logo.svg",
+    );
+  });
+});
