@@ -1,5 +1,10 @@
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ComponentProps, ReactNode } from "react";
+import type {
+  ComponentProps,
+  KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+  ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
@@ -215,6 +220,8 @@ function PluginSpecs({
   sdkVersion,
   minHostVersion,
   compatibility,
+  installedNote,
+  compact = false,
   className,
 }: {
   size?: number;
@@ -222,6 +229,8 @@ function PluginSpecs({
   sdkVersion?: string;
   minHostVersion?: string;
   compatibility?: PluginCompatibility;
+  installedNote?: string | null;
+  compact?: boolean;
   className?: string;
 }) {
   const { t } = useTranslation();
@@ -230,6 +239,7 @@ function PluginSpecs({
   const sdkIssue = compatibility?.issues?.some((issue) => issue.code.startsWith("sdk_"));
   const hostIssue = compatibility?.issues?.some((issue) => issue.code === "host_too_old");
   const parts: { key: string; text: string; destructive?: boolean }[] = [];
+  if (installedNote) parts.push({ key: "installed", text: installedNote });
   if (sizeText) parts.push({ key: "size", text: sizeText });
   parts.push({
     key: "sdk",
@@ -249,7 +259,8 @@ function PluginSpecs({
     <span
       data-slot="plugin-specs"
       className={cn(
-        "inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-4 tabular-nums text-muted-foreground",
+        "inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-4 tabular-nums text-muted-foreground",
+        compact ? "text-[10.5px]" : "text-[11px]",
         className,
       )}
     >
@@ -481,10 +492,9 @@ function marketEntryIcon(
 }
 
 /**
- * 插件包卡片左侧：成员插件图标按 2×2 拼在一个 32px 图标位里（最多 4 个）—— 与插件行的图标位
- * 等宽对齐，像一叠插页而非溢出盖住标题；成员为空（例如加载失败）时回落 FolderOpen。
- * 每枚 12px（单成员 14px，与官方徽章图标同尺寸），2 列簇宽 26px，在 32px 图标位里保留 3px
- * 内边距，观感与改动前一致；3 个成员时末行自动居中，不会出现 L 形偏置。
+ * 插件包卡片左侧图标：与包内成员行的图标位一致（28px 图标盒），成员图标按 2×2 拼在盒内
+ * （最多 4 个），比外面的单插件（32px 盒）小一号，体现「被包起来」的层级；成员为空时回落 FolderOpen。
+ * 每枚 10px（单成员 14px），2 列簇宽 22px，在 28px 图标位里保留 3px 内边距；3 个成员时末行自动居中。
  */
 function BundleMemberStack({
   resolutions,
@@ -494,17 +504,21 @@ function BundleMemberStack({
   const icons = resolutions.filter((r) => r.plugin).slice(0, 4);
   if (icons.length === 0) {
     return (
-      <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-        <FolderOpen className="size-4" aria-hidden />
+      <span
+        data-slot="plugin-row-icon"
+        className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-primary/10 text-primary"
+      >
+        <FolderOpen className="size-3.5" aria-hidden />
       </span>
     );
   }
   return (
     <span
-      className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
+      data-slot="plugin-row-icon"
+      className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-primary/10 text-primary"
       aria-hidden
     >
-      <span className="flex w-[26px] flex-wrap items-center justify-center gap-0.5">
+      <span className="flex w-[22px] flex-wrap items-center justify-center gap-0.5">
         {icons.map((res) => (
           <PluginLogo
             key={bundleMemberKey(res)}
@@ -512,12 +526,207 @@ function BundleMemberStack({
             className={
               icons.length === 1
                 ? "size-3.5 object-contain"
-                : "size-3 object-contain"
+                : "size-2.5 object-contain"
             }
           />
         ))}
       </span>
     </span>
+  );
+}
+
+/**
+ * 市场插件行 —— 发现页单插件、插件包包头与包内成员共用同一套行结构：
+ * 图标位（32px 列）→ 主内容（名称 / 类型 / 来源徽章 / 版本 四列栅格 + 规格 + 描述）→ 行尾操作。
+ * 桌面端（md+）名称、类型、徽章、版本按固定列对齐，插件包包头与成员、以及外面的单插件行都在同一条竖线上；
+ * 窄屏退回自然换行。compact 只缩小图标盒、字号、辅文与上下留白，不改列宽，保证包内成员仍与包头对齐。
+ */
+function PluginListRow({
+  testId,
+  compact = false,
+  dimmed = false,
+  className,
+  rowRole,
+  rowTabIndex,
+  rowExpanded,
+  rowControls,
+  rowOnClick,
+  rowOnKeyDown,
+  contentAsButton = false,
+  onOpen,
+  icon,
+  name,
+  nameTitle,
+  kindBadge,
+  tier,
+  reviewed,
+  versionLabel,
+  specs,
+  installedNote,
+  description,
+  descriptionTitle,
+  action,
+  error,
+}: {
+  testId: string;
+  compact?: boolean;
+  dimmed?: boolean;
+  className?: string;
+  rowRole?: "button";
+  rowTabIndex?: number;
+  rowExpanded?: boolean;
+  rowControls?: string;
+  rowOnClick?: (event: ReactMouseEvent<HTMLDivElement>) => void;
+  rowOnKeyDown?: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
+  contentAsButton?: boolean;
+  onOpen?: () => void;
+  icon: ReactNode;
+  name: string;
+  nameTitle?: string;
+  kindBadge?: ReactNode;
+  tier?: string;
+  reviewed?: boolean;
+  versionLabel?: string | null;
+  specs?: {
+    size?: number;
+    builtin?: boolean;
+    sdkVersion?: string;
+    minHostVersion?: string;
+    compatibility?: PluginCompatibility;
+  } | null;
+  installedNote?: string | null;
+  description?: ReactNode;
+  descriptionTitle?: string;
+  action?: ReactNode;
+  error?: ReactNode;
+}) {
+  const hasKind = Boolean(kindBadge);
+  const mainBody = (
+    <>
+      <span className="mt-0.5 flex w-8 shrink-0 justify-start">{icon}</span>
+      <span className="block min-w-0 flex-1">
+        <span
+          data-slot="plugin-row-meta"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 md:grid md:grid-cols-[minmax(0,1fr)_64px_112px_60px] md:items-center md:gap-x-2"
+        >
+          <span
+            data-slot="plugin-row-name"
+            title={nameTitle}
+            className={cn(
+              "min-w-0 truncate text-foreground md:block",
+              compact
+                ? "text-[13px] font-semibold leading-5"
+                : "text-sm font-medium leading-5",
+            )}
+          >
+            {name}
+          </span>
+          {/* 类型列（插件包 / 官方包留空）：空也占列，桌面端才能让「官方」徽章上下对齐 */}
+          <span
+            data-slot="plugin-row-kind"
+            className={cn(
+              "min-w-0 items-center",
+              hasKind ? "inline-flex md:flex md:w-full" : "hidden md:flex",
+            )}
+          >
+            {kindBadge ?? null}
+          </span>
+          <span
+            data-slot="plugin-row-tier"
+            className="inline-flex min-w-0 flex-wrap items-center md:w-full"
+          >
+            {tier ? (
+              <PluginTierBadges tier={tier} reviewed={reviewed} />
+            ) : null}
+          </span>
+          <span
+            data-slot="plugin-row-version"
+            className={cn(
+              "inline-flex shrink-0 items-center whitespace-nowrap tabular-nums leading-4 text-muted-foreground/75 md:w-full",
+              compact ? "text-[10.5px]" : "text-[11px]",
+            )}
+          >
+            {versionLabel ?? null}
+          </span>
+        </span>
+        {specs && (
+          <PluginSpecs
+            size={specs.size}
+            builtin={specs.builtin}
+            sdkVersion={specs.sdkVersion}
+            minHostVersion={specs.minHostVersion}
+            compatibility={specs.compatibility}
+            installedNote={installedNote}
+            compact={compact}
+            className={compact ? "mt-1" : "mt-1"}
+          />
+        )}
+        {description && (
+          <span
+            data-slot="plugin-row-desc"
+            title={descriptionTitle}
+            className={cn(
+              "block text-muted-foreground",
+              compact
+                ? "mt-0.5 line-clamp-2 text-[11.5px] leading-[1.55]"
+                : "mt-1.5 text-xs leading-relaxed",
+            )}
+          >
+            {description}
+          </span>
+        )}
+      </span>
+    </>
+  );
+
+  return (
+    <div
+      data-testid={testId}
+      role={rowRole}
+      tabIndex={rowTabIndex}
+      aria-expanded={rowExpanded}
+      aria-controls={rowControls}
+      onClick={rowOnClick}
+      onKeyDown={rowOnKeyDown}
+      className={cn(
+        "group",
+        dimmed && "opacity-60",
+      )}
+    >
+      <div
+        className={cn(
+          "flex items-start gap-2.5 md:gap-3",
+          compact ? "px-3.5 py-2.5" : "px-3.5 py-3.5",
+          className,
+        )}
+      >
+        {contentAsButton ? (
+          <button
+            type="button"
+            onClick={onOpen}
+            className="flex min-w-0 flex-1 items-start gap-2.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50 md:gap-3"
+          >
+            {mainBody}
+          </button>
+        ) : (
+          <div className="flex min-w-0 flex-1 items-start gap-2.5 md:gap-3">
+            {mainBody}
+          </div>
+        )}
+        <div
+          className="flex shrink-0 items-center justify-end md:w-[112px]"
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          {action}
+        </div>
+      </div>
+      {error && (
+        <p className="px-3.5 pb-2.5 pl-[54px] text-xs break-all text-destructive md:pl-[58px]">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -1962,64 +2171,68 @@ export function PluginsSettings() {
         onClick={() => toggleBundle(item.id)}
         className="overflow-hidden rounded-lg border border-border/60 bg-card"
       >
-        <div
-          role="button"
-          tabIndex={0}
-          aria-expanded={expanded}
-          aria-controls={expanded ? `plugin-bundle-panel-${item.id}` : undefined}
-          onClick={(event) => {
+        {/* 包头与成员、外面的单插件行共用同一套列栅格：插件包 / 官方 / 版本号全部垂直对齐 */}
+        <PluginListRow
+          testId={`plugin-bundle-header-${item.id}`}
+          compact
+          rowRole="button"
+          rowTabIndex={0}
+          rowExpanded={expanded}
+          rowControls={
+            expanded ? `plugin-bundle-panel-${item.id}` : undefined
+          }
+          rowOnClick={(event) => {
             event.stopPropagation();
             toggleBundle(item.id);
           }}
-          onKeyDown={(event) => {
+          rowOnKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") {
               event.preventDefault();
               toggleBundle(item.id);
             }
           }}
-          className="flex cursor-pointer flex-wrap items-start justify-between gap-3 px-3.5 py-3 text-left transition-colors hover:bg-default/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
-        >
-          <div className="flex min-w-0 flex-1 items-start gap-2.5">
-            <BundleMemberStack resolutions={resolutions} />
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <h3 className="text-sm font-medium text-foreground">
-                  {item.error ? t("plugins.bundle_load_failed") : item.name}
-                </h3>
-                {showBundleKindBadge && !item.error && <PluginBundleChip />}
-                {!item.error && (
-                  <PluginTierBadges tier={item.tier} reviewed={item.reviewed} />
-                )}
-                {!item.error && (
-                  <span className="text-[11px] text-muted-foreground/75">
-                    {t("plugins.bundle_members_count", {
-                      count: resolutions.length,
-                    })}
+          className="cursor-pointer py-3 hover:bg-default/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
+          icon={<BundleMemberStack resolutions={resolutions} />}
+          name={item.error ? t("plugins.bundle_load_failed") : item.name}
+          kindBadge={
+            showBundleKindBadge && !item.error ? <PluginBundleChip /> : undefined
+          }
+          tier={!item.error ? item.tier : undefined}
+          reviewed={item.reviewed}
+          description={
+            item.error ? (
+              <span className="block break-all text-xs leading-relaxed text-destructive">
+                {item.error}
+              </span>
+            ) : (
+              <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                <span
+                  data-slot="bundle-members-count"
+                  className="shrink-0 text-[11px] text-muted-foreground/75"
+                >
+                  {t("plugins.bundle_members_count", {
+                    count: resolutions.length,
+                  })}
+                </span>
+                {item.description && (
+                  <span className="text-xs leading-relaxed text-muted-foreground">
+                    {item.description}
                   </span>
                 )}
-              </div>
-              {item.error ? (
-                <p className="mt-1 break-all text-xs leading-relaxed text-destructive">
-                  {item.error}
-                </p>
+              </span>
+            )
+          }
+          action={
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              {status}
+              {expanded ? (
+                <ChevronUp className="size-4 shrink-0" aria-hidden />
               ) : (
-                item.description && (
-                  <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                    {item.description}
-                  </p>
-                )
+                <ChevronDown className="size-4 shrink-0" aria-hidden />
               )}
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5 self-start pt-0.5 text-xs text-muted-foreground">
-            {status}
-            {expanded ? (
-              <ChevronUp className="size-4" aria-hidden />
-            ) : (
-              <ChevronDown className="size-4" aria-hidden />
-            )}
-          </div>
-        </div>
+            </span>
+          }
+        />
 
         {expanded && (
           <div
@@ -2103,122 +2316,104 @@ export function PluginsSettings() {
                     res.unavailable === "missing"
                       ? "plugins.bundle_member_unavailable"
                       : "plugins.market_unavailable";
-                  const badges = res.plugin && (
-                    <PluginTierBadges
-                      tier={res.plugin.tier}
-                      reviewed={res.plugin.reviewed}
-                    />
-                  );
-                  const versionText = res.installedVersion
-                    ? `v${res.installedVersion}`
-                    : res.plugin?.version
-                      ? `v${res.plugin.version}`
+                  // 成员行直接复用市场插件行（PluginListRow 的 compact 版）：
+                  // 结构、规格、描述、操作与外面单插件一致，只把图标盒 / 字号 / 留白收小一号
+                  const versionText = res.plugin?.version
+                    ? `v${res.plugin.version}`
+                    : res.installedVersion
+                      ? `v${res.installedVersion}`
+                      : null;
+                  const memberInstalledNote =
+                    res.installed && res.installedVersion
+                      ? res.needsUpdate && res.plugin?.version
+                        ? t("plugins.market_installed_version_update", {
+                            from: res.installedVersion,
+                            to: res.plugin.version,
+                          })
+                        : t("plugins.market_installed_version", {
+                            version: res.installedVersion,
+                          })
                       : null;
                   return (
-                    <li
-                      key={bundleMemberKey(res)}
-                      data-testid={`bundle-member-${res.id}`}
-                      className={`group flex flex-wrap items-start justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-default/30${
-                        res.unavailable ? " opacity-60" : ""
-                      }`}
-                    >
-                      {clickable ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (res.plugin) openDetail(res.plugin, res.source);
-                          }}
-                          className="flex min-w-0 flex-1 items-start gap-2.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
-                        >
-                          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                            <PluginLogo
-                              icon={marketEntryIcon(res.plugin, undefined, res.source)}
-                              className="size-4 object-contain"
-                            />
-                          </span>
-                          <span className="block min-w-0 flex-1">
-                            <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                              <span className="text-sm font-medium text-foreground">
-                                {name}
-                              </span>
-                              {badges}
-                              {versionText && (
-                                <span className="text-[11px] tabular-nums text-muted-foreground/70">
-                                  {versionText}
-                                </span>
-                              )}
-                            </span>
-                            <span className="mt-0.5 block truncate text-xs leading-relaxed text-muted-foreground">
-                              {reasonDesc}
-                            </span>
-                          </span>
-                        </button>
-                      ) : (
-                        <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                            <PluginLogo
-                              icon={marketEntryIcon(res.plugin, undefined, res.source)}
-                              className="size-4 object-contain"
-                            />
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                              <span className="text-sm font-medium text-foreground">
-                                {name}
-                              </span>
-                              {badges}
-                              {versionText && (
-                                <span className="text-[11px] tabular-nums text-muted-foreground/70">
-                                  {versionText}
-                                </span>
-                              )}
-                            </div>
-                            <p className="mt-0.5 truncate text-xs leading-relaxed text-muted-foreground">
-                              {reasonDesc}
-                            </p>
-                          </div>
-                        </div>
-                      )}
-                      <div
-                        className="flex shrink-0 items-center"
-                        onClick={(event) => event.stopPropagation()}
-                        onKeyDown={(event) => event.stopPropagation()}
-                      >
-                        {res.unavailable ? (
-                          <span className="text-xs text-muted-foreground">
-                            {t(reasonLabel)}
-                          </span>
-                        ) : res.installable ? (
-                          <Button
-                            size="sm"
-                            variant={
-                              res.needsUpdate ? "secondary" : "primary"
-                            }
-                            className="h-11 sm:h-8"
-                            isDisabled={actionsDisabled}
-                            onPress={() =>
-                              requestBundleInstall(item, [res], false)
-                            }
+                    <li key={bundleMemberKey(res)} className="list-none">
+                      <PluginListRow
+                        testId={`bundle-member-${res.id}`}
+                        compact
+                        dimmed={Boolean(res.unavailable)}
+                        contentAsButton={clickable}
+                        onOpen={() => {
+                          if (res.plugin) openDetail(res.plugin, res.source);
+                        }}
+                        className="transition-colors hover:bg-default/30"
+                        icon={
+                          <span
+                            data-slot="plugin-row-icon"
+                            className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-primary/10 text-primary"
                           >
-                            <Download className="size-4" />
-                            {memberInstalling
-                              ? t("plugins.market_updating")
-                              : res.needsUpdate
-                                ? t("plugins.market_update")
-                                : t("plugins.market_install")}
-                          </Button>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 pr-1 text-xs text-muted-foreground">
-                            <Check className="size-3.5" aria-hidden />
-                            {t("plugins.market_installed")}
+                            <PluginLogo
+                              icon={marketEntryIcon(
+                                res.plugin,
+                                undefined,
+                                res.source,
+                              )}
+                              className="size-3.5 object-contain"
+                            />
                           </span>
-                        )}
-                      </div>
-                      {error && (
-                        <p className="w-full break-all pl-[42px] text-xs text-destructive">
-                          {t("plugins.install_failed", { reason: error })}
-                        </p>
-                      )}
+                        }
+                        name={name}
+                        tier={res.plugin?.tier}
+                        reviewed={res.plugin?.reviewed}
+                        versionLabel={versionText}
+                        specs={
+                          res.plugin
+                            ? {
+                                size: res.plugin.size,
+                                sdkVersion: res.plugin.sdkVersion,
+                                minHostVersion: res.plugin.minHostVersion,
+                                compatibility: res.plugin.compatibility,
+                              }
+                            : null
+                        }
+                        installedNote={memberInstalledNote}
+                        description={reasonDesc}
+                        descriptionTitle={reasonDesc}
+                        error={
+                          error
+                            ? t("plugins.install_failed", { reason: error })
+                            : null
+                        }
+                        action={
+                          res.unavailable ? (
+                            <span className="text-xs text-muted-foreground">
+                              {t(reasonLabel)}
+                            </span>
+                          ) : res.installable ? (
+                            <Button
+                              size="sm"
+                              variant={
+                                res.needsUpdate ? "secondary" : "primary"
+                              }
+                              className="h-11 px-3 sm:h-8"
+                              isDisabled={actionsDisabled}
+                              onPress={() =>
+                                requestBundleInstall(item, [res], false)
+                              }
+                            >
+                              <Download className="size-3.5" aria-hidden />
+                              {memberInstalling
+                                ? t("plugins.market_updating")
+                                : res.needsUpdate
+                                  ? t("plugins.market_update")
+                                  : t("plugins.market_install")}
+                            </Button>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                              <Check className="size-3.5" aria-hidden />
+                              {t("plugins.market_installed")}
+                            </span>
+                          )
+                        }
+                      />
                     </li>
                   );
                 })}
@@ -2707,74 +2902,56 @@ export function PluginsSettings() {
                           ? item.compatibility.issues
                           : undefined;
                         const blocked = item.compatibility?.compatible === false;
+                        const installedNote =
+                          isInstalled && localVersion
+                            ? item.updateAvailable && item.version
+                              ? t(
+                                  "plugins.market_installed_version_update",
+                                  { from: localVersion, to: item.version },
+                                )
+                              : t("plugins.market_installed_version", {
+                                  version: localVersion,
+                                })
+                            : null;
                         return (
-                          <div
+                          <PluginListRow
                             key={item.id}
-                            data-testid={`plugin-market-item-${item.id}`}
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => openDetail(item)}
-                            onKeyDown={(event) => {
+                            testId={`plugin-market-item-${item.id}`}
+                            rowRole="button"
+                            rowTabIndex={0}
+                            rowOnClick={() => openDetail(item)}
+                            rowOnKeyDown={(event) => {
                               if (event.key === "Enter" || event.key === " ") {
                                 event.preventDefault();
                                 openDetail(item);
                               }
                             }}
-                            className="flex cursor-pointer flex-wrap items-start justify-between gap-3 rounded-lg border border-border/60 p-3.5 text-left transition-colors hover:bg-default/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
-                          >
-                            <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                              <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                            className="cursor-pointer rounded-lg border border-border/60 transition-colors hover:bg-default/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                            icon={
+                              <span
+                                data-slot="plugin-row-icon"
+                                className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
+                              >
                                 <PluginLogo
                                   icon={icon}
                                   className="size-4 object-contain"
                                 />
                               </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                                  <h3 className="text-sm font-medium text-foreground">
-                                    {item.name}
-                                  </h3>
-                                  <PluginTierBadges tier={item.tier} reviewed={item.reviewed} />
-                                  {item.version && (
-                                    <span className="text-[11px] tabular-nums text-muted-foreground/70">
-                                      v{item.version}
-                                    </span>
-                                  )}
-                                  {/* 已装版本单独标出来：只有「可更新」时才有意义 ——
-                                      不显示的话用户看不出自己装的是哪一版、更新会从哪跳到哪 */}
-                                  {isInstalled && localVersion && (
-                                    <span className="text-[11px] tabular-nums text-muted-foreground/70">
-                                      {item.updateAvailable
-                                        ? t("plugins.market_installed_version_update", {
-                                            from: localVersion,
-                                            to: item.version,
-                                          })
-                                        : t("plugins.market_installed_version", {
-                                            version: localVersion,
-                                          })}
-                                    </span>
-                                  )}
-                                </div>
-                                <PluginSpecs
-                                  size={item.size}
-                                  sdkVersion={item.sdkVersion}
-                                  minHostVersion={item.minHostVersion}
-                                  compatibility={item.compatibility}
-                                  className="mt-1"
-                                />
-                                {item.description && (
-                                  <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                                    {item.description}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-                            <div
-                              className="flex shrink-0 items-center gap-1"
-                              onClick={(event) => event.stopPropagation()}
-                              onKeyDown={(event) => event.stopPropagation()}
-                            >
-                              {Object.keys(item.platforms).length === 0 ? (
+                            }
+                            name={item.name}
+                            tier={item.tier}
+                            reviewed={item.reviewed}
+                            versionLabel={item.version ? `v${item.version}` : null}
+                            specs={{
+                              size: item.size,
+                              sdkVersion: item.sdkVersion,
+                              minHostVersion: item.minHostVersion,
+                              compatibility: item.compatibility,
+                            }}
+                            installedNote={installedNote}
+                            description={item.description || undefined}
+                            action={
+                              Object.keys(item.platforms).length === 0 ? (
                                 <Button size="sm" variant="ghost" isDisabled>
                                   {t("plugins.market_unavailable")}
                                 </Button>
@@ -2806,9 +2983,9 @@ export function PluginsSettings() {
                                       ? t("plugins.market_update")
                                       : t("plugins.market_install")}
                                 </Button>
-                              )}
-                            </div>
-                          </div>
+                              )
+                            }
+                          />
                         );
                       })}
                     </div>
