@@ -156,17 +156,17 @@ func (s *pluginService) PluginHostRSSHub(ctx context.Context, pluginID string) (
 	}
 	out := plugin.RSSHubConfig{BaseURL: "https://rsshub.app"}
 	if s.settings != nil {
-		if v, ok := s.rsshubSetting(ctx, "rsshub.base_url"); ok {
+		if v, ok := s.rsshubSetting(ctx, "plugin.rsshub.base_url"); ok {
 			out.BaseURL = strings.TrimSpace(v)
 		}
-		if v, ok := s.rsshubSetting(ctx, "rsshub.access_key"); ok {
+		if v, ok := s.rsshubSetting(ctx, "plugin.rsshub.access_key"); ok {
 			out.AccessKey = strings.TrimSpace(v)
 		}
 	}
 	return out, nil
 }
 
-// rsshubSetting 读通用设置键；空串 / 缺失返回 ok=false。
+// rsshubSetting 读 RSSHub 实例设置键；空串 / 缺失返回 ok=false。
 func (s *pluginService) rsshubSetting(ctx context.Context, key string) (string, bool) {
 	setting, err := s.settings.Get(ctx, key)
 	if err != nil || setting == nil {

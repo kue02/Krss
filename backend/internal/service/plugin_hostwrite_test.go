@@ -33,6 +33,7 @@ type hostWriteService interface {
 	PluginHostDeleteFilter(ctx context.Context, pluginID, id string, revert bool) error
 	PluginHostCredentials(ctx context.Context, pluginID, site string) (map[string]string, error)
 	PluginHostSaveCredentials(ctx context.Context, pluginID, site string, values map[string]string) error
+	PluginHostRSSHub(ctx context.Context, pluginID string) (plugin.RSSHubConfig, error)
 }
 
 type hostWriteFixture struct {
@@ -44,6 +45,7 @@ type hostWriteFixture struct {
 	filters    *servicemock.MockFilterService
 	grants     repository.PluginGrantRepository
 	reg        *plugin.Registry
+	settings   *settingsStub
 }
 
 const hostWritePluginID = "host-write-probe"
@@ -79,12 +81,13 @@ func newHostWriteFixture(t *testing.T, declared, granted []string, creds service
 	if creds != nil {
 		opts = append(opts, service.WithSiteCredentials(creds))
 	}
-	svc := service.NewPluginService(reg, newFakePluginRepo(), newSettingsStub(), opts...)
+	stub := newSettingsStub()
+	svc := service.NewPluginService(reg, newFakePluginRepo(), stub, opts...)
 	hw, ok := svc.(hostWriteService)
 	require.True(t, ok, "PluginService 应实现宿主写接口")
 	return &hostWriteFixture{
 		svc: hw, entries: entries, feeds: feeds, folders: folders, folderRepo: folderRepo,
-		filters: filters, grants: grants, reg: reg,
+		filters: filters, grants: grants, reg: reg, settings: stub,
 	}
 }
 
@@ -218,6 +221,29 @@ func TestPluginHostCredentials_RoundTrip(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrPluginCredentialSiteUndeclared)
 	err = f.svc.PluginHostSaveCredentials(ctx, hostWritePluginID, "zhihu", map[string]string{"cookie": "x"})
 	require.ErrorIs(t, err, service.ErrPluginCredentialSiteUndeclared)
+}
+
+func TestPluginHostRSSHub(t *testing.T) {
+	ctx := context.Background()
+	// 未授权：门禁失败。
+	gate := newHostWriteFixture(t, []string{plugin.PermissionCredentials}, nil, nil)
+	_, err := gate.svc.PluginHostRSSHub(ctx, hostWritePluginID)
+	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
+
+	// 已授权：未配置时默认 https://rsshub.app，accessKey 为空。
+	f := newHostWriteFixture(t, []string{plugin.PermissionCredentials}, []string{plugin.PermissionCredentials}, nil)
+	cfg, err := f.svc.PluginHostRSSHub(ctx, hostWritePluginID)
+	require.NoError(t, err)
+	require.Equal(t, "https://rsshub.app", cfg.BaseURL)
+	require.Empty(t, cfg.AccessKey)
+
+	// 已写入插件键：读回 base_url / access_key。
+	require.NoError(t, f.settings.Set(ctx, "plugin.rsshub.base_url", "https://rsshub.example.com"))
+	require.NoError(t, f.settings.Set(ctx, "plugin.rsshub.access_key", "secret-123"))
+	cfg, err = f.svc.PluginHostRSSHub(ctx, hostWritePluginID)
+	require.NoError(t, err)
+	require.Equal(t, "https://rsshub.example.com", cfg.BaseURL)
+	require.Equal(t, "secret-123", cfg.AccessKey)
 }
 
 func TestPluginHostCredentials_NotGranted(t *testing.T) {
