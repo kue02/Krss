@@ -779,10 +779,27 @@ export function AISettings() {
     });
   };
 
-  // 删除确认条出现时聚焦「取消」，避免焦点仍留在垃圾桶上；Esc 取消见容器 onKeyDown
+  // 删除确认条出现时聚焦「取消」；Esc 仅取消确认条，不能穿透把整个设置弹窗关掉
   useEffect(() => {
     if (!pendingDeleteProvider) return;
     deleteCancelRef.current?.focus();
+    const targetId = pendingDeleteProvider.id;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      // 捕获阶段拦下：先于 HeroUI Modal 的全局 Esc 监听，避免连设置一起关闭
+      event.stopImmediatePropagation();
+      setPendingDeleteProvider(null);
+      window.requestAnimationFrame?.(() => {
+        document
+          .querySelector<HTMLButtonElement>(
+            `[data-testid="provider-delete-${targetId}"]`,
+          )
+          ?.focus();
+      });
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [pendingDeleteProvider]);
 
   /** 正在编辑且草稿有改动时，不允许直接切到别的提供商/新建，避免无提示丢改动 */
@@ -2235,12 +2252,6 @@ export function AISettings() {
                       role="group"
                       aria-labelledby={`provider-delete-title-${item.id}`}
                       aria-live="polite"
-                      onKeyDown={(event) => {
-                        if (event.key !== "Escape") return;
-                        event.preventDefault();
-                        event.stopPropagation();
-                        closeDeleteConfirm(item.id);
-                      }}
                       className="border-t border-border/50 bg-destructive/[0.04] px-4 py-3"
                     >
                       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
