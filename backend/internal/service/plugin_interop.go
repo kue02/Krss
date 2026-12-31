@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/kue02/krss/sdk/plugin"
@@ -16,6 +18,10 @@ import (
 //   - 成环检测：链路上已经出现过的插件再被调 ⇒ ErrPluginInteropCycle（含 A 调 A 的自调用）；
 //   - 超时：每跳派发包一层 interopTimeout 有界预算，ctx 自带 deadline 同样生效；
 //   - 错误：目标侧错误原样带回（errors.Is 仍可命中 sentinel），消息里附带 target 便于诊断。
+//
+// 链状态跨跳传递：插件进程经 HTTP 互调时，SDK Host 在请求体里带 chain（depth + seen），
+// 宿主 handler 校验后重建进 ctx；host→插件进程的 socket 派发随 CapabilityRequest.Chain 透传。
+// 旧插件不传 chain，宿主按零值（单跳）处理。
 
 // 用 var 而不是 const：测试可临时下调深度 / 超时阈值跑边界分支（生产默认值见下）。
 var (
@@ -25,19 +31,44 @@ var (
 	interopTimeout = 15 * time.Second
 )
 
-type interopChainKey struct{}
+// 链上插件 id 的字符集与长度上限（与 manifest 加载口径一致：首字符字母数字，其余字母数字 . _ -）。
+var interopPluginIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// interopChain 挂在 ctx 上的调用链状态。
-type interopChain struct {
-	depth int
-	seen  []string
-}
+// maxInteropChainPluginIDLen 链上单个插件 id 的长度上限。
+const maxInteropChainPluginIDLen = 64
 
-func interopChainFromContext(ctx context.Context) interopChain {
-	if chain, ok := ctx.Value(interopChainKey{}).(interopChain); ok {
-		return chain
+// maxInteropChainSeen 链上 seen 列表的条数上限（深度有界，seen 不应比跳数更长）。
+// 跟随 maxInteropDepth var，测试下调深度时同步收紧。
+var maxInteropChainSeen = maxInteropDepth + 1
+
+// InteropChainContext 校验上游链状态并挂进 ctx，供 HTTP 跳重建调用链用。
+//
+// 防伪造：depth 不允许为负、不得超过生产深度上限；seen 每项必须是合法插件 id（字符集 / 长度），
+// 去重后条数有上限。校验失败返回错误，调用方按 400 拒绝；chain 为零值（旧插件）时原样返回 ctx。
+func InteropChainContext(ctx context.Context, chain plugin.InteropChain) (context.Context, error) {
+	if chain.Empty() {
+		return ctx, nil
 	}
-	return interopChain{}
+	if chain.Depth < 0 || chain.Depth > maxInteropDepth {
+		return ctx, fmt.Errorf("interop chain depth %d 越界（上限 %d）", chain.Depth, maxInteropDepth)
+	}
+	seen := make([]string, 0, len(chain.Seen))
+	have := make(map[string]bool, len(chain.Seen))
+	for _, raw := range chain.Seen {
+		id := strings.TrimSpace(raw)
+		if id == "" || len(id) > maxInteropChainPluginIDLen || !interopPluginIDPattern.MatchString(id) {
+			return ctx, fmt.Errorf("interop chain 含非法插件 id: %q", raw)
+		}
+		if have[id] {
+			continue
+		}
+		have[id] = true
+		seen = append(seen, id)
+	}
+	if len(seen) > maxInteropChainSeen {
+		return ctx, fmt.Errorf("interop chain seen 条数 %d 越界（上限 %d）", len(seen), maxInteropChainSeen)
+	}
+	return plugin.InteropChainIntoContext(ctx, plugin.InteropChain{Depth: chain.Depth, Seen: seen}), nil
 }
 
 // InvokePluginCapabilityFrom 跨插件调用入口：caller 调用 target 的能力。
@@ -60,24 +91,24 @@ func (s *pluginService) InvokePluginCapabilityFrom(ctx context.Context, callerID
 		return plugin.CapabilityResult{}, fmt.Errorf("%w: 调用方 %s 未获授权 plugin.invoke", ErrPluginInteropForbidden, callerID)
 	}
 
-	chain := interopChainFromContext(ctx)
-	if chain.depth >= maxInteropDepth {
+	chain := plugin.InteropChainFromContext(ctx)
+	if chain.Depth >= maxInteropDepth {
 		return plugin.CapabilityResult{}, ErrPluginInteropDepthExceeded
 	}
 	if targetID == callerID {
 		return plugin.CapabilityResult{}, ErrPluginInteropCycle
 	}
-	for _, seen := range chain.seen {
+	for _, seen := range chain.Seen {
 		if seen == targetID {
 			return plugin.CapabilityResult{}, ErrPluginInteropCycle
 		}
 	}
 
-	nextChain := interopChain{
-		depth: chain.depth + 1,
-		seen:  append(append([]string{}, chain.seen...), callerID, targetID),
+	nextChain := plugin.InteropChain{
+		Depth: chain.Depth + 1,
+		Seen:  append(append([]string{}, chain.Seen...), callerID, targetID),
 	}
-	stepCtx := context.WithValue(ctx, interopChainKey{}, nextChain)
+	stepCtx := plugin.InteropChainIntoContext(ctx, nextChain)
 
 	dispatchCtx, cancel := context.WithTimeout(stepCtx, interopTimeout)
 	defer cancel()

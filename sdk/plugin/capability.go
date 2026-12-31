@@ -86,6 +86,8 @@ type CapabilityRequest struct {
 	PluginID string          `json:"pluginId,omitempty"`
 	Key      string          `json:"key"`
 	Payload  json.RawMessage `json:"payload,omitempty"`
+	// Chain 插件间互调链状态（跨跳传递）；单跳派发 / 旧插件缺省为 nil。
+	Chain *InteropChain `json:"chain,omitempty"`
 }
 
 // CapabilityResult 一次能力调用的出参。Payload 同样不透明。

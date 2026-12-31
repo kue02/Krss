@@ -203,9 +203,10 @@ func (h *Host) HostDeleteTheme(ctx context.Context, themeID string) error {
 
 // invokePluginRequest 跨插件调用请求（POST /api/plugins/<self>/host/invoke 的载荷）。
 type invokePluginRequest struct {
-	Target  string          `json:"target"`
-	Key     string          `json:"key"`
-	Payload json.RawMessage `json:"payload,omitempty"`
+	Target  string               `json:"target"`
+	Key     string               `json:"key"`
+	Payload json.RawMessage      `json:"payload,omitempty"`
+	Chain   *plugin.InteropChain `json:"chain,omitempty"`
 }
 
 // InvokePluginCapability 调用另一个已启用插件对外派发的能力（插件间互调）。
@@ -223,6 +224,11 @@ func (h *Host) InvokePluginCapability(ctx context.Context, targetPluginID, key s
 		return plugin.CapabilityResult{}, fmt.Errorf("宿主通道不可用：宿主没有注入 KRSS_PLUGIN_API/TOKEN/ID")
 	}
 	body := invokePluginRequest{Target: targetPluginID, Key: key, Payload: payload}
+	// 带上调用链状态：插件 handler 收到的 ctx 里若已有上游链，继续跨跳累积；
+	// 没有链（单跳 / 旧插件）时不带 chain 字段，宿主按零值处理。
+	if chain := plugin.InteropChainFromContext(ctx); !chain.Empty() {
+		body.Chain = &chain
+	}
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return plugin.CapabilityResult{}, err

@@ -18,6 +18,8 @@ import (
 
 	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/handler"
+	"krss/backend/internal/repository"
+	"krss/backend/internal/repository/testutil"
 	"krss/backend/internal/service"
 	"krss/backend/internal/service/mock"
 )
@@ -1005,4 +1007,130 @@ func TestPluginHandler_DiagnosticsErrors(t *testing.T) {
 	c2.SetParamValues("demo")
 	require.NoError(t, h2.Diagnostics(c2))
 	require.Equal(t, http.StatusNotImplemented, rec2.Code)
+}
+
+// ---- 互调链 chain 跨跳传递（handler 层解析 / 校验 / 重建 ctx） ----
+
+// interopHandlerFake 最小假插件：登记一组能力 key，供互调 handler 测试挂载真注册表。
+type interopHandlerFake struct {
+	meta plugin.Meta
+	keys []string
+}
+
+func (p *interopHandlerFake) Meta() plugin.Meta                          { return p.meta }
+func (p *interopHandlerFake) Actions() []plugin.Action                   { return nil }
+func (p *interopHandlerFake) SettingsSections() []plugin.SettingsSection { return nil }
+func (p *interopHandlerFake) EntryProcessors() []plugin.EntryProcessor   { return nil }
+func (p *interopHandlerFake) FetchClassifiers() []plugin.FetchClassifier { return nil }
+func (p *interopHandlerFake) RegisterCapabilities(_ context.Context, r *plugin.CapabilityRegistrar) error {
+	for _, key := range p.keys {
+		key := key
+		if err := r.Register(key, func(context.Context, plugin.CapabilityRequest) (plugin.CapabilityResult, error) {
+			return plugin.CapabilityResult{Payload: json.RawMessage(`{"ok":true}`)}, nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// pluginInteropStubService 嵌入 MockPluginService，补上互调授权子集方法，便于 handler 层验门禁转手。
+type pluginInteropStubService struct {
+	*mock.MockPluginService
+	interopCalled bool
+	interopErr    error
+}
+
+func (s *pluginInteropStubService) PluginGrants(context.Context, string) (service.PluginGrants, error) {
+	return service.PluginGrants{}, nil
+}
+
+func (s *pluginInteropStubService) SetPluginGrants(context.Context, string, []string, []string, []string, string) (service.PluginGrants, error) {
+	return service.PluginGrants{}, nil
+}
+
+func (s *pluginInteropStubService) InvokeCapability(context.Context, string, string, json.RawMessage) (plugin.CapabilityResult, error) {
+	return plugin.CapabilityResult{Payload: json.RawMessage(`{"ok":true}`)}, nil
+}
+
+func (s *pluginInteropStubService) AreaContributions(context.Context) service.PluginAreasResult {
+	return service.PluginAreasResult{}
+}
+
+func (s *pluginInteropStubService) InvokePluginCapabilityFrom(context.Context, string, string, string, json.RawMessage) (plugin.CapabilityResult, error) {
+	s.interopCalled = true
+	return plugin.CapabilityResult{Payload: json.RawMessage(`{"ok":true}`)}, s.interopErr
+}
+
+// TestPluginHandler_InvokeInterop_ForgedChainRejected 伪造的 chain（非法 id / 深度越界）⇒ 400，且不进 service。
+func TestPluginHandler_InvokeInterop_ForgedChainRejected(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	stub := &pluginInteropStubService{MockPluginService: mock.NewMockPluginService(ctrl)}
+	h := handler.NewPluginHandler(stub)
+
+	cases := []struct {
+		name  string
+		chain plugin.InteropChain
+	}{
+		{"非法插件 id", plugin.InteropChain{Depth: 0, Seen: []string{"bad id!"}}},
+		{"深度越界", plugin.InteropChain{Depth: 9, Seen: []string{"alpha"}}},
+	}
+	for _, tc := range cases {
+		body := map[string]any{"target": "bark", "key": "bark.notify", "chain": tc.chain}
+		c, rec := newPluginTestContext(http.MethodPost, "/api/plugins/alpha/host/invoke", body, "id")
+		c.SetParamValues("alpha")
+		require.NoError(t, h.InvokePluginInterop(c))
+		require.Equal(t, http.StatusBadRequest, rec.Code, tc.name)
+		require.False(t, stub.interopCalled, tc.name)
+	}
+}
+
+// TestPluginHandler_InvokeInterop_ReconstructedChainCycle 合法 chain 经 handler 重建进 ctx，
+// 目标已在链上 ⇒ 成环 409（证明 chain 确实跨 HTTP 跳生效，而不是被丢弃）。
+func TestPluginHandler_InvokeInterop_ReconstructedChainCycle(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	grants := repository.NewPluginGrantRepository(db)
+	reg := plugin.NewRegistry()
+	a := &interopHandlerFake{
+		meta: plugin.Meta{ID: "alpha", Permissions: []string{plugin.PermissionPluginInvoke}},
+		keys: []string{"alpha.ping"},
+	}
+	b := &interopHandlerFake{
+		meta: plugin.Meta{ID: "bark", Provides: []string{"bark.notify"}},
+		keys: []string{"bark.notify"},
+	}
+	require.NoError(t, reg.Register(a))
+	require.NoError(t, reg.Register(b))
+	require.NoError(t, grants.Sync(context.Background(), "alpha", []repository.PluginGrant{{
+		PluginID: "alpha", Kind: repository.PluginGrantKindCapability,
+		Value: plugin.PermissionPluginInvoke, Source: repository.PluginGrantSourceUser,
+	}}))
+	svc := service.NewPluginService(reg, nil, nil, service.WithPluginGrantRepo(grants))
+	h := handler.NewPluginHandler(svc)
+
+	// 上游链已走过 alpha→bark，再调 bark 即成环。
+	body := map[string]any{
+		"target": "bark", "key": "bark.notify",
+		"chain": map[string]any{"depth": 1, "seen": []string{"alpha", "bark"}},
+	}
+	c, rec := newPluginTestContext(http.MethodPost, "/api/plugins/alpha/host/invoke", body, "id")
+	c.SetParamValues("alpha")
+	require.NoError(t, h.InvokePluginInterop(c))
+	require.Equal(t, http.StatusConflict, rec.Code)
+}
+
+// TestPluginHandler_InvokeInterop_NoChainIsLegacy 旧插件不带 chain 字段：按零值单跳处理，正常进 service。
+func TestPluginHandler_InvokeInterop_NoChainIsLegacy(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	stub := &pluginInteropStubService{MockPluginService: mock.NewMockPluginService(ctrl)}
+	h := handler.NewPluginHandler(stub)
+
+	body := map[string]any{"target": "bark", "key": "bark.notify"}
+	c, rec := newPluginTestContext(http.MethodPost, "/api/plugins/alpha/host/invoke", body, "id")
+	c.SetParamValues("alpha")
+	require.NoError(t, h.InvokePluginInterop(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.True(t, stub.interopCalled)
 }

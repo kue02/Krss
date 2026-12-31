@@ -1747,6 +1747,8 @@ definitions:
     type: object
   internal_handler.pluginInvokeInteropRequest:
     properties:
+      chain:
+        $ref: '#/definitions/plugin.InteropChain'
       key:
         type: string
       payload:
@@ -3414,6 +3416,10 @@ definitions:
     type: object
   krss_backend_internal_service.PluginDiagnosticsRuntime:
     properties:
+      cliJson:
+        allOf:
+        - $ref: '#/definitions/krss_backend_internal_service.cliJSONRuntimeState'
+        description: CLIJSON 仅 cli-json 传输形态有值：最近一次命令调用的契约 / 命令 / 成败与原因。
       crashed:
         type: boolean
       lastError:
@@ -4091,6 +4097,19 @@ definitions:
       updatedAt:
         type: string
     type: object
+  krss_backend_internal_service.cliJSONRuntimeState:
+    properties:
+      command:
+        type: string
+      contract:
+        type: string
+      lastError:
+        type: string
+      lastInvokedAt:
+        type: string
+      lastOk:
+        type: boolean
+    type: object
   krss_backend_internal_service.packageSignature:
     properties:
       alg:
@@ -4549,6 +4568,17 @@ definitions:
       debounceMs:
         description: DebounceMs >0 = 输入即查（防抖）；0 / 缺省 = 回车或点搜索按钮才查。
         type: integer
+      detail:
+        allOf:
+        - $ref: '#/definitions/plugin.QueryDetail'
+        description: |-
+          Detail 行点击查看详情的动作（可选）：不点行不触发，避免列表 N+1；
+          动作回 `data`（DataPayload）时宿主在详情层渲染。
+      filters:
+        description: Filters 声明式筛选字段（宿主按 options 画下拉 / 单选）；当前选中值由宿主随动作参数带回。
+        items:
+          $ref: '#/definitions/plugin.QueryFilter'
+        type: array
       footer:
         allOf:
         - $ref: '#/definitions/plugin.DataFooter'
@@ -4560,6 +4590,9 @@ definitions:
       keepResultsOnError:
         description: KeepResultsOnError 查询失败时是否保留上一次的结果（缺省 false = 失败即换成错误视图）。
         type: boolean
+      pageSize:
+        description: PageSize 每页条数（缺省 0 = 插件自己定页大小，宿主不主动分页）。
+        type: integer
       params:
         additionalProperties: {}
         description: Params 固定参数，宿主原样带给动作。
@@ -4578,6 +4611,11 @@ definitions:
         allOf:
         - $ref: '#/definitions/plugin.SearchSpec'
         description: Search 搜索框的补充规格（按钮文案 / 回车是否提交）；缺省 = 宿主默认。
+      sortOptions:
+        description: SortOptions 声明式排序选项；当前选中项由宿主随动作参数带回。
+        items:
+          $ref: '#/definitions/plugin.SortOption'
+        type: array
       states:
         allOf:
         - $ref: '#/definitions/plugin.DataStates'
@@ -4694,6 +4732,13 @@ definitions:
         description: '"text" | "secret" | "select" | "bool"'
         type: string
     type: object
+  plugin.FilterOption:
+    properties:
+      label:
+        $ref: '#/definitions/plugin.Text'
+      value:
+        type: string
+    type: object
   plugin.HostTheme:
     properties:
       builtin:
@@ -4724,6 +4769,17 @@ definitions:
       themes:
         items:
           $ref: '#/definitions/plugin.HostTheme'
+        type: array
+    type: object
+  plugin.InteropChain:
+    properties:
+      depth:
+        description: Depth 已走过的跳数（宿主直接派发插件不算入链）。
+        type: integer
+      seen:
+        description: Seen 链路上已经出现过的插件 id（含调用方与目标），成环检测用。
+        items:
+          type: string
         type: array
     type: object
   plugin.InvokeResult:
@@ -4881,6 +4937,41 @@ definitions:
       en:
         type: string
       zh:
+        type: string
+    type: object
+  plugin.QueryDetail:
+    properties:
+      action:
+        description: Action 详情动作 id；宿主把被点行的 {key, props} 作为 payload 带给它。
+        type: string
+      label:
+        allOf:
+        - $ref: '#/definitions/plugin.Text'
+        description: Label 详情入口的可选文案（行的可点提示；缺省用宿主默认）。
+    type: object
+  plugin.QueryFilter:
+    properties:
+      default:
+        description: Default 缺省选中值；不在 Options 里时宿主回落第一个选项（空 = 不选）。
+        type: string
+      help:
+        allOf:
+        - $ref: '#/definitions/plugin.Text'
+        description: Help 字段下的说明文案。
+      key:
+        description: Key 筛选键名（动作参数 filters[key] 的键）；同一份贡献内不允许重复。
+        type: string
+      label:
+        allOf:
+        - $ref: '#/definitions/plugin.Text'
+        description: Label 筛选字段名（缺省回落 Key）。
+      options:
+        description: Options 候选值；Value 必填，Label 缺省回落 Value。
+        items:
+          $ref: '#/definitions/plugin.FilterOption'
+        type: array
+      type:
+        description: Type 控件形态：select（缺省）| radio。未知取值被清空。
         type: string
     type: object
   plugin.RemoteAccessEndpoint:
@@ -5134,6 +5225,22 @@ definitions:
         type: string
       title:
         type: string
+    type: object
+  plugin.SortOption:
+    properties:
+      default:
+        description: Default 是否缺省选中；多个默认只认第一个。
+        type: boolean
+      direction:
+        description: Direction 方向：asc（缺省）| desc。未知取值被清空。
+        type: string
+      key:
+        description: Key 排序键名（动作参数 sort.key 的键）；同一份贡献内不允许重复。
+        type: string
+      label:
+        allOf:
+        - $ref: '#/definitions/plugin.Text'
+        description: Label 选项名（缺省回落 Key）。
     type: object
   plugin.StateSpec:
     properties:

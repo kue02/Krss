@@ -601,6 +601,11 @@ func (p *remotePlugin) ServeAPI(ctx context.Context, req APIHTTPRequest) (APIHTT
 // ReportsCapability 实现 CapabilityReporter：转达插件 /meta.capabilities 的自报结果。
 func (p *remotePlugin) ReportsCapability(name string) bool { return p.hasCapability(name) }
 
+// ReportedCapabilities 实现 ReportedCapabilityLister：返回 /meta.capabilities 自报的全部能力名（副本）。
+func (p *remotePlugin) ReportedCapabilities() []string {
+	return append([]string(nil), p.meta.Capabilities...)
+}
+
 // CapabilityKeys 实现 CapabilityDispatcher：插件进程登记了哪些能力 key。
 func (p *remotePlugin) CapabilityKeys() []string { return p.capabilityKeys }
 

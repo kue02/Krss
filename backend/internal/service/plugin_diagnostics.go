@@ -93,12 +93,12 @@ type PluginDiagnosticsPlugin struct {
 }
 
 type PluginDiagnosticsRuntime struct {
-	Running   bool                  `json:"running"`
-	PID       int                   `json:"pid,omitempty"`
-	Restarts  int                   `json:"restarts"`
-	Crashed   bool                  `json:"crashed"`
-	LastError string                `json:"lastError,omitempty"`
-	StartedAt string                `json:"startedAt,omitempty"`
+	Running   bool   `json:"running"`
+	PID       int    `json:"pid,omitempty"`
+	Restarts  int    `json:"restarts"`
+	Crashed   bool   `json:"crashed"`
+	LastError string `json:"lastError,omitempty"`
+	StartedAt string `json:"startedAt,omitempty"`
 	// CLIJSON 仅 cli-json 传输形态有值：最近一次命令调用的契约 / 命令 / 成败与原因。
 	CLIJSON *cliJSONRuntimeState `json:"cliJson,omitempty"`
 }
@@ -219,8 +219,9 @@ func (s *pluginService) PluginDiagnostics(ctx context.Context, id string) (*Plug
 // buildDiagnosticIssues 汇总「为什么没显示 / 没生效」的结构化问题。
 //
 // 数据来源全部来自磁盘 manifest（信任边界）与既有授权 / 兼容 / 依赖解析结果；不读取设置值与凭证。
-// capability.mismatch（manifest.capabilities 与运行进程 /meta 自报不一致）当前拿不到运行态自报，
-// 本批不生成该 issue，不造假。
+// capability.mismatch 比对 manifest.capabilities 声明标签与运行中进程 /meta.capabilities 自报：
+// 运行态自报经注册表适配器（ReportedCapabilityLister）可达；插件未运行 / 适配器不实现该接口时跳过比对，
+// 不造假。该 issue 仅提示，不构成 conformance 硬失败。
 func (s *pluginService) buildDiagnosticIssues(item plugin.CatalogItem, diag *PluginDiagnostics) []PluginDiagnosticIssue {
 	issues := make([]PluginDiagnosticIssue, 0)
 	add := func(scope, code, severity string, params map[string]string) {
@@ -308,6 +309,17 @@ func (s *pluginService) buildDiagnosticIssues(item plugin.CatalogItem, diag *Plu
 			for _, badge := range manifest.Badges {
 				s.addDiagnosticIconIssues(&issues, dir, badge.Icon, "badges."+badge.ID+".icon")
 			}
+			// legacy contributions[] 图标：旧轨声明的动作 / 按钮图标同样要核对资产存在性。
+			for _, contrib := range manifest.Contributions {
+				s.addDiagnosticIconIssues(&issues, dir, contrib.Icon, "contributions."+contrib.ID+".icon")
+			}
+
+			// capability.mismatch：manifest.capabilities 声明标签 vs 运行进程 /meta.capabilities 自报。
+			if plug, ok := s.registry.Lookup(item.ID); ok {
+				if lister, ok := plug.(plugin.ReportedCapabilityLister); ok {
+					s.addDiagnosticCapabilityMismatch(&issues, manifest.Capabilities, lister.ReportedCapabilities())
+				}
+			}
 		}
 	}
 
@@ -328,6 +340,30 @@ func (s *pluginService) addDiagnosticIconIssues(issues *[]PluginDiagnosticIssue,
 			Params:   map[string]string{"icon": raw, "where": where},
 		})
 	}
+}
+
+// addDiagnosticCapabilityMismatch 比对 manifest 声明标签与运行态自报能力：不一致记一条 capability.mismatch。
+// missing = manifest 声明了但进程没自报；extra = 进程自报了但 manifest 没声明。两侧都为空不记。
+// Params 只含能力名（公开标识），不含设置值 / 凭证。
+func (s *pluginService) addDiagnosticCapabilityMismatch(issues *[]PluginDiagnosticIssue, declared, reported []string) {
+	missing := missingStrings(declared, reported)
+	extra := missingStrings(reported, declared)
+	if len(missing) == 0 && len(extra) == 0 {
+		return
+	}
+	params := map[string]string{}
+	if len(missing) > 0 {
+		params["missing"] = strings.Join(missing, ",")
+	}
+	if len(extra) > 0 {
+		params["extra"] = strings.Join(extra, ",")
+	}
+	*issues = append(*issues, PluginDiagnosticIssue{
+		Scope:    "capability",
+		Code:     DiagnosticCapabilityMismatch,
+		Severity: DiagnosticSeverityWarning,
+		Params:   params,
+	})
 }
 
 // readDiskManifest 从插件安装目录读回 plugin.json（磁盘是信任边界；不信运行进程 /meta 自报）。

@@ -17,7 +17,7 @@ import (
 
 // 插件间互调 + 自定义能力 key 的 service 层门禁测试。夹具是进程内假插件 + 真注册表 + 真授权仓储。
 
-// interopPlugin 进程内假插件：按 keys 登记能力，可配置失败 / 阻塞 / 延迟。
+// interopPlugin 进程内假插件：按 keys 登记能力，可配置失败 / 阻塞 / 延迟 / 下一跳互调。
 type interopPlugin struct {
 	meta  plugin.Meta
 	keys  []string
@@ -25,6 +25,11 @@ type interopPlugin struct {
 	fail  error
 	delay time.Duration
 	block bool
+	// svc / nextTarget / nextKey 模拟真实插件 handler 收到派发后再经互调通道跳下一跳：
+	// 下一跳复用 handler 收到的 ctx（链状态随 ctx 跨跳累积）。
+	svc        service.PluginGrantsService
+	nextTarget string
+	nextKey    string
 }
 
 func (p *interopPlugin) Meta() plugin.Meta                          { return p.meta }
@@ -52,6 +57,11 @@ func (p *interopPlugin) RegisterCapabilities(_ context.Context, r *plugin.Capabi
 			if p.fail != nil {
 				return plugin.CapabilityResult{}, p.fail
 			}
+			if p.nextTarget != "" {
+				if _, err := p.svc.InvokePluginCapabilityFrom(ctx, p.meta.ID, p.nextTarget, p.nextKey, nil); err != nil {
+					return plugin.CapabilityResult{}, err
+				}
+			}
 			return plugin.CapabilityResult{Payload: json.RawMessage(`{"ok":true}`)}, nil
 		}); err != nil {
 			return err
@@ -75,6 +85,9 @@ func newInteropFixture(t *testing.T, plugins ...*interopPlugin) *interopFixture 
 		service.WithPluginGrantRepo(repository.NewPluginGrantRepository(testutil.NewTestDB(t))),
 	).(service.PluginGrantsService)
 	require.True(t, ok, "service 必须实现 PluginGrantsService")
+	for _, p := range plugins {
+		p.svc = svc
+	}
 	return &interopFixture{svc: svc, reg: reg}
 }
 
@@ -118,8 +131,8 @@ func TestInvokeCapability_CustomKeyUndeclared(t *testing.T) {
 // TestInvokeCapability_CustomKeyForeignNamespace 挂在别的插件命名空间下 ⇒ 未知能力，不越权。
 func TestInvokeCapability_CustomKeyForeignNamespace(t *testing.T) {
 	b := &interopPlugin{
-		meta:   plugin.Meta{ID: "bark", Provides: []string{"other.notify"}},
-		keys:   []string{"other.notify"},
+		meta: plugin.Meta{ID: "bark", Provides: []string{"other.notify"}},
+		keys: []string{"other.notify"},
 	}
 	f := newInteropFixture(t, b)
 	_, err := f.svc.InvokeCapability(context.Background(), "bark", "other.notify", nil)
@@ -251,8 +264,8 @@ func TestInterop_SelfCall(t *testing.T) {
 func TestInterop_TargetTimeout(t *testing.T) {
 	a := &interopPlugin{meta: plugin.Meta{ID: "alpha", Permissions: []string{plugin.PermissionPluginInvoke}}}
 	b := &interopPlugin{
-		meta: plugin.Meta{ID: "bark", Provides: []string{"bark.notify"}},
-		keys: []string{"bark.notify"},
+		meta:  plugin.Meta{ID: "bark", Provides: []string{"bark.notify"}},
+		keys:  []string{"bark.notify"},
 		block: true,
 	}
 	f := newInteropFixture(t, a, b)
@@ -283,4 +296,58 @@ func TestInterop_ErrorPropagates(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "boom")
 	require.Contains(t, err.Error(), "target=bark")
+}
+
+// ---- 跨跳调用链（链状态随 ctx 跨插件累积，不是每跳归零） ----
+
+// TestInterop_CrossHopCycle A→B→C→A 成环：第三跳目标 alpha 已在链上 ⇒ 成环拒绝。
+// 链路在假插件 handler 内递归走 InvokePluginCapabilityFrom，ctx 携带的链状态逐跳累积。
+func TestInterop_CrossHopCycle(t *testing.T) {
+	a := &interopPlugin{
+		meta:       plugin.Meta{ID: "alpha", Permissions: []string{plugin.PermissionPluginInvoke}, Provides: []string{"alpha.ping"}},
+		keys:       []string{"alpha.ping"},
+		nextTarget: "bark", nextKey: "bark.notify",
+	}
+	b := &interopPlugin{
+		meta:       plugin.Meta{ID: "bark", Permissions: []string{plugin.PermissionPluginInvoke}, Provides: []string{"bark.notify"}},
+		keys:       []string{"bark.notify"},
+		nextTarget: "charlie", nextKey: "charlie.ping",
+	}
+	c := &interopPlugin{
+		meta:       plugin.Meta{ID: "charlie", Permissions: []string{plugin.PermissionPluginInvoke}, Provides: []string{"charlie.ping"}},
+		keys:       []string{"charlie.ping"},
+		nextTarget: "alpha", nextKey: "alpha.ping",
+	}
+	f := newInteropFixture(t, a, b, c)
+	f.grant(t, "alpha", plugin.PermissionPluginInvoke, "alpha.ping")
+	f.grant(t, "bark", plugin.PermissionPluginInvoke, "bark.notify")
+	f.grant(t, "charlie", plugin.PermissionPluginInvoke, "charlie.ping")
+
+	_, err := f.svc.InvokePluginCapabilityFrom(context.Background(), "alpha", "bark", "bark.notify", nil)
+	require.ErrorIs(t, err, service.ErrPluginInteropCycle)
+}
+
+// TestInterop_CrossHopDepthExceeded A→B→C→D→E→F→G：第 6 跳超过 5 跳上限 ⇒ 深度超限拒绝。
+func TestInterop_CrossHopDepthExceeded(t *testing.T) {
+	ids := []string{"alpha", "bark", "charlie", "delta", "echo", "fox", "golf"}
+	plugins := make([]*interopPlugin, len(ids))
+	for i, id := range ids {
+		p := &interopPlugin{
+			meta: plugin.Meta{ID: id, Permissions: []string{plugin.PermissionPluginInvoke}, Provides: []string{id + ".ping"}},
+			keys: []string{id + ".ping"},
+			svc:  nil, // 下面统一挂
+		}
+		if i+1 < len(ids) {
+			p.nextTarget, p.nextKey = ids[i+1], ids[i+1]+".ping"
+		}
+		plugins[i] = p
+	}
+	f := newInteropFixture(t, plugins...)
+	for _, p := range plugins {
+		p.svc = f.svc
+		f.grant(t, p.meta.ID, plugin.PermissionPluginInvoke, p.meta.ID+".ping")
+	}
+
+	_, err := f.svc.InvokePluginCapabilityFrom(context.Background(), "alpha", "bark", "bark.ping", nil)
+	require.ErrorIs(t, err, service.ErrPluginInteropDepthExceeded)
 }

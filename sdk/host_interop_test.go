@@ -62,3 +62,50 @@ func TestHostInvokePluginCapability_PropagatesErrorStatus(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, hostErr.Status)
 	require.Contains(t, hostErr.Reason, "plugin.invoke")
 }
+
+func TestHostInvokePluginCapability_ForwardsChain(t *testing.T) {
+	var lastBody struct {
+		Target  string               `json:"target"`
+		Key     string               `json:"key"`
+		Payload json.RawMessage      `json:"payload,omitempty"`
+		Chain   *plugin.InteropChain `json:"chain,omitempty"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		_ = json.Unmarshal(body, &lastBody)
+		_ = json.NewEncoder(w).Encode(plugin.CapabilityResult{Payload: json.RawMessage(`{"ok":true}`)})
+	}))
+	defer server.Close()
+	t.Setenv("KRSS_PLUGIN_API", server.URL)
+	t.Setenv("KRSS_PLUGIN_TOKEN", "host-token-abc")
+	t.Setenv("KRSS_PLUGIN_ID", "share-links")
+
+	ctx := plugin.InteropChainIntoContext(context.Background(), plugin.InteropChain{Depth: 2, Seen: []string{"alpha", "bark"}})
+	host := sdk.NewHost()
+	out, err := host.InvokePluginCapability(ctx, "bark", "bark.notify", nil)
+	require.NoError(t, err)
+	require.NotNil(t, lastBody.Chain)
+	require.Equal(t, 2, lastBody.Chain.Depth)
+	require.Equal(t, []string{"alpha", "bark"}, lastBody.Chain.Seen)
+	require.JSONEq(t, `{"ok":true}`, string(out.Payload))
+}
+
+func TestHostInvokePluginCapability_OmitsChainWhenEmpty(t *testing.T) {
+	var lastBody struct {
+		Chain *plugin.InteropChain `json:"chain,omitempty"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		_ = json.Unmarshal(body, &lastBody)
+		_ = json.NewEncoder(w).Encode(plugin.CapabilityResult{Payload: json.RawMessage(`{"ok":true}`)})
+	}))
+	defer server.Close()
+	t.Setenv("KRSS_PLUGIN_API", server.URL)
+	t.Setenv("KRSS_PLUGIN_TOKEN", "host-token-abc")
+	t.Setenv("KRSS_PLUGIN_ID", "share-links")
+
+	host := sdk.NewHost()
+	_, err := host.InvokePluginCapability(context.Background(), "bark", "bark.notify", nil)
+	require.NoError(t, err)
+	require.Nil(t, lastBody.Chain, "单跳 / 旧插件不带 chain 字段")
+}

@@ -1544,9 +1544,10 @@ func (h *PluginHandler) InvokePluginCapability(c echo.Context) error {
 
 // pluginInvokeInteropRequest 插件间互调请求：caller（路径 id）调 target 的能力 key。
 type pluginInvokeInteropRequest struct {
-	Target  string          `json:"target"`
-	Key     string          `json:"key"`
-	Payload json.RawMessage `json:"payload,omitempty"`
+	Target  string               `json:"target"`
+	Key     string               `json:"key"`
+	Payload json.RawMessage      `json:"payload,omitempty"`
+	Chain   *plugin.InteropChain `json:"chain,omitempty"`
 }
 
 // InvokePluginInterop godoc
@@ -1586,7 +1587,16 @@ func (h *PluginHandler) InvokePluginInterop(c echo.Context) error {
 	if req.Target == "" || req.Key == "" {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "target and key are required"})
 	}
-	result, err := svc.InvokePluginCapabilityFrom(c.Request().Context(), c.Param("id"), req.Target, req.Key, req.Payload)
+	ctx := c.Request().Context()
+	if req.Chain != nil {
+		// 校验上游链防伪造（深度 / 插件 id 字符集 / 条数上限），通过后重建进 ctx 继续累积调用链。
+		rebuilt, err := service.InteropChainContext(ctx, *req.Chain)
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid interop chain: " + err.Error()})
+		}
+		ctx = rebuilt
+	}
+	result, err := svc.InvokePluginCapabilityFrom(ctx, c.Param("id"), req.Target, req.Key, req.Payload)
 	if err != nil {
 		return writeServiceError(c, err)
 	}
