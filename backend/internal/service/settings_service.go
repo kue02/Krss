@@ -58,7 +58,7 @@ type AISettings struct {
 	RateLimit         int  `json:"rateLimit"`
 	// TranslateChannel：旧的单值通道（兼容用，始终等于轮询列表的第一个）。空 = 用上面配置的模型。
 	TranslateChannel string `json:"translateChannel"`
-	// TranslateChannels：翻译通道轮询列表（内置免 key 通道 + 插件翻译通道，顺序即轮询顺序）。为空 = 不走通道，翻译直接用模型。
+	// TranslateChannels：翻译通道轮询列表（插件翻译通道，顺序即轮询顺序）。为空 = 不走通道，翻译直接用模型。
 	TranslateChannels []string `json:"translateChannels"`
 	// TranslationDisplayMode：译文展示方式 translated（仅译文，默认）| bilingual（双语对照：一段原文一段译文）。
 	TranslationDisplayMode string `json:"translationDisplayMode"`
@@ -416,7 +416,8 @@ func (s *settingsService) GetAISettings(ctx context.Context) (*AISettings, error
 	hasLegacyKey := false
 	if setting, err := s.repo.Get(ctx, keyAITranslateChannel); err == nil && setting != nil {
 		hasLegacyKey = true
-		settings.TranslateChannel = setting.Value
+		// 旧内置名在读取时也映射成插件通道引用（DB 迁移 94 已落库；这里兜住未走迁移的存量/测试数据）。
+		settings.TranslateChannel = ai.LegacyTranslateChannelMigration(setting.Value)
 	}
 	hasChannelsKey := false
 	if setting, err := s.repo.Get(ctx, keyAITranslateChannels); err == nil && setting != nil {
@@ -428,16 +429,16 @@ func (s *settingsService) GetAISettings(ctx context.Context) (*AISettings, error
 			}
 		}
 	}
-	// B 方案：老用户只有旧单值时只保留它，不再自动补其它通道。
+	// 老用户只有旧单值时只保留它，不再自动补其它通道。
 	if len(settings.TranslateChannels) == 0 {
 		settings.TranslateChannels = ai.EffectiveTranslateChannels(nil, settings.TranslateChannel)
 	}
 	if settings.TranslateChannels == nil {
 		if !hasChannelsKey && !hasLegacyKey {
-			// 全新安装：默认勾选全部免费通道
-			settings.TranslateChannels = ai.DefaultFreeTranslateChannels()
+			// 全新安装：默认勾选目录里全部可用插件翻译通道；目录未装配时为空。
+			settings.TranslateChannels = catalogDefaultTranslateChannels(ctx)
 		} else {
-			settings.TranslateChannels = []string{} // 显式为空 = 关闭免费通道，走模型
+			settings.TranslateChannels = []string{} // 显式为空 = 关闭插件通道，走模型
 		}
 	}
 	settings.FallbackToModel = s.getBoolDefault(ctx, keyAIFallbackToModel, true)
@@ -545,6 +546,19 @@ func (s *settingsService) usableActiveProviderID(providers []AIProviderConfig, a
 	return ""
 }
 
+// catalogDefaultTranslateChannels 返回目录里全部当前可用插件翻译通道引用；目录未装配时返回空切片。
+func catalogDefaultTranslateChannels(ctx context.Context) []string {
+	providers := pluginTranslateProviders(ctx)
+	if len(providers) == 0 {
+		return []string{}
+	}
+	out := make([]string, 0, len(providers))
+	for _, p := range providers {
+		out = append(out, p.Channel)
+	}
+	return out
+}
+
 // SetAISettings updates the AI configuration.
 // 所有字段（含提供商列表与分场景覆盖）先完整校验、构造待写入键值，最后用 SetMany 一次性事务落库：
 // 任一校验或写入失败时不会留下前面字段已经部分保存的状态。
@@ -589,9 +603,10 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 	values[keyAIUseProxy] = strconv.FormatBool(settings.UseProxy)
 
 	channels := ai.NormalizeTranslateChannels(settings.TranslateChannels)
-	if len(channels) == 0 && ai.IsTranslateChannel(settings.TranslateChannel) {
-		// 老调用方只给了单值：按旧值推导（仅保留该单值）
-		channels = ai.EffectiveTranslateChannels(nil, settings.TranslateChannel)
+	// 老调用方只给了单值：旧内置名经固定映射转成插件通道引用（不写回内置常量）。
+	legacyChannel := ai.LegacyTranslateChannelMigration(settings.TranslateChannel)
+	if len(channels) == 0 && legacyChannel != "" {
+		channels = []string{legacyChannel}
 	}
 	if channels == nil {
 		channels = []string{}
@@ -602,7 +617,6 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 	}
 	values[keyAITranslateChannels] = string(channelsJSON)
 	// 旧键保持为第一个通道，供仍读旧键的路径兼容；空列表写空串（= 走模型）
-	legacyChannel := ""
 	if len(channels) > 0 {
 		legacyChannel = channels[0]
 	}

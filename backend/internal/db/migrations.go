@@ -1570,6 +1570,11 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("add feeds.badge_states column: %w", err)
 	}
 
+	// Migration 94: 内置免 key 翻译通道整体插件化 —— 把 settings 里的旧内置名映射为固定插件通道引用。
+	if err := migrateTranslateChannelsToPlugins(db); err != nil {
+		return fmt.Errorf("migrate translate channels to plugins: %w", err)
+	}
+
 	return nil
 }
 
@@ -3407,6 +3412,105 @@ func migrateAppearanceAddRecommended(db *sql.DB) error {
 		}
 	} else if err != nil && err != sql.ErrNoRows {
 		return err
+	}
+	return setMigrationMarker(db, marker)
+}
+
+// migrateTranslateChannelsToPlugins 把旧内置免 key 翻译通道名（google / youdao / microsoft / bilibili）
+// 映射为固定官方插件通道引用（plugin:<pluginId>.<providerId>）。
+// 覆盖 settings 的 ai.translate_channels（JSON 数组）与 ai.translate_channel（单值）：
+// 保序去重，无法映射的内置名 / 未知项丢弃；数组全无效写回 []；仅有旧单值时同步写进数组保持选中。
+// 幂等：已是 plugin: 引用原样保留，第二次跑不产生变化。
+func migrateTranslateChannelsToPlugins(db *sql.DB) error {
+	const marker = "migration.translate_channels_plugins"
+	if migrationMarkerSet(db, marker) {
+		return nil
+	}
+
+	const (
+		keyChannels = "ai.translate_channels"
+		keyChannel  = "ai.translate_channel"
+	)
+	legacyMap := map[string]string{
+		"google":    "plugin:google-translate.google",
+		"youdao":    "plugin:youdao-translate.youdao",
+		"microsoft": "plugin:microsoft-translate.microsoft",
+		"bilibili":  "plugin:bilibili-translate.bilibili",
+	}
+	normalize := func(value string) string {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return ""
+		}
+		if strings.HasPrefix(value, "plugin:") {
+			return value
+		}
+		return legacyMap[value]
+	}
+
+	read := func(key string) (string, bool, error) {
+		var raw string
+		err := db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&raw)
+		if err == sql.ErrNoRows {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		return raw, true, nil
+	}
+
+	arrayRaw, arrayExists, err := read(keyChannels)
+	if err != nil {
+		return fmt.Errorf("read ai.translate_channels: %w", err)
+	}
+	var array []string
+	if arrayExists && strings.TrimSpace(arrayRaw) != "" {
+		_ = json.Unmarshal([]byte(arrayRaw), &array)
+	}
+	legacyRaw, legacyExists, err := read(keyChannel)
+	if err != nil {
+		return fmt.Errorf("read ai.translate_channel: %w", err)
+	}
+	legacy := normalize(legacyRaw)
+
+	seen := make(map[string]bool, len(array)+1)
+	migratedArray := make([]string, 0, len(array)+1)
+	for _, item := range array {
+		mapped := normalize(item)
+		if mapped == "" || seen[mapped] {
+			continue
+		}
+		seen[mapped] = true
+		migratedArray = append(migratedArray, mapped)
+	}
+	if legacy != "" && !seen[legacy] {
+		migratedArray = append(migratedArray, legacy)
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	upsert := func(key, value string) error {
+		_, err := db.Exec(
+			`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+			key, value, now)
+		return err
+	}
+
+	arrayPayload, err := json.Marshal(migratedArray)
+	if err != nil {
+		return fmt.Errorf("marshal translate channels: %w", err)
+	}
+	// 全新安装（两个键都不存在）不写 []，避免压掉之后的目录默认值。
+	if arrayExists || len(migratedArray) > 0 {
+		if err := upsert(keyChannels, string(arrayPayload)); err != nil {
+			return fmt.Errorf("write ai.translate_channels: %w", err)
+		}
+	}
+	if legacyExists {
+		if err := upsert(keyChannel, legacy); err != nil {
+			return fmt.Errorf("write ai.translate_channel: %w", err)
+		}
 	}
 	return setMigrationMarker(db, marker)
 }
