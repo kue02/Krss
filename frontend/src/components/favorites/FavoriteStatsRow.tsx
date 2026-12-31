@@ -4,6 +4,7 @@ import {
   Apple,
   Bot,
   Container,
+  FolderGit2,
   Globe,
   Grid2x2,
   Monitor,
@@ -47,28 +48,29 @@ const compactNumber = new Intl.NumberFormat("zh-CN", {
   maximumFractionDigits: 1,
 });
 
-interface FavoriteStatsRowProps {
+interface FavoriteStatsProps {
   stats?: FavoriteStats;
+  /** GitHub 项目图标（取仓库 owner 的 avatar_url，插件已带入 coverUrl）。 */
+  iconUrl?: string;
   className?: string;
 }
 
 /**
- * 收藏条目紧凑属性行。
- * 上排单行：语言 / 星标 / 更新时间 / 最新版本；
- * 下排标签：协议（带天平图标与浅底）+ 支持平台（带平台图标与浅底），
- * 标签多时只在第二排内部换行，不会把上排主属性挤散。
- * 没有协议与平台信息时保持单行；最新版本是外链，点击阻止冒泡。
+ * 上排主属性单行：语言 / 星标 / 更新时间 / 最新版本（版本左侧带项目图标）。
+ * 没有上排字段时不渲染。
  */
-export function FavoriteStatsRow({ stats, className }: FavoriteStatsRowProps) {
+export function FavoriteStatsMeta({
+  stats,
+  iconUrl,
+  className,
+}: FavoriteStatsProps) {
   const { t } = useTranslation();
-
   if (!stats) return null;
 
-  const topItems: ReactNode[] = [];
-  const bottomItems: ReactNode[] = [];
+  const items: ReactNode[] = [];
 
   if (stats.language?.trim()) {
-    topItems.push(
+    items.push(
       <span key="language" className="inline-flex min-w-0 items-center gap-1">
         <span
           className="size-1.5 shrink-0 rounded-full"
@@ -85,7 +87,7 @@ export function FavoriteStatsRow({ stats, className }: FavoriteStatsRowProps) {
   }
 
   if (stats.hasStars) {
-    topItems.push(
+    items.push(
       <span key="stars" className="inline-flex shrink-0 items-center gap-1 tabular-nums">
         <Star className="size-3 shrink-0 fill-current" aria-hidden />
         {compactNumber.format(stats.stars ?? 0)}
@@ -94,7 +96,7 @@ export function FavoriteStatsRow({ stats, className }: FavoriteStatsRowProps) {
   }
 
   if (stats.updatedAt) {
-    topItems.push(
+    items.push(
       <span
         key="updated"
         className="inline-flex shrink-0 items-center gap-1"
@@ -108,32 +110,71 @@ export function FavoriteStatsRow({ stats, className }: FavoriteStatsRowProps) {
   }
 
   if (stats.latestRelease?.trim()) {
-    const releaseNode = (
-      <span className="inline-flex items-center gap-1">
-        {stats.latestRelease}
-      </span>
+    const releaseContent = (
+      <>
+        {iconUrl?.trim() ? (
+          <img
+            src={iconUrl.trim()}
+            alt=""
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            data-repo-icon
+            className="size-3.5 shrink-0 rounded-[3px] object-cover"
+            onError={(event) => {
+              event.currentTarget.style.display = "none";
+            }}
+          />
+        ) : (
+          <FolderGit2 data-repo-icon className="size-3.5 shrink-0" aria-hidden />
+        )}
+        <span className="truncate">{stats.latestRelease}</span>
+      </>
     );
-    topItems.push(
-      <span key="release" className="min-w-0 shrink truncate">
+    items.push(
+      <span key="release" className="min-w-0 shrink">
         {stats.latestReleaseUrl ? (
           <a
             href={stats.latestReleaseUrl}
             target="_blank"
             rel="noopener noreferrer"
             onClick={(event) => event.stopPropagation()}
-            className="underline-offset-2 hover:underline"
+            className="inline-flex min-w-0 items-center gap-1 underline-offset-2 hover:underline"
           >
-            {releaseNode}
+            {releaseContent}
           </a>
         ) : (
-          releaseNode
+          <span className="inline-flex min-w-0 items-center gap-1">
+            {releaseContent}
+          </span>
         )}
       </span>,
     );
   }
 
+  if (items.length === 0) return null;
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-x-2.5 overflow-hidden whitespace-nowrap text-[11px] leading-[1.45] text-muted-foreground",
+        className,
+      )}
+    >
+      {items}
+    </div>
+  );
+}
+
+/**
+ * 下排标签：协议（带天平图标与浅底）+ 支持平台（带平台图标与浅底）。
+ * 标签多时只在本排内部换行；没有协议与平台时不渲染。
+ */
+export function FavoriteStatsTags({ stats, className }: FavoriteStatsProps) {
+  if (!stats) return null;
+
+  const items: ReactNode[] = [];
+
   if (stats.license?.trim()) {
-    bottomItems.push(
+    items.push(
       <span
         key="license"
         data-license={stats.license.trim()}
@@ -154,7 +195,7 @@ export function FavoriteStatsRow({ stats, className }: FavoriteStatsRowProps) {
   );
   for (const meta of platforms) {
     const Icon = meta.icon;
-    bottomItems.push(
+    items.push(
       <span
         key={`platform:${meta.label}`}
         data-platform={meta.label}
@@ -166,33 +207,42 @@ export function FavoriteStatsRow({ stats, className }: FavoriteStatsRowProps) {
     );
   }
 
-  if (bottomItems.length > 0) {
-    return (
-      <div
-        className={cn(
-          "space-y-1 text-[11px] leading-[1.45] text-muted-foreground",
-          className,
-        )}
-      >
-        {topItems.length > 0 && (
-          <div className="flex items-center gap-x-2.5 overflow-hidden whitespace-nowrap">
-            {topItems}
-          </div>
-        )}
-        <div className="flex flex-wrap items-center gap-1.5">{bottomItems}</div>
-      </div>
-    );
-  }
-
-  if (topItems.length === 0) return null;
+  if (items.length === 0) return null;
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] leading-[1.45] text-muted-foreground",
+        "flex flex-wrap items-center gap-1.5 text-[11px] leading-[1.45] text-muted-foreground",
         className,
       )}
     >
-      {topItems}
+      {items}
+    </div>
+  );
+}
+
+/**
+ * 组合形态（详情页使用）：上排主属性 + 下排协议/平台标签。
+ */
+export function FavoriteStatsRow({
+  stats,
+  iconUrl,
+  className,
+}: FavoriteStatsProps) {
+  if (!stats) return null;
+  const hasMeta = Boolean(
+    stats.language?.trim() ||
+      stats.hasStars ||
+      stats.updatedAt ||
+      stats.latestRelease?.trim(),
+  );
+  const hasTags = Boolean(
+    stats.license?.trim() || (stats.platforms ?? []).some((p) => p.trim()),
+  );
+  if (!hasMeta && !hasTags) return null;
+  return (
+    <div className={cn("space-y-1", className)}>
+      <FavoriteStatsMeta stats={stats} iconUrl={iconUrl} />
+      <FavoriteStatsTags stats={stats} />
     </div>
   );
 }

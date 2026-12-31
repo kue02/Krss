@@ -12,7 +12,7 @@ import {
   formatFavoriteDate,
   getFavoriteSourceMeta,
 } from "./favorites-meta";
-import { FavoriteStatsRow } from "./FavoriteStatsRow";
+import { FavoriteStatsMeta, FavoriteStatsTags } from "./FavoriteStatsRow";
 
 interface FavoriteMixedStreamProps {
   items: FavoriteItem[];
@@ -323,8 +323,13 @@ function FavoriteMixedCard({
       )}
     >
       {metaRow}
-      <FavoriteStatsRow stats={item.stats} className="mt-1" />
+      <FavoriteStatsMeta
+        stats={item.stats}
+        iconUrl={item.coverUrl}
+        className="mt-1"
+      />
       {body}
+      <FavoriteStatsTags stats={item.stats} className="mt-2.5" />
     </button>
   );
 }

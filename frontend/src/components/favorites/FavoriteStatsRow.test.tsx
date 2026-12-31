@@ -55,6 +55,25 @@ describe("FavoriteStatsRow · 紧凑属性行", () => {
     expect(language.parentElement?.contains(license)).toBe(false);
   });
 
+  it("最新版本左侧展示项目图标，缺省时退回 GitHub 图标", () => {
+    const { container, rerender } = render(
+      <FavoriteStatsRow
+        stats={stats}
+        iconUrl="https://avatars.githubusercontent.com/u/42?v=4"
+      />,
+    );
+    const link = screen.getByRole("link", { name: "v1.4.9" });
+    const icon = container.querySelector("[data-repo-icon]");
+    expect(icon?.tagName).toBe("IMG");
+    expect(icon?.getAttribute("src")).toBe(
+      "https://avatars.githubusercontent.com/u/42?v=4",
+    );
+    expect(link.contains(icon)).toBe(true);
+
+    rerender(<FavoriteStatsRow stats={stats} />);
+    expect(container.querySelector("[data-repo-icon]")?.tagName.toLowerCase()).toBe("svg");
+  });
+
   it("stats 为空或全空时不渲染", () => {
     const { container: empty } = render(<FavoriteStatsRow stats={undefined} />);
     expect(empty.firstChild).toBeNull();

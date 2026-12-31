@@ -66,6 +66,46 @@ describe("FavoriteMixedStream · 混合布局", () => {
     expect(onSelectFavorite).toHaveBeenCalledWith("2");
   });
 
+  it("协议与平台标签渲染在标题、简介之后的最底部，版本号带项目图标", () => {
+    const items = [
+      makeItem("1", "other", {
+        title: "repo/demo",
+        summary: "项目简介",
+        coverUrl: "https://avatars.githubusercontent.com/u/42?v=4",
+        stats: {
+          language: "Rust",
+          hasStars: true,
+          stars: 12,
+          license: "MIT",
+          updatedAt: "2026-12-30T10:00:00Z",
+          latestRelease: "v1.2.3",
+          latestReleaseUrl: "https://github.com/repo/demo/releases/tag/v1.2.3",
+          platforms: ["macos", "linux"],
+        },
+      }),
+    ];
+    const { container } = render(
+      <FavoriteMixedStream
+        items={items}
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+      />,
+    );
+    const summary = screen.getByText("项目简介");
+    const tags = container.querySelector('[data-license="MIT"]')!.parentElement!;
+    expect(
+      summary.compareDocumentPosition(tags) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const updated = screen.getByText(/favorites.stats_updated/);
+    const link = screen.getByRole("link", { name: "v1.2.3" });
+    expect(
+      updated.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(link.querySelector("[data-repo-icon]")?.getAttribute("src")).toBe(
+      "https://avatars.githubusercontent.com/u/42?v=4",
+    );
+  });
+
   it("选中项带 data-selected 标记", () => {
     const items = [makeItem("1", "article"), makeItem("2", "article")];
     render(

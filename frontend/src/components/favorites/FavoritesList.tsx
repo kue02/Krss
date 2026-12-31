@@ -18,7 +18,7 @@ import { useFavoriteFilterStore } from "@/stores/favorite-filter-store";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { EntryViewOptions } from "@/components/entry-list/EntryViewOptions";
 import { FavoriteMixedStream } from "./FavoriteMixedStream";
-import { FavoriteStatsRow } from "./FavoriteStatsRow";
+import { FavoriteStatsMeta, FavoriteStatsTags } from "./FavoriteStatsRow";
 import type {
   FavoriteAccountInfo,
   FavoriteItem,
@@ -899,7 +899,12 @@ function FavoriteCard({
           {item.author && savedLabel && <span aria-hidden>·</span>}
           {savedLabel && <span className="shrink-0">{savedLabel}</span>}
         </div>
-        <FavoriteStatsRow stats={item.stats} className="mt-1" />
+        <FavoriteStatsMeta
+          stats={item.stats}
+          iconUrl={item.coverUrl}
+          className="mt-1"
+        />
+        <FavoriteStatsTags stats={item.stats} className="mt-1.5" />
       </div>
     </button>
   );

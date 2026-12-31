@@ -377,7 +377,11 @@ export function FavoritesDetail({
             )}
           </div>
 
-          <FavoriteStatsRow stats={item.stats} className="mt-1.5" />
+          <FavoriteStatsRow
+            stats={item.stats}
+            iconUrl={item.coverUrl}
+            className="mt-1.5"
+          />
 
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span className="shrink-0">{t("favorites.kind_label")}</span>
