@@ -2,10 +2,15 @@ package service_test
 
 import (
 	"context"
+	"errors"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/kue02/krss/sdk/model"
 	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/repository"
 	"krss/backend/internal/repository/testutil"
@@ -97,20 +102,20 @@ func (b *fakeFavoriteBridge) SearchQuery(_ context.Context, _ string) ([]plugin.
 	return nil, nil
 }
 
-func newFavoritePluginService(t *testing.T) (service.FavoriteService, repository.FavoriteRepository) {
+func newFavoritePluginService(t *testing.T) (service.FavoriteService, repository.FavoriteRepository, repository.SettingsRepository) {
 	t.Helper()
 	db := testutil.NewTestDB(t)
 	favRepo := repository.NewFavoriteRepository(db)
 	settingsRepo := repository.NewSettingsRepository(db)
 	creds := service.NewSiteCredentialService(settingsRepo)
 	svc := service.NewFavoriteService(favRepo, settingsRepo, creds, nil)
-	return svc, favRepo
+	return svc, favRepo, settingsRepo
 }
 
 // 插件来源同步：条目投影带统计计数（Stats JSON），入库后可从仓储读回。
 func TestFavoritePluginSource_SyncProjectStats(t *testing.T) {
 	ctx := context.Background()
-	svc, favRepo := newFavoritePluginService(t)
+	svc, favRepo, _ := newFavoritePluginService(t)
 	bridge := &fakeFavoriteBridge{
 		entries: []plugin.FavoriteSourceEntry{{
 			PluginID: "ghstars",
@@ -146,7 +151,7 @@ func TestFavoritePluginSource_SyncProjectStats(t *testing.T) {
 // 插件公开主页：经桥接解析输入后落库，列表能读到账号。
 func TestFavoritePluginSource_PublicAccountProxy(t *testing.T) {
 	ctx := context.Background()
-	svc, _ := newFavoritePluginService(t)
+	svc, _, _ := newFavoritePluginService(t)
 	bridge := &fakeFavoriteBridge{
 		entries: []plugin.FavoriteSourceEntry{{
 			PluginID: "xfavorites",
@@ -177,7 +182,7 @@ func TestFavoritePluginSource_PublicAccountProxy(t *testing.T) {
 // 插件来源正文解析：桥接返回的正文 / 音频直接进详情结果。
 func TestFavoritePluginSource_ContentDispatch(t *testing.T) {
 	ctx := context.Background()
-	svc, favRepo := newFavoritePluginService(t)
+	svc, favRepo, _ := newFavoritePluginService(t)
 	bridge := &fakeFavoriteBridge{
 		entries: []plugin.FavoriteSourceEntry{{
 			PluginID: "ghstars",
@@ -204,4 +209,286 @@ func TestFavoritePluginSource_ContentDispatch(t *testing.T) {
 	content, err := svc.ResolveContent(ctx, list[0].ID)
 	require.NoError(t, err)
 	require.Equal(t, "<p>仓库 README</p>", content.Content)
+}
+
+// 凭证账号关联落库 + 第二轮按账号精确清理缺失项。
+func TestFavoritePluginSource_AccountLinksAndPerAccountCleanup(t *testing.T) {
+	ctx := context.Background()
+	svc, favRepo, _ := newFavoritePluginService(t)
+	var currentItems []string
+	bridge := &fakeFavoriteBridge{
+		entries: []plugin.FavoriteSourceEntry{{
+			PluginID: "bilibilifavorites",
+			Desc:     plugin.FavoriteSourceDescriptor{ID: "bilibili", Label: "B 站收藏", CredentialSite: "bilibili", Order: 10},
+		}},
+		pull: func(_ context.Context, _, _, _ string) (plugin.FavoriteList, error) {
+			items := make([]plugin.FavoriteItem, 0, len(currentItems))
+			for _, id := range currentItems {
+				items = append(items, plugin.FavoriteItem{ID: id, Title: id, URL: "https://bilibili.com/" + id})
+			}
+			return plugin.FavoriteList{Items: items, Done: true}, nil
+		},
+	}
+	service.SetPluginExtensionBridge(bridge)
+	t.Cleanup(func() { service.SetPluginExtensionBridge(nil) })
+
+	acc, err := svc.SaveSiteCookie(ctx, "bilibili", "Alice", "cookie-alice")
+	require.NoError(t, err)
+
+	currentItems = []string{"b1", "b2"}
+	_, err = svc.Sync(ctx, "bilibilifavorites.bilibili")
+	require.NoError(t, err)
+	counts, err := favRepo.CountByAccount(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), counts[acc.ID])
+
+	// 第二轮只返回 b1：b2 应被按账号清理。
+	currentItems = []string{"b1"}
+	_, err = svc.Sync(ctx, "bilibilifavorites.bilibili")
+	require.NoError(t, err)
+	list, _, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "bilibilifavorites.bilibili"})
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.Equal(t, "b1", list[0].SourceItemID)
+	counts, _ = favRepo.CountByAccount(ctx)
+	require.Equal(t, int64(1), counts[acc.ID])
+}
+
+// 范围来源：范围列表落库 + 首面拉取 + 续拉派发 scope_page。
+func TestFavoritePluginSource_ScopePersistAndLoadMore(t *testing.T) {
+	ctx := context.Background()
+	svc, favRepo, _ := newFavoritePluginService(t)
+	scopePages := map[string]int{}
+	bridge := &fakeFavoriteBridge{
+		entries: []plugin.FavoriteSourceEntry{{
+			PluginID: "zhihufavorites",
+			Desc:     plugin.FavoriteSourceDescriptor{ID: "zhihu", Label: "知乎", SupportsScopes: true, Order: 20},
+		}},
+		scopes: func(_ context.Context, _, _ string) (plugin.FavoriteScopeList, error) {
+			return plugin.FavoriteScopeList{Scopes: []plugin.FavoriteScopeDesc{
+				{ScopeKey: "fav-1", Title: "收藏夹一", Total: 3, HasMore: true},
+				{ScopeKey: "fav-2", Title: "收藏夹二", Total: 1},
+			}}, nil
+		},
+		scopePage: func(_ context.Context, _, _, scopeKey, cursor, _ string) (plugin.FavoriteScopePage, error) {
+			scopePages[scopeKey]++
+			return plugin.FavoriteScopePage{
+				Items: []plugin.FavoriteItem{{ID: scopeKey + "-1", Title: scopeKey, URL: "https://zhihu.com/" + scopeKey}},
+				HasMore:  scopeKey == "fav-1",
+				NextCursor: "next-" + scopeKey,
+				Total:    3,
+			}, nil
+		},
+	}
+	service.SetPluginExtensionBridge(bridge)
+	t.Cleanup(func() { service.SetPluginExtensionBridge(nil) })
+
+	_, err := svc.Sync(ctx, "zhihufavorites.zhihu")
+	require.NoError(t, err)
+
+	saved, err := favRepo.ListScopes(ctx, "zhihufavorites.zhihu", "")
+	require.NoError(t, err)
+	require.Len(t, saved, 2)
+	require.Equal(t, 1, scopePages["fav-1"])
+	require.Equal(t, 1, scopePages["fav-2"])
+
+	var fav1 model.FavoriteScope
+	for _, sc := range saved {
+		if sc.ScopeKey == "fav-1" {
+			fav1 = sc
+		}
+	}
+	res, err := svc.LoadMoreScope(ctx, fav1.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, res.Added)
+	require.Equal(t, 2, scopePages["fav-1"])
+	savedAfter, err := favRepo.ListScopes(ctx, "zhihufavorites.zhihu", "")
+	require.NoError(t, err)
+	for _, sc := range savedAfter {
+		if sc.ScopeKey == "fav-1" {
+			require.Equal(t, "next-fav-1", sc.NextCursor)
+			require.True(t, sc.HasMore)
+		}
+	}
+}
+
+// Truncated=true 时保留旧条目，不做缺失清理。
+func TestFavoritePluginSource_TruncatedKeepsOld(t *testing.T) {
+	ctx := context.Background()
+	svc, favRepo, _ := newFavoritePluginService(t)
+	require.NoError(t, favRepo.UpsertMany(ctx, []model.Favorite{{
+		Source:       "xfavorites.x",
+		SourceItemID: "old-1",
+		Title:        "old",
+		URL:          "https://x.com/old-1",
+	}}))
+	bridge := &fakeFavoriteBridge{
+		entries: []plugin.FavoriteSourceEntry{{PluginID: "xfavorites", Desc: plugin.FavoriteSourceDescriptor{ID: "x", Label: "X", Order: 30}}},
+		pull: func(_ context.Context, _, _, _ string) (plugin.FavoriteList, error) {
+			return plugin.FavoriteList{
+				Items:     []plugin.FavoriteItem{{ID: "new-1", Title: "new", URL: "https://x.com/new-1"}},
+				Done:      true,
+				Truncated: true,
+			}, nil
+		},
+	}
+	service.SetPluginExtensionBridge(bridge)
+	t.Cleanup(func() { service.SetPluginExtensionBridge(nil) })
+
+	results, err := svc.Sync(ctx, "xfavorites.x")
+	require.NoError(t, err)
+	require.True(t, results[0].Truncated)
+	list, _, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "xfavorites.x"})
+	require.NoError(t, err)
+	require.Len(t, list, 2, "截断时旧条目保留")
+}
+
+// 拉取失败时保留旧条目，不做缺失清理。
+func TestFavoritePluginSource_FailureKeepsOld(t *testing.T) {
+	ctx := context.Background()
+	svc, favRepo, _ := newFavoritePluginService(t)
+	require.NoError(t, favRepo.UpsertMany(ctx, []model.Favorite{{
+		Source:       "xfavorites.x",
+		SourceItemID: "old-1",
+		Title:        "old",
+		URL:          "https://x.com/old-1",
+	}}))
+	pullCalls := 0
+	bridge := &fakeFavoriteBridge{
+		entries: []plugin.FavoriteSourceEntry{{PluginID: "xfavorites", Desc: plugin.FavoriteSourceDescriptor{ID: "x", Label: "X"}}},
+		pull: func(_ context.Context, _, _, _ string) (plugin.FavoriteList, error) {
+			pullCalls++
+			return plugin.FavoriteList{}, errors.New("上游 500")
+		},
+	}
+	service.SetPluginExtensionBridge(bridge)
+	t.Cleanup(func() { service.SetPluginExtensionBridge(nil) })
+
+	results, err := svc.Sync(ctx, "xfavorites.x")
+	require.NoError(t, err)
+	require.NotEmpty(t, results[0].Error)
+	list, _, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "xfavorites.x"})
+	require.NoError(t, err)
+	require.Len(t, list, 1, "失败时旧条目保留")
+}
+
+// 风控结构化错误写冷却截止；冷却期内再次同步不再拉取。
+func TestFavoritePluginSource_RiskControlCooldown(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := newFavoritePluginService(t)
+	pullCalls := 0
+	bridge := &fakeFavoriteBridge{
+		entries: []plugin.FavoriteSourceEntry{{PluginID: "ghstars", Desc: plugin.FavoriteSourceDescriptor{ID: "stars", Label: "GitHub 星标"}}},
+		pull: func(_ context.Context, _, _, _ string) (plugin.FavoriteList, error) {
+			pullCalls++
+			return plugin.FavoriteList{}, plugin.NewFavoriteError(plugin.FavoriteErrorRiskControl, "风控拦截", 30)
+		},
+	}
+	service.SetPluginExtensionBridge(bridge)
+	t.Cleanup(func() { service.SetPluginExtensionBridge(nil) })
+
+	first, err := svc.Sync(ctx, "ghstars.stars")
+	require.NoError(t, err)
+	require.NotEmpty(t, first[0].Error)
+	require.Equal(t, 1, pullCalls)
+
+	second, err := svc.Sync(ctx, "ghstars.stars")
+	require.NoError(t, err)
+	require.NotEmpty(t, second[0].Error)
+	require.Equal(t, 1, pullCalls, "冷却期内不再拉取")
+}
+
+// 公开账号：单账号刷新资料（插件 Refresh）后再拉取条目。
+func TestFavoritePluginSource_PublicAccountRefreshAndFetch(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := newFavoritePluginService(t)
+	refreshCalled, fetchCalled := 0, 0
+	bridge := &fakeFavoriteBridge{
+		entries: []plugin.FavoriteSourceEntry{{PluginID: "xfavorites", Desc: plugin.FavoriteSourceDescriptor{ID: "x", Label: "X", SupportsPublicAccounts: true}}},
+		parsePub: func(_ context.Context, _, input, label string) (plugin.FavoritePublicAccountSpec, error) {
+			return plugin.FavoritePublicAccountSpec{ID: "pub_x_alice", Source: "xfavorites.x", Input: input, Label: label, Name: "alice", Avatar: "a.png", UID: "alice"}, nil
+		},
+		refreshPub: func(_ context.Context, _ string, account plugin.FavoritePublicAccountSpec) (plugin.FavoritePublicAccountSpec, error) {
+			refreshCalled++
+			account.Name = "alice-2"
+			return account, nil
+		},
+		fetchPub: func(_ context.Context, _ string, account plugin.FavoritePublicAccountSpec) (plugin.FavoriteList, error) {
+			fetchCalled++
+			return plugin.FavoriteList{Items: []plugin.FavoriteItem{{ID: "p1", Title: "post", URL: "https://x.com/p1"}}, Done: true}, nil
+		},
+	}
+	service.SetPluginExtensionBridge(bridge)
+	t.Cleanup(func() { service.SetPluginExtensionBridge(nil) })
+
+	acc, err := svc.AddPublicAccount(ctx, "xfavorites.x", "https://x.com/alice", "爱丽丝")
+	require.NoError(t, err)
+	res, err := svc.SyncAccount(ctx, "xfavorites.x", acc.ID)
+	require.NoError(t, err)
+	require.Empty(t, res.Error)
+	require.Equal(t, 1, refreshCalled)
+	require.Equal(t, 1, fetchCalled)
+}
+
+// 来源按 descriptor.Order 排序，且状态带凭证/登录站点等前端契约字段。
+func TestFavoritePluginSource_StatusOrderAndFields(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := newFavoritePluginService(t)
+	bridge := &fakeFavoriteBridge{
+		entries: []plugin.FavoriteSourceEntry{
+			{PluginID: "ghstars", Desc: plugin.FavoriteSourceDescriptor{ID: "stars", Label: "GitHub", Order: 40, CredentialSite: "gh", LoginSite: "gh"}},
+			{PluginID: "xfavorites", Desc: plugin.FavoriteSourceDescriptor{ID: "x", Label: "X", Order: 30, CredentialSite: "x", LoginSite: "x"}},
+		},
+	}
+	service.SetPluginExtensionBridge(bridge)
+	t.Cleanup(func() { service.SetPluginExtensionBridge(nil) })
+
+	status, err := svc.Status(ctx)
+	require.NoError(t, err)
+	keys := make([]string, 0, 2)
+	for _, st := range status {
+		if strings.HasPrefix(st.Source, "ghstars.") || strings.HasPrefix(st.Source, "xfavorites.") {
+			keys = append(keys, st.Source)
+			require.NotEmpty(t, st.CredentialSite)
+			require.NotEmpty(t, st.LoginSite)
+		}
+	}
+	require.Equal(t, []string{"xfavorites.x", "ghstars.stars"}, keys)
+}
+
+// 同一来源并发同步时 sourceSyncMutex 串行化：同一时刻只允许一路进入拉取。
+func TestFavoritePluginSource_ConcurrencyMutex(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := newFavoritePluginService(t)
+	var mu sync.Mutex
+	inFlight, maxInFlight := 0, 0
+	bridge := &fakeFavoriteBridge{
+		entries: []plugin.FavoriteSourceEntry{{PluginID: "xfavorites", Desc: plugin.FavoriteSourceDescriptor{ID: "x", Label: "X", Order: 30}}},
+		pull: func(_ context.Context, _, _, _ string) (plugin.FavoriteList, error) {
+			mu.Lock()
+			inFlight++
+			if inFlight > maxInFlight {
+				maxInFlight = inFlight
+			}
+			mu.Unlock()
+			time.Sleep(20 * time.Millisecond)
+			mu.Lock()
+			inFlight--
+			mu.Unlock()
+			return plugin.FavoriteList{Items: []plugin.FavoriteItem{{ID: "i1", Title: "t", URL: "https://x.com/i1"}}, Done: true}, nil
+		},
+	}
+	service.SetPluginExtensionBridge(bridge)
+	t.Cleanup(func() { service.SetPluginExtensionBridge(nil) })
+
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = svc.Sync(ctx, "xfavorites.x")
+		}()
+	}
+	wg.Wait()
+	require.Equal(t, 1, maxInFlight, "同来源并发必须串行，不允许重入")
 }

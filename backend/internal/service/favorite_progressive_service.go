@@ -1311,6 +1311,10 @@ func (s *favoriteService) loadMoreScope(ctx context.Context, scopeID int64, prio
 	if scope.Kind == model.FavoriteScopeKindPublicFeed {
 		return FavoriteScopeLoadResult{}, fmt.Errorf("%w: 公开来源没有可继续翻页的游标", ErrFavoriteScopeNotFound)
 	}
+	// 插件来源：范围续拉派发桥接 scope_page，不进内置渐进适配器。
+	if isPluginFavoriteSource(scope.Source) {
+		return s.loadMorePluginScope(ctx, scope)
+	}
 	if scope.HasMore && prioritize {
 		s.setPriorityScope(scopeID)
 	}

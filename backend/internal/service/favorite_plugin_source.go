@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/kue02/krss/sdk/model"
@@ -40,29 +43,38 @@ func pluginExtEntry(ctx context.Context, sourceKey string) (plugin.FavoriteSourc
 
 // pluginExtStatus 追加插件来源的状态行（未装配 / 无插件来源时为空）。
 // 账号集合 = 凭证库账号（desc.CredentialSite）+ 已存公开账号；状态来自同步落盘的收藏状态。
+// 来源按 descriptor.Order 升序（数值小的靠前）。
 func (s *favoriteService) pluginExtStatus(ctx context.Context, counts map[string]int64, accountCounts map[string]int64) []FavoriteSourceStatus {
 	bridge := pluginExtBridge()
 	if bridge == nil {
 		return nil
 	}
 	entries := bridge.FavoriteSources(ctx)
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].Desc.Order != entries[j].Desc.Order {
+			return entries[i].Desc.Order < entries[j].Desc.Order
+		}
+		return entries[i].Desc.ID < entries[j].Desc.ID
+	})
 	out := make([]FavoriteSourceStatus, 0, len(entries))
 	for _, entry := range entries {
 		sourceKey := pluginFavoriteSourceKey(entry.PluginID, entry.Desc.ID)
 		state := s.getSyncState(ctx, sourceKey)
 		accounts := s.pluginExtAccounts(ctx, entry)
-		configured := len(accounts) > 0
 		out = append(out, FavoriteSourceStatus{
 			Source:         sourceKey,
 			PluginID:       entry.PluginID,
 			SourceID:       entry.Desc.ID,
 			Name:           entry.Desc.Label,
-			Configured:     configured,
+			Configured:     len(accounts) > 0,
 			Count:          counts[sourceKey],
 			LastSyncAt:     state.LastSyncAt,
 			LastError:      state.LastError,
 			SupportsPublic: entry.Desc.SupportsPublicAccounts,
 			CookieHint:     entry.Desc.CookieHint,
+			CredentialSite: entry.Desc.CredentialSite,
+			LoginSite:      entry.Desc.LoginSite,
+			CooldownUntil:  state.CooldownUntil,
 			Accounts:       accounts,
 		})
 	}
@@ -109,9 +121,18 @@ func (s *favoriteService) pluginExtAccounts(ctx context.Context, entry plugin.Fa
 	return accounts
 }
 
-// syncPluginSource 同步一个插件来源：按账号（凭证库 / 公开主页）分页拉全量 → 入库 → 清理本次未返回的旧条目。
-// 支持范围分页（desc.SupportsScopes）的来源先列范围再逐范围翻页；否则平铺翻页。
+// pluginAccountPull 一次账号拉取的落库结果（保留条目、截断标记、按范围拆分的保留条目）。
+type pluginAccountPull struct {
+	accountKey string
+	keep        []string
+	truncated   bool
+	scopeKeep   map[string][]string
+}
+
+// syncPluginSource 同步一个插件来源：按账号（凭证库 / 公开主页）分页拉全量 → 入库 → 写账号关联 → 清理本次未返回的旧条目。
+// 支持范围分页（desc.SupportsScopes）的来源先列范围再逐范围首面；否则平铺翻页。
 // 结构化收藏错误（*plugin.FavoriteError）写入来源状态：风控 / 限流按 RetryAfterSeconds 落冷却截止。
+// 任一账号失败、或本轮被截断（Truncated）时不做缺失清理，避免误清。
 func (s *favoriteService) syncPluginSource(ctx context.Context, sourceKey string) FavoriteSyncResult {
 	result := FavoriteSyncResult{Source: sourceKey}
 	bridge := pluginExtBridge()
@@ -131,6 +152,7 @@ func (s *favoriteService) syncPluginSource(ctx context.Context, sourceKey string
 	state := s.getSyncState(ctx, sourceKey)
 	if state.CooldownUntil != nil && state.CooldownUntil.After(s.now()) {
 		result.Error = state.LastError
+		result.Truncated = true
 		return result
 	}
 
@@ -148,156 +170,271 @@ func (s *favoriteService) syncPluginSource(ctx context.Context, sourceKey string
 	// 无账号来源（既未声明凭证站点、也没有公开主页）：单次隐式拉取，账号 ID 留空。
 	implicit := len(credAccounts) == 0 && len(publicForSource) == 0
 
-	keepIDs := make([]string, 0)
-	added, updated := 0, 0
+	pulls := make([]pluginAccountPull, 0, len(credAccounts)+len(publicForSource)+1)
+	allSucceeded := true
 	var errs []string
 	var firstErr *plugin.FavoriteError
-	allSucceeded := true
-	pullAccount := func(accountID string) {
-		ids, nAdd, nUp, err := s.pullPluginAccount(ctx, bridge, sourceKey, entry.Desc, accountID, "")
-		if err != nil {
-			allSucceeded = false
-			errs = append(errs, err.Error())
-			if firstErr == nil {
-				firstErr = classifyFavoritePullError(err)
-			}
-			return
+	fail := func(accountKey string, err error) {
+		allSucceeded = false
+		errs = append(errs, err.Error())
+		if firstErr == nil {
+			firstErr = classifyFavoritePullError(err)
 		}
-		keepIDs = append(keepIDs, ids...)
-		added += nAdd
-		updated += nUp
-	}
-	for _, account := range credAccounts {
-		pullAccount(account.ID)
-	}
-	for _, account := range publicForSource {
-		ids, nAdd, nUp, err := s.pullPluginPublicAccount(ctx, bridge, sourceKey, entry.Desc, account)
-		if err != nil {
-			allSucceeded = false
-			errs = append(errs, err.Error())
-			if firstErr == nil {
-				firstErr = classifyFavoritePullError(err)
-			}
-			continue
-		}
-		keepIDs = append(keepIDs, ids...)
-		added += nAdd
-		updated += nUp
-	}
-	if implicit {
-		pullAccount("")
 	}
 
-	// 本轮全部账号成功才清理平台侧已取消收藏的条目（截断 / 报错时不删，避免误清）。
-	if allSucceeded {
-		removed, err := s.repo.DeleteMissing(ctx, sourceKey, keepIDs)
+	for _, account := range credAccounts {
+		pull, err := s.pullPluginAccount(ctx, bridge, sourceKey, entry.Desc, account.ID, "")
 		if err != nil {
-			result.Error = err.Error()
-			savePluginSyncError(ctx, s, sourceKey, result.Error, nil)
-			return result
+			fail(account.ID, err)
+			continue
 		}
-		result.Removed = int(removed)
-	} else {
+		pulls = append(pulls, pull)
+	}
+	for _, account := range publicForSource {
+		// 公开账号先刷新昵称 / 头像（插件 Refresh 并回写 favorites.public_accounts）。
+		refreshed := s.refreshPublicAccountProfile(ctx, account)
+		pull, err := s.pullPluginPublicAccount(ctx, bridge, sourceKey, refreshed)
+		if err != nil {
+			fail(account.ID, err)
+			continue
+		}
+		pulls = append(pulls, pull)
+	}
+	if implicit {
+		pull, err := s.pullPluginAccount(ctx, bridge, sourceKey, entry.Desc, "", "")
+		if err != nil {
+			fail("", err)
+		} else {
+			pulls = append(pulls, pull)
+		}
+	}
+
+	if !allSucceeded {
 		result.Error = joinPluginErrors(errs)
 		savePluginSyncError(ctx, s, sourceKey, result.Error, firstErr)
 		return result
 	}
 
-	result.Added, result.Updated, result.Total = added, updated, len(keepIDs)
+	itemAccounts := make(map[string][]string)
+	syncedKeys := make([]string, 0, len(pulls))
+	truncated := false
+	for _, pull := range pulls {
+		if pull.truncated {
+			truncated = true
+		}
+		if pull.accountKey == "" {
+			continue
+		}
+		syncedKeys = append(syncedKeys, pull.accountKey)
+		for _, id := range pull.keep {
+			itemAccounts[id] = append(itemAccounts[id], pull.accountKey)
+		}
+	}
+
+	added, updated, total := 0, 0, 0
+	for _, pull := range pulls {
+		added += len(pull.keep)
+		total += len(pull.keep)
+	}
+
+	// 截断或任一账号未成功：保留旧条目，不做缺失清理。清理基于上一轮的旧关联，先清后重建关联。
+	if truncated {
+		result.Truncated = true
+	} else {
+		removed := int64(0)
+		for _, pull := range pulls {
+			if pull.accountKey == "" {
+				// 无账号隐式来源：按整来源清理本轮未返回的旧条目。
+				if r, err := s.repo.DeleteMissing(ctx, sourceKey, pull.keep); err == nil {
+					removed += r
+				}
+				continue
+			}
+			if len(pull.scopeKeep) > 0 {
+				for scopeKey, keep := range pull.scopeKeep {
+					if r, err := s.repo.DeleteMissingInScope(ctx, sourceKey, pull.accountKey, scopeKey, keep); err == nil {
+						removed += r
+					}
+				}
+			} else {
+				if r, err := s.repo.DeleteMissingForAccount(ctx, sourceKey, pull.accountKey, pull.keep); err == nil {
+					removed += r
+				}
+			}
+		}
+		result.Removed = int(removed)
+	}
+
+	// 重建账号关联（复用 SyncAccountLinks：先清本账号旧关联，再按本轮到的条目重建）。
+	if len(syncedKeys) > 0 {
+		_ = s.repo.SyncAccountLinks(ctx, sourceKey, syncedKeys, itemAccounts)
+	}
+
+	result.Added, result.Updated, result.Total = added, updated, total
 	state.LastError = ""
 	state.LastSyncAt = ptrTime(s.now())
 	s.saveSyncState(ctx, sourceKey, state)
 	return result
 }
 
-// pullPluginAccount 拉一个凭证库账号的收藏（范围分支 / 平铺分支），返回保留的条目 ID 与入库计数。
-func (s *favoriteService) pullPluginAccount(ctx context.Context, bridge PluginExtensionBridge, sourceKey string, desc plugin.FavoriteSourceDescriptor, accountID, scopeMeta string) ([]string, int, int, error) {
+// pullPluginAccount 拉一个凭证库账号的收藏（范围分支 / 平铺分支），返回落库结果。
+func (s *favoriteService) pullPluginAccount(ctx context.Context, bridge PluginExtensionBridge, sourceKey string, desc plugin.FavoriteSourceDescriptor, accountID, scopeMeta string) (pluginAccountPull, error) {
+	pull := pluginAccountPull{accountKey: accountID, scopeKeep: map[string][]string{}}
 	if desc.SupportsScopes {
 		scopes, err := bridge.FavoriteScopes(ctx, sourceKey, accountID)
-		if err != nil {
-			return nil, 0, 0, err
+		if err != nil && !errors.Is(err, ErrPluginCapabilityUnknown) {
+			return pull, err
 		}
-		keepIDs := make([]string, 0)
-		added, updated := 0, 0
 		for _, scope := range scopes.Scopes {
-			ids, nAdd, nUp, err := s.pullPluginScopePage(ctx, bridge, sourceKey, accountID, scope.ScopeKey, scope.Meta)
-			if err != nil {
-				return keepIDs, added, updated, err
+			scopeKey := strings.TrimSpace(scope.ScopeKey)
+			if scopeKey == "" {
+				continue
 			}
-			keepIDs = append(keepIDs, ids...)
-			added += nAdd
-			updated += nUp
+			// 首轮：范围列表落 favorite_scopes，只拉第一面（不翻页；续拉走 LoadMoreScope）。
+			s.persistPluginScope(ctx, sourceKey, accountID, scope)
+			page, err := bridge.FavoriteScopePage(ctx, sourceKey, accountID, scopeKey, scope.NextCursor, scope.Meta)
+			if err != nil {
+				return pull, err
+			}
+			keep := s.upsertPluginItems(ctx, sourceKey, page.Items, scopeKey)
+			pull.keep = append(pull.keep, keep...)
+			pull.scopeKeep[scopeKey] = keep
+			_ = s.repo.AddScopeLinks(ctx, sourceKey, scopeKey, keep)
+			s.applyScopePageResult(ctx, sourceKey, accountID, scopeKey, page)
 		}
-		return keepIDs, added, updated, nil
+		return pull, nil
 	}
-	return s.pullPluginScopePage(ctx, bridge, sourceKey, accountID, "", scopeMeta)
+	keep, truncated, err := s.pullPluginFlat(ctx, bridge, sourceKey, accountID, scopeMeta)
+	if err != nil {
+		return pull, err
+	}
+	pull.keep = keep
+	pull.truncated = truncated
+	return pull, nil
 }
 
-// pullPluginScopePage 平铺翻页拉某账号 / 范围的收藏（游标循环直到 Done）。
-func (s *favoriteService) pullPluginScopePage(ctx context.Context, bridge PluginExtensionBridge, sourceKey, accountID, scopeKey, meta string) ([]string, int, int, error) {
+// persistPluginScope 把插件范围描述落 favorite_scopes（首面同步 / 续拉前重建）。
+func (s *favoriteService) persistPluginScope(ctx context.Context, sourceKey, accountID string, desc plugin.FavoriteScopeDesc) model.FavoriteScope {
+	scope := model.FavoriteScope{
+		ScopeKey:   desc.ScopeKey,
+		Source:     sourceKey,
+		AccountKey: accountID,
+		Kind:       desc.Kind,
+		Folder:     desc.Folder,
+		Title:      desc.Title,
+		Total:      desc.Total,
+		NextCursor: desc.NextCursor,
+		HasMore:    desc.HasMore,
+		Meta:       desc.Meta,
+	}
+	saved, err := s.repo.UpsertScope(ctx, scope)
+	if err != nil {
+		return scope
+	}
+	return saved
+}
+
+// applyScopePageResult 把首面结果回写范围进度（总数 / 游标 / 标题 / 文件夹 / 元数据 / 已加载数）。
+func (s *favoriteService) applyScopePageResult(ctx context.Context, sourceKey, accountID, scopeKey string, page plugin.FavoriteScopePage) {
+	scopes, err := s.repo.ListScopes(ctx, sourceKey, accountID)
+	if err != nil {
+		return
+	}
+	var target model.FavoriteScope
+	found := false
+	for _, sc := range scopes {
+		if sc.ScopeKey == scopeKey {
+			target = sc
+			found = true
+			break
+		}
+	}
+	if !found {
+		return
+	}
+	if page.Total > 0 {
+		target.Total = page.Total
+	}
+	if strings.TrimSpace(page.Folder) != "" {
+		target.Folder = page.Folder
+	}
+	if strings.TrimSpace(page.Title) != "" {
+		target.Title = page.Title
+	}
+	if strings.TrimSpace(page.Meta) != "" {
+		target.Meta = page.Meta
+	}
+	target.HasMore = page.HasMore
+	if strings.TrimSpace(page.NextCursor) != "" {
+		target.NextCursor = page.NextCursor
+	}
+	target.Loaded = len(page.Items)
+	_, _ = s.repo.UpsertScope(ctx, target)
+}
+
+// pullPluginFlat 平铺翻页拉取（游标循环直到 Done；页数上限保护防无限循环）。
+// 返回保留条目 ID 与截断标记。
+func (s *favoriteService) pullPluginFlat(ctx context.Context, bridge PluginExtensionBridge, sourceKey, accountID, scopeMeta string) ([]string, bool, error) {
+	const maxPages = 200
 	keepIDs := make([]string, 0)
-	added, updated := 0, 0
+	truncated := false
 	cursor := ""
-	for {
-		var list plugin.FavoriteList
-		var err error
-		if scopeKey != "" {
-			page, err := bridge.FavoriteScopePage(ctx, sourceKey, accountID, scopeKey, cursor, meta)
-			if err != nil {
-				return keepIDs, added, updated, err
-			}
-			list = plugin.FavoriteList{Items: page.Items, NextCursor: page.NextCursor, Done: !page.HasMore}
-		} else {
-			list, err = bridge.FavoritePullAccount(ctx, sourceKey, accountID, cursor)
-			if err != nil {
-				return keepIDs, added, updated, err
-			}
+	for page := 0; page < maxPages; page++ {
+		list, err := bridge.FavoritePullAccount(ctx, sourceKey, accountID, cursor)
+		if err != nil {
+			return keepIDs, false, err
 		}
-		items := make([]model.Favorite, 0, len(list.Items))
-		for _, item := range list.Items {
-			items = append(items, pluginFavoriteToModel(sourceKey, item))
-			keepIDs = append(keepIDs, item.ID)
-		}
-		if len(items) > 0 {
-			if err := s.repo.UpsertMany(ctx, items); err != nil {
-				return keepIDs, added, updated, err
-			}
-			added += len(items)
+		keep := s.upsertPluginItems(ctx, sourceKey, list.Items, "")
+		keepIDs = append(keepIDs, keep...)
+		if list.Truncated {
+			truncated = true
 		}
 		if list.Done || list.NextCursor == "" {
 			break
 		}
 		cursor = list.NextCursor
 	}
-	return keepIDs, added, updated, nil
+	return keepIDs, truncated, nil
+}
+
+// upsertPluginItems 把插件条目投影入库，返回本批条目 ID；scopeKey 非空时写到对应范围。
+func (s *favoriteService) upsertPluginItems(ctx context.Context, sourceKey string, items []plugin.FavoriteItem, scopeKey string) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	models := make([]model.Favorite, 0, len(items))
+	keep := make([]string, 0, len(items))
+	for _, item := range items {
+		m := pluginFavoriteToModel(sourceKey, item)
+		if scopeKey != "" {
+			m.ScopeKey = scopeKey
+		}
+		models = append(models, m)
+		keep = append(keep, item.ID)
+	}
+	_ = s.repo.UpsertMany(ctx, models)
+	return keep
 }
 
 // pullPluginPublicAccount 经公开主页 provider 拉取某公开账号条目。
-func (s *favoriteService) pullPluginPublicAccount(ctx context.Context, bridge PluginExtensionBridge, sourceKey string, desc plugin.FavoriteSourceDescriptor, account FavoritePublicAccount) ([]string, int, int, error) {
+func (s *favoriteService) pullPluginPublicAccount(ctx context.Context, bridge PluginExtensionBridge, sourceKey string, account FavoritePublicAccount) (pluginAccountPull, error) {
+	pull := pluginAccountPull{accountKey: account.ID}
 	spec := plugin.FavoritePublicAccountSpec{
 		ID: account.ID, Source: account.Source, Input: account.Input, Label: account.Label,
 		Name: account.Name, Avatar: account.Avatar, UID: account.UID, Routes: account.Routes,
 	}
 	list, err := bridge.FetchPublicAccount(ctx, sourceKey, spec)
 	if err != nil {
-		return nil, 0, 0, err
+		return pull, err
 	}
-	keepIDs := make([]string, 0, len(list.Items))
-	items := make([]model.Favorite, 0, len(list.Items))
-	for _, item := range list.Items {
-		items = append(items, pluginFavoriteToModel(sourceKey, item))
-		keepIDs = append(keepIDs, item.ID)
-	}
-	if len(items) > 0 {
-		if err := s.repo.UpsertMany(ctx, items); err != nil {
-			return keepIDs, 0, 0, err
-		}
-	}
-	return keepIDs, len(items), 0, nil
+	keep := s.upsertPluginItems(ctx, sourceKey, list.Items, "")
+	pull.keep = keep
+	pull.truncated = list.Truncated
+	return pull, nil
 }
 
-// syncPluginAccount 单账号刷新一个插件来源：只拉该账号（凭证库账号或公开主页），
-// 不做跨账号清理（避免误删同来源其它账号的收藏）。
+// syncPluginAccount 单账号刷新一个插件来源：凭证库账号或公开主页账号都支持。
+// 公开账号先刷新昵称 / 头像再拉条目；不做跨账号清理，只清本账号名下缺失项。
 func (s *favoriteService) syncPluginAccount(ctx context.Context, sourceKey, accountID string) FavoriteSyncResult {
 	result := FavoriteSyncResult{Source: sourceKey}
 	bridge := pluginExtBridge()
@@ -318,14 +455,124 @@ func (s *favoriteService) syncPluginAccount(ctx context.Context, sourceKey, acco
 		result.Error = "账号不存在"
 		return result
 	}
-	ids, added, updated, err := s.pullPluginAccount(ctx, bridge, sourceKey, entry.Desc, accountID, "")
+	state := s.getSyncState(ctx, sourceKey)
+	if state.CooldownUntil != nil && state.CooldownUntil.After(s.now()) {
+		result.Error = state.LastError
+		result.Truncated = true
+		return result
+	}
+
+	// 公开账号：先刷新资料，再走 FetchPublicAccount。
+	if public := s.findPublicAccount(ctx, sourceKey, accountID); public != nil {
+		refreshed := s.refreshPublicAccountProfile(ctx, *public)
+		pull, err := s.pullPluginPublicAccount(ctx, bridge, sourceKey, refreshed)
+		if err != nil {
+			result.Error = err.Error()
+			savePluginSyncError(ctx, s, sourceKey, result.Error, classifyFavoritePullError(err))
+			return result
+		}
+		s.cleanupSingleAccount(ctx, sourceKey, pull)
+		s.applySingleAccountLinks(ctx, sourceKey, pull)
+		result.Added, result.Total = len(pull.keep), len(pull.keep)
+		return result
+	}
+
+	pull, err := s.pullPluginAccount(ctx, bridge, sourceKey, entry.Desc, accountID, "")
 	if err != nil {
 		result.Error = err.Error()
 		savePluginSyncError(ctx, s, sourceKey, result.Error, classifyFavoritePullError(err))
 		return result
 	}
-	result.Added, result.Updated, result.Total = added, updated, len(ids)
+	s.cleanupSingleAccount(ctx, sourceKey, pull)
+	s.applySingleAccountLinks(ctx, sourceKey, pull)
+	result.Added, result.Total = len(pull.keep), len(pull.keep)
 	return result
+}
+
+// findPublicAccount 在已存公开账号里按来源 + ID 定位。
+func (s *favoriteService) findPublicAccount(ctx context.Context, sourceKey, accountID string) *FavoritePublicAccount {
+	accounts, _ := s.loadPublicAccounts(ctx)
+	for i := range accounts {
+		if accounts[i].Source == sourceKey && accounts[i].ID == accountID {
+			return &accounts[i]
+		}
+	}
+	return nil
+}
+
+// applySingleAccountLinks 写单账号关联（保留条目归属到该账号）。
+func (s *favoriteService) applySingleAccountLinks(ctx context.Context, sourceKey string, pull pluginAccountPull) {
+	if pull.accountKey == "" || len(pull.keep) == 0 {
+		return
+	}
+	itemAccounts := make(map[string][]string, len(pull.keep))
+	for _, id := range pull.keep {
+		itemAccounts[id] = []string{pull.accountKey}
+	}
+	_ = s.repo.SyncAccountLinks(ctx, sourceKey, []string{pull.accountKey}, itemAccounts)
+}
+
+// cleanupSingleAccount 单账号缺失清理：范围来源按 scope 清，平铺来源按账号清。
+func (s *favoriteService) cleanupSingleAccount(ctx context.Context, sourceKey string, pull pluginAccountPull) {
+	if pull.accountKey == "" || pull.truncated {
+		return
+	}
+	if len(pull.scopeKeep) > 0 {
+		for scopeKey, keep := range pull.scopeKeep {
+			_, _ = s.repo.DeleteMissingInScope(ctx, sourceKey, pull.accountKey, scopeKey, keep)
+		}
+		return
+	}
+	_, _ = s.repo.DeleteMissingForAccount(ctx, sourceKey, pull.accountKey, pull.keep)
+}
+
+// loadMorePluginScope 插件来源续拉某范围下一页：派发 scope_page，更新进度与范围游标。
+func (s *favoriteService) loadMorePluginScope(ctx context.Context, scope model.FavoriteScope) (FavoriteScopeLoadResult, error) {
+	bridge := pluginExtBridge()
+	if bridge == nil {
+		return FavoriteScopeLoadResult{}, ErrPluginFavoriteSourceUnavailable
+	}
+	now := s.now()
+	page, err := bridge.FavoriteScopePage(ctx, scope.Source, scope.AccountKey, scope.ScopeKey, scope.NextCursor, scope.Meta)
+	if err != nil {
+		scope.LastError = err.Error()
+		scope.UpdatedAt = now
+		if saved, e := s.repo.UpsertScope(ctx, scope); e == nil {
+			scope = saved
+		}
+		return FavoriteScopeLoadResult{}, err
+	}
+	keep := s.upsertPluginItems(ctx, scope.Source, page.Items, scope.ScopeKey)
+	_ = s.repo.AddScopeLinks(ctx, scope.Source, scope.ScopeKey, keep)
+	fresh := len(page.Items)
+	scope.Loaded += fresh
+	if scope.Total > 0 && scope.Loaded > scope.Total {
+		scope.Loaded = scope.Total
+	}
+	scope.HasMore = page.HasMore
+	if strings.TrimSpace(page.NextCursor) != "" {
+		scope.NextCursor = page.NextCursor
+	}
+	if page.Total > 0 {
+		scope.Total = page.Total
+	}
+	if strings.TrimSpace(page.Folder) != "" {
+		scope.Folder = page.Folder
+	}
+	if strings.TrimSpace(page.Title) != "" {
+		scope.Title = page.Title
+	}
+	if strings.TrimSpace(page.Meta) != "" {
+		scope.Meta = page.Meta
+	}
+	scope.LastError = ""
+	scope.LoadedAt = &now
+	scope.UpdatedAt = now
+	saved, err := s.repo.UpsertScope(ctx, scope)
+	if err != nil {
+		return FavoriteScopeLoadResult{}, fmt.Errorf("保存分页进度失败: %w", err)
+	}
+	return FavoriteScopeLoadResult{Scope: favoriteScopeProgress(saved, nil), Added: fresh}, nil
 }
 
 // removePluginFavorite 经桥接取消插件来源收藏，成功后删本地记录。
@@ -351,14 +598,15 @@ func savePluginSyncError(ctx context.Context, s *favoriteService, sourceKey, mes
 	state := s.getSyncState(ctx, sourceKey)
 	state.LastError = message
 	state.CooldownUntil = nil
-	if ferr != nil && ferr.RetryAfterSeconds > 0 {
+	if ferr != nil && ferr.RetryAfterSeconds > 0 &&
+		(ferr.Code == plugin.FavoriteErrorRiskControl || ferr.Code == plugin.FavoriteErrorRateLimited) {
 		until := s.now().Add(time.Duration(ferr.RetryAfterSeconds) * time.Second)
 		state.CooldownUntil = &until
 	}
 	s.saveSyncState(ctx, sourceKey, state)
 }
 
-// classifyFavoriteError 从调用错误里还原结构化收藏错误（无结构化错误返回 nil）。
+// classifyFavoritePullError 从调用错误里还原结构化收藏错误（无结构化错误返回 nil）。
 func classifyFavoritePullError(err error) *plugin.FavoriteError {
 	var fe *plugin.FavoriteError
 	if errors.As(err, &fe) {

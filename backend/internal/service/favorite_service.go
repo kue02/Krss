@@ -79,7 +79,12 @@ type FavoriteSourceStatus struct {
 	CookieCount    int                   `json:"cookieCount"`
 	PublicCount    int                   `json:"publicCount"`
 	CookieHint     string                `json:"cookieHint,omitempty"`
-	Accounts       []FavoriteAccountInfo `json:"accounts,omitempty"`
+	// CredentialSite / LoginSite 来源描述符声明的站点凭证与登录动作站点（前端据此找扫码登录入口）。
+	CredentialSite string `json:"credentialSite,omitempty"`
+	LoginSite      string `json:"loginSite,omitempty"`
+	// CooldownUntil 风控 / 限流后的冷却截止时间。
+	CooldownUntil *time.Time            `json:"cooldownUntil,omitempty"`
+	Accounts      []FavoriteAccountInfo `json:"accounts,omitempty"`
 }
 
 type FavoriteSyncResult struct {
