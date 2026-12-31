@@ -61,21 +61,33 @@ func (s *favoriteService) pluginExtStatus(ctx context.Context, counts map[string
 		sourceKey := pluginFavoriteSourceKey(entry.PluginID, entry.Desc.ID)
 		state := s.getSyncState(ctx, sourceKey)
 		accounts := s.pluginExtAccounts(ctx, entry)
+		cookieCount, publicCount := 0, 0
+		for _, account := range accounts {
+			switch account.Kind {
+			case "public":
+				publicCount++
+			default:
+				cookieCount++
+			}
+		}
 		out = append(out, FavoriteSourceStatus{
-			Source:         sourceKey,
-			PluginID:       entry.PluginID,
-			SourceID:       entry.Desc.ID,
-			Name:           entry.Desc.Label,
-			Configured:     len(accounts) > 0,
-			Count:          counts[sourceKey],
-			LastSyncAt:     state.LastSyncAt,
-			LastError:      state.LastError,
-			SupportsPublic: entry.Desc.SupportsPublicAccounts,
-			CookieHint:     entry.Desc.CookieHint,
-			CredentialSite: entry.Desc.CredentialSite,
-			LoginSite:      entry.Desc.LoginSite,
-			CooldownUntil:  state.CooldownUntil,
-			Accounts:       accounts,
+			Source:           sourceKey,
+			PluginID:         entry.PluginID,
+			SourceID:         entry.Desc.ID,
+			Name:             entry.Desc.Label,
+			Configured:       len(accounts) > 0,
+			Count:            counts[sourceKey],
+			LastSyncAt:       state.LastSyncAt,
+			LastError:        state.LastError,
+			SupportsPublic:   entry.Desc.SupportsPublicAccounts,
+			CookieCount:      cookieCount,
+			PublicCount:      publicCount,
+			CookieHint:       entry.Desc.CookieHint,
+			CredentialSite:   entry.Desc.CredentialSite,
+			LoginSite:        entry.Desc.LoginSite,
+			CredentialInputs: entry.Desc.CredentialInputs,
+			CooldownUntil:    state.CooldownUntil,
+			Accounts:         accounts,
 		})
 	}
 	return out
@@ -124,9 +136,9 @@ func (s *favoriteService) pluginExtAccounts(ctx context.Context, entry plugin.Fa
 // pluginAccountPull 一次账号拉取的落库结果（保留条目、截断标记、按范围拆分的保留条目）。
 type pluginAccountPull struct {
 	accountKey string
-	keep        []string
-	truncated   bool
-	scopeKeep   map[string][]string
+	keep       []string
+	truncated  bool
+	scopeKeep  map[string][]string
 }
 
 // syncPluginSource 同步一个插件来源：按账号（凭证库 / 公开主页）分页拉全量 → 入库 → 写账号关联 → 清理本次未返回的旧条目。

@@ -105,6 +105,22 @@ func (s *favoriteService) UpdateSiteCredentialAccountFields(ctx context.Context,
 	return s.creds.UpdateAccountFields(ctx, site, strings.TrimSpace(accountID), values)
 }
 
+// SaveCredentialFields 按通用凭证字段表保存/更新一个站点账号（新保存的账号设为默认）。
+// 过滤掉空白字段后若没有任何非空字段，等价退出该站点账号（清空账号与共享 cookie）。
+// source 可空，用于标注账号来源插件。
+func (s *favoriteService) SaveCredentialFields(ctx context.Context, site, label, source string, fields map[string]string) (FavoriteCookieAccount, error) {
+	if s.creds == nil {
+		return FavoriteCookieAccount{}, fmt.Errorf("设置存储不可用")
+	}
+	clean := normalizeCredentialFields(fields)
+	if len(clean) == 0 {
+		if err := s.creds.ClearAccounts(ctx, site); err != nil {
+			return FavoriteCookieAccount{}, err
+		}
+		return FavoriteCookieAccount{}, nil
+	}
+	return s.creds.SaveAccountFields(ctx, site, strings.TrimSpace(label), source, clean, true)
+}
 
 // WithSiteProfileResolver 接上昵称/头像补全（收藏侧测试/启动装配入口，实际补全在凭证层）。
 func (s *favoriteService) WithSiteProfileResolver(resolver SiteProfileResolver) *favoriteService {
