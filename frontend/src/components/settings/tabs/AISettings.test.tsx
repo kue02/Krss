@@ -3,6 +3,7 @@ import { render, cleanup, fireEvent, waitFor, screen, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { AISettings } from "./AISettings";
+import { getDirtySettings } from "@/stores/settings-dirty-store";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -1266,5 +1267,135 @@ describe("AISettings 推荐场景与生效提供商提示", () => {
       expect(screen.getByText("ai_settings.translate_channels_empty_free")).toBeTruthy(),
     );
   });
+
+  it("关闭设置时：仅展开的空草稿不会阻断行为区改动落库", async () => {
+    const initial = {
+      provider: "openai",
+      apiKey: "",
+      baseUrl: "",
+      model: "gpt-4o-mini",
+      requestOptions: {},
+      summaryLanguage: "zh-CN",
+      translateChannel: "google",
+      translateChannels: ["google"],
+      fallbackToModel: true,
+      useProxy: false,
+      autoTranslate: false,
+      autoSummary: false,
+      qualityRescoreOnFullText: true,
+      rateLimit: 0,
+      providers: [],
+      activeProviderId: "",
+    };
+    getAISettings.mockResolvedValueOnce(initial as never);
+    updateAISettings.mockImplementation(
+      async (p) => ({ ...initial, ...p }) as never,
+    );
+    renderSettings();
+    await waitFor(() => screen.getByText("ai_settings.providers"));
+
+    // 展开新建面板但一个字没填、也没有模型
+    fireEvent.click(
+      screen.getByRole("button", { name: "ai_settings.add_provider" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-editor-panel")).toBeTruthy(),
+    );
+    await gotoBehavior();
+    const toggle = rowWithLabel("ai_settings.auto_translate").querySelector(
+      '[role="switch"]',
+    )!;
+    fireEvent.click(toggle);
+
+    const entry = getDirtySettings().find(
+      (e) => e.label === "settings.dirty_label_ai",
+    );
+    expect(entry?.save).toBeTruthy();
+    await entry!.save!();
+
+    await waitFor(() => expect(updateAISettings).toHaveBeenCalledTimes(1));
+    const payload = updateAISettings.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(payload.autoTranslate).toBe(true);
+    expect(payload.providers).toEqual([]);
+    expect(screen.queryByText("ai_settings.model_required")).toBeNull();
+  });
+
+  it("关闭设置时：行内编辑草稿与行为改动同时落库，不互相覆盖", async () => {
+    const initial = {
+      provider: "openai",
+      apiKey: "sk-a",
+      baseUrl: "https://api.openai.com/v1",
+      model: "gpt-4o-mini",
+      requestOptions: {},
+      summaryLanguage: "zh-CN",
+      translateChannel: "google",
+      translateChannels: ["google"],
+      fallbackToModel: true,
+      useProxy: false,
+      autoTranslate: false,
+      autoSummary: false,
+      qualityRescoreOnFullText: true,
+      rateLimit: 0,
+      activeProviderId: "p1",
+      providers: [
+        {
+          id: "p1",
+          provider: "openai",
+          name: "主力",
+          apiKey: "sk-a",
+          baseUrl: "https://api.openai.com/v1",
+          model: "gpt-4o-mini",
+          models: ["gpt-4o-mini"],
+        },
+      ],
+    };
+    getAISettings.mockResolvedValueOnce(initial as never);
+    updateAISettings.mockImplementation(
+      async (p) => ({ ...initial, ...p }) as never,
+    );
+    renderSettings();
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-item-p1")).toBeTruthy(),
+    );
+
+    fireEvent.click(
+      within(screen.getByTestId("provider-item-p1")).getByRole("button", {
+        name: "actions.edit",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-editor-panel")).toBeTruthy(),
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText("ai_settings.provider_name_placeholder"),
+      { target: { value: "主力改" } },
+    );
+
+    // 编辑未保存时切到行为区改开关，再关闭设置（走 dirty store 的 save）
+    await gotoBehavior();
+    const toggle = rowWithLabel("ai_settings.auto_translate").querySelector(
+      '[role="switch"]',
+    )!;
+    fireEvent.click(toggle);
+
+    const entry = getDirtySettings().find(
+      (e) => e.label === "settings.dirty_label_ai",
+    );
+    expect(entry?.save).toBeTruthy();
+    await entry!.save!();
+
+    await waitFor(() =>
+      expect(updateAISettings.mock.calls.length).toBeGreaterThanOrEqual(2),
+    );
+    const last = updateAISettings.mock.calls.at(-1)?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(last.autoTranslate).toBe(true);
+    const lastProviders = last.providers as Array<Record<string, unknown>>;
+    expect(lastProviders[0]?.name).toBe("主力改");
+    expect((lastProviders[0]?.models as string[])?.[0]).toBe("gpt-4o-mini");
+  });
+
 
 });

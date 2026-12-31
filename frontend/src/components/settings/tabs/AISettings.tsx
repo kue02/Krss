@@ -968,12 +968,20 @@ export function AISettings() {
     }
   };
 
-  const handleSaveDraft = async () => {
-    if (!draft) return;
+  /**
+   * 保存当前行内草稿；成功时返回落库后的提供商列表与当前使用 id，
+   * 供 flushPending 在「草稿 + 行为区同时有改动」时接着保存行为区，
+   * 避免用旧闭包里的 realProviders 把刚保存的提供商覆盖掉。
+   */
+  const handleSaveDraft = async (): Promise<{
+    providers: AIProviderConfig[];
+    activeId: string;
+  } | null> => {
+    if (!draft) return null;
     const ro = parseRequestOptions(draft.requestOptionsText);
     if (!ro.ok) {
       setError(t("ai_settings.request_options_invalid"));
-      return;
+      return null;
     }
     const isNew = draft.id === null;
     const id = draft.id ?? `provider-${Date.now()}`;
@@ -983,7 +991,7 @@ export function AISettings() {
     if (models.length === 0 || !models[0]?.trim()) {
       setError(t("ai_settings.model_required"));
       setProviderStep("models");
-      return;
+      return null;
     }
     const entry: AIProviderConfig = {
       id,
@@ -1007,7 +1015,7 @@ export function AISettings() {
       activeProviderId,
     );
     const saved = await persistProviders(list, nextActive);
-    if (!saved) return;
+    if (!saved) return null;
     setSuccessMessage(t("ai_settings.settings_saved"));
     setDraft(null);
     setDraftBaseline(null);
@@ -1015,6 +1023,7 @@ export function AISettings() {
     setProbeChoices(null);
     setProbeError(null);
     setNewModelInput("");
+    return { providers: list, activeId: nextActive };
   };
 
   const handleDeleteProvider = async (id: string) => {
@@ -1095,12 +1104,18 @@ export function AISettings() {
     behaviorSnapshot !== null &&
     behaviorSnapshot !== behaviorBaselineRef.current;
   const flushPending = async () => {
-    if (draft) {
-      await handleSaveDraft();
-      return;
+    // 只有草稿真的有改动才保存；只是展开了行内编辑区（草稿 pristine，甚至还没模型）
+    // 不应该在关闭设置时被强行保存/报错，更不能吃掉行为区待落库的改动。
+    let providersForFlush = realProviders;
+    let activeForFlush = activeProviderId;
+    if (draft && providerDirty) {
+      const savedDraft = await handleSaveDraft();
+      if (!savedDraft) return;
+      providersForFlush = savedDraft.providers;
+      activeForFlush = savedDraft.activeId;
     }
     if (behaviorDirty) {
-      await persistProviders(realProviders, activeProviderId);
+      await persistProviders(providersForFlush, activeForFlush);
     }
   };
   useSettingsDirty(
