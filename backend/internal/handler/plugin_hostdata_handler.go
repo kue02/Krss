@@ -32,6 +32,7 @@ type pluginHostDataService interface {
 	PluginHostEntryIDs(ctx context.Context, pluginID string, q plugin.HostEntryIDsQuery) ([]string, error)
 	PluginHostSemanticSearch(ctx context.Context, pluginID string, q plugin.HostSemanticSearchQuery) (plugin.HostSemanticSearchResponse, error)
 	PluginHostSimilar(ctx context.Context, pluginID string, q plugin.HostSimilarQuery) (plugin.HostSimilarResponse, error)
+	PluginHostEmbeddingStatus(ctx context.Context, pluginID string) (plugin.HostEmbeddingStatus, error)
 }
 
 func (h *PluginHandler) hostDataService(c echo.Context) (pluginHostDataService, bool) {
@@ -278,6 +279,21 @@ func (h *PluginHandler) PluginHostSemanticSearch(c echo.Context) error {
 	}
 	if resp.Hits == nil {
 		resp.Hits = []plugin.HostSemanticHit{}
+	}
+	return c.JSON(http.StatusOK, resp)
+}
+
+// PluginHostEmbeddingStatus 语义检索索引状态（entries:read；只读）。
+//
+//	GET /api/plugins/:id/host/embedding-status
+func (h *PluginHandler) PluginHostEmbeddingStatus(c echo.Context) error {
+	svc, ok := h.hostDataService(c)
+	if !ok {
+		return nil
+	}
+	resp, err := svc.PluginHostEmbeddingStatus(c.Request().Context(), strings.TrimSpace(c.Param("id")))
+	if err != nil {
+		return h.writeHostDataError(c, err)
 	}
 	return c.JSON(http.StatusOK, resp)
 }

@@ -469,9 +469,9 @@ func (s *mcpOutboundService) Tools(ctx context.Context) []MCPToolDescriptor {
 		{
 			Name:         "search_semantic",
 			Title:        "语义搜索条目",
-			Description:  "按意思（向量相似度）检索库里的条目，适合找「讲过某话题但没用这些词」的内容。语义索引未配置 / 不可用时自动回退关键词并标记 fallback=true。",
+			Description:  "按意思（向量相似度）检索库里的条目，适合找「讲过某话题但没用这些词」的内容。语义索引未配置 / 不可用时自动回退关键词并标记 fallback=keyword；结果条目带 score（0–1 相似度）。",
 			InputSchema:  toolSchema(`{"type":"object","properties":{"query":{"type":"string","description":"想找的内容（自然语言）"},"limit":{"type":"integer","description":"条数，默认 20，上限 100"},"days":{"type":"integer","description":"只看最近 N 天（可省略 = 不限）"},"feedId":{"type":"string","description":"限定订阅 id（可省略）"}},"required":["query"],"additionalProperties":false}`),
-			OutputSchema: toolSchema(`{"type":"object","properties":{"query":{"type":"string"},"mode":{"type":"string"},"fallback":{"type":"boolean"},"reason":{"type":"string"},"count":{"type":"integer"},"entries":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"feedId":{"type":"string"},"title":{"type":"string"},"url":{"type":"string"},"publishedAt":{"type":"string"},"summary":{"type":"string"},"similarity":{"type":"number"}}}}},"required":["entries"]}`),
+			OutputSchema: toolSchema(`{"type":"object","properties":{"query":{"type":"string"},"mode":{"type":"string"},"fallback":{"type":"string"},"reason":{"type":"string"},"count":{"type":"integer"},"entries":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"feedId":{"type":"string"},"title":{"type":"string"},"url":{"type":"string"},"publishedAt":{"type":"string"},"summary":{"type":"string"},"score":{"type":"number"}}}}},"required":["entries"]}`),
 			Annotations:  readOnly,
 		},
 		{
@@ -726,7 +726,7 @@ func (s *mcpOutboundService) listEntries(ctx context.Context, args map[string]an
 	return map[string]any{"count": len(entries), "entries": entrySummaries(entries)}, nil
 }
 
-// callSearchSemantic MCP search_semantic：语义检索优先，任何不可用 / 失败都回退关键词并标 fallback=true。
+// callSearchSemantic MCP search_semantic：语义检索优先，任何不可用 / 失败都回退关键词并标 fallback=keyword。
 func (s *mcpOutboundService) callSearchSemantic(ctx context.Context, args map[string]any) (mcp.CallToolResult, error) {
 	query, _ := args["query"].(string)
 	query = strings.TrimSpace(query)
@@ -774,23 +774,29 @@ func (s *mcpOutboundService) callSearchSemantic(ctx context.Context, args map[st
 				}
 				entries = append(entries, hit.Entry)
 				item := entrySummary(hit.Entry)
-				item["similarity"] = math.Round(hit.Score*1000) / 1000
+				score := math.Round(hit.Score*1000) / 1000
+				// 设计 §3.5 契约为 score；similarity 保留为兼容别名（与 /api/entries/search 同名）。
+				item["score"] = score
+				item["similarity"] = score
 				items = append(items, item)
 			}
 			payload := map[string]any{
-				"query":    query,
-				"mode":     "semantic",
-				"fallback": false,
-				"count":    len(entries),
-				"entries":  items,
+				"query":   query,
+				"mode":    "semantic",
+				"count":   len(entries),
+				"entries": items,
 			}
 			return structuredResult(payload, fmt.Sprintf("语义搜索 %q 命中 %d 条", query, len(entries)))
 		}
-		fallbackReason = err.Error()
+		fallbackReason = EmbeddingErrorReason(err)
+		if fallbackReason == "" {
+			fallbackReason = "unavailable"
+		}
 	} else {
-		fallbackReason = "语义检索服务未启用"
+		fallbackReason = "not_configured"
 	}
-	entries, err := s.entries.Search(ctx, query, limit)
+	// 多取一些候选，抵消 feedId / days 过滤造成的损耗后再截断到 limit。
+	entries, err := s.entries.Search(ctx, query, limit+50)
 	if err != nil {
 		return mcp.CallToolResult{}, err
 	}
@@ -803,11 +809,14 @@ func (s *mcpOutboundService) callSearchSemantic(ctx context.Context, args map[st
 			continue
 		}
 		filtered = append(filtered, entry)
+		if len(filtered) >= limit {
+			break
+		}
 	}
 	payload := map[string]any{
 		"query":    query,
 		"mode":     "keyword",
-		"fallback": true,
+		"fallback": "keyword",
 		"reason":   fallbackReason,
 		"count":    len(filtered),
 		"entries":  entrySummaries(filtered),

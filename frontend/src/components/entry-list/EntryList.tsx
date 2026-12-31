@@ -225,6 +225,7 @@ export function EntryList(props: EntryListProps) {
         contentType={props.contentType}
         isMobile={props.isMobile}
         unreadOnly={props.unreadOnly}
+        renderInlineContent={props.renderInlineContent}
       />
     );
   }

@@ -69,6 +69,19 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
   const semanticUsable = isEmbeddingUsable(embeddingStatus.data);
   /** 语义索引是否已配置但还没就绪（给禁用提示区分「未配置」和「索引为空/需重建」） */
   const semanticConfigured = Boolean(embeddingStatus.data?.configured);
+  /** 状态接口本身失败（网络 / 后端不可用）时不能误报成「未配置」 */
+  const semanticStatusFailed =
+    embeddingStatus.isError && !embeddingStatus.data;
+  const semanticUnavailableText = semanticStatusFailed
+    ? t("search.semantic_status_failed")
+    : semanticConfigured
+      ? t("search.semantic_not_ready")
+      : t("search.semantic_unconfigured");
+  const semanticUnavailableHint = semanticStatusFailed
+    ? t("search.semantic_status_failed")
+    : semanticConfigured
+      ? t("search.semantic_not_ready")
+      : t("search.semantic_unconfigured_hint");
 
   /**
    * 条目结果只带 feedId，而用户搜到一条要能一眼看出「这是哪个订阅的」。
@@ -418,9 +431,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
             <div className="ml-auto flex items-center gap-2 pl-2">
               {!semanticUsable ? (
                 <span className="hidden text-[11px] text-muted-foreground sm:inline">
-                  {semanticConfigured
-                    ? t("search.semantic_not_ready")
-                    : t("search.semantic_unconfigured")}
+                  {semanticUnavailableText}
                 </span>
               ) : null}
               <div
@@ -442,13 +453,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                       type="button"
                       aria-pressed={active}
                       disabled={disabled}
-                      title={
-                        disabled
-                          ? semanticConfigured
-                            ? t("search.semantic_not_ready")
-                            : t("search.semantic_unconfigured_hint")
-                          : undefined
-                      }
+                      title={disabled ? semanticUnavailableHint : undefined}
                       onClick={() => {
                         setMode(value);
                         setSelectedIndex(-1);
@@ -473,6 +478,11 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                 })}
               </div>
             </div>
+            {isMobile && !semanticUsable ? (
+              <div className="w-full pt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                {semanticUnavailableHint}
+              </div>
+            ) : null}
           </div>
         ) : null}
 

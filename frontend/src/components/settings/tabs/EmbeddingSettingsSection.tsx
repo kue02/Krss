@@ -29,6 +29,18 @@ interface EmbeddingSettingsSectionProps {
 const inputClass =
   "h-9 w-full min-w-0 rounded-lg border border-border bg-background px-3 text-sm tabular-nums focus:border-primary focus:outline-none";
 
+function clampInt(raw: string, minValue: number, maxValue: number): number {
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed)) return minValue;
+  return Math.min(maxValue, Math.max(minValue, parsed));
+}
+
+function clampFloat(raw: string, minValue: number, maxValue: number): number {
+  const parsed = Number.parseFloat(raw);
+  if (!Number.isFinite(parsed)) return minValue;
+  return Math.min(maxValue, Math.max(minValue, parsed));
+}
+
 /**
  * 「语义检索」折叠区（issue #23）：
  * 状态卡（模型 / 维度 / 已向量化 / 待处理 / 失败 / 最近错误）+ 重建索引 / 补全最近 N 天，
@@ -317,12 +329,12 @@ export function EmbeddingSettingsSection({
                 type="number"
                 aria-label={t("ai_settings.embedding_scope_days")}
                 value={settings.embeddingScopeDays ?? 90}
-                min={1}
+                min={0}
                 max={36500}
                 onChange={(e) =>
                   onChange(
                     "embeddingScopeDays",
-                    Number.parseInt(e.target.value, 10) || 0,
+                    clampInt(e.target.value, 0, 36500),
                   )
                 }
                 className={cn(inputClass, "w-24 shrink-0")}
@@ -342,7 +354,7 @@ export function EmbeddingSettingsSection({
                 onChange={(e) =>
                   onChange(
                     "embeddingMaxEntries",
-                    Number.parseInt(e.target.value, 10) || 0,
+                    clampInt(e.target.value, 100, 200000),
                   )
                 }
                 className={cn(inputClass, "w-28 shrink-0")}
@@ -361,7 +373,7 @@ export function EmbeddingSettingsSection({
                 onChange={(e) =>
                   onChange(
                     "embeddingBatchSize",
-                    Number.parseInt(e.target.value, 10) || 0,
+                    clampInt(e.target.value, 1, 64),
                   )
                 }
                 className={cn(inputClass, "w-24 shrink-0")}
@@ -378,13 +390,12 @@ export function EmbeddingSettingsSection({
                 min={0}
                 max={1}
                 step={0.05}
-                onChange={(e) => {
-                  const parsed = Number.parseFloat(e.target.value);
+                onChange={(e) =>
                   onChange(
                     "embeddingMinSimilarity",
-                    Number.isFinite(parsed) ? parsed : 0,
-                  );
-                }}
+                    clampFloat(e.target.value, 0, 1),
+                  )
+                }
                 className={cn(inputClass, "w-24 shrink-0")}
               />
             </SettingRow>
@@ -422,7 +433,7 @@ export function EmbeddingSettingsSection({
                     onChange={(e) =>
                       onChange(
                         "embeddingTextChars",
-                        Number.parseInt(e.target.value, 10) || 0,
+                        clampInt(e.target.value, 200, 8000),
                       )
                     }
                     className={cn(inputClass, "w-24 shrink-0")}

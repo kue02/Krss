@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { Fragment, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Inbox, RotateCcw, Radar } from "lucide-react";
 import { useFeeds } from "@/hooks/useFeeds";
@@ -7,6 +7,7 @@ import { FeedAvatar } from "@/components/ui/feed-avatar";
 import { formatRelativeTime } from "@/lib/date-utils";
 import { cn } from "@/lib/utils";
 import { useSimilarViewStore } from "@/stores/similar-view-store";
+import type { ReactNode, RefObject } from "react";
 import type { Entry, ListViewType } from "@/types/api";
 import type { SelectionType } from "@/hooks/useSelection";
 
@@ -17,6 +18,11 @@ interface SimilarEntriesPaneProps {
   contentType: ListViewType;
   isMobile?: boolean;
   unreadOnly: boolean;
+  /** 合列（内嵌正文）布局：点开相似结果后在该行后渲染正文，与普通列表行为一致。 */
+  renderInlineContent?: (
+    scrollRef: RefObject<HTMLDivElement | null>,
+    options: { headerStickyTop: string; paneAtTop: boolean },
+  ) => ReactNode;
 }
 
 /**
@@ -31,8 +37,10 @@ export function SimilarEntriesPane({
   contentType,
   isMobile,
   unreadOnly,
+  renderInlineContent,
 }: SimilarEntriesPaneProps) {
   const { t } = useTranslation();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const { data: feeds } = useFeeds();
   const { mutate: markAsRead } = useMarkAsRead();
   const anchor = useSimilarViewStore((state) => state.anchor);
@@ -135,7 +143,7 @@ export function SimilarEntriesPane({
           </p>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
           <div className="flex flex-col gap-0.5">
             {entries.map((entry) => {
               const selected = selectedEntryId === entry.id;
@@ -145,59 +153,68 @@ export function SimilarEntriesPane({
                   ? Math.max(0, Math.min(1, entry.similarity))
                   : null;
               return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  onClick={() => openEntry(entry)}
-                  data-entry-id={entry.id}
-                  className={cn(
-                    "group flex w-full flex-col gap-1 rounded-xl px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-                    isMobile && "min-h-11",
-                    selected ? "bg-item-hover" : "hover:bg-item-hover/60",
-                  )}
-                >
-                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <FeedAvatar
-                      iconPath={feed?.iconPath}
-                      size={18}
-                      rounded="circle"
-                    />
-                    <span className="min-w-0 truncate">{feed?.title ?? ""}</span>
-                    {entry.publishedAt ? (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="shrink-0">
-                          {formatRelativeTime(entry.publishedAt, t)}
-                        </span>
-                      </>
-                    ) : null}
-                    {similarity !== null ? (
-                      <span
-                        className="ml-auto shrink-0 rounded-full bg-secondary/70 px-2 py-0.5 text-[11px] font-medium tabular-nums text-foreground/80"
-                        title={t("similar_view.similarity_title")}
-                      >
-                        {t("similar_view.similarity", {
-                          percent: Math.round(similarity * 100),
-                        })}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div
+                <Fragment key={entry.id}>
+                  <button
+                    type="button"
+                    onClick={() => openEntry(entry)}
+                    data-entry-id={entry.id}
                     className={cn(
-                      "line-clamp-2 text-sm leading-snug",
-                      entry.read
-                        ? "text-muted-foreground"
-                        : "font-semibold text-foreground",
+                      "group flex w-full flex-col gap-1 rounded-xl px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                      isMobile && "min-h-11",
+                      selected ? "bg-item-hover" : "hover:bg-item-hover/60",
                     )}
                   >
-                    {entry.title?.trim() || entry.url || entry.id}
-                  </div>
-                  {entry.snippet ? (
-                    <div className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                      {entry.snippet}
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <FeedAvatar
+                        iconPath={feed?.iconPath}
+                        size={18}
+                        rounded="circle"
+                      />
+                      <span className="min-w-0 truncate">{feed?.title ?? ""}</span>
+                      {entry.publishedAt ? (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="shrink-0">
+                            {formatRelativeTime(entry.publishedAt, t)}
+                          </span>
+                        </>
+                      ) : null}
+                      {similarity !== null ? (
+                        <span
+                          className="ml-auto shrink-0 rounded-full bg-secondary/70 px-2 py-0.5 text-[11px] font-medium tabular-nums text-foreground/80"
+                          title={t("similar_view.similarity_title")}
+                        >
+                          {t("similar_view.similarity", {
+                            percent: Math.round(similarity * 100),
+                          })}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div
+                      className={cn(
+                        "line-clamp-2 text-sm leading-snug",
+                        entry.read
+                          ? "text-muted-foreground"
+                          : "font-semibold text-foreground",
+                      )}
+                    >
+                      {entry.title?.trim() || entry.url || entry.id}
+                    </div>
+                    {entry.snippet ? (
+                      <div className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                        {entry.snippet}
+                      </div>
+                    ) : null}
+                  </button>
+                  {selected && renderInlineContent ? (
+                    <div data-testid="inline-article-pane" className="w-full bg-card">
+                      {renderInlineContent(scrollRef, {
+                        headerStickyTop: "top-0",
+                        paneAtTop: false,
+                      })}
                     </div>
                   ) : null}
-                </button>
+                </Fragment>
               );
             })}
           </div>

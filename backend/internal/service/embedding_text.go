@@ -11,18 +11,23 @@ import (
 
 // 语义检索（issue #23）的「条目 → 嵌入文本」构造与内容哈希。
 //
-// 文本组成：标题 + 正文（优先阅读模式正文，没有就用 feed 正文）纯文本。
+// 文本组成：标题 + 摘要（有 AI 摘要时）+ 正文（优先阅读模式正文，没有就用 feed 正文）纯文本。
 // 超长按「头 + 中 + 尾」等分采样到 maxRunes（默认 3000）：避免只截头丢掉结论段
 // （借鉴 Horizon 的 head-middle-tail 采样）。空正文只嵌入标题。
 //
-// 内容哈希 = sha256(嵌入文本)：标题 / 正文变化（刷新更新、抓全文成功）后哈希变化才重算。
+// 内容哈希 = sha256(嵌入文本)：标题 / 摘要 / 正文变化（刷新更新、抓全文成功、生成摘要）后哈希变化才重算。
 
 // DefaultEmbeddingTextChars 默认单条嵌入文本的最大 rune 数。
 // 3000 runes 约 1–2k tokens，足够标题 + 摘要 + 正文要点，远低于主流 embedding 模型 8k 上限。
 const DefaultEmbeddingTextChars = 3000
 
-// BuildEmbeddingText 把条目拼成用于向量化的纯文本。
+// BuildEmbeddingText 把条目拼成用于向量化的纯文本（无摘要版本，保留给既有调用与测试）。
 func BuildEmbeddingText(entry model.Entry, maxRunes int) string {
+	return BuildEmbeddingTextWithSummary(entry, "", maxRunes)
+}
+
+// BuildEmbeddingTextWithSummary 把条目（标题 + AI 摘要 + 正文）拼成用于向量化的纯文本。
+func BuildEmbeddingTextWithSummary(entry model.Entry, summary string, maxRunes int) string {
 	if maxRunes <= 0 {
 		maxRunes = DefaultEmbeddingTextChars
 	}
@@ -44,6 +49,14 @@ func BuildEmbeddingText(entry model.Entry, maxRunes int) string {
 		}
 	}
 
+	summary = strings.TrimSpace(textutil.PlainText(summary))
+	if summary != "" {
+		if body != "" {
+			body = summary + "\n" + body
+		} else {
+			body = summary
+		}
+	}
 	if title == "" && body == "" {
 		return ""
 	}

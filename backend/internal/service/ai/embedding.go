@@ -9,7 +9,9 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // EmbeddingConfig 调一次 OpenAI 兼容 /embeddings 端点所需的配置。
@@ -128,7 +130,11 @@ func Embed(ctx context.Context, cfg EmbeddingConfig, inputs []string) (Embedding
 		return EmbeddingResult{}, fmt.Errorf("read embedding response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return EmbeddingResult{}, &EmbeddingHTTPError{StatusCode: resp.StatusCode, Body: summarizeEmbeddingErrorBody(raw)}
+		return EmbeddingResult{}, &EmbeddingHTTPError{
+			StatusCode: resp.StatusCode,
+			Body:       summarizeEmbeddingErrorBody(raw),
+			RetryAfter: parseEmbeddingRetryAfter(resp.Header.Get("Retry-After"), time.Now()),
+		}
 	}
 
 	var parsed embeddingResponse
@@ -180,6 +186,34 @@ func Embed(ctx context.Context, cfg EmbeddingConfig, inputs []string) (Embedding
 type EmbeddingHTTPError struct {
 	StatusCode int
 	Body       string
+	// RetryAfter 上游 Retry-After（秒或 HTTP 日期）换算的冷却时间；未提供 / 非法为 0，上限 60 秒。
+	RetryAfter time.Duration
+}
+
+// parseEmbeddingRetryAfter 解析 Retry-After：支持秒数与 HTTP 日期，封顶 60 秒（设计 §8）。
+func parseEmbeddingRetryAfter(raw string, now time.Time) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	var d time.Duration
+	if secs, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if secs <= 0 {
+			return 0
+		}
+		d = time.Duration(secs) * time.Second
+	} else if at, err := http.ParseTime(raw); err == nil {
+		d = at.Sub(now)
+	} else {
+		return 0
+	}
+	if d <= 0 {
+		return 0
+	}
+	if d > 60*time.Second {
+		d = 60 * time.Second
+	}
+	return d
 }
 
 func (e *EmbeddingHTTPError) Error() string {

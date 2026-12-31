@@ -1034,7 +1034,7 @@
     "embedding_action_failed": "操作失败",
     "embedding_privacy_note": "语义检索会把条目标题与正文摘要（截断后）发给所选的 embedding 服务商；使用本机 Ollama 等本地服务则内容不出本机。",
     "embedding_scope_days": "索引范围（天）",
-    "embedding_scope_days_hint": "只向量化最近 N 天发布的条目",
+    "embedding_scope_days_hint": "只向量化最近 N 天发布的条目（0 = 不限，星标条目始终保留）",
     "embedding_max_entries": "条目上限",
     "embedding_max_entries_hint": "最多向量化的条目数，达到上限停止回填",
     "embedding_batch_size": "每批条数",
@@ -2612,6 +2612,7 @@
     "semantic_unconfigured": "语义检索未配置",
     "semantic_not_ready": "语义索引未就绪",
     "semantic_unconfigured_hint": "先在「设置 → AI → 分场景模型 → 语义检索 · 向量化」选择 embedding 模型",
+    "semantic_status_failed": "语义检索状态读取失败",
     "semantic_degraded": "语义检索暂不可用，已回退关键词结果：{{reason}}",
     "semantic_degraded_unknown": "未知原因",
     "semantic_active": "语义排序",
@@ -3298,6 +3299,9 @@
     "empty_title": "没有找到足够相似的文章",
     "empty_hint": "可以换一篇再试，或等索引补全后再找",
     "similarity": "{{percent}}% 相似",
-    "similarity_title": "语义相似度（余弦相似度）"
+    "similarity_title": "语义相似度（余弦相似度）",
+    "find_similar_failed": "找相似失败",
+    "error_unavailable": "语义检索暂不可用，请稍后再试",
+    "error_not_found": "找不到这篇条目"
   }
 }

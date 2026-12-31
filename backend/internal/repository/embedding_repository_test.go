@@ -209,3 +209,63 @@ func TestEmbeddingRepository_FailedSkippedCountsAndLists(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, rec)
 }
+
+func TestEmbeddingRepository_ScopeStarredAndStaleCleanup(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := repository.NewEmbeddingRepository(db)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	feed := testutil.SeedFeed(t, db, model.Feed{Title: "Scope Feed", URL: "https://scope.example/feed"})
+	old := now.AddDate(0, 0, -120)
+	recent := now.Add(-time.Hour)
+	eOld := seedEmbeddingEntry(t, db, feed, "https://scope.example/old", "旧文章", &old)
+	eOldStarred := seedEmbeddingEntry(t, db, feed, "https://scope.example/old-starred", "星标旧文章", &old)
+	eRecent := seedEmbeddingEntry(t, db, feed, "https://scope.example/recent", "新文章", &recent)
+	_, err := db.ExecContext(ctx, `UPDATE entries SET starred = 1 WHERE id = ?`, eOldStarred)
+	require.NoError(t, err)
+
+	// 范围 = 时间窗内 或 starred：普通老条目不进范围，星标老条目保留。
+	scope, err := repo.ListScopeEntryIDs(ctx, now.AddDate(0, 0, -90), 10)
+	require.NoError(t, err)
+	require.NotContains(t, scope, eOld)
+	require.Contains(t, scope, eOldStarred)
+	require.Contains(t, scope, eRecent)
+
+	missing, err := repo.ListMissingEntryIDs(ctx, "m1", now.AddDate(0, 0, -90), 10)
+	require.NoError(t, err)
+	require.NotContains(t, missing, eOld)
+	require.Contains(t, missing, eOldStarred)
+
+	require.NoError(t, repo.CreateVecTable(ctx, 2))
+	for _, id := range []int64{eOld, eOldStarred, eRecent} {
+		require.NoError(t, repo.SaveVector(ctx, repository.EmbeddingRecord{EntryID: id, Model: "m1", Dim: 2, ContentHash: "h", Status: "ok"}, []float32{1, 0}, feed, old.Unix()))
+	}
+	// 普通老条目在范围外 → 应清理；星标老条目豁免；新条目正常。
+	stale, err := repo.ListStaleVectorEntryIDs(ctx, now.AddDate(0, 0, -90))
+	require.NoError(t, err)
+	require.Contains(t, stale, eOld)
+	require.NotContains(t, stale, eOldStarred)
+	require.NotContains(t, stale, eRecent)
+
+	// 星标取消后即出范围；硬删条目后留下孤儿向量也应被识别。
+	_, err = db.ExecContext(ctx, `UPDATE entries SET starred = 0 WHERE id = ?`, eOldStarred)
+	require.NoError(t, err)
+	stale, err = repo.ListStaleVectorEntryIDs(ctx, now.AddDate(0, 0, -90))
+	require.NoError(t, err)
+	require.Contains(t, stale, eOldStarred)
+
+	// 已 ok 条目轮转核对列表（从 afterID 之后升序取）。
+	verified, err := repo.ListVerifiedEntryIDs(ctx, "m1", 0, 10)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []int64{eOld, eOldStarred, eRecent}, verified)
+	verified, err = repo.ListVerifiedEntryIDs(ctx, "m1", verified[0], 10)
+	require.NoError(t, err)
+	require.Len(t, verified, 2)
+
+	_, err = db.ExecContext(ctx, `DELETE FROM entries WHERE id = ?`, eRecent)
+	require.NoError(t, err)
+	stale, err = repo.ListStaleVectorEntryIDs(ctx, time.Time{})
+	require.NoError(t, err)
+	require.Contains(t, stale, eRecent)
+}

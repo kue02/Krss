@@ -248,6 +248,15 @@ func (h *Host) HostSemanticSearch(ctx context.Context, q plugin.HostSemanticSear
 	return out, nil
 }
 
+// HostEmbeddingStatus 读取宿主语义检索索引状态（需 entries:read；只读）。
+func (h *Host) HostEmbeddingStatus(ctx context.Context) (plugin.HostEmbeddingStatus, error) {
+	var out plugin.HostEmbeddingStatus
+	if err := h.hostDataGET(ctx, "embedding-status", nil, &out); err != nil {
+		return plugin.HostEmbeddingStatus{}, err
+	}
+	return out, nil
+}
+
 // HostSimilarEntries 找与某条相似的条目（需 entries:read）。
 func (h *Host) HostSimilarEntries(ctx context.Context, q plugin.HostSimilarQuery) (plugin.HostSimilarResponse, error) {
 	query := url.Values{}

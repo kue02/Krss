@@ -275,6 +275,10 @@ type summaryRepoStub struct {
 	lastSummary   string
 }
 
+func (s *summaryRepoStub) LatestSummary(context.Context, int64) (string, error) {
+	return "", nil
+}
+
 func (s *summaryRepoStub) Get(ctx context.Context, entryID int64, isReadability bool, language string) (*model.AISummary, error) {
 	if s.getErr != nil {
 		return nil, s.getErr

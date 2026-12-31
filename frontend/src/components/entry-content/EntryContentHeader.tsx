@@ -417,6 +417,7 @@ export function EntryContentHeader({
               disabled={isFindingSimilar}
               onClick={() => {
                 if (isFindingSimilar) return;
+                setMoreOpen(false);
                 onFindSimilar();
               }}
             />

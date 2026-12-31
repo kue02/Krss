@@ -150,10 +150,16 @@ func embeddingUnavailable(reason, message string) error {
 }
 
 // EmbeddingServiceDeps 语义检索服务依赖。
+// EmbeddingSummarySource 取条目最近一条 AI 摘要正文（可选依赖；未装配时嵌入文本只含标题+正文）。
+type EmbeddingSummarySource interface {
+	LatestSummary(ctx context.Context, entryID int64) (string, error)
+}
+
 type EmbeddingServiceDeps struct {
 	Repo          repository.EmbeddingRepository
 	Entries       repository.EntryRepository
 	Settings      repository.SettingsRepository
+	Summaries     EmbeddingSummarySource
 	HTTPClientFor func(ctx context.Context, baseURL string) *http.Client
 	SweepInterval time.Duration
 	// DisableSweep 关掉定时兜底扫描（仅保留显式 Enqueue / Backfill 入队）；单测用，生产不传。
@@ -204,14 +210,16 @@ type embeddingBackend struct {
 }
 
 type embeddingQueryCacheEntry struct {
-	vector    []float32
-	expiresAt time.Time
+	vector     []float32
+	expiresAt  time.Time
+	accessedAt time.Time
 }
 
 type embeddingService struct {
 	repo           repository.EmbeddingRepository
 	entries        repository.EntryRepository
 	settings       repository.SettingsRepository
+	summaries      EmbeddingSummarySource
 	httpClientFor  func(ctx context.Context, baseURL string) *http.Client
 	sweepInterval  time.Duration
 	disableSweep   bool
@@ -233,6 +241,8 @@ type embeddingService struct {
 	lastErrorAt time.Time
 	staleReason string
 	queryCache  map[string]embeddingQueryCacheEntry
+	// sweepCheckCursor sweep 轮转核对已 ok 条目内容哈希的游标（防止异常路径漏掉变更）。
+	sweepCheckCursor int64
 
 	wake    chan struct{}
 	cancel  context.CancelFunc
@@ -262,6 +272,7 @@ func NewEmbeddingService(deps EmbeddingServiceDeps) EmbeddingService {
 		repo:           deps.Repo,
 		entries:        deps.Entries,
 		settings:       deps.Settings,
+		summaries:      deps.Summaries,
 		httpClientFor:  deps.HTTPClientFor,
 		sweepInterval:  sweep,
 		disableSweep:   deps.DisableSweep,
@@ -274,6 +285,18 @@ func NewEmbeddingService(deps EmbeddingServiceDeps) EmbeddingService {
 		queryCache:     make(map[string]embeddingQueryCacheEntry),
 		wake:           make(chan struct{}, 1),
 	}
+}
+
+// summaryText 取条目最近一条 AI 摘要正文；未装配摘要源或读取失败时返回空串（fail-open，不影响主文本）。
+func (s *embeddingService) summaryText(ctx context.Context, entryID int64) string {
+	if s.summaries == nil {
+		return ""
+	}
+	text, err := s.summaries.LatestSummary(ctx, entryID)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(text)
 }
 
 // ---- 设置读取 ----
@@ -832,6 +855,16 @@ func (s *embeddingService) sweep(ctx context.Context) {
 	if _, stale, err := s.staleReasonFor(ctx, settings, backend); err != nil || stale != "" {
 		return
 	}
+	since := scopeSince(settings.scopeDays, s.now())
+	// 清理孤儿 / 出范围 / 已静音的向量：硬删条目、scope 收紧、取消星标后不在索引里留旧向量。
+	if staleIDs, staleErr := s.repo.ListStaleVectorEntryIDs(ctx, since); staleErr == nil {
+		for _, id := range staleIDs {
+			_ = s.repo.DeleteVector(ctx, id)
+			s.clearRetry(id)
+		}
+	}
+	modelKey := s.modelKey(settings, backend)
+	s.reconcileChangedEntries(ctx, settings, modelKey)
 	counts, err := s.repo.Counts(ctx)
 	if err != nil {
 		return
@@ -841,12 +874,51 @@ func (s *embeddingService) sweep(ctx context.Context) {
 		return
 	}
 	limit := min(remaining, settings.batchSize*4)
-	since := scopeSince(settings.scopeDays, s.now())
-	ids, err := s.repo.ListMissingEntryIDs(ctx, s.modelKey(settings, backend), since, limit)
+	ids, err := s.repo.ListMissingEntryIDs(ctx, modelKey, since, limit)
 	if err != nil || len(ids) == 0 {
 		return
 	}
 	s.EnqueueEntryIDs(ids)
+}
+
+// reconcileChangedEntries sweep 兜底核对：事件钩子丢失（队列满 / 重启窗口）时，
+// 轮转检查已 ok 的条目当前文本哈希是否与索引记录一致；不一致则删旧向量并入队重算。
+func (s *embeddingService) reconcileChangedEntries(ctx context.Context, settings embeddingSettings, modelKey string) {
+	const batch = 50
+	ids, err := s.repo.ListVerifiedEntryIDs(ctx, modelKey, s.sweepCheckCursor, batch)
+	if err != nil || len(ids) == 0 {
+		s.sweepCheckCursor = 0
+		return
+	}
+	if len(ids) < batch {
+		s.sweepCheckCursor = 0
+	} else {
+		s.sweepCheckCursor = ids[len(ids)-1]
+	}
+	var changed []int64
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return
+		}
+		entry, err := s.entries.GetByID(ctx, id)
+		if err != nil {
+			continue
+		}
+		text := BuildEmbeddingTextWithSummary(entry, s.summaryText(ctx, id), settings.textChars)
+		hash := hashEmbeddingText(text)
+		rec, err := s.repo.Get(ctx, id)
+		if err != nil || rec == nil || rec.Status != "ok" || rec.Model != modelKey || rec.ContentHash == hash {
+			continue
+		}
+		if err := s.repo.DeleteVector(ctx, id); err != nil {
+			continue
+		}
+		s.clearRetry(id)
+		changed = append(changed, id)
+	}
+	if len(changed) > 0 {
+		s.EnqueueEntryIDs(changed)
+	}
 }
 
 func (s *embeddingService) takeBatch(size int) []int64 {
@@ -1021,7 +1093,7 @@ func (s *embeddingService) processBatch(ctx context.Context, settings embeddingS
 			s.clearRetry(id)
 			continue
 		}
-		text := BuildEmbeddingText(entry, settings.textChars)
+		text := BuildEmbeddingTextWithSummary(entry, s.summaryText(ctx, id), settings.textChars)
 		hash := hashEmbeddingText(text)
 		force := s.takeForce(id)
 		rec, err := s.repo.Get(ctx, id)
@@ -1178,6 +1250,11 @@ func (s *embeddingService) handleBatchFailure(ctx context.Context, modelKey stri
 			continue
 		}
 		delay := s.retryDelays[attempt-1]
+		// 上游给了 Retry-After 时至少等它要求的冷却（封顶 60 秒），不与固定退避取小。
+		var httpErr *ai.EmbeddingHTTPError
+		if errors.As(err, &httpErr) && httpErr.RetryAfter > delay {
+			delay = httpErr.RetryAfter
+		}
 		// 退避后强制重试（记录可能已因同 hash 被跳过）。
 		entryID := id
 		time.AfterFunc(delay, func() {
@@ -1368,6 +1445,8 @@ func (s *embeddingService) queryVector(ctx context.Context, settings embeddingSe
 	now := s.now()
 	s.mu.Lock()
 	if entry, ok := s.queryCache[cacheKey]; ok && entry.expiresAt.After(now) {
+		entry.accessedAt = now
+		s.queryCache[cacheKey] = entry
 		s.mu.Unlock()
 		return entry.vector, nil
 	}
@@ -1386,13 +1465,24 @@ func (s *embeddingService) queryVector(ctx context.Context, settings embeddingSe
 			}
 		}
 		if len(s.queryCache) >= embeddingQueryCacheSize {
-			for key := range s.queryCache {
-				delete(s.queryCache, key)
-				break
+			var oldestKey string
+			var oldest time.Time
+			for key, entry := range s.queryCache {
+				if oldestKey == "" || entry.accessedAt.Before(oldest) {
+					oldestKey = key
+					oldest = entry.accessedAt
+				}
+			}
+			if oldestKey != "" {
+				delete(s.queryCache, oldestKey)
 			}
 		}
 	}
-	s.queryCache[cacheKey] = embeddingQueryCacheEntry{vector: vector, expiresAt: now.Add(embeddingQueryCacheTTL)}
+	s.queryCache[cacheKey] = embeddingQueryCacheEntry{
+		vector:     vector,
+		expiresAt:  now.Add(embeddingQueryCacheTTL),
+		accessedAt: now,
+	}
 	s.mu.Unlock()
 	return vector, nil
 }
@@ -1522,7 +1612,7 @@ func (s *embeddingService) Similar(ctx context.Context, entryID int64, limit int
 		return SemanticSearchResult{}, embeddingUnavailable("search_failed", err.Error())
 	}
 	if len(vec) == 0 {
-		text := BuildEmbeddingText(entry, settings.textChars)
+		text := BuildEmbeddingTextWithSummary(entry, s.summaryText(ctx, entryID), settings.textChars)
 		if strings.TrimSpace(text) == "" {
 			return SemanticSearchResult{}, embeddingUnavailable("empty_text", "这条内容没有可向量化的文字")
 		}

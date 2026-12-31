@@ -69,6 +69,10 @@ func (f *fakeHostDataAPI) PluginHostSimilar(_ context.Context, pluginID string, 
 	f.gotPluginID = pluginID
 	return plugin.HostSimilarResponse{}, nil
 }
+func (f *fakeHostDataAPI) PluginHostEmbeddingStatus(_ context.Context, pluginID string) (plugin.HostEmbeddingStatus, error) {
+	f.gotPluginID = pluginID
+	return plugin.HostEmbeddingStatus{}, nil
+}
 
 func newHostDataHTTP(fake *fakeHostDataAPI) *echo.Echo {
 	e := echo.New()
@@ -269,4 +273,15 @@ func TestPluginHostDataHandler_ErrorMapping(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPluginHostDataHandler_EmbeddingStatusRoute(t *testing.T) {
+	fake := &fakeHostDataAPI{}
+	e := newHostDataHTTP(fake)
+	req := httptest.NewRequest(http.MethodGet, "/api/plugins/p1/host/embedding-status", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "p1", fake.gotPluginID)
+	require.Contains(t, rec.Body.String(), `"configured":false`)
 }

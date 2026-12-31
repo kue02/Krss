@@ -106,7 +106,7 @@ type HostEntriesResponse struct {
 }
 
 // HostSemanticSearchQuery 语义搜索参数（需 entries:read）。
-// 宿主优先走向量语义检索；未配置 / 不可用时自动回退关键词并标记 Fallback=true。
+// 宿主优先走向量语义检索；未配置 / 不可用时自动回退关键词并标记 Fallback="keyword"。
 type HostSemanticSearchQuery struct {
 	Query       string `json:"query"`
 	Limit       int    `json:"limit,omitempty"`
@@ -117,16 +117,17 @@ type HostSemanticSearchQuery struct {
 }
 
 // HostSemanticHit 语义命中：条目摘要 + 相似度（1 - cosine 距离，0–1，越大越像；关键词回退时为 0）。
+// JSON 字段名为 score（与设计 §3.5 / MCP search_semantic 契约一致）。
 type HostSemanticHit struct {
 	Entry      HostEntry `json:"entry"`
-	Similarity float64   `json:"similarity,omitempty"`
+	Similarity float64   `json:"score,omitempty"`
 }
 
 // HostSemanticSearchResponse 语义搜索结果。
 type HostSemanticSearchResponse struct {
 	Query          string            `json:"query"`
 	Mode           string            `json:"mode"` // semantic | keyword
-	Fallback       bool              `json:"fallback"`
+	Fallback       string            `json:"fallback,omitempty"` // 空=语义正常；"keyword"=已回退关键词
 	FallbackReason string            `json:"fallbackReason,omitempty"`
 	Total          int               `json:"total"`
 	Hits           []HostSemanticHit `json:"hits"`
@@ -142,6 +143,28 @@ type HostSimilarQuery struct {
 type HostSimilarResponse struct {
 	EntryID string            `json:"entryId"`
 	Hits    []HostSemanticHit `json:"hits"`
+}
+
+// HostEmbeddingStatus 宿主语义检索索引状态（entries:read；只读，不含重建 / 回填写操作）。
+// 插件调用 HostSemanticSearch / HostSimilarEntries 前可先看 Configured / Ready，避免无谓调用；
+// 未配置或未就绪时语义搜索会自动回退关键词，找相似会返回「语义检索不可用」。
+type HostEmbeddingStatus struct {
+	Configured   bool   `json:"configured"`
+	Ready        bool   `json:"ready"`
+	Source       string `json:"source,omitempty"`       // ai | plugin
+	ProviderName string `json:"providerName,omitempty"` // 所选 provider 显示名
+	Model        string `json:"model,omitempty"`
+	Dim          int    `json:"dim"`
+	Embedded     int    `json:"embedded"`
+	Failed       int    `json:"failed"`
+	Pending      int    `json:"pending"`
+	LimitReached bool   `json:"limitReached"`
+	NeedsRebuild bool   `json:"needsRebuild"`
+	Running      bool   `json:"running"`
+	ScopeDays    int    `json:"scopeDays"`
+	MaxEntries   int    `json:"maxEntries"`
+	Reason       string `json:"reason,omitempty"`  // 不可用原因码：not_configured / invalid_config / stale / empty ...
+	Message      string `json:"message,omitempty"` // 人类可读说明
 }
 
 // HostStats 宿主未读 / 星标统计（entries:read）。

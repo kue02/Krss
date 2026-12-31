@@ -90,6 +90,7 @@
 | `remote.access` | 提供远程访问（把 Krss 通过隧道 / 组网开放到外网或 Tailnet；按能力 key 派发 `/remote-access`，见 [protocol.md](protocol.md)）。 |
 | `theme.write` | 写入主题（应用 VS Code 配色，按能力 key 派发）；删除主题库条目也以此为门。 |
 | `summary.generate` | 充当摘要生成通道：宿主把标题 / 正文交给插件取回一段摘要（`summary` Provider 类别）。 |
+| `embedding.generate` | 充当文本向量化通道：宿主把待向量化文本交给插件取回 embedding 向量（`embedding` Provider 类别；语义检索未单独指定模型时回退使用）。 |
 | `quality.judge` | 充当质量打分通道：宿主把标题 / 正文交给插件取回分值判定（`quality` Provider 类别）。 |
 | `classify.tag` | 充当条目分类通道：宿主把条目交给插件取回标签 / 分类（`classify` Provider 类别）。 |
 | `asr.transcribe` | 充当音频转写通道：宿主把音频地址交给插件取回转写文本（`asr` Provider 类别）。 |

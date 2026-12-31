@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -761,7 +762,7 @@ func (s *pluginService) hostSemanticHits(ctx context.Context, deps *PluginHostDa
 		if !entry.UpdatedAt.IsZero() {
 			item.UpdatedAt = entry.UpdatedAt.UTC().Format(time.RFC3339)
 		}
-		out = append(out, plugin.HostSemanticHit{Entry: item, Similarity: hit.Score})
+		out = append(out, plugin.HostSemanticHit{Entry: item, Similarity: math.Round(hit.Score*1000) / 1000})
 	}
 	return out
 }
@@ -814,14 +815,16 @@ func (s *pluginService) PluginHostSemanticSearch(ctx context.Context, pluginID s
 			return plugin.HostSemanticSearchResponse{
 				Query:    query,
 				Mode:     "semantic",
-				Fallback: false,
 				Total:    result.Total,
 				Hits:     s.hostSemanticHits(ctx, deps, result.Hits),
 			}, nil
 		}
-		fallbackReason = searchErr.Error()
+		fallbackReason = EmbeddingErrorReason(searchErr)
+		if fallbackReason == "" {
+			fallbackReason = "unavailable"
+		}
 	} else {
-		fallbackReason = "语义检索服务未启用"
+		fallbackReason = "not_configured"
 	}
 
 	// 回退关键词：用 EntryService.Search（与阅读器搜索同口径），再按 feedId / 已读星标过滤。
@@ -855,10 +858,48 @@ func (s *pluginService) PluginHostSemanticSearch(ctx context.Context, pluginID s
 	return plugin.HostSemanticSearchResponse{
 		Query:          query,
 		Mode:           "keyword",
-		Fallback:       true,
+		Fallback:       "keyword",
 		FallbackReason: fallbackReason,
 		Total:          total,
 		Hits:           s.hostSemanticHits(ctx, deps, filtered),
+	}, nil
+}
+
+// PluginHostEmbeddingStatus 语义检索索引状态（entries:read；只读，不暴露 rebuild/backfill 写操作）。
+func (s *pluginService) PluginHostEmbeddingStatus(ctx context.Context, pluginID string) (plugin.HostEmbeddingStatus, error) {
+	if _, _, err := s.hostPermission(ctx, pluginID, permEntriesRead); err != nil {
+		return plugin.HostEmbeddingStatus{}, err
+	}
+	deps, err := s.hostDataDeps()
+	if err != nil {
+		return plugin.HostEmbeddingStatus{}, err
+	}
+	if deps.Embedding == nil {
+		return plugin.HostEmbeddingStatus{
+			Configured: false,
+			Ready:      false,
+			Reason:     "not_configured",
+			Message:    "语义检索服务未启用",
+		}, nil
+	}
+	st := deps.Embedding.Status(ctx)
+	return plugin.HostEmbeddingStatus{
+		Configured:   st.Configured,
+		Ready:        st.Ready,
+		Source:       st.Source,
+		ProviderName: st.ProviderName,
+		Model:        st.Model,
+		Dim:          st.Dim,
+		Embedded:     st.Embedded,
+		Failed:       st.Failed,
+		Pending:      st.Pending,
+		LimitReached: st.LimitReached,
+		NeedsRebuild: st.NeedsRebuild,
+		Running:      st.Running,
+		ScopeDays:    st.ScopeDays,
+		MaxEntries:   st.MaxEntries,
+		Reason:       st.Reason,
+		Message:      st.Message,
 	}, nil
 }
 

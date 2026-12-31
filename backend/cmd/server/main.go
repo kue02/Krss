@@ -197,6 +197,7 @@ func main() {
 		Repo:          embeddingRepo,
 		Entries:       entryRepo,
 		Settings:      settingsRepo,
+		Summaries:     aiSummaryRepo,
 		HTTPClientFor: embeddingHTTPClientFor,
 	})
 	// 条目正文 / 摘要变化后重算向量（readability_service / ai_service 里的钩子）。

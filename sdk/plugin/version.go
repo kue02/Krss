@@ -34,4 +34,9 @@ package plugin
 //     插件提供评论数据、宿主内置评论区统一渲染。
 //   旧插件 / 旧宿主不声明相应能力则完全不受影响，全部向后兼容新增。
 // 上一发布 tag：sdk/v0.1.6。
+//
+// 未发布（开发中，随下一版本一并发布，当前常量先保持 0.1.7）：
+//   - embedding 语义检索：embedding.generate 权限词与 ProviderKindEmbedding（EmbeddingRequest / EmbeddingResponse）；
+//   - 宿主只读数据新增 HostSemanticSearch / HostSimilarEntries / HostEmbeddingStatus
+//     与 HostSemanticSearchResponse / HostSimilarResponse / HostEmbeddingStatus 类型（均需 entries:read）。
 const SDKVersion = "0.1.7"

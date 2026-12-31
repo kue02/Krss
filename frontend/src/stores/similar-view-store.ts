@@ -45,12 +45,22 @@ export const useSimilarViewStore = create<SimilarViewState>((set, get) => ({
       return true;
     } catch (err) {
       set({ loading: false });
-      const message =
-        err instanceof ApiError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : "找相似失败";
+      // 失败路径才加载 i18n：避免把 i18n 初始化链带进仅测列表的组件测试模块图。
+      const { default: i18n } = await import("@/i18n");
+      let message = i18n.t("similar_view.find_similar_failed");
+      if (err instanceof ApiError) {
+        if (err.code === "not_found") {
+          message = i18n.t("similar_view.error_not_found");
+        } else if (
+          err.code === "not_configured" ||
+          err.code === "stale" ||
+          err.code === "empty" ||
+          err.code === "unavailable" ||
+          err.status >= 500
+        ) {
+          message = i18n.t("similar_view.error_unavailable");
+        }
+      }
       showToast(message);
       return false;
     }

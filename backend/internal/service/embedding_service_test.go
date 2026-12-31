@@ -431,6 +431,12 @@ func TestEmbeddingText_BuildAndTruncate(t *testing.T) {
 	readable := "阅读模式完整正文"
 	e2 := model.Entry{Title: &title, Content: &shortFeed, ReadableContent: &readable}
 	require.Contains(t, service.BuildEmbeddingText(e2, 300), "阅读模式完整正文")
+
+	// AI 摘要参与嵌入文本（摘要变化 → 哈希变化 → 重新向量化）。
+	withSummary := service.BuildEmbeddingTextWithSummary(e2, "这是一段 AI 摘要", 300)
+	require.Contains(t, withSummary, "这是一段 AI 摘要")
+	require.Contains(t, withSummary, "阅读模式完整正文")
+	require.NotEqual(t, service.BuildEmbeddingText(e2, 300), withSummary)
 }
 
 // fakePluginEmbeddingInvoker 模拟选中 embedding 类型插件 Provider 的派发器。
@@ -570,4 +576,54 @@ func TestEmbeddingService_NotConfiguredAndScopeRespected(t *testing.T) {
 	st = fx.waitEmbedded(t, 4)
 	require.Equal(t, 4, st.Embedded)
 	require.False(t, st.LimitReached)
+}
+
+func TestEmbeddingService_ScopeDaysExcludesOldButKeepsStarred(t *testing.T) {
+	server := newFakeEmbeddingServer(t)
+	fx := newEmbeddingFixture(t, nil, func(context.Context, string) *http.Client { return server.server.Client() })
+	ctx := context.Background()
+	fx.start(t)
+	fx.configureAI(t, server, "fake-embed")
+	require.NoError(t, fx.settings.SetMany(ctx, map[string]string{"ai.embedding_scope_days": "1"}))
+
+	old := time.Now().UTC().AddDate(0, 0, -30)
+	title := "很久以前的文章"
+	urlStr := "https://e.example/old"
+	content := "旧内容"
+	sum := sha256.Sum256([]byte(urlStr))
+	hash := hex.EncodeToString(sum[:])
+	require.NoError(t, fx.entries.CreateOrUpdate(ctx, model.Entry{FeedID: fx.feed1, Title: &title, URL: &urlStr, Content: &content, Hash: hash, PublishedAt: &old}))
+	ids, err := fx.entries.GetIDsByHashes(ctx, fx.feed1, []string{hash})
+	require.NoError(t, err)
+	oldID := ids[hash]
+	require.NotZero(t, oldID)
+
+	title2 := "很久以前但星标的文章"
+	url2 := "https://e.example/old-starred"
+	sum2 := sha256.Sum256([]byte(url2))
+	hash2 := hex.EncodeToString(sum2[:])
+	require.NoError(t, fx.entries.CreateOrUpdate(ctx, model.Entry{FeedID: fx.feed1, Title: &title2, URL: &url2, Content: &content, Hash: hash2, PublishedAt: &old}))
+	ids2, err := fx.entries.GetIDsByHashes(ctx, fx.feed1, []string{hash2})
+	require.NoError(t, err)
+	oldStarredID := ids2[hash2]
+	require.NotZero(t, oldStarredID)
+	_, err = fx.db.ExecContext(ctx, `UPDATE entries SET starred = 1 WHERE id = ?`, oldStarredID)
+	require.NoError(t, err)
+
+	// 范围 1 天：4 条近期 + 1 条星标老条目 = 5 条；普通老条目不在范围内。
+	queued, err := fx.svc.Backfill(ctx, 0, false)
+	require.NoError(t, err)
+	require.Equal(t, 5, queued)
+	st := fx.waitEmbedded(t, 5)
+	require.Equal(t, 5, st.Embedded)
+	require.Equal(t, 0, st.Pending)
+
+	// 老的非星标条目没有向量；星标老条目已向量化。
+	rec, err := fx.repo.Get(ctx, oldID)
+	require.NoError(t, err)
+	require.Nil(t, rec)
+	rec, err = fx.repo.Get(ctx, oldStarredID)
+	require.NoError(t, err)
+	require.NotNil(t, rec)
+	require.Equal(t, "ok", rec.Status)
 }

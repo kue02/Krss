@@ -78,12 +78,14 @@ type EmbeddingRepository interface {
 	// ListMissingEntryIDs 还没有 embedding 记录（或指定模型下记录缺失）的条目，按发布时间倒序；
 	// since 为零值时不限时间；muted 条目跳过；只取未达 maxEntries 的部分（由 limit 控制）。
 	ListMissingEntryIDs(ctx context.Context, model string, since time.Time, limit int) ([]int64, error)
-	// ListScopeEntryIDs 可向量化范围内的全部条目 id（重建 / 补全用）。
+	// ListScopeEntryIDs 可向量化范围内的全部条目 id（重建 / 补全用；范围内 = 未静音且（时间窗内或 starred））。
 	ListScopeEntryIDs(ctx context.Context, since time.Time, limit int) ([]int64, error)
-	// DeleteAllVectors 清空 entry_embeddings 并删 vec_entries（重建用；表由调用方重建）。
+	// ListStaleVectorEntryIDs 已超出范围 / 已静音 / 条目已删除的向量记录 id（sweep 清理孤儿向量用）。
+	ListStaleVectorEntryIDs(ctx context.Context, since time.Time) ([]int64, error)
+	// ListVerifiedEntryIDs 当前模型下已 ok 的条目 id（按 id 升序、从 afterID 之后取，供 sweep 轮转核对内容哈希）。
+	ListVerifiedEntryIDs(ctx context.Context, model string, afterID int64, limit int) ([]int64, error)
+	// DeleteAllVectors 清空 entry_embeddings 元数据（重建用；vec_entries 由调用方 Drop / 重建）。
 	DeleteAllVectors(ctx context.Context) error
-	// DeleteStaleModel 清理 model 与当前模型不一致的元数据行（向量表重建后旧向量已不存在）。
-	DeleteStaleModel(ctx context.Context, model string) error
 }
 
 type embeddingRepository struct {
@@ -389,7 +391,8 @@ func (r *embeddingRepository) ListMissingEntryIDs(ctx context.Context, model str
 		WHERE e.muted = 0 AND (ee.entry_id IS NULL OR ee.model <> ?)`
 	args := []interface{}{model}
 	if !since.IsZero() {
-		query += ` AND COALESCE(e.published_at, e.created_at) >= ?`
+		// 范围 = 时间窗内 或 starred（设计 §3.4：starred 老条目永不被时间窗淘汰）。
+		query += ` AND (COALESCE(e.published_at, e.created_at) >= ? OR e.starred = 1)`
 		args = append(args, formatTime(since))
 	}
 	query += ` ORDER BY COALESCE(e.published_at, e.created_at) DESC, e.id DESC LIMIT ?`
@@ -404,12 +407,37 @@ func (r *embeddingRepository) ListScopeEntryIDs(ctx context.Context, since time.
 	query := `SELECT e.id FROM entries e WHERE e.muted = 0`
 	var args []interface{}
 	if !since.IsZero() {
-		query += ` AND COALESCE(e.published_at, e.created_at) >= ?`
+		query += ` AND (COALESCE(e.published_at, e.created_at) >= ? OR e.starred = 1)`
 		args = append(args, formatTime(since))
 	}
 	query += ` ORDER BY COALESCE(e.published_at, e.created_at) DESC, e.id DESC LIMIT ?`
 	args = append(args, limit)
 	return r.queryIDs(ctx, query, args...)
+}
+
+func (r *embeddingRepository) ListStaleVectorEntryIDs(ctx context.Context, since time.Time) ([]int64, error) {
+	query := `SELECT ee.entry_id FROM entry_embeddings ee
+		LEFT JOIN entries e ON e.id = ee.entry_id
+		WHERE e.id IS NULL OR e.muted = 1`
+	var args []interface{}
+	if !since.IsZero() {
+		query += ` OR (COALESCE(e.published_at, e.created_at) < ? AND e.starred = 0)`
+		args = append(args, formatTime(since))
+	}
+	query += ` ORDER BY ee.entry_id`
+	return r.queryIDs(ctx, query, args...)
+}
+
+func (r *embeddingRepository) ListVerifiedEntryIDs(ctx context.Context, model string, afterID int64, limit int) ([]int64, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	return r.queryIDs(ctx,
+		`SELECT ee.entry_id FROM entry_embeddings ee
+		 JOIN entries e ON e.id = ee.entry_id
+		 WHERE ee.status = 'ok' AND ee.model = ? AND e.muted = 0 AND ee.entry_id > ?
+		 ORDER BY ee.entry_id ASC LIMIT ?`,
+		model, afterID, limit)
 }
 
 func (r *embeddingRepository) queryIDs(ctx context.Context, query string, args ...interface{}) ([]int64, error) {
@@ -436,9 +464,3 @@ func (r *embeddingRepository) DeleteAllVectors(ctx context.Context) error {
 	return nil
 }
 
-func (r *embeddingRepository) DeleteStaleModel(ctx context.Context, model string) error {
-	if _, err := r.db.ExecContext(ctx, `DELETE FROM entry_embeddings WHERE model <> ?`, model); err != nil {
-		return fmt.Errorf("delete stale model embeddings: %w", err)
-	}
-	return nil
-}

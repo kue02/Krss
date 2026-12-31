@@ -27,6 +27,19 @@ func TestHostHostData_UsesPluginTokenAndQuery(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(plugin.HostFiltersResponse{Filters: []plugin.HostFilter{{ID: "3", Name: "Smart", Kind: "view", Enabled: true}}})
 		case "/api/plugins/share-links/host/entries":
 			_ = json.NewEncoder(w).Encode(plugin.HostEntriesResponse{Entries: []plugin.HostEntry{{ID: "4", FeedID: "1", Title: "Entry"}}})
+		case "/api/plugins/share-links/host/semantic-search":
+			_ = json.NewEncoder(w).Encode(plugin.HostSemanticSearchResponse{
+				Query: "猫", Mode: "semantic", Total: 1,
+				Hits: []plugin.HostSemanticHit{{Entry: plugin.HostEntry{ID: "4", Title: "猫咪"}, Similarity: 0.87}},
+			})
+		case "/api/plugins/share-links/host/entries/4/similar":
+			_ = json.NewEncoder(w).Encode(plugin.HostSimilarResponse{
+				EntryID: "4", Hits: []plugin.HostSemanticHit{{Entry: plugin.HostEntry{ID: "5"}, Similarity: 0.66}},
+			})
+		case "/api/plugins/share-links/host/embedding-status":
+			_ = json.NewEncoder(w).Encode(plugin.HostEmbeddingStatus{
+				Configured: true, Ready: true, Source: "ai", Model: "fake-embed", Dim: 4, Embedded: 12, Pending: 0,
+			})
 		default:
 			http.NotFound(w, r)
 		}
@@ -63,6 +76,31 @@ func TestHostHostData_UsesPluginTokenAndQuery(t *testing.T) {
 	require.Equal(t, "Entry", entries[0].Title)
 	require.Equal(t, "/api/plugins/share-links/host/entries", lastPath)
 	require.Equal(t, "feedIds=1%2C2&filterId=3&folderId=2&limit=20&view=article", lastQuery)
+
+	search, err := host.HostSemanticSearch(ctx, plugin.HostSemanticSearchQuery{
+		Query: "猫", Limit: 5, Offset: 10, FeedID: "1", UnreadOnly: true, StarredOnly: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "/api/plugins/share-links/host/semantic-search", lastPath)
+	require.Equal(t, "feedId=1&limit=5&offset=10&q=%E7%8C%AB&starredOnly=true&unreadOnly=true", lastQuery)
+	require.Equal(t, "semantic", search.Mode)
+	require.Len(t, search.Hits, 1)
+	require.InDelta(t, 0.87, search.Hits[0].Similarity, 1e-9)
+
+	similar, err := host.HostSimilarEntries(ctx, plugin.HostSimilarQuery{EntryID: "4", Limit: 3})
+	require.NoError(t, err)
+	require.Equal(t, "/api/plugins/share-links/host/entries/4/similar", lastPath)
+	require.Equal(t, "limit=3", lastQuery)
+	require.Len(t, similar.Hits, 1)
+	require.Equal(t, "5", similar.Hits[0].Entry.ID)
+
+	status, err := host.HostEmbeddingStatus(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "/api/plugins/share-links/host/embedding-status", lastPath)
+	require.True(t, status.Configured)
+	require.True(t, status.Ready)
+	require.Equal(t, 12, status.Embedded)
+	require.Equal(t, 4, status.Dim)
 }
 
 func TestHostHostData_ErrorMappingAndUnavailable(t *testing.T) {
