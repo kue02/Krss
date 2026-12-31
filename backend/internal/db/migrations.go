@@ -1652,6 +1652,60 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 97: 统一推荐策略配套持久化（不新增平行规则表）。
+	//   profile_learn_runs —— 画像学习快照（长期画像 / 短期变化 / 样本与漂移报告），用于历史与回滚；
+	//   recommend_shadow_rules / recommend_shadow_hits —— 影子规则只观察不生效，达到门槛后由用户显式启用写入正式偏好；
+	//   recommend_briefings —— 轻量推荐简报缓存（每次生成覆盖最新一条）。
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS profile_learn_runs (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		ran_at     TEXT NOT NULL,
+		trigger    TEXT NOT NULL DEFAULT 'auto',
+		learned    TEXT NOT NULL DEFAULT '',
+		short_term TEXT NOT NULL DEFAULT '',
+		report     TEXT NOT NULL DEFAULT '{}',
+		created_at TEXT NOT NULL
+	)`); err != nil {
+		return fmt.Errorf("create profile_learn_runs table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_profile_learn_runs_ran_at ON profile_learn_runs(ran_at DESC, id DESC)`); err != nil {
+		return fmt.Errorf("create profile_learn_runs index: %w", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS recommend_shadow_rules (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		name       TEXT NOT NULL DEFAULT '',
+		dimension  TEXT NOT NULL,
+		value      TEXT NOT NULL,
+		effect     TEXT NOT NULL,
+		status     TEXT NOT NULL DEFAULT 'shadow',
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		UNIQUE (dimension, value, effect)
+	)`); err != nil {
+		return fmt.Errorf("create recommend_shadow_rules table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS recommend_shadow_hits (
+		rule_id    INTEGER NOT NULL,
+		entry_id   INTEGER NOT NULL,
+		created_at TEXT NOT NULL,
+		PRIMARY KEY (rule_id, entry_id),
+		FOREIGN KEY (rule_id) REFERENCES recommend_shadow_rules(id) ON DELETE CASCADE,
+		FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+	)`); err != nil {
+		return fmt.Errorf("create recommend_shadow_hits table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_recommend_shadow_hits_rule ON recommend_shadow_hits(rule_id)`); err != nil {
+		return fmt.Errorf("create recommend_shadow_hits index: %w", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS recommend_briefings (
+		id           INTEGER PRIMARY KEY AUTOINCREMENT,
+		generated_at TEXT NOT NULL,
+		content      TEXT NOT NULL DEFAULT '',
+		entry_ids    TEXT NOT NULL DEFAULT '[]',
+		profile_hash TEXT NOT NULL DEFAULT ''
+	)`); err != nil {
+		return fmt.Errorf("create recommend_briefings table: %w", err)
+	}
+
 	return nil
 }
 

@@ -154,6 +154,8 @@ type FeedFeedbackStat struct {
 	// Opened 近窗内打开过的条目数（opened_at 非空或 open_count > 0）；弱正信号，仅参与来源分，
 	// 单独出现时只给很低置信度（借鉴 Dibao：open 不单独形成强偏好）。
 	Opened int
+	// Engaged 近窗内长停留达标的条目数（与画像同阈值，按篇数而非毫秒累加）；弱正信号。
+	Engaged int
 }
 
 // FeedbackSample 画像学习用的一条阅读样本：标题 + 订阅名 + 信号来源 + 受控标签（负例附命中规则名）。
@@ -1769,8 +1771,8 @@ const (
 	feedbackTagsPerSample      = 4
 )
 
-// feedbackSampleRows 取显式正/负例（兼容旧的调用语义）。
-func (r *entryRepository) feedbackSampleRows(ctx context.Context, positive bool, limit int) ([]FeedbackSample, error) {
+// feedbackSampleRowsWindow 按 [since, until] 时间窗取显式正/负例；零值表示不限制。
+func (r *entryRepository) feedbackSampleRowsWindow(ctx context.Context, positive bool, limit int, since, until time.Time) ([]FeedbackSample, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
@@ -1780,16 +1782,25 @@ func (r *entryRepository) feedbackSampleRows(ctx context.Context, positive bool,
 		where = `(e.muted = 1 OR e.folded = 1 OR e.not_interested = 1)`
 		kindExpr = `CASE WHEN e.muted = 1 THEN 'muted' WHEN e.folded = 1 THEN 'folded' ELSE 'not_interested' END`
 	}
-	rows, err := r.db.QueryContext(ctx,
-		`SELECT e.id, e.feed_id, COALESCE(e.title, ''), f.title, COALESCE(fl.name, ''), `+kindExpr+`
+	query := `SELECT e.id, e.feed_id, COALESCE(e.title, ''), f.title, COALESCE(fl.name, ''), ` + kindExpr + `
 		   FROM entries e
 		   INNER JOIN feeds f ON e.feed_id = f.id
 		   LEFT JOIN filters fl ON fl.id = e.filter_id
-		  WHERE `+where+`
+		  WHERE ` + where
+	args := make([]interface{}, 0, limit+2)
+	if !since.IsZero() {
+		query += ` AND COALESCE(e.updated_at, e.created_at) >= ?`
+		args = append(args, formatTime(since))
+	}
+	if !until.IsZero() {
+		query += ` AND COALESCE(e.updated_at, e.created_at) <= ?`
+		args = append(args, formatTime(until))
+	}
+	query += `
 		  ORDER BY COALESCE(e.updated_at, e.created_at) DESC, e.id DESC
-		  LIMIT ?`,
-		limit,
-	)
+		  LIMIT ?`
+	args = append(args, limit)
+	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list feedback samples: %w", err)
 	}
@@ -1831,13 +1842,11 @@ func (r *entryRepository) feedbackDwellThreshold(ctx context.Context) (int64, er
 	return threshold, nil
 }
 
-// feedbackImplicitPositiveRows 取长停留正例（排除显式反馈，避免同一篇重复出样）。
-func (r *entryRepository) feedbackImplicitPositiveRows(ctx context.Context, dwellThreshold int64, limit int) ([]FeedbackSample, error) {
+func (r *entryRepository) feedbackImplicitPositiveRowsWindow(ctx context.Context, dwellThreshold int64, limit int, since, until time.Time) ([]FeedbackSample, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
-	rows, err := r.db.QueryContext(ctx,
-		`SELECT e.id, e.feed_id, COALESCE(e.title, ''), f.title, COALESCE(fl.name, ''), es.dwell_ms
+	query := `SELECT e.id, e.feed_id, COALESCE(e.title, ''), f.title, COALESCE(fl.name, ''), es.dwell_ms
 		   FROM entries e
 		   INNER JOIN entry_signals es ON es.entry_id = e.id
 		   INNER JOIN feeds f ON e.feed_id = f.id
@@ -1845,10 +1854,21 @@ func (r *entryRepository) feedbackImplicitPositiveRows(ctx context.Context, dwel
 		  WHERE es.dwell_ms >= ?
 		    AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1)
 		    AND NOT (e.muted = 1 OR e.folded = 1 OR e.not_interested = 1)
+		    AND NOT EXISTS (SELECT 1 FROM entry_tags iet INNER JOIN tags it ON it.id = iet.tag_id WHERE iet.entry_id = e.id AND it.preference = 'ignore')`
+	args := []interface{}{dwellThreshold}
+	if !since.IsZero() {
+		query += ` AND COALESCE(es.last_dwell_at, e.updated_at, e.created_at) >= ?`
+		args = append(args, formatTime(since))
+	}
+	if !until.IsZero() {
+		query += ` AND COALESCE(es.last_dwell_at, e.updated_at, e.created_at) <= ?`
+		args = append(args, formatTime(until))
+	}
+	query += `
 		  ORDER BY COALESCE(es.last_dwell_at, e.updated_at, e.created_at) DESC, es.dwell_ms DESC, e.id DESC
-		  LIMIT ?`,
-		dwellThreshold, limit,
-	)
+		  LIMIT ?`
+	args = append(args, limit)
+	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list implicit positive feedback samples: %w", err)
 	}
@@ -1866,13 +1886,11 @@ func (r *entryRepository) feedbackImplicitPositiveRows(ctx context.Context, dwel
 	return out, rows.Err()
 }
 
-// feedbackImplicitNegativeRows 取隐式负例：多次曝光且从未打开（排除显式反馈与长停留正例）。
-func (r *entryRepository) feedbackImplicitNegativeRows(ctx context.Context, dwellThreshold int64, limit int) ([]FeedbackSample, error) {
+func (r *entryRepository) feedbackImplicitNegativeRowsWindow(ctx context.Context, dwellThreshold int64, limit int, since, until time.Time) ([]FeedbackSample, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
-	rows, err := r.db.QueryContext(ctx,
-		`SELECT e.id, e.feed_id, COALESCE(e.title, ''), f.title, COALESCE(fl.name, ''), es.shown_count, es.dwell_ms
+	query := `SELECT e.id, e.feed_id, COALESCE(e.title, ''), f.title, COALESCE(fl.name, ''), es.shown_count, es.dwell_ms
 		   FROM entries e
 		   INNER JOIN entry_signals es ON es.entry_id = e.id
 		   INNER JOIN feeds f ON e.feed_id = f.id
@@ -1884,10 +1902,21 @@ func (r *entryRepository) feedbackImplicitNegativeRows(ctx context.Context, dwel
 		    AND es.dwell_ms < ?
 		    AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1)
 		    AND NOT (e.muted = 1 OR e.folded = 1 OR e.not_interested = 1)
+		    AND NOT EXISTS (SELECT 1 FROM entry_tags iet INNER JOIN tags it ON it.id = iet.tag_id WHERE iet.entry_id = e.id AND it.preference = 'ignore')`
+	args := []interface{}{dwellThreshold}
+	if !since.IsZero() {
+		query += ` AND COALESCE(es.last_shown_at, e.created_at) >= ?`
+		args = append(args, formatTime(since))
+	}
+	if !until.IsZero() {
+		query += ` AND COALESCE(es.last_shown_at, e.created_at) <= ?`
+		args = append(args, formatTime(until))
+	}
+	query += `
 		  ORDER BY es.shown_count DESC, COALESCE(es.last_shown_at, e.created_at) DESC, e.id DESC
-		  LIMIT ?`,
-		dwellThreshold, limit,
-	)
+		  LIMIT ?`
+	args = append(args, limit)
+	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list implicit negative feedback samples: %w", err)
 	}
@@ -1932,6 +1961,7 @@ func (r *entryRepository) attachFeedbackTags(ctx context.Context, samples []Feed
 		   INNER JOIN tags t ON t.id = et.tag_id
 		  WHERE et.entry_id IN (`+placeholders+`)
 		    AND t.status != 'archived'
+		    AND t.preference != 'ignore'
 		  ORDER BY et.entry_id ASC, CASE t.status WHEN 'active' THEN 0 ELSE 1 END, t.ref_count DESC, t.id ASC`,
 		ids...,
 	)
@@ -1963,14 +1993,19 @@ func (r *entryRepository) attachFeedbackTags(ctx context.Context, samples []Feed
 // ListRecentFeedbackSamples 最近的正例（星标/读完/感兴趣，不足时用长停留补齐）与负例
 // （静音/折叠/不感兴趣，不足时用多次曝光未打开补齐）；两类各自封顶，并附条目标签。
 func (r *entryRepository) ListRecentFeedbackSamples(ctx context.Context, positiveLimit, negativeLimit int) ([]FeedbackSample, error) {
+	return r.ListFeedbackSamplesBetween(ctx, positiveLimit, negativeLimit, time.Time{}, time.Time{})
+}
+
+// ListFeedbackSamplesBetween 按 [since, until] 时间窗取正负样本（零值不限制）；画像的长期/近期窗口共用这一条路径。
+func (r *entryRepository) ListFeedbackSamplesBetween(ctx context.Context, positiveLimit, negativeLimit int, since, until time.Time) ([]FeedbackSample, error) {
 	if positiveLimit <= 0 && negativeLimit <= 0 {
 		return nil, nil
 	}
-	positive, err := r.feedbackSampleRows(ctx, true, positiveLimit)
+	positive, err := r.feedbackSampleRowsWindow(ctx, true, positiveLimit, since, until)
 	if err != nil {
 		return nil, err
 	}
-	negative, err := r.feedbackSampleRows(ctx, false, negativeLimit)
+	negative, err := r.feedbackSampleRowsWindow(ctx, false, negativeLimit, since, until)
 	if err != nil {
 		return nil, err
 	}
@@ -1983,14 +2018,14 @@ func (r *entryRepository) ListRecentFeedbackSamples(ctx context.Context, positiv
 		}
 	}
 	if len(positive) < positiveLimit {
-		extra, err := r.feedbackImplicitPositiveRows(ctx, threshold, positiveLimit-len(positive))
+		extra, err := r.feedbackImplicitPositiveRowsWindow(ctx, threshold, positiveLimit-len(positive), since, until)
 		if err != nil {
 			return nil, err
 		}
 		positive = append(positive, extra...)
 	}
 	if len(negative) < negativeLimit {
-		extra, err := r.feedbackImplicitNegativeRows(ctx, threshold, negativeLimit-len(negative))
+		extra, err := r.feedbackImplicitNegativeRowsWindow(ctx, threshold, negativeLimit-len(negative), since, until)
 		if err != nil {
 			return nil, err
 		}

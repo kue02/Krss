@@ -14,6 +14,8 @@ var (
 	ErrConflict  = errors.New("conflict")
 	ErrInvalid   = errors.New("invalid")
 	ErrFeedFetch = errors.New("feed fetch failed")
+	// ErrEntryContentUnavailable 条目正文为空或明显是错误页/验证页，跳过 AI 质量 / 判定 / 标签，避免误标。
+	ErrEntryContentUnavailable = errors.New("entry content unavailable or error page")
 	// ErrUpdateCheckFailed 检查自身更新时请求 GitHub 失败（网络/限流/响应异常）—— handler 回 502。
 	ErrUpdateCheckFailed = errors.New("update check failed")
 	// ErrUpdateRateLimited GitHub 限流（匿名接口每小时 60 次）—— handler 回 429，

@@ -79,6 +79,10 @@ func main() {
 	settingsRepo := repository.NewSettingsRepository(dbConn)
 	// 推荐隐式反馈（曝光 / 停留）、受控标签库（迁移 95）。
 	recommendationRepo := repository.NewRecommendationRepository(dbConn)
+	recommendInsightRepo, _ := recommendationRepo.(repository.RecommendationInsightRepository)
+	recommendShadowRepo := repository.NewRecommendShadowRuleRepository(dbConn)
+	recommendBriefingRepo := repository.NewRecommendBriefingRepository(dbConn)
+	profileHistoryRepo := repository.NewProfileHistoryRepository(dbConn)
 	tagRepo := repository.NewTagRepository(dbConn)
 	aiSummaryRepo := repository.NewAISummaryRepository(dbConn)
 	aiTranslationRepo := repository.NewAITranslationRepository(dbConn)
@@ -228,10 +232,12 @@ func main() {
 		WithRecommendationRepository(repository.RecommendationRepository) service.RecommendService
 		WithQualityRepository(repository.EntryAIQualityRepository) service.RecommendService
 		WithTagRepository(repository.TagRepository) service.RecommendService
+		WithShadowRuleRepository(repository.RecommendShadowRuleRepository) service.RecommendService
 	}); ok {
 		configurable.WithRecommendationRepository(recommendationRepo)
 		configurable.WithQualityRepository(aiQualityRepo)
 		configurable.WithTagRepository(tagRepo)
+		configurable.WithShadowRuleRepository(recommendShadowRepo)
 	}
 	recommendationSignals := service.NewRecommendationSignalService(recommendationRepo, entryRepo)
 	entryService := service.NewEntryService(entryRepo, feedRepo, folderRepo, filterRepo).
@@ -290,9 +296,19 @@ func main() {
 	aiQualityHandler := handler.NewAIQualityHandler(aiService, aiQualityRepo, entryRepo)
 	// 推荐视图 v1 · P：行为偏好归纳器（rescore 入队前 best-effort 调一次）。
 	profileLearner := service.NewProfileLearner(settingsService, entryRepo, aiService)
+	if withHistory, ok := profileLearner.(interface {
+		WithHistoryRepository(repository.ProfileHistoryRepository) service.ProfileLearner
+	}); ok {
+		profileLearner = withHistory.WithHistoryRepository(profileHistoryRepo)
+	}
 	entryHandler.WithProfileLearner(profileLearner)
 	aiDecisionHandler := handler.NewAIDecisionHandler(settingsService, decisionRepo, decisionScorer)
 	aiDecisionHandler.SetProfileLearner(profileLearner)
+	recommendInsightService := service.NewRecommendInsights(
+		recommendService, entryRepo, feedRepo, tagService, settingsService,
+		recommendInsightRepo, recommendShadowRepo, recommendBriefingRepo, settingsService, aiService,
+	)
+	recommendInsightHandler := handler.NewRecommendInsightHandler(recommendInsightService)
 	authHandler := handler.NewAuthHandler(authService)
 	domainRateLimitHandler := handler.NewDomainRateLimitHandler(domainRateLimitService)
 	filterHandler := handler.NewFilterHandler(filterService)
@@ -526,7 +542,7 @@ func main() {
 	siteCredentialHandler := handler.NewSiteCredentialHandler(favoriteService)
 	favoriteHandler := handler.NewFavoriteHandler(favoriteService)
 
-	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, aiDecisionHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, podcastTranscriptHandler, siteCredentialHandler, favoriteHandler, authService, cfg.StaticDir, cfg.EnableSwagger, syncSourceHandler, tagHandler)
+	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, aiDecisionHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, podcastTranscriptHandler, siteCredentialHandler, favoriteHandler, authService, cfg.StaticDir, cfg.EnableSwagger, syncSourceHandler, tagHandler, recommendInsightHandler)
 	pprofServer := startPprofServer(cfg.PprofAddr)
 
 	// 定时刷新：间隔来自设置（设置 → 高级 → 拉取），每轮重新读一次 —— 改完下一轮生效，不用重启

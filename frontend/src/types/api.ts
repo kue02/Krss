@@ -411,11 +411,120 @@ export interface EntryListParams {
 export interface RecommendationPreferences {
   topicLevels: Record<string, string>;
   feedLevels: Record<string, string>;
+  /** 作者档位：规范化小写作者名 → more / less（统一策略，迁移 97 起） */
+  authorLevels?: Record<string, string>;
   dailySourceCap: number;
   explorationEnabled: boolean;
   newSourceEnabled: boolean;
   revisitEnabled: boolean;
   sessionStableMinutes: number;
+}
+
+/** 阅读画像学习报告：样本组成与标签摘要（只读，用于解释画像怎么来的）。 */
+export interface ReadingProfileSampleCounts {
+  explicitPositive: number;
+  implicitPositive: number;
+  explicitNegative: number;
+  implicitNegative: number;
+}
+
+export interface ReadingProfileTagCount {
+  name: string;
+  count: number;
+}
+
+export interface ReadingProfileReport {
+  trigger?: string;
+  sampleCounts: ReadingProfileSampleCounts;
+  recentSampleCounts: ReadingProfileSampleCounts;
+  topTags?: ReadingProfileTagCount[];
+  shortTerm?: string;
+  windowDays?: number;
+  recentWindowDays?: number;
+  generatedAt?: string;
+  customPromptApplied?: boolean;
+}
+
+/** 画像学习历史快照。 */
+export interface ReadingProfileHistoryItem {
+  id: number;
+  ranAt: string;
+  trigger: string;
+  learned: string;
+  shortTerm?: string;
+  report?: ReadingProfileReport;
+}
+
+/** 推荐规则建议（只建议不自动生效）。 */
+export interface RecommendRuleSuggestion {
+  id: string;
+  dimension: "feed" | "author" | "tag" | string;
+  value: string;
+  label: string;
+  effect: string;
+  reason: string;
+  positive: number;
+  negative: number;
+  sampleSize: number;
+}
+
+/** 影子规则（先观察命中与显式反馈一致率，达门槛才能启用）。 */
+export interface RecommendShadowRule {
+  id: number;
+  name: string;
+  dimension: "feed" | "author" | "tag" | string;
+  value: string;
+  label: string;
+  effect: string;
+  status: "shadow" | "active" | string;
+  matches: number;
+  positive: number;
+  negative: number;
+  labeled: number;
+  agreement: number;
+  ready: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/** 推荐简报（轻量缓存，只保留最新一条）。 */
+export interface RecommendBriefing {
+  available: boolean;
+  content?: string;
+  generatedAt?: string;
+  entryIds?: string[];
+  profileHash?: string;
+}
+
+export interface RecommendScoreTraceItem {
+  key: string;
+  label: string;
+  delta?: number;
+  multiplier?: number;
+}
+
+export interface RecommendReasonItem {
+  type: string;
+  label: string;
+  impact: string;
+}
+
+/** 条目推荐诊断：与列表同一套 trace 与跳过原因。 */
+export interface RecommendDiagnosis {
+  entryId: string;
+  recommended: boolean;
+  position?: number;
+  score?: number;
+  source?: number;
+  reasons?: RecommendReasonItem[];
+  trace?: RecommendScoreTraceItem[];
+  interestBucket?: string;
+  slot?: string;
+  strongNegativeOverride?: boolean;
+  skipReasons?: string[];
+  entryTitle?: string;
+  entryAuthor?: string;
+  entryTags?: string[];
 }
 
 /** Jev 受控标签库标签（candidate 满 3 条自动 active）。 */

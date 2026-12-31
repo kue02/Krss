@@ -13,6 +13,7 @@ import (
 
 	"github.com/kue02/krss/sdk/model"
 	"krss/backend/internal/repository"
+	"krss/backend/pkg/logger"
 )
 
 // 推荐视图 v1 · 候选与多样性边界（设计稿 §2.1 / §2.3）。
@@ -103,6 +104,7 @@ type RecommendReason struct {
 type RecommendResult struct {
 	Entries        []model.Entry
 	Reasons        map[int64][]RecommendReason
+	Diagnostics    map[int64]RecommendDiagnostic
 	Decided        int
 	Total          int
 	CandidateTotal int
@@ -124,6 +126,8 @@ type RecommendQuery struct {
 	FolderID   *int64
 	// Refresh 显式刷新：跳过 30 分钟会话排序快照，立即按当前信号重排（下拉刷新 / 手动刷新）。
 	Refresh bool
+	// SkipShadowObservation 诊断等只读查询不写入影子规则命中统计。
+	SkipShadowObservation bool
 }
 
 // RecommendCountResult 推荐计数结果：Total 为当前查询范围（含订阅/文件夹筛选）的条数；
@@ -175,13 +179,14 @@ type RecommendService interface {
 }
 
 type recommendService struct {
-	entries    recommendEntryRepository
-	decisions  recommendDecisionRepository
-	profiles   recommendProfileSource
-	now        func() time.Time
-	quality    recommendQualityRepository
-	tags       recommendTagRepository
-	recSignals recommendSignalRepository
+	entries     recommendEntryRepository
+	decisions   recommendDecisionRepository
+	profiles    recommendProfileSource
+	now         func() time.Time
+	quality     recommendQualityRepository
+	tags        recommendTagRepository
+	recSignals  recommendSignalRepository
+	shadowRules repository.RecommendShadowRuleRepository
 
 	cacheMu    sync.Mutex
 	orderCache map[string]recommendOrderCacheEntry
@@ -219,6 +224,14 @@ func (s *recommendService) WithRecommendationRepository(repo repository.Recommen
 	return s
 }
 
+// WithShadowRuleRepository 注入影子规则仓储（仅记录命中与显式反馈一致率，不参与打分；main 装配用）。
+func (s *recommendService) WithShadowRuleRepository(repo repository.RecommendShadowRuleRepository) RecommendService {
+	if repo != nil {
+		s.shadowRules = repo
+	}
+	return s
+}
+
 // WithQualityRepository 注入 AI 质量分仓储（质量轴参与打分）。
 func (s *recommendService) WithQualityRepository(repo repository.EntryAIQualityRepository) RecommendService {
 	if repo != nil {
@@ -242,23 +255,31 @@ func NewRecommendService(entries recommendEntryRepository, decisions recommendDe
 
 // scoredEntry 打分过程中的中间结构。
 type scoredEntry struct {
-	cand          repository.RecommendedCandidate
-	score         float64
-	source        float64
-	hasDecision   bool
-	staleDecision bool
-	basic         bool
-	decision      model.EntryAIDecision
-	quality       model.EntryAIQuality
-	qualityScored bool
-	signal        repository.EntrySignal
-	shownDecay    bool
-	dwellBoost    bool
-	slot          string
-	topicLevel    string
-	feedLevel     string
-	tagID         int64
-	tagPref       string
+	cand           repository.RecommendedCandidate
+	score          float64
+	source         float64
+	hasDecision    bool
+	staleDecision  bool
+	basic          bool
+	decision       model.EntryAIDecision
+	quality        model.EntryAIQuality
+	qualityScored  bool
+	signal         repository.EntrySignal
+	shownDecay     bool
+	dwellBoost     bool
+	slot           string
+	topicLevel     string
+	feedLevel      string
+	authorLevel    string
+	tagID          int64
+	tagPref        string
+	activeTagIDs   []int64
+	interestBucket string
+	// strongNegativeOverride：最近 30 天显式「不感兴趣」命中了同订阅/作者/标签，最终分只压低一次到 ≤0.25。
+	strongNegativeOverride bool
+	// fallbackTagBoost：冷启动（空画像/无判定）时历史正反馈标签重叠弱加成，仅这一处生效。
+	fallbackTagBoost float64
+	trace            []ScoreTraceItem
 }
 
 // recommendOrderCacheEntry 会话内排序快照：同一画像 / 范围 / 设置下 30 分钟内保持顺序稳定。
@@ -340,13 +361,16 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 	}
 
 	qualityMap := s.loadRecommendQuality(ctx, ids)
-	signalMap, dwellP75, dwellP75Enabled := s.loadRecommendSignals(ctx, ids)
+	signalMap, dwellThreshold := s.loadRecommendSignals(ctx, ids)
 	tagMap := s.loadRecommendTags(ctx, ids)
 
 	var (
-		feedCreated  map[int64]time.Time
-		topicStats   []repository.TopicActivityStat
-		dislikedCats map[string]bool
+		feedCreated   map[int64]time.Time
+		topicStats    []repository.TopicActivityStat
+		dislikedCats  map[string]bool
+		dislikeKeys   repository.DislikeOverride
+		affinity      repository.InterestAffinity
+		engagedByFeed map[int64]int
 	)
 	if s.recSignals != nil {
 		feedIDs := make([]int64, 0, len(listed))
@@ -362,6 +386,23 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 		}
 		if loaded, loadErr := s.recSignals.DislikedQualityCategories(ctx); loadErr == nil {
 			dislikedCats = loaded
+		}
+		if insight, ok := s.recSignals.(repository.RecommendationInsightRepository); ok {
+			if loaded, loadErr := insight.FeedEngagedCounts(ctx, now.Add(-recommendOriginDwellWindow), dwellThreshold); loadErr == nil {
+				engagedByFeed = loaded
+			}
+			if loaded, loadErr := insight.ExplicitNegativeKeys(ctx, now.Add(-recommendOriginDwellWindow)); loadErr == nil {
+				dislikeKeys = loaded
+			}
+			if loaded, loadErr := insight.InterestAffinity(ctx, now.Add(-recommendOriginDwellWindow)); loadErr == nil {
+				affinity = buildInterestAffinity(loaded)
+			}
+		}
+	}
+	for feedID, stat := range stats {
+		if n := engagedByFeed[feedID]; n > 0 {
+			stat.Engaged = n
+			stats[feedID] = stat
 		}
 	}
 
@@ -380,6 +421,10 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 		}
 		stat := stats[cand.Entry.FeedID]
 		source := sourceScore(stat)
+		author := ""
+		if cand.Entry.Author != nil {
+			author = strings.TrimSpace(*cand.Entry.Author)
+		}
 		base := scoredEntry{
 			cand:          cand,
 			source:        source,
@@ -393,19 +438,26 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 			base.quality = q
 			base.qualityScored = true
 		}
-		if hasDecision {
-			if level := strings.ToLower(strings.TrimSpace(prefs.TopicLevels[strings.TrimSpace(d.Topic)])); level != "" {
-				base.topicLevel = level
-			}
-		}
 		if level := strings.ToLower(strings.TrimSpace(prefs.FeedLevels[strconv.FormatInt(cand.Entry.FeedID, 10)])); level != "" {
 			base.feedLevel = level
 		}
-		if dwellP75Enabled && base.signal.DwellMs >= recommendDwellMinMs && float64(base.signal.DwellMs) >= dwellP75 {
+		if authorKey := repository.NormalizeAuthorKey(author); authorKey != "" {
+			if level := strings.ToLower(strings.TrimSpace(prefs.AuthorLevels[authorKey])); level != "" {
+				base.authorLevel = level
+			}
+		}
+		if dwellThreshold > 0 && base.signal.DwellMs >= dwellThreshold {
 			base.dwellBoost = true
 		}
 		ignored := false
+		negativeTag := false
 		for _, item := range tagMap[cand.Entry.ID] {
+			if item.Tag.Status == tagStatusActive {
+				base.activeTagIDs = append(base.activeTagIDs, item.Tag.ID)
+				if affinity.PositiveTags[item.Tag.ID] == 0 && affinity.NegativeTags[item.Tag.ID] > 0 {
+					negativeTag = true
+				}
+			}
 			if base.tagID == 0 && item.Tag.Status == tagStatusActive {
 				base.tagID = item.Tag.ID
 			}
@@ -429,6 +481,21 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 		if ignored {
 			continue
 		}
+		// 受控标签偏好优先于主题档位：命中标签偏好时不再叠加主题档位，避免同一偏好重复加减。
+		if base.tagPref == "" && hasDecision {
+			if level := strings.ToLower(strings.TrimSpace(prefs.TopicLevels[strings.TrimSpace(d.Topic)])); level != "" {
+				base.topicLevel = level
+			}
+		}
+		base.strongNegativeOverride = matchesDislikeOverride(cand.Entry.FeedID, author, base.activeTagIDs, dislikeKeys)
+		if basic || !hasDecision {
+			base.fallbackTagBoost = fallbackTagOverlap(base.activeTagIDs, affinity, base.tagPref)
+		}
+		qualityCategory := ""
+		if base.qualityScored {
+			qualityCategory = strings.TrimSpace(base.quality.Category)
+		}
+		base.interestBucket = classifyInterestBucket(base.activeTagIDs, cand.Entry.FeedID, qualityCategory, base.qualityScored, base.tagPref, affinity, negativeTag)
 		scored = append(scored, s.scoreEntryDetailed(cand.Entry, d, hasDecision, source, now, basic, base))
 	}
 
@@ -444,6 +511,9 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 	})
 
 	scored = diversifyRecommend(scored)
+	if offset == 0 && !query.SkipShadowObservation && s.shadowRules != nil {
+		s.recordShadowHits(ctx, scored, tagMap, now)
+	}
 	scored = applyRecommendSlots(scored, prefs, qualityMap, feedCreated, topicStats, dislikedCats, now)
 	scored = s.stabilizeRecommendOrder(scored, s.orderCacheKey(profileHash, query, prefs), time.Duration(prefs.SessionStableMinute)*time.Minute, now, query.Refresh)
 
@@ -458,20 +528,77 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 
 	entries := make([]model.Entry, len(page))
 	reasons := make(map[int64][]RecommendReason, len(page))
+	diagnostics := make(map[int64]RecommendDiagnostic, len(page))
 	for i, se := range page {
+		entryID := se.cand.Entry.ID
 		entries[i] = se.cand.Entry
-		reasons[se.cand.Entry.ID] = buildRecommendReasons(se, stats[se.cand.Entry.FeedID])
+		itemReasons := buildRecommendReasons(se, stats[se.cand.Entry.FeedID])
+		reasons[entryID] = itemReasons
+		diagnostics[entryID] = RecommendDiagnostic{
+			EntryID:                entryID,
+			Score:                  se.score,
+			Source:                 se.source,
+			Reasons:                itemReasons,
+			Trace:                  sanitizeScoreTrace(se.trace),
+			InterestBucket:         se.interestBucket,
+			Slot:                   se.slot,
+			StrongNegativeOverride: se.strongNegativeOverride,
+		}
 	}
 
 	return &RecommendResult{
 		Entries:        entries,
 		Reasons:        reasons,
+		Diagnostics:    diagnostics,
 		Decided:        decided,
 		Total:          total,
 		CandidateTotal: candidateTotal,
 		ProfileEmpty:   profileEmpty,
 		Basic:          basic,
 	}, nil
+}
+
+// recordShadowHits 影子规则只观察：记录本次推荐候选池中命中规则的条目（唯一键去重，显式反馈一致率由仓储汇总）。
+// 只在 offset==0 时记一次，失败仅告警不阻断推荐列表。
+func (s *recommendService) recordShadowHits(ctx context.Context, scored []scoredEntry, tagMap map[int64][]repository.EntryTag, now time.Time) {
+	rules, err := s.shadowRules.ListShadowRules(ctx)
+	if err != nil {
+		logger.Warn("recommend shadow rules list failed", "module", "service", "action", "shadow", "resource", "shadow_rule", "result", "failed", "error", err)
+		return
+	}
+	for _, rule := range rules {
+		if rule.Status != "shadow" {
+			continue
+		}
+		ids := make([]int64, 0, 32)
+		for _, se := range scored {
+			matched := false
+			switch rule.Dimension {
+			case "feed":
+				matched = strconv.FormatInt(se.cand.Entry.FeedID, 10) == rule.Value
+			case "author":
+				if se.cand.Entry.Author != nil {
+					matched = repository.NormalizeAuthorKey(*se.cand.Entry.Author) == rule.Value
+				}
+			case "tag":
+				for _, item := range tagMap[se.cand.Entry.ID] {
+					if item.Tag.Status == tagStatusActive && strconv.FormatInt(item.Tag.ID, 10) == rule.Value {
+						matched = true
+						break
+					}
+				}
+			}
+			if matched {
+				ids = append(ids, se.cand.Entry.ID)
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		if hitErr := s.shadowRules.RecordShadowHits(ctx, rule.ID, ids, now); hitErr != nil {
+			logger.Warn("recommend shadow hit record failed", "module", "service", "action", "shadow", "resource", "shadow_rule", "result", "failed", "rule_id", rule.ID, "error", hitErr)
+		}
+	}
 }
 
 // CountRecommended 返回与列表同口径的条目总数（unreadOnly=true 未读候选；false 7 天窗全部）；不打分、不 rerank。
@@ -620,10 +747,11 @@ func (s *recommendService) scoreEntry(entry model.Entry, d model.EntryAIDecision
 	return s.scoreEntryDetailed(entry, d, hasDecision, source, now, basic, scoredEntry{}).score
 }
 
-// scoreEntryDetailed 推荐完整打分：基础公式 + 质量轴 + 曝光衰减 + 停留奖励 + 主题/订阅档位。
-// 质量硬底：quality<40 或「广告且 quality<50」时最终分压到 0.35 以内（不进前列）。
+// scoreEntryDetailed 推荐完整打分（统一策略单一入口）：基础公式 + 质量轴 + 冷启动标签重叠 + 曝光衰减 + 停留奖励 +
+// 标签/主题档位 + 订阅/作者乘数 + 低质硬底 + 强负覆盖。同一偏好只在一处生效（标签偏好优先于主题档位）。
 func (s *recommendService) scoreEntryDetailed(entry model.Entry, d model.EntryAIDecision, hasDecision bool, source float64, now time.Time, basic bool, ctx scoredEntry) (out scoredEntry) {
 	out = ctx
+	out.trace = append([]ScoreTraceItem(nil), ctx.trace...)
 	ageHours := recommendAgeHours(entry, now)
 	freshness := math.Exp(-ageHours/recommendFreshnessDecayHours) * recommendFreshnessWeight
 	state := 0.0
@@ -643,25 +771,45 @@ func (s *recommendService) scoreEntryDetailed(entry model.Entry, d model.EntryAI
 		final = interest + freshness + source + state - neg
 	}
 	final = clamp01(final)
+	baseLabel := "画像判定 + 新鲜度/来源/状态"
+	if basic || !hasDecision {
+		baseLabel = "基础排序（新鲜度/来源/状态）"
+	}
+	out.trace = append(out.trace, ScoreTraceItem{Key: "base", Label: baseLabel, Delta: final})
+
+	// 无模型冷启动（空画像/无 AI 判定）：历史正反馈标签重叠弱加成；与标签档位不同轴，不重复。
+	if (basic || !hasDecision) && out.fallbackTagBoost > 0 {
+		before := final
+		final = clamp01(final + out.fallbackTagBoost)
+		out.trace = append(out.trace, ScoreTraceItem{Key: "fallback_tags", Label: "星标/已读标签重叠加权", Delta: final - before})
+	}
 
 	// 质量轴（NewsNest：个人相关与内容质量分轴，避免「想看但软文 / 标题党」霸榜）。
 	if out.qualityScored {
 		q := out.quality
+		before := final
 		final += recommendQualityWeight * float64(q.Quality) / 100
+		traceLabel := fmt.Sprintf("内容质量 %d", q.Quality)
+		traceKey := "quality"
 		if q.IsAd {
 			final -= recommendAdPenalty
+			traceLabel += "（广告降权）"
 		}
 		if q.IsClickbait {
 			final -= recommendClickbaitPenalty
+			traceLabel += "（标题党降权）"
 		}
 		final = clamp01(final)
+		out.trace = append(out.trace, ScoreTraceItem{Key: traceKey, Label: traceLabel, Delta: final - before})
 		if q.Quality < recommendQualityFloor || (q.IsAd && q.Quality < recommendLowQualityAdFloor) {
+			beforeFloor := final
 			final = math.Min(final, recommendQualityFloorScore)
+			out.trace = append(out.trace, ScoreTraceItem{Key: "quality_floor", Label: "低质硬底 ≤0.35", Delta: final - beforeFloor})
 		}
 	}
 
 	// 隐式反馈：多次展示但从未打开 → 每次 ×0.85（最多 3 次，星标 / 高质豁免）；
-	// 停留达到个人 P75 且 ≥3s → +0.5 engagement。
+	// 停留达到统一长停留阈值 → +0.5 engagement。
 	shownDecay := false
 	neverOpened := entry.OpenCount == 0 && entry.OpenedAt == nil
 	highQuality := out.qualityScored && out.quality.Quality >= recommendQualityExempt
@@ -670,47 +818,67 @@ func (s *recommendService) scoreEntryDetailed(entry model.Entry, d model.EntryAI
 		if steps > recommendShownDecayMax {
 			steps = recommendShownDecayMax
 		}
+		before := final
 		for i := 0; i < steps; i++ {
 			final *= recommendShownDecayFactor
 		}
 		shownDecay = true
+		out.trace = append(out.trace, ScoreTraceItem{Key: "shown_decay", Label: fmt.Sprintf("多次展示未打开 ×%.2f", math.Pow(recommendShownDecayFactor, float64(steps))), Multiplier: final / math.Max(before, 1e-9)})
 	}
 	out.shownDecay = shownDecay
 	if out.dwellBoost {
 		final += recommendDwellBonus
+		out.trace = append(out.trace, ScoreTraceItem{Key: "dwell_bonus", Label: "长停留阅读 +0.5", Delta: recommendDwellBonus})
 	}
 
-	// 主题档位：画像主题少看/多看 −/+0.10。标签偏好优先叠加（ignore 在候选过滤阶段剔除）。
-	switch out.topicLevel {
-	case recommendTopicLevelLess:
-		final -= recommendTopicLevelDelta
-	case recommendTopicLevelMore:
-		final += recommendTopicLevelDelta
+	// 主题档位：画像主题少看/多看 −/+0.10；命中受控标签偏好时不叠加（同一偏好只生效一次）。
+	if out.tagPref == "" {
+		switch out.topicLevel {
+		case recommendTopicLevelLess:
+			final -= recommendTopicLevelDelta
+			out.trace = append(out.trace, ScoreTraceItem{Key: "topic_level", Label: "主题少看 -0.10", Delta: -recommendTopicLevelDelta})
+		case recommendTopicLevelMore:
+			final += recommendTopicLevelDelta
+			out.trace = append(out.trace, ScoreTraceItem{Key: "topic_level", Label: "主题多看 +0.10", Delta: recommendTopicLevelDelta})
+		}
 	}
 	switch out.tagPref {
 	case tagPrefFocus:
 		final += recommendTopicLevelDelta
+		out.trace = append(out.trace, ScoreTraceItem{Key: "tag_preference", Label: "关注标签 +0.10", Delta: recommendTopicLevelDelta})
 	case tagPrefMore:
 		final += recommendTopicLevelDelta / 2
+		out.trace = append(out.trace, ScoreTraceItem{Key: "tag_preference", Label: "多看标签 +0.05", Delta: recommendTopicLevelDelta / 2})
 	case tagPrefLess:
 		final -= recommendTopicLevelDelta
+		out.trace = append(out.trace, ScoreTraceItem{Key: "tag_preference", Label: "少看标签 -0.10", Delta: -recommendTopicLevelDelta})
 	}
 
-	// 订阅档位：少看 ×0.75 / 多看 ×1.25，乘数限幅 0.5–1.5。
-	feedWeight := 1.0
-	switch out.feedLevel {
-	case recommendFeedLevelLess:
-		feedWeight = recommendFeedWeightLess
-	case recommendFeedLevelMore:
-		feedWeight = recommendFeedWeightMore
+	// 订阅档位 × 作者档位：少看 ×0.75 / 多看 ×1.25，合并后限幅 0.5–1.5（一次乘完，避免重复限幅/叠加）。
+	feedWeight, feedLabel := calcFeedWeight(out.feedLevel)
+	authorWeight, authorLabel := calcAuthorWeight(out.authorLevel)
+	combinedWeight := feedWeight * authorWeight
+	if combinedWeight < recommendMultiplierMin {
+		combinedWeight = recommendMultiplierMin
 	}
-	if feedWeight < recommendFeedWeightMin {
-		feedWeight = recommendFeedWeightMin
+	if combinedWeight > recommendMultiplierMax {
+		combinedWeight = recommendMultiplierMax
 	}
-	if feedWeight > recommendFeedWeightMax {
-		feedWeight = recommendFeedWeightMax
+	if math.Abs(combinedWeight-1) > 1e-9 {
+		final *= combinedWeight
+		labelParts := make([]string, 0, 2)
+		if feedLabel != "" {
+			labelParts = append(labelParts, feedLabel)
+		}
+		if authorLabel != "" {
+			labelParts = append(labelParts, authorLabel)
+		}
+		out.trace = append(out.trace, ScoreTraceItem{
+			Key:        "affinity_multiplier",
+			Label:      strings.Join(labelParts, " + ") + fmt.Sprintf(" ×%.2f", combinedWeight),
+			Multiplier: combinedWeight,
+		})
 	}
-	final *= feedWeight
 	if final < 0 {
 		final = 0
 	}
@@ -722,28 +890,38 @@ func (s *recommendService) scoreEntryDetailed(entry model.Entry, d model.EntryAI
 	if out.qualityScored {
 		q := out.quality
 		if q.Quality < recommendQualityFloor || (q.IsAd && q.Quality < recommendLowQualityAdFloor) {
+			beforeFloor := final
 			final = math.Min(final, recommendQualityFloorScore)
+			if beforeFloor-final > 1e-9 {
+				out.trace = append(out.trace, ScoreTraceItem{Key: "quality_floor_final", Label: "低质硬底二次收口 ≤0.35", Delta: final - beforeFloor})
+			}
 		}
+	}
+	// 强负覆盖：最近 30 天显式「不感兴趣」命中同订阅/作者/标签，最终分只压低一次到 ≤0.25（最严者生效）。
+	if out.strongNegativeOverride {
+		before := final
+		final = math.Min(final, recommendStrongNegativeCap)
+		out.trace = append(out.trace, ScoreTraceItem{Key: "strong_negative_override", Label: "不感兴趣强负覆盖 ≤0.25", Delta: final - before})
 	}
 	out.score = final
 	return out
 }
 
-// sourceScore 来源分：raw_feed 按明确反馈加权（星标 +6、读完 +4、感兴趣 +4、静音 -3.5、不感兴趣 -6、折叠 -1.5），
-// 打开过的条目只给很弱的正权（+0.5），不进入 clear_signals 置信度；
-// 没有任何明确反馈、只有打开记录时置信度固定 0.1，避免偶然点开被误判成强来源偏好（借鉴 Dibao 的来源分置信度）。
+// sourceScore 来源分：raw_feed 按明确反馈加权（星标 +6、读完 +4、感兴趣 +4、静音 -3.5、折叠 -1.5），
+// 显式「不感兴趣」改由强负覆盖统一处理，不在这里重复扣分；
+// 打开过的条目只给很弱的正权（+0.5），长停留达标按篇数每篇 +0.5（与画像同阈值），均不进入 clear_signals 置信度；
+// 没有任何明确反馈、只有打开或长停留弱信号时置信度固定 0.1（借鉴 Dibao 的来源分置信度）。
 func sourceScore(stat repository.FeedFeedbackStat) float64 {
-	// 系数本身带符号（静音/折叠/不感兴趣为负），直接乘计数即可。
 	raw := recommendPerStarred*float64(stat.Starred) +
 		recommendPerReadCompleted*float64(stat.ReadCompleted) +
 		recommendPerInterested*float64(stat.Interested) +
 		recommendPerMuted*float64(stat.Muted) +
-		recommendPerNotInterested*float64(stat.NotInterested) +
 		recommendPerFolded*float64(stat.Folded) +
-		recommendPerOpened*float64(stat.Opened)
-	clear := stat.Starred + stat.ReadCompleted + stat.Interested + stat.Muted + stat.Folded + stat.NotInterested
+		recommendPerOpened*float64(stat.Opened) +
+		recommendEngagedWeight*float64(stat.Engaged)
+	clear := stat.Starred + stat.ReadCompleted + stat.Interested + stat.Muted + stat.Folded
 	clearFactor := clamp01(float64(clear) / recommendSourceClearDivisor)
-	if clear == 0 && stat.Opened > 0 {
+	if clear == 0 && (stat.Opened > 0 || stat.Engaged > 0) {
 		clearFactor = recommendOpenOnlyConfidence
 	}
 	return math.Tanh(raw/recommendSourceRawDivisor) * recommendSourceWeight * clearFactor
@@ -761,30 +939,80 @@ func recommendTopic(item scoredEntry) string {
 	return strings.TrimSpace(item.decision.Topic)
 }
 
-// diversifyRecommend 前 20 名内：同 feed 最多 5 条、同一判定主题最多 4 条；超额条目顺延到后面，
-// 不删条目，保留原有相对顺序（主题多样性借鉴 Dibao 的 cluster diversity，只有带主题的判定参与）。
+// diversifyRecommend 统一多样性 rerank（唯一一处）：
+// 前 20 名内同 feed ≤5、同作者 ≤3、同主题 ≤4；每一次选择按 0.8^(已选同订阅) × 0.85^(已选同作者) 衰减当前分。
+// 超额条目顺延到后面，不删条目；没有作者/主题信息时不参与对应维度。
 func diversifyRecommend(items []scoredEntry) []scoredEntry {
+	if len(items) <= 1 {
+		return items
+	}
+	n := len(items)
+	selected := make([]bool, n)
+	out := make([]scoredEntry, 0, n)
 	feedCounts := make(map[int64]int)
+	authorCounts := make(map[string]int)
 	topicCounts := make(map[string]int)
-	out := make([]scoredEntry, 0, len(items))
-	pending := make([]scoredEntry, 0)
-	for i, item := range items {
-		topic := recommendTopic(item)
-		if i < recommendDiversityTopN {
-			feedOver := feedCounts[item.cand.Entry.FeedID] >= recommendDiversityPerFeed
-			topicOver := topic != "" && topicCounts[topic] >= recommendDiversityPerTopic
-			if feedOver || topicOver {
-				pending = append(pending, item)
+	for pos := 0; pos < n; pos++ {
+		best := -1
+		bestEffective := 0.0
+		for i := 0; i < n; i++ {
+			if selected[i] {
 				continue
 			}
+			item := items[i]
+			topic := recommendTopic(item)
+			author := ""
+			if item.cand.Entry.Author != nil {
+				author = repository.NormalizeAuthorKey(*item.cand.Entry.Author)
+			}
+			if pos < recommendDiversityTopN {
+				if feedCounts[item.cand.Entry.FeedID] >= recommendDiversityPerFeed {
+					continue
+				}
+				if topic != "" && topicCounts[topic] >= recommendDiversityPerTopic {
+					continue
+				}
+				if author != "" && authorCounts[author] >= recommendTopNAuthorCap {
+					continue
+				}
+			}
+			effective := item.score
+			if count := feedCounts[item.cand.Entry.FeedID]; count > 0 {
+				effective *= math.Pow(recommendFeedDecay, float64(count))
+			}
+			if author != "" {
+				if count := authorCounts[author]; count > 0 {
+					effective *= math.Pow(recommendAuthorDecay, float64(count))
+				}
+			}
+			if best == -1 || effective > bestEffective+1e-12 {
+				best = i
+				bestEffective = effective
+			}
 		}
+		if best == -1 {
+			// 前 20 内所有剩余条目都触发硬上限：其余条目按原顺序顺延到后面。
+			for i := 0; i < n; i++ {
+				if !selected[i] {
+					out = append(out, items[i])
+				}
+			}
+			break
+		}
+		selected[best] = true
+		item := items[best]
 		out = append(out, item)
 		feedCounts[item.cand.Entry.FeedID]++
-		if topic != "" {
+		if topic := recommendTopic(item); topic != "" {
 			topicCounts[topic]++
 		}
+		if item.cand.Entry.Author != nil {
+			if author := repository.NormalizeAuthorKey(*item.cand.Entry.Author); author != "" {
+				authorCounts[author]++
+			}
+		}
 	}
-	return append(out, pending...)
+	return out
 }
 
 // buildRecommendReasons 按 §3 优先级生成理由：interest → source → feedback → fallback；
@@ -819,6 +1047,29 @@ func buildRecommendReasons(se scoredEntry, stat repository.FeedFeedbackStat) []R
 		}
 	}
 
+	if se.strongNegativeOverride {
+		add("strong_negative", "命中了你的「不感兴趣」· 强负覆盖", "negative")
+	}
+	if se.authorLevel != "" {
+		author := ""
+		if se.cand.Entry.Author != nil {
+			author = strings.TrimSpace(*se.cand.Entry.Author)
+		}
+		switch se.authorLevel {
+		case recommendAuthorLevelMore:
+			if author != "" {
+				add("author_level", "常看作者「"+author+"」· 已加权", "positive")
+			} else {
+				add("author_level", "常看作者 · 已加权", "positive")
+			}
+		case recommendAuthorLevelLess:
+			add("author_level", "少看作者 · 已降权", "negative")
+		}
+	}
+	if se.fallbackTagBoost > 0 {
+		add("fallback_tags", "按星标/已读的标签重叠加权", "positive")
+	}
+
 	if se.qualityScored {
 		q := se.quality
 		switch {
@@ -841,7 +1092,14 @@ func buildRecommendReasons(se scoredEntry, stat repository.FeedFeedbackStat) []R
 	}
 	switch se.slot {
 	case "exploration":
-		add("explore", "探索新口味 · 换换阅读视角", "neutral")
+		switch se.interestBucket {
+		case interestBucketAdjacent:
+			add("explore", "兴趣配比 · 相邻兴趣", "neutral")
+		case interestBucketChallenging:
+			add("explore", "兴趣配比 · 换换视角", "neutral")
+		default:
+			add("explore", "兴趣配比 · 探索新主题", "neutral")
+		}
 	case "new_source":
 		add("new_source", "新订阅试用 · 给新来源一个机会", "positive")
 	case "revisit":
@@ -931,10 +1189,10 @@ func (s *recommendService) loadRecommendQuality(ctx context.Context, ids []int64
 	return out
 }
 
-func (s *recommendService) loadRecommendSignals(ctx context.Context, ids []int64) (map[int64]repository.EntrySignal, float64, bool) {
+func (s *recommendService) loadRecommendSignals(ctx context.Context, ids []int64) (map[int64]repository.EntrySignal, int64) {
 	out := make(map[int64]repository.EntrySignal)
 	if s.recSignals == nil || len(ids) == 0 {
-		return out, 0, false
+		return out, 0
 	}
 	for start := 0; start < len(ids); start += 200 {
 		end := start + 200
@@ -943,17 +1201,17 @@ func (s *recommendService) loadRecommendSignals(ctx context.Context, ids []int64
 		}
 		batch, err := s.recSignals.GetEntrySignals(ctx, ids[start:end])
 		if err != nil {
-			return out, 0, false
+			return out, 0
 		}
 		for id, sig := range batch {
 			out[id] = sig
 		}
 	}
 	samples, p75, err := s.recSignals.DwellSampleStats(ctx)
-	if err != nil || samples < recommendDwellMinSamples || p75 < recommendDwellMinMs {
-		return out, 0, false
+	if err != nil {
+		return out, 0
 	}
-	return out, p75, true
+	return out, LongDwellThreshold(samples, p75)
 }
 
 func (s *recommendService) loadRecommendTags(ctx context.Context, ids []int64) map[int64][]repository.EntryTag {
@@ -1001,65 +1259,73 @@ func applyRecommendSlots(items []scoredEntry, prefs *RecommendPreferences, quali
 	}
 	items = capped
 
-	// 探索槽：每 10 条插入 1 条「占比低于均分一半」的低占比分类条目，要求质量 ≥60 且未被点过 👎。
-	if prefs.ExplorationEnabled && len(items) > recommendExploreEveryN {
-		catCounts := make(map[string]int)
-		totalCategorized := 0
-		for _, item := range items {
-			q, ok := quality[item.cand.Entry.ID]
-			if !ok || strings.TrimSpace(q.Category) == "" {
-				continue
-			}
-			catCounts[q.Category]++
-			totalCategorized++
+	// 兴趣配比（替代原低占比分类探索槽）：每 10 条目标 6 熟悉 / 2 相邻 / 1 挑战 / 1 陌生。
+	// 分类来自唯一 classifyInterestBucket；负向/less 条目不进非熟悉桶，桶不足按正常分数顺序补位。
+	if prefs.ExplorationEnabled && len(items) > 1 {
+		hasNonFamiliar := false
+		buckets := map[string][]int{
+			interestBucketFamiliar:    {},
+			interestBucketAdjacent:    {},
+			interestBucketChallenging: {},
+			interestBucketUnfamiliar:  {},
 		}
-		if totalCategorized > 0 && len(catCounts) >= 2 {
-			avgShare := 1.0 / float64(len(catCounts))
-			used := make(map[int64]bool, len(items))
-			pickExplore := func(start int) (int, bool) {
-				best := -1
-				for i := start; i < len(items); i++ {
-					item := items[i]
-					if used[item.cand.Entry.ID] || item.slot != "" {
-						continue
-					}
-					q, ok := quality[item.cand.Entry.ID]
-					if !ok || q.Quality < recommendExploreQualityMin || strings.TrimSpace(q.Category) == "" {
-						continue
-					}
-					if dislikedCats[q.Category] {
-						continue
-					}
-					share := float64(catCounts[q.Category]) / float64(totalCategorized)
-					if share >= avgShare*0.5 {
-						continue
-					}
-					if best == -1 || item.score > items[best].score {
-						best = i
-					}
-				}
-				return best, best >= 0
+		for i, item := range items {
+			bucket := item.interestBucket
+			if bucket == "" {
+				bucket = interestBucketUnfamiliar
 			}
-			result := make([]scoredEntry, 0, len(items)+2)
-			normalSince := 0
-			for i, item := range items {
-				if used[item.cand.Entry.ID] {
-					continue
+			if bucket != interestBucketFamiliar {
+				hasNonFamiliar = true
+			}
+			buckets[bucket] = append(buckets[bucket], i)
+		}
+		if hasNonFamiliar {
+			used := make([]bool, len(items))
+			ptr := make(map[string]int, len(buckets))
+			mixed := make([]scoredEntry, 0, len(items))
+			for pos := 0; pos < len(items); pos++ {
+				target := interestMixPattern[pos%recommendInterestMixBlock]
+				pick := -1
+				if queue := buckets[target]; ptr[target] < len(queue) {
+					for ptr[target] < len(queue) && used[queue[ptr[target]]] {
+						ptr[target]++
+					}
+					if ptr[target] < len(queue) {
+						pick = queue[ptr[target]]
+						ptr[target]++
+					}
 				}
-				used[item.cand.Entry.ID] = true
-				result = append(result, item)
-				normalSince++
-				if normalSince >= recommendExploreEveryN {
-					normalSince = 0
-					if idx, ok := pickExplore(i + 1); ok {
-						picked := items[idx]
-						used[picked.cand.Entry.ID] = true
-						picked.slot = "exploration"
-						result = append(result, picked)
+				if pick == -1 {
+					for i := range items {
+						if !used[i] {
+							pick = i
+							break
+						}
+					}
+				}
+				if pick < 0 {
+					break
+				}
+				used[pick] = true
+				picked := items[pick]
+				actualBucket := picked.interestBucket
+				if actualBucket == "" {
+					actualBucket = interestBucketUnfamiliar
+				}
+				if target != interestBucketFamiliar && actualBucket == target {
+					picked.slot = "exploration"
+				}
+				mixed = append(mixed, picked)
+			}
+			// 防御：正常不会丢条目；若因异常提前 break，把未选条目按原顺序追加。
+			if len(mixed) < len(items) {
+				for i := range items {
+					if !used[i] {
+						mixed = append(mixed, items[i])
 					}
 				}
 			}
-			items = result
+			items = mixed
 		}
 	}
 
@@ -1069,7 +1335,7 @@ func applyRecommendSlots(items []scoredEntry, prefs *RecommendPreferences, quali
 		remaining := make([]scoredEntry, 0, len(items))
 		for idx, item := range items {
 			created, ok := feedCreated[item.cand.Entry.FeedID]
-			if idx >= recommendRecommendSlotTop && len(promoted) < recommendNewSourceTopN && ok && !created.IsZero() && now.Sub(created) <= recommendNewSourceDays*24*time.Hour && now.Sub(created) >= 0 {
+			if item.slot == "" && idx >= recommendRecommendSlotTop && len(promoted) < recommendNewSourceTopN && ok && !created.IsZero() && now.Sub(created) <= recommendNewSourceDays*24*time.Hour && now.Sub(created) >= 0 {
 				item.slot = "new_source"
 				promoted = append(promoted, item)
 				continue

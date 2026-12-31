@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"krss/backend/internal/repository"
 )
 
 const (
@@ -15,23 +17,29 @@ const (
 	recommendMaxDailySource     = 50
 	recommendMaxTopicLevels     = 8
 	recommendMaxFeedLevels      = 500
+	recommendMaxAuthorLevels    = 200
 	recommendTopicLevelLess     = "less"
 	recommendTopicLevelMore     = "more"
 	recommendTopicLevelNormal   = "normal"
 	recommendFeedLevelLess      = "less"
 	recommendFeedLevelMore      = "more"
 	recommendFeedLevelNormal    = "normal"
+	recommendAuthorLevelLess    = "less"
+	recommendAuthorLevelMore    = "more"
+	recommendAuthorLevelNormal  = "normal"
 )
 
 var errInvalidRecommendPreferences = fmt.Errorf("%w: recommend preferences", ErrInvalid)
 
-// RecommendPreferences 推荐视图的可调档位（迁移 95 / 设置→推荐）：
-//   - topic_levels：画像主题行少看/多看，每个命中条目 −/+0.10；
-//   - feed_levels：订阅读少/多看，最终分 ×0.75 / ×1.25（限幅 0.5–1.5）；
-//   - 其余为探索槽、新源试用、回访槽、高产源日上限与排序会话稳定时长。
+// RecommendPreferences 推荐视图的可调档位（迁移 95 / 设置→推荐；唯一 live 规则来源）：
+//   - topic_levels：画像主题行少看/多看，命中条目 −/+0.10；条目命中受控标签偏好时不再叠加主题档位；
+//   - feed_levels：订阅少看/多看，最终分 ×0.75 / ×1.25；与作者档位合并后限幅 0.5–1.5；
+//   - author_levels：作者少看/多看（key 为 trim+小写规范化作者），与订阅档位同规则；
+//   - 其余为兴趣配比（沿用 explorationEnabled 开关）、新源试用、回访槽、高产源日上限与排序会话稳定时长。
 type RecommendPreferences struct {
 	TopicLevels         map[string]string `json:"topicLevels"`
 	FeedLevels          map[string]string `json:"feedLevels"`
+	AuthorLevels        map[string]string `json:"authorLevels"`
 	DailySourceCap      int               `json:"dailySourceCap"`
 	ExplorationEnabled  bool              `json:"explorationEnabled"`
 	NewSourceEnabled    bool              `json:"newSourceEnabled"`
@@ -43,6 +51,7 @@ func defaultRecommendPreferences() *RecommendPreferences {
 	return &RecommendPreferences{
 		TopicLevels:         map[string]string{},
 		FeedLevels:          map[string]string{},
+		AuthorLevels:        map[string]string{},
 		DailySourceCap:      recommendDefaultDailySource,
 		ExplorationEnabled:  true,
 		NewSourceEnabled:    true,
@@ -132,6 +141,27 @@ func sanitizeRecommendPreferences(in *RecommendPreferences) (*RecommendPreferenc
 		feeds[strconv.FormatInt(id, 10)] = level
 	}
 	out.FeedLevels = feeds
+
+	authors := make(map[string]string)
+	for rawAuthor, rawLevel := range in.AuthorLevels {
+		author := repository.NormalizeAuthorKey(rawAuthor)
+		if author == "" || len([]rune(author)) > 80 {
+			return nil, errInvalidRecommendPreferences
+		}
+		level := strings.ToLower(strings.TrimSpace(rawLevel))
+		switch level {
+		case "", recommendAuthorLevelNormal:
+			continue
+		case recommendAuthorLevelLess, recommendAuthorLevelMore:
+		default:
+			return nil, errInvalidRecommendPreferences
+		}
+		if len(authors) >= recommendMaxAuthorLevels {
+			return nil, errInvalidRecommendPreferences
+		}
+		authors[author] = level
+	}
+	out.AuthorLevels = authors
 
 	if in.DailySourceCap == 0 {
 		out.DailySourceCap = recommendDefaultDailySource

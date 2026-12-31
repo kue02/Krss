@@ -1133,6 +1133,7 @@ func floatPtrValue(v *float64) float64 {
 type recommendPreferencesRequest struct {
 	TopicLevels         map[string]string `json:"topicLevels"`
 	FeedLevels          map[string]string `json:"feedLevels"`
+	AuthorLevels        map[string]string `json:"authorLevels"`
 	DailySourceCap      *int              `json:"dailySourceCap"`
 	ExplorationEnabled  *bool             `json:"explorationEnabled"`
 	NewSourceEnabled    *bool             `json:"newSourceEnabled"`
@@ -1164,6 +1165,7 @@ func (h *SettingsHandler) UpdateRecommendPreferences(c echo.Context) error {
 	prefs := &service.RecommendPreferences{
 		TopicLevels:         map[string]string{},
 		FeedLevels:          map[string]string{},
+		AuthorLevels:        map[string]string{},
 		DailySourceCap:      5,
 		ExplorationEnabled:  true,
 		NewSourceEnabled:    true,
@@ -1177,6 +1179,9 @@ func (h *SettingsHandler) UpdateRecommendPreferences(c echo.Context) error {
 		for k, v := range current.FeedLevels {
 			prefs.FeedLevels[k] = v
 		}
+		for k, v := range current.AuthorLevels {
+			prefs.AuthorLevels[k] = v
+		}
 		prefs.DailySourceCap = current.DailySourceCap
 		prefs.ExplorationEnabled = current.ExplorationEnabled
 		prefs.NewSourceEnabled = current.NewSourceEnabled
@@ -1188,6 +1193,9 @@ func (h *SettingsHandler) UpdateRecommendPreferences(c echo.Context) error {
 	}
 	if req.FeedLevels != nil {
 		prefs.FeedLevels = req.FeedLevels
+	}
+	if req.AuthorLevels != nil {
+		prefs.AuthorLevels = req.AuthorLevels
 	}
 	if req.DailySourceCap != nil {
 		prefs.DailySourceCap = *req.DailySourceCap
