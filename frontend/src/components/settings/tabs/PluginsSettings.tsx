@@ -538,8 +538,8 @@ function BundleMemberStack({
 /**
  * 市场插件行 —— 发现页单插件、插件包包头与包内成员共用同一套行结构：
  * 图标位（32px 列）→ 主内容（名称 / 类型 / 来源徽章 / 版本 四列栅格 + 规格 + 描述）→ 行尾操作。
- * 桌面端（md+）名称、类型、徽章、版本按固定列对齐，插件包包头与成员、以及外面的单插件行都在同一条竖线上；
- * 窄屏退回自然换行。compact 只缩小图标盒、字号、辅文与上下留白，不改列宽，保证包内成员仍与包头对齐。
+ * 桌面端（lg+）名称、类型、徽章、版本按固定列对齐，插件包包头与成员、以及外面的单插件行都在同一条竖线上；
+ * 中窄屏（<lg）退回自然换行，避免固定列在平板宽度挤压文件名。compact 只缩小图标盒、字号、辅文与上下留白，不改列宽，保证包内成员仍与包头对齐。
  */
 function PluginListRow({
   testId,
@@ -607,13 +607,13 @@ function PluginListRow({
       <span className="block min-w-0 flex-1">
         <span
           data-slot="plugin-row-meta"
-          className="flex flex-wrap items-center gap-x-2 gap-y-1 md:grid md:grid-cols-[minmax(0,1fr)_64px_112px_60px] md:items-center md:gap-x-2"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 lg:grid lg:grid-cols-[minmax(0,1fr)_64px_112px_60px] lg:items-center lg:gap-x-2"
         >
           <span
             data-slot="plugin-row-name"
             title={nameTitle}
             className={cn(
-              "min-w-0 truncate text-foreground md:block",
+              "min-w-0 truncate text-foreground lg:block",
               compact
                 ? "text-[13px] font-semibold leading-5"
                 : "text-sm font-medium leading-5",
@@ -626,14 +626,14 @@ function PluginListRow({
             data-slot="plugin-row-kind"
             className={cn(
               "min-w-0 items-center",
-              hasKind ? "inline-flex md:flex md:w-full" : "hidden md:flex",
+              hasKind ? "inline-flex lg:flex lg:w-full" : "hidden lg:flex",
             )}
           >
             {kindBadge ?? null}
           </span>
           <span
             data-slot="plugin-row-tier"
-            className="inline-flex min-w-0 flex-wrap items-center md:w-full"
+            className="inline-flex min-w-0 flex-wrap items-center lg:w-full"
           >
             {tier ? (
               <PluginTierBadges tier={tier} reviewed={reviewed} />
@@ -642,7 +642,7 @@ function PluginListRow({
           <span
             data-slot="plugin-row-version"
             className={cn(
-              "inline-flex shrink-0 items-center whitespace-nowrap tabular-nums leading-4 text-muted-foreground/75 md:w-full",
+              "inline-flex shrink-0 items-center whitespace-nowrap tabular-nums leading-4 text-muted-foreground/75 lg:w-full",
               compact ? "text-[10.5px]" : "text-[11px]",
             )}
           >
@@ -695,7 +695,7 @@ function PluginListRow({
     >
       <div
         className={cn(
-          "flex items-start gap-2.5 md:gap-3",
+          "flex items-start gap-2.5 lg:gap-3",
           compact ? "px-3.5 py-2.5" : "px-3.5 py-3.5",
           className,
         )}
@@ -704,17 +704,17 @@ function PluginListRow({
           <button
             type="button"
             onClick={onOpen}
-            className="flex min-w-0 flex-1 items-start gap-2.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50 md:gap-3"
+            className="flex min-w-0 flex-1 items-start gap-2.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50 lg:gap-3"
           >
             {mainBody}
           </button>
         ) : (
-          <div className="flex min-w-0 flex-1 items-start gap-2.5 md:gap-3">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5 lg:gap-3">
             {mainBody}
           </div>
         )}
         <div
-          className="flex shrink-0 items-center justify-end md:w-[112px]"
+          className="flex shrink-0 items-center justify-end lg:w-[112px]"
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
         >
@@ -722,7 +722,7 @@ function PluginListRow({
         </div>
       </div>
       {error && (
-        <p className="px-3.5 pb-2.5 pl-[54px] text-xs break-all text-destructive md:pl-[58px]">
+        <p className="px-3.5 pb-2.5 pl-[54px] text-xs break-all text-destructive lg:pl-[58px]">
           {error}
         </p>
       )}
