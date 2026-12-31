@@ -665,10 +665,9 @@ export function AISettings() {
     () => new Set(pluginTranslateOptions.map((option) => option.channel)),
     [pluginTranslateOptions],
   );
-  // 已选但当前不可用（插件已停用 / 卸载 / 未授权）的通道：不展示，保存时一并剔除。
-  const translateChannels = (settings?.translateChannels ?? []).filter(
-    (channel) => availableChannelSet.has(channel),
-  );
+  // 保留全部已选通道（含插件暂时停用/未授权的）：仅运行期由后端过滤不可用通道，
+  // 重新启用插件后配置自动恢复，不能在打开设置页时把通道删掉。
+  const translateChannels = settings?.translateChannels ?? [];
   const selectedChannelSet = useMemo(
     () => new Set(translateChannels),
     [translateChannels],
@@ -678,7 +677,7 @@ export function AISettings() {
   );
   const channelLabel = (channel: string): string =>
     pluginTranslateOptions.find((option) => option.channel === channel)?.label ??
-    channel;
+    t("ai_settings.translate_channel_unavailable");
   const setTranslateChannels = (next: string[]) => {
     if (!settings) return;
     setSettings({
@@ -696,21 +695,6 @@ export function AISettings() {
   const removeTranslateChannel = (channel: string) => {
     setTranslateChannels(translateChannels.filter((item) => item !== channel));
   };
-
-  // 插件 provider 清单就绪后，把已选但已不可用（停用/卸载/未授权）的通道从本地状态剔除，
-  // 随正常防抖保存落库。
-  useEffect(() => {
-    if (!settings) return;
-    const raw = settings.translateChannels ?? [];
-    const cleaned = raw.filter((channel) => availableChannelSet.has(channel));
-    if (cleaned.length !== raw.length) {
-      setSettings({
-        ...settings,
-        translateChannels: cleaned,
-        translateChannel: cleaned[0] ?? "",
-      } as AISettingsType);
-    }
-  }, [settings, availableChannelSet]);
 
   // ---------- 提供商编辑 ----------
 
@@ -1892,15 +1876,13 @@ export function AISettings() {
                 </span>
               </div>
               <div className="mt-2 space-y-1.5">
-                {pluginTranslateOptions.length === 0 ? (
+                {translateChannels.length === 0 ? (
                   <p className="rounded-[var(--radius)] border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
-                    {t("ai_settings.translate_channels_no_provider")}
-                  </p>
-                ) : translateChannels.length === 0 ? (
-                  <p className="rounded-[var(--radius)] border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
-                    {translateFreeOnly
-                      ? t("ai_settings.translate_channels_empty_free")
-                      : t("ai_settings.translate_channels_empty")}
+                    {pluginTranslateOptions.length === 0
+                      ? t("ai_settings.translate_channels_no_provider")
+                      : translateFreeOnly
+                        ? t("ai_settings.translate_channels_empty_free")
+                        : t("ai_settings.translate_channels_empty")}
                   </p>
                 ) : (
                   <Reorder.Group
@@ -1918,7 +1900,9 @@ export function AISettings() {
                         dragTransition={{ bounceStiffness: 600, bounceDamping: 50 }}
                         transition={{ duration: 0.15 }}
                         whileDrag={{ zIndex: 10 }}
-                        className="relative flex cursor-grab select-none items-center gap-2 rounded-[var(--radius)] border border-border/60 bg-card/40 px-2.5 py-1.5 active:cursor-grabbing"
+                        className={`relative flex cursor-grab select-none items-center gap-2 rounded-[var(--radius)] border border-border/60 bg-card/40 px-2.5 py-1.5 active:cursor-grabbing ${
+                          availableChannelSet.has(channel) ? "" : "border-dashed opacity-65"
+                        }`}
                       >
                         <GripVertical
                           className="size-4 shrink-0 text-muted-foreground/70"

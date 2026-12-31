@@ -986,7 +986,8 @@
     "profile_clear_success": "已清空阅读画像",
     "profile_learn_failed": "重新生成画像失败，稍后再试",
     "profile_load_failed": "读取阅读画像失败，稍后再试",
-    "profile_clear_failed": "清空阅读画像失败，稍后再试"
+    "profile_clear_failed": "清空阅读画像失败，稍后再试",
+    "translate_channel_unavailable": "停用或不可用的插件通道"
   },
   "data_control": {
     "import_data": "导入数据",

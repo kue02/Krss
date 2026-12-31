@@ -986,7 +986,8 @@
     "profile_clear_success": "Reading profile cleared",
     "profile_learn_failed": "Failed to regenerate the profile, please retry",
     "profile_load_failed": "Failed to load the reading profile, please retry",
-    "profile_clear_failed": "Failed to clear the reading profile"
+    "profile_clear_failed": "Failed to clear the reading profile",
+    "translate_channel_unavailable": "Disabled or unavailable plugin channel"
   },
   "data_control": {
     "import_data": "Import Data",

@@ -524,6 +524,33 @@ describe("AISettings 行为分组与主树样式翻译通道", () => {
     expect(screen.queryAllByTitle("ai_settings.translate_channel_remove")).toHaveLength(0);
   });
 
+  it("插件停用后已选通道继续保留并标记不可用，打开设置不会自动删掉配置", async () => {
+    fetchProviders.mockResolvedValue(
+      translateProviderList([TRANSLATE_PROVIDERS[0]!]) as never,
+    );
+    const available = translateChannelOf(TRANSLATE_PROVIDERS[0]!);
+    const unavailable = "plugin:ghost.gone";
+    getAISettings.mockResolvedValueOnce(
+      recommendSceneSettings({
+        translateChannel: available,
+        translateChannels: [available, unavailable],
+      }) as never,
+    );
+    renderSettings();
+    await waitFor(() => screen.getByText("ai_settings.providers"));
+    await gotoBehavior();
+
+    expect(screen.getByText("Google 翻译")).toBeTruthy();
+    const unavailableNode = screen.getByText("ai_settings.translate_channel_unavailable");
+    expect(unavailableNode).toBeTruthy();
+    expect(unavailableNode.closest("li")!.className).toContain("opacity-65");
+    expect(screen.getAllByTitle("ai_settings.translate_channel_remove")).toHaveLength(2);
+
+    // 超过行为区自动保存防抖时间，确认不可用通道不会被静默剔除后落库
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(updateAISettings).not.toHaveBeenCalled();
+  });
+
   it("翻译通道列表整行直接拖动排序并保留删除按钮，上下箭头已移除", async () => {
     fetchProviders.mockResolvedValue(translateProviderList() as never);
     const first = translateChannelOf(TRANSLATE_PROVIDERS[0]!);
