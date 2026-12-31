@@ -148,11 +148,14 @@ function PluginTierBadges({ tier, reviewed }: { tier?: string; reviewed?: boolea
   if (!meta) return null;
   const TierIcon = meta.icon;
   return (
-    <span data-testid="plugin-tier-badges" className="inline-flex flex-wrap items-center gap-1">
+    <span
+      data-testid="plugin-tier-badges"
+      className="inline-flex shrink-0 flex-nowrap items-center gap-1 whitespace-nowrap"
+    >
       <Chip
         size="sm"
         variant="tertiary"
-        className="border border-border text-muted-foreground"
+        className="shrink-0 whitespace-nowrap border border-border text-muted-foreground"
       >
         {TierIcon ? <TierIcon aria-hidden className="h-3.5 w-3.5 shrink-0" /> : null}
         {t(meta.labelKey)}
@@ -161,7 +164,7 @@ function PluginTierBadges({ tier, reviewed }: { tier?: string; reviewed?: boolea
         <Chip
           size="sm"
           variant="tertiary"
-          className="border border-border text-muted-foreground"
+          className="shrink-0 whitespace-nowrap border border-border text-muted-foreground"
         >
           {reviewed ? (
             <ShieldCheck aria-hidden className="h-3.5 w-3.5 shrink-0" />
@@ -459,8 +462,9 @@ function PluginBundleChip() {
     <Chip
       size="sm"
       variant="tertiary"
-      className="border border-border text-muted-foreground"
+      className="shrink-0 whitespace-nowrap border border-border text-muted-foreground"
     >
+      <Package aria-hidden className="h-3.5 w-3.5 shrink-0" />
       {t("plugins.bundle_badge")}
     </Chip>
   );
@@ -601,13 +605,6 @@ function PluginListRow({
   action?: ReactNode;
   error?: ReactNode;
 }) {
-  const { i18n } = useTranslation();
-  // 中文来源徽章最宽「未审核」约 62px，英文 Community / Unreviewed 约 92–94px；
-  // 列宽必须跟着语言放宽，否则长徽章会压到右侧版本号列。其余列保持紧凑成组，不拉散。
-  const isEnglishLocale = (i18n?.language ?? "").toLowerCase().startsWith("en");
-  const metaGridCols = isEnglishLocale
-    ? "lg:grid-cols-[minmax(0,168px)_52px_96px_44px]"
-    : "lg:grid-cols-[minmax(0,168px)_52px_64px_44px]";
   const hasKind = Boolean(kindBadge);
   const mainBody = (
     <>
@@ -615,16 +612,13 @@ function PluginListRow({
       <span className="block min-w-0 flex-1">
         <span
           data-slot="plugin-row-meta"
-          className={cn(
-            "flex flex-wrap items-center gap-x-2 gap-y-1 lg:grid lg:items-center lg:gap-x-2",
-            metaGridCols,
-          )}
+          className="flex min-w-0 flex-nowrap items-center gap-x-2 whitespace-nowrap"
         >
           <span
             data-slot="plugin-row-name"
             title={nameTitle ?? name}
             className={cn(
-              "min-w-0 truncate text-foreground lg:block",
+              "min-w-0 truncate text-foreground",
               compact
                 ? "text-[13px] font-semibold leading-5"
                 : "text-sm font-medium leading-5",
@@ -632,19 +626,19 @@ function PluginListRow({
           >
             {name}
           </span>
-          {/* 类型列（插件包 / 官方包留空）：空也占列，桌面端才能让「官方」徽章上下对齐 */}
+          {/* 徽章紧跟名称、版本紧跟徽章：单行不换行；空类型不占位，避免把徽章推远 */}
           <span
             data-slot="plugin-row-kind"
             className={cn(
-              "min-w-0 items-center",
-              hasKind ? "inline-flex lg:flex lg:w-full" : "hidden lg:flex",
+              "shrink-0 items-center whitespace-nowrap",
+              hasKind ? "inline-flex" : "hidden",
             )}
           >
             {kindBadge ?? null}
           </span>
           <span
             data-slot="plugin-row-tier"
-            className="inline-flex min-w-0 flex-wrap items-center lg:w-full"
+            className="inline-flex shrink-0 flex-nowrap items-center whitespace-nowrap"
           >
             {tier ? (
               <PluginTierBadges tier={tier} reviewed={reviewed} />
@@ -653,7 +647,7 @@ function PluginListRow({
           <span
             data-slot="plugin-row-version"
             className={cn(
-              "inline-flex shrink-0 items-center whitespace-nowrap tabular-nums leading-4 text-muted-foreground/75 lg:w-full",
+              "inline-flex shrink-0 items-center whitespace-nowrap tabular-nums leading-4 text-muted-foreground/75",
               compact ? "text-[10.5px]" : "text-[11px]",
             )}
           >
@@ -2182,7 +2176,7 @@ export function PluginsSettings() {
         onClick={() => toggleBundle(item.id)}
         className="overflow-hidden rounded-lg border border-border/60 bg-card"
       >
-        {/* 包头与成员、外面的单插件行共用同一套列栅格：插件包 / 官方 / 版本号全部垂直对齐 */}
+        {/* 包头、成员与外面的单插件行共用同一行样式：名称后紧跟徽章与版本号，单行不换行 */}
         <PluginListRow
           testId={`plugin-bundle-header-${item.id}`}
           rowRole="button"
