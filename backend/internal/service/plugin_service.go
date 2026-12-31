@@ -62,6 +62,8 @@ type PluginService interface {
 	// Decorations 聚合所有启用插件的正文装饰（56-21）：单个插件 300ms 超时，出错/超时只跳过并 warn，
 	// 绝不阻塞阅读；条目查不到或没挂条目读端回空数组（不是错误）。
 	Decorations(ctx context.Context, entryID int64) ([]plugin.Decoration, error)
+	// EntryCardDecorations 批量聚合各卡片装饰插件返回的条目装饰决定（entry.card.decorate）。
+	EntryCardDecorations(ctx context.Context, entryIDs []int64) (map[int64]plugin.EntryCardDecoration, error)
 	// UIAssets 一个插件自带界面资源的入口（56-24）：内置插件给 embed.FS、外部插件给 socket 代理。
 	// 插件不存在 / 停用 / 没声明 ui:custom 分别回 ErrPluginNotFound / ErrPluginDisabled / ErrPluginUIUndeclared。
 	UIAssets(ctx context.Context, pluginID string) (PluginUIAssets, error)

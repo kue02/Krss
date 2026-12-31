@@ -765,6 +765,8 @@ func runMigrations(db *sql.DB) error {
 
 	// Migration 43: R18 内容标记（订阅级）—— feeds.is_r18，0=普通 1=R18 内容。
 	// 视频视图先占了迁移 42，这里顺延为 43。
+	// 遗留列：迁移 93 已把存量标记迁出到 r18guard 插件的 plugin_data，此后后端不再读写该列；
+	// 列本身保留不删（老库 schema 兼容），不再有新代码写入。
 	if err := addColumnIfMissing(db, "feeds", "is_r18", `ALTER TABLE feeds ADD COLUMN is_r18 INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
@@ -1575,6 +1577,11 @@ func runMigrations(db *sql.DB) error {
 	// 之后用户在设置里隐藏全部视图不会被自动加回。
 	if err := migrateAppearanceAddAllview(db); err != nil {
 		return err
+	}
+
+	// Migration 94: 宿主 R18 专属标记迁出 → r18guard 插件的 plugin_data（幂等，不覆盖插件后来改的值）。
+	if err := migrateR18MarkedToPlugin(db); err != nil {
+		return fmt.Errorf("migrate r18 marked to plugin: %w", err)
 	}
 
 	return nil
@@ -2895,6 +2902,62 @@ func setMigrationMarker(db *sql.DB, key string) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := db.Exec(`INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)`, key, "1", now)
 	return err
+}
+
+// migrateR18MarkedToPlugin（Migration 94）把老库里 is_r18=1 的订阅 id 按升序迁出到 r18guard 插件的 plugin_data：
+// 宿主从此不再读写 R18 专属标记，整卡模糊等装饰判定由插件接管。迁移只跑一次（marker 防重）；
+// 目标数据行若已被插件自己改过，本迁移不覆盖。is_r18 列本身保留为 legacy 列，不再由后端读写。
+func migrateR18MarkedToPlugin(db *sql.DB) error {
+	const marker = "migration.r18_marked_to_r18guard"
+	if migrationMarkerSet(db, marker) {
+		return nil
+	}
+
+	rows, err := db.Query(`SELECT id FROM feeds WHERE is_r18 = 1 ORDER BY id ASC`)
+	if err != nil {
+		return fmt.Errorf("read r18 marked feeds: %w", err)
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan feed id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate r18 marked feeds: %w", err)
+	}
+
+	if len(ids) > 0 {
+		var existing int
+		if err := db.QueryRow(
+			`SELECT COUNT(*) FROM plugin_data WHERE plugin_id = 'r18guard' AND collection = 'feeds' AND entry_id = 0 AND key = 'marked'`,
+		).Scan(&existing); err != nil {
+			return fmt.Errorf("check existing plugin data: %w", err)
+		}
+		if existing == 0 {
+			marked := make([]string, 0, len(ids))
+			for _, id := range ids {
+				marked = append(marked, strconv.FormatInt(id, 10))
+			}
+			payload, err := json.Marshal(marked)
+			if err != nil {
+				return fmt.Errorf("marshal r18 ids: %w", err)
+			}
+			_, err = db.Exec(
+				`INSERT INTO plugin_data (plugin_id, collection, entry_id, key, value, updated_at) VALUES ('r18guard', 'feeds', 0, 'marked', ?, ?)`,
+				string(payload), time.Now().Unix(),
+			)
+			if err != nil {
+				return fmt.Errorf("write plugin data: %w", err)
+			}
+		}
+	}
+
+	return setMigrationMarker(db, marker)
 }
 
 func backfillCookieAccountID(cookie string) string {

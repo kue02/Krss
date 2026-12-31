@@ -95,7 +95,6 @@ type BackupFeed struct {
 	AutoSummary           *bool                      `json:"autoSummary,omitempty"`
 	ArticleMode           *string                    `json:"articleMode,omitempty"`
 	ReaderMode            *bool                      `json:"readerMode,omitempty"`
-	IsR18                 bool                       `json:"isR18"`
 	ProxyMode             *model.ProxyMode           `json:"proxyMode,omitempty"`
 	ProxyConfig           *model.ProxyOverrideConfig `json:"proxyConfig,omitempty"`
 }
@@ -230,7 +229,6 @@ func (s *backupService) ExportWithOptions(ctx context.Context, opts BackupExport
 				AutoSummary:           f.AutoSummary,
 				ArticleMode:           f.ArticleMode,
 				ReaderMode:            f.ReaderMode,
-				IsR18:                 f.IsR18,
 				ProxyMode:             f.ProxyMode,
 				ProxyConfig:           sanitizeProxyConfig(f.ProxyConfig),
 			})
@@ -513,7 +511,6 @@ func (s *backupService) importFeeds(ctx context.Context, feeds []BackupFeed, fol
 			AutoSummary:           bf.AutoSummary,
 			ArticleMode:           bf.ArticleMode,
 			ReaderMode:            bf.ReaderMode,
-			IsR18:                 bf.IsR18,
 			ProxyMode:             bf.ProxyMode,
 			ProxyConfig:           sanitizeProxyConfig(bf.ProxyConfig),
 		}

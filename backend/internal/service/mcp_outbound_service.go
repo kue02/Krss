@@ -488,7 +488,7 @@ func (s *mcpOutboundService) Tools(ctx context.Context) []MCPToolDescriptor {
 				Name:        "add_feed",
 				Title:       "新增订阅",
 				Description: "按 URL 新增一个订阅（复用阅读器的发现/抓取入库管道）。写操作，需要在设置里显式开启。",
-				InputSchema: toolSchema(`{"type":"object","properties":{"url":{"type":"string","description":"订阅地址 URL"},"folderId":{"type":"string","description":"归入的文件夹 id（可省略）"},"title":{"type":"string","description":"覆盖标题（可省略）"},"feedType":{"type":"string","description":"内容类型：article/picture/video/notification/social/podcast，默认 article"},"isR18":{"type":"boolean","description":"是否标记 R18，默认 false"}},"required":["url"],"additionalProperties":false}`),
+				InputSchema: toolSchema(`{"type":"object","properties":{"url":{"type":"string","description":"订阅地址 URL"},"folderId":{"type":"string","description":"归入的文件夹 id（可省略）"},"title":{"type":"string","description":"覆盖标题（可省略）"},"feedType":{"type":"string","description":"内容类型：article/picture/video/notification/social/podcast，默认 article"}},"required":["url"],"additionalProperties":false}`),
 				Annotations: writeHint,
 			},
 			MCPToolDescriptor{
