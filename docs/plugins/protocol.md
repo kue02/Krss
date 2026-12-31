@@ -338,6 +338,18 @@ PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manif
   ]}
 ```
 
+`InvokeResult` 字段：`kind` / `payload` / `message` / `level` / `refresh` / `files` 之外，新增可选 `errorCode`（`json:"errorCode,omitempty"`），SDK 常量 `plugin.ErrorCode*`、集合 `plugin.ErrorCodes` 与校验 `plugin.ValidErrorCode`：
+
+| `errorCode` | 含义 | 前端恢复引导 |
+| --- | --- | --- |
+| `not_configured` | 插件缺配置（缺地址 / Token 等） | 引导去设置补齐 |
+| `auth_expired` | 授权 / 凭证过期 | 引导去授权 / 站点凭证 |
+| `rate_limited` | 上游限流 | 提示稍后重试 |
+| `upstream_error` | 上游出错 / 网络错误 | 提示可重试 |
+
+- `errorCode` 与 `message` 并存：`message` 仍是兜底展示文案，前端按 code 决定是否给直达入口。
+- **兼容**：旧插件不带 `errorCode`，行为完全不变；未知 code 前端忽略、保持原 `message` 展示，不报错。
+
 注意：条目/订阅 id 是 19 位整数，宿主一律用 **JSON 字符串**传，避免 JavaScript 精度丢失；SDK 的 `Selection.UnmarshalJSON` 也兼容数字形式。`selection` 字段可含 `entryIds`、`feedIds`、`filterId`、`folderId`、`viewId`、`textRange`（`folder.contextmenu` 填 `folderId`，`filter.contextmenu` 填 `filterId`）。
 
 `baseUrl` 是当前请求推导出的对外 origin（宿主按 Host / 代理头注入，无尾斜杠；推导不出为空串），插件用它拼完整公开链接，不是用户输入。`InvokeResult` 的 `kind: "dialog"` 结果载荷（`payload`）支持可选 `copy` 字符串：有值时宿主在对话框渲染「复制」按钮（复制该文本），无值时与旧行为一致。
@@ -571,3 +583,12 @@ PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manif
 ## 界面资源
 
 `GET /ui/<path>` 返回插件目录里的静态文件。宿主会套 CSP 并放进 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` iframe；`bridge.js` 由宿主/SDK 提供，插件页面用 `<script src="./bridge.js">` 引入即可。详见 [ui.md](ui.md)。
+
+## conformance 契约校验
+
+SDK conformance（开发期契约自检）对声明做严格校验，运行期归一化则按下列口径优雅降级：
+
+- **refresh**：贡献 / 动作结果里的 `refresh` 必须命中五个语义名 `entries` / `feeds` / `filters` / `views` / `decorations`（`plugin.RefreshTargets` / `plugin.ValidRefreshTarget`）；未知值 conformance 报错，运行期被前端静默忽略。
+- **图标**：`icon` 写法必须是合法内置图标名或包内资产相对路径（`plugin.IsBuiltinIconNameSyntax` / `plugin.IsIconAssetPath`）；conformance 可选传 `PluginDir` 时校验资产文件存在。运行期未知名 / 缺失 / 读取失败静默回退，不拒装、不阻塞其余贡献。
+- **组件树**：conformance 仍用严格 `ValidateComponentTree` 对未知组件、超 8 层、超 200 节点报错；运行期归一化改为清洗降级——未知组件节点跳过（保留其余合法节点）、超深度 / 超节点截断并记 warn，area 贡献不再因组件树问题整条丢弃。
+- **capabilities**：manifest 声明标签与进程 `/meta.capabilities` 自报不一致只列诊断 issue（`capability.mismatch`），不构成 conformance 硬失败，旧插件不受影响。

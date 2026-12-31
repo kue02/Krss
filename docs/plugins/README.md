@@ -254,7 +254,7 @@ replace github.com/kue02/krss/sdk v0.1.7 => ../krss/sdk
 | 后台任务 | `plugin.TaskProvider`、`TaskHandler`、`ScheduledTaskHandler` | 耗时工作交给宿主后台队列执行与周期调度（见 [runtime-extensions.md](runtime-extensions.md)） |
 | Provider 注册表 | `plugin.ProviderProvider` | 注册翻译、摘要、质量打分、分类、ASR、通知、主题等 Provider，由宿主在设置里选一个生效 |
 | 处理流水线 | `plugin.PipelineProvider` | 往「抓取 → 入库 → 阅读」链路的阶段挂处理器 |
-| 宿主事件 | `plugin.EventProvider` / `plugin.EventHandler` + manifest `events` | 订阅条目、订阅、文件夹、规则、刷新完成、规则命中等 17 类事件 |
+| 宿主事件 | `plugin.EventProvider` / `plugin.EventHandler` + manifest `events` | 订阅条目、订阅、文件夹、规则、刷新完成、规则命中及批量入库汇总（`entries.bulk_changed`）等 18 类事件 |
 | 生命周期钩子 | `plugin.LifecycleHandler` | install / upgrade / enable / disable / uninstall 时收到一次回调 |
 | MCP 工具 | `plugin.MCPToolProvider`（`mcp.tool`） | 把插件工具并入宿主 `/mcp` 的 tools/list |
 | 搜索扩展 | `plugin.SearchProvider`（`search.provider`） | 在本地全文搜索之外补充结果 / 建议 |
@@ -275,9 +275,9 @@ replace github.com/kue02/krss/sdk v0.1.7 => ../krss/sdk
 - **读路径超时**：`EntryProcessor` 由宿主按单个插件 2 秒超时注入 `ctx`；插件必须尊重 `ctx.Done()`，否则宿主仍可能被同步调用拖住。
 - **依赖**：manifest `dependencies` 的必选依赖必须已安装、已启用且版本 ≥ `minVersion` 才能启用本插件；被其他已启用插件必选依赖时禁止停用 / 卸载（409）；启动按必选依赖拓扑序拉起，依赖未启用 / 成环时按 id 兜底启动。
 - **生命周期钩子**：实现 `plugin.LifecycleHandler` 后，宿主在 install / upgrade / enable / disable / uninstall 时各回调一次（带超时与错误隔离，钩子出错只记日志、不阻断启停）。
-- **事件**：manifest `events` 声明订阅哪些事件后，宿主经 `EventHandler` 异步投递条目、订阅、文件夹、规则、刷新完成、规则命中等 17 类事件（含超时与 panic 隔离）。
+- **事件**：manifest `events` 声明订阅哪些事件后，宿主经 `EventHandler` 异步投递条目、订阅、文件夹、规则、刷新完成、规则命中及批量入库汇总（`entries.bulk_changed`，仅覆盖 OPML 导入与备份恢复）等 18 类事件（含超时与 panic 隔离）。
 - **数据目录**：外部插件的持久数据在 `<数据目录>/plugin-data/<id>/`（`0700`，经环境变量 `KRSS_PLUGIN_DATA_DIR` 注入，SDK 提供 `plugin.DataDir()`）；市场更新保留，卸载时清理。
-- **诊断**：`GET /api/plugins/:id/diagnostics`（插件卡片的「诊断」）汇总宿主 / SDK 版本、兼容性、权限与依赖状态、存储占用与日志尾部。
+- **诊断**：`GET /api/plugins/:id/diagnostics`（插件卡片的「诊断」）汇总宿主 / SDK 版本、兼容性、权限与依赖状态、存储占用与日志尾部；另带 `issues` 数组列出「为什么没显示 / 没生效」的判定线索（未知 / 丢弃贡献、缺授权、版本不兼容、依赖缺失、capabilities 不一致、icon 缺失等），不含设置值 / 凭证。
 - **卸载**：外部插件目录改名为 `<id>.removed-<UTC>` 归档，同时清 `plugin_data`、`plugin.<id>.*` 设置和 `plugins` 行；编译进二进制的插件只能停用。
 
 ## 安全边界
@@ -300,5 +300,6 @@ replace github.com/kue02/krss/sdk v0.1.7 => ../krss/sdk
 - [security.md](security.md) —— 进程 / 权限 / 资源隔离与残留边界
 - [通用化-契约-v2.md](通用化-契约-v2.md) —— manifest v2 增量、area 贡献、扫码登录动作
 - [凭证-e2e-烟测.md](凭证-e2e-烟测.md) —— 站点凭证层只读冒烟脚本、环境变量与本轮实测边界
+- [../design/plugin-system-upgrade/DESIGN.md](../design/plugin-system-upgrade/DESIGN.md) —— 插件系统升级第一批范围、契约变化与后续路线（未实现项标注）
 - 官方插件仓 <https://github.com/kue02/krss-plugins> —— 官方插件列表、插件包与参考实现
 - 运行时 HTTP API 见 `GET /swagger/index.html` 的 `plugins` 分组

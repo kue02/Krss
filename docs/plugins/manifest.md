@@ -30,14 +30,14 @@
 | `name` | 是 | 设置页显示名。 |
 | `description` | 否 | 插件市场条目与插件卡片上的一行简介。 |
 | `version` | 是 | 插件版本，建议语义化版本。 |
-| `icon` | 否 | 插件图标，两种来源二选一：包内相对路径文件（如 `"icon.svg"`），或外部 `https://` 网址（详见下文 [icon](#icon)）。未声明 / 来源非法时前端统一显示默认图标。 |
+| `icon` | 否 | 插件图标，两种来源二选一：包内相对路径文件（如 `"icon.svg"`），或外部 `https://` 网址（详见下文 [icon](#icon)）。未声明 / 来源非法时前端统一显示默认图标。界面贡献上的 `icon`（area 贡献、modal、RowAction、组件树、声明式面板、legacy 贡献、`badges[].icon`）另支持内置 lucide 图标名，规则见 [ui.md](ui.md#图标icon)。 |
 | `sdkVersion` | 否 | 插件构建所用 SDK 的语义版本（如 `0.1.7`）。宿主在安装/更新时校验内嵌 SDK 是否兼容；缺省 = 声明该字段之前的旧插件，按现状放行。规则见下文 [兼容声明](#兼容声明)。 |
 | `minHostVersion` | 否 | 插件要求的最低宿主应用版本（如 `1.4.9`）。宿主版本低于它时安装/更新被拒绝并提示升级宿主；缺省 = 不限制。 |
 | `transport` | 否 | 空值按 `http` 处理；外部插件固定 `http`。 |
 | `entrypoint` | 是 | 可执行文件相对路径（相对插件目录），必须是存在的普通文件。 |
 | `autostart` | 否 | 仅作为首次登记时的默认启用建议；当前安全策略下**所有新发现外部插件一律先停用**，需要在界面手动打开。 |
 | `badges` | 否 | 订阅图标角标声明 `[{"id","label","description","icon?","lifecycle?"}]`：`label`（≤64）与 `description`（≤280）必填；`lifecycle` 取 `persistent`（默认）或 `oneshot`；动态文案与「有没有新变化」由 `FeedBadgeProvider` 按订阅返回（见 [protocol.md](protocol.md) 的 `/feed-badges`）。 |
-| `capabilities` | 否 | 能力标签，供展示/排障用。宿主不读它——`feed-icon` / `readability` / `original-site` 这几类 RPC 发不发，由插件进程 `/meta` 自报的 `capabilities` 决定（见 [protocol.md](protocol.md)）。 |
+| `capabilities` | 否 | **仅是 manifest 声明标签，已废弃、不参与 RPC 能力派发**。`feed-icon` / `readability` / `original-site` 这几类 RPC 发不发，由插件进程 `/meta.capabilities` 自报的能力决定（见 [protocol.md](protocol.md)）。不要按 manifest `capabilities` 以为某项能力已生效。诊断数据会同时比对「manifest 声明标签」与「运行进程自报能力」，两者不一致时列一条 `capability.mismatch` issue（仅提示，不构成 conformance 硬失败，旧插件标签与 `/meta` 允许不同）。 |
 | `permissions` | 否 | 向宿主申请的数据能力，见下表。 |
 | `dependencies` | 否 | 插件依赖的其他插件：`[{"id":"core","minVersion":"1.2.0","optional":false}]`。必选依赖必须已安装、已启用、版本 ≥ `minVersion` 才能启用本插件；被其他已启用插件必选依赖时禁止停用/卸载（409）。`minVersion` 必须为空或严格 SemVer；不能依赖自己或重复。见下文 [dependencies](#dependencies)。 |
 | `replaces` | 否 | 声明本插件要接管（替换）的宿主核心设施，见下文 [replaces](#replaces)。 |
@@ -46,7 +46,7 @@
 | `apiRoutes` | 否 | 需鉴权的对外 API 路由前缀列表 `[{"prefix":"/reader"}]`，见下文 [apiRoutes](#apiroutes)。声明后仍需用户授予 `api:http` 才对外生效；宿主转发读写请求，鉴权与业务限流由插件自行处理。 |
 | `credentialSites` | 否 | 显式指定本插件的凭证站点 key 列表（如 `["cloudflare.com"]`）。声明后**只使用这里列出的站点**，不再从 `network.hosts` 自动推导——适合真实出网域名多于用户凭证站点的插件（如 Cloudflare Tunnel 访问 `cloudflare.com`/`trycloudflare.com`/`argotunnel.com`，但共享凭证只属于 `cloudflare.com`）。未声明时才自动推导，详见下文 [站点凭证与 credentialSites](#credentials)。 |
 | `credentialSiteFrom` | 否 | 自托管插件填写站点地址的设置字段 key（如 Miniflux 的 `"serverUrl"`、RSSHub 的 `"base_url"`、Bark 的 `"url"`）。宿主从该字段的用户输入 URL 推导站点键 `主机[:非默认端口]`（如 `reader.example.org`、`127.0.0.1:8080`），保留子域名与端口以区分不同实例；设置尚未落盘时回退读取该字段在 schema 中的 `default`。仅在未显式声明 `credentialSites`、且 `network.hosts` 无法推导固定站点（如 `*`）时使用。 |
-| `contributions` | 否 | 界面贡献声明，见 [ui.md](ui.md)。其中 `feed.edit` 接受富面板（`page`，需要 `ui:custom`，宿主在 `host:init` 里附带当前订阅身份 `feed: {id, title?, url?, type?}`）或宿主声明式面板（`panel: true` + `action`），不带 page/panel 的动作贡献会被丢弃并留 warn；`folder.edit` 仅接受宿主声明式面板（`panel: true` + `action`）。 |
+| `contributions` | 否 | 界面贡献声明，见 [ui.md](ui.md)。其中 `refresh` 取值仅限 `entries` / `feeds` / `filters` / `views` / `decorations` 五个语义名，conformance 对未知 refresh 值报错（见 [ui.md](ui.md#refresh-名单)）。`feed.edit` 接受富面板（`page`，需要 `ui:custom`，宿主在 `host:init` 里附带当前订阅身份 `feed: {id, title?, url?, type?}`）或宿主声明式面板（`panel: true` + `action`），不带 page/panel 的动作贡献会被丢弃并留 warn；`folder.edit` 仅接受宿主声明式面板（`panel: true` + `action`）。 |
 | `views` | 否 | 视图声明，见 [ui.md](ui.md)。 |
 | `sync` | 否 | 同步源通用订阅能力声明（写操作、额外字段、文件夹约束、新增订阅路由），见下文 [sync](#sync)。 |
 | `settings` | 否 | 设置 schema（`settings.schema`，契约 v2 §3.2）。有它时设置页走通用表单渲染；缺省退回 `sections`。 |
@@ -60,7 +60,7 @@
 
 `icon` 是插件图标，作者可以把图标打包进插件目录，也可以挂一个外部 `https://` 网址：
 
-- **包内相对路径**：如 `"icon.svg"` / `"assets/logo.png"`。只接受插件目录内的相对路径；越界（`..`）、绝对路径、符号链接、非图片扩展名、文件不存在或超过 2MB 都按没提供图标处理。允许的扩展名：`.svg` `.png` `.jpg` `.jpeg` `.webp` `.gif` `.ico` `.avif`。
+- **包内相对路径**：如 `"icon.svg"` / `"assets/logo.png"`。只接受插件目录内的相对路径；越界（`..`）、绝对路径、符号链接、非图片扩展名、文件不存在或超过 2MB 都按没提供图标处理。允许的扩展名：`.svg` `.png` `.jpg` `.jpeg` `.webp` `.gif` `.ico` `.avif`。包内资产经宿主公开只读路由 `GET /api/plugin-icons/:id/assets/*path` 提供；conformance 用 SDK `plugin.IsIconAssetPath` / `plugin.IsBuiltinIconNameSyntax` 判定写法，可选传 `PluginDir` 时校验文件存在。
 - **外部 https 网址**：如 `"https://example.com/icons/logo.svg"`。仅接受 `https://`；拒绝 `http` / `data` / `file` / `javascript` 等 scheme、含 userinfo（`user:pass@`）、空白或非法 host 的地址。图标由宿主代理拉取并按 URL 内存缓存，不 302 把用户 IP 暴露给第三方；拉取时会做 SSRF 防护（拒绝私网 / 回环 / 链路本地地址与非 https 重定向），超时 10 秒、上限 2MB、仅接受图片内容。
 
 两种来源对外都解析成宿主公开地址 `/api/plugin-icons/<id>`；拉取失败 / 未声明时前端回落统一默认 Puzzle 图标。
@@ -126,10 +126,11 @@
 | `filter.created` / `filter.updated` / `filter.deleted` | 过滤规则新增 / 修改 / 删除。 |
 | `refresh.done` | 一轮刷新结束（携带新 / 更新 / 失败摘要）。 |
 | `filter.matched` | 过滤规则命中一条条目并记账后。 |
+| `entries.bulk_changed` | 批量入库汇总事件，载荷 `{op, count, source?}`：`op` 为批量来源（`opml_import` OPML 导入、`backup_restore` 备份恢复），`count` 为本次入库条目数，`source?` 为可选来源备注。完成后发一次汇总，不逐条发 `entry.created`。 |
 
 「全部已读」这类按范围操作会发 `entry.read`，载荷 `all=true` 且 `entryIds` 为空，范围由 `feedId` / `folderId` 表示（0 = 不限定）；`entryIds` 自动去重。单条星标事件若未查订阅则 `feedId` 可能为 0。宿主不提供单条 `entry.deleted` 事件（没有单条删除入口，删除订阅/文件夹带来的级联删除见 `feed.deleted` / `folder.deleted`）。
 
-**覆盖边界**：事件覆盖用户/服务层 API 触发的变更（含新建订阅首抓失败分支，且 `feed.created` 先于首批 `entry.created`）；OPML 导入、备份恢复、规则引擎派生动作、MCP/同步源拉取回写等批量/派生路径不逐条发事件；文件夹批量改类型只发 `folder.updated`，不逐个子订阅发 `feed.updated`。事件载荷统一脱敏：不含代理用户名/密码、MCP 配置、同步字段、抓取错误详情、webhook 地址、插件动作私有配置与规则 lastError。
+**覆盖边界**：事件覆盖用户/服务层 API 触发的变更（含新建订阅首抓失败分支，且 `feed.created` 先于首批 `entry.created`）；`refresh_service.saveEntries()` 与 `feed_service.Add()` 两条既有入库路径仍逐条发 `entry.created`，保持不变。`entries.bulk_changed` 目前只覆盖 **OPML 导入**（`op=opml_import`）与 **备份恢复**（`op=backup_restore`）两条批量路径；**未覆盖 / 未改动**：规则引擎派生动作、MCP、同步源回写等其它批量/派生路径仍不逐条发 `entry.created`，也暂不发汇总事件；文件夹批量改类型只发 `folder.updated`，不逐个子订阅发 `feed.updated`。事件载荷统一脱敏：不含代理用户名/密码、MCP 配置、同步字段、抓取错误详情、webhook 地址、插件动作私有配置与规则 lastError。
 
 事件载荷结构与 `EventHandler` 接口见 [go-api.md](go-api.md) 的「宿主事件订阅」。
 

@@ -198,8 +198,8 @@
 
 ### 插件清单与 Provider 展示字段
 
-- 外部插件 `plugin.json` 支持可选 `"icon": "<图标名>"`，必须命中 SDK 图标白名单（`plugin.IsIconName` / 前端 `PLUGIN_ICONS`），未知图标名在扫描/上传时拒绝；`miniflux` 为内置白名单图标。插件清单 `GET /api/plugins` 返回 `icon` 与 `permissions`（停用壳也保留）。
-- `GET /api/plugins/providers` 的每个 Provider 额外返回 `icon`（取自所属插件 manifest 图标名），供插件卡片内部同步源区、Provider 选项等通用渲染，不写死具体插件。
+- 外部插件 `plugin.json` 支持可选 `icon`：包内相对路径文件或外部 `https://` 网址（规则见 [manifest.md](manifest.md#icon)）；未声明 / 非法 / 拉取失败回落默认图标，不拒装。插件清单 `GET /api/plugins` 返回 `icon` 与 `permissions`（停用壳也保留）。
+- `GET /api/plugins/providers` 的每个 Provider 额外返回 `icon`（取自所属插件 manifest 图标），供插件卡片内部同步源区、Provider 选项等通用渲染，不写死具体插件。
 - `GET /api/feeds` 为 `sourceType=plugin` 的订阅附加 `syncSource: { pluginId, label, icon }`（由同步源映射 + 插件/Provider 元信息动态解析），供设置订阅表与侧栏在 Feed 图标右下角绘制同步源角标。
 
 ## 4. HTTP API（登录态 `/api`）

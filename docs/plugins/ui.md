@@ -68,12 +68,12 @@
 | `target` | 可选目标 |
 | `action` | 交给插件 `Invoke` 的动作 id；富面板（带 `page`）不用填；宿主声明式面板（`panel: true`）必填，作为首次拉取 `PanelSpec` 的加载动作 |
 | `label` | 显示文字 |
-| `icon` | 图标名（宿主图标白名单） |
+| `icon` | 图标，两种写法二选一（规则见下 [图标](#图标icon)）：内置 lucide 图标名，或插件包内相对路径图片 |
 | `group` | 分组 |
 | `confirm` | 点击前二次确认文案 |
 | `fields` | 需要用户填的参数 |
 | `selection` | `none` / `single` / `multi`，缺省 `none` |
-| `refresh` | 调用成功后前端失效哪些缓存 |
+| `refresh` | 调用成功后前端失效哪些缓存；取值仅限 `entries` / `feeds` / `filters` / `views` / `decorations`，未知值被前端静默忽略（见下 [refresh 名单](#refresh-名单)） |
 | `page` | 富面板的 HTML 入口（相对 `/api/plugins/<id>/ui/`），只能配 `entry.detail.footer`、`settings.section`、`feed.edit`、`add-feed.source`、`reader.sidebar`、`entry.detail.sidebar` |
 | `panel` | 布尔值，可用于 `settings.section`、`feed.edit`、`folder.edit`：声明为宿主声明式内嵌面板（配合 `action`，与 `page` 互斥、且不能带 `op`；`folder.edit` 必填）；宿主调 `action` 取 `kind: "panel"` 的 `PanelSpec` 渲染 `form` / `linkList` / `info` / `tabs` 分段，不用 `ui:custom`、不渲染 iframe |
 | `order` | 可选排序；同一挂点内按升序排列（`settings.section` 的富面板用它定先后） |
@@ -82,6 +82,42 @@
 | `matchSpec` | 对象匹配谓词 `{types?, feedIds?, hosts?}`（与 `match` 二选一；`matchSpec` 优先）。三个维度同时满足才命中，空维度不限：`types` 内容类型白名单（article/picture/notification/social/video），`feedIds` 订阅源白名单，`hosts` 主机后缀白名单。旧字符串 `match` 仍被归一为 `{hosts: […]}` |
 
 `plugin` 与 `permissions` 两个字段由宿主注入，插件不要填。宿主丢弃贡献项时会打一条 warn 日志（`reason` 说明是未知 surface、空 id、富面板塞进按钮挂点、没声明 `ui:custom`、`panel` 挂到不支持的挂点或同时带 `page`/`op`/缺 `action`、`folder.edit` 未用 `panel`、`feed.edit` 既无 `page` 也无 `panel`、普通挂点缺 `action`，还是同 surface 内 id 重复）。
+
+### 图标（`icon`）
+
+界面贡献上的 `icon`（area 贡献、modal 标题/底栏、RowAction、组件树含空态图标、DeclarativePanel/DeclarativeUI 动作、legacy `Contribution`，以及 `manifest.icon`、`badges[].icon`）支持两种写法，规则单一、前后端同源：
+
+- **内置 lucide 图标名**：语法 `^[a-z0-9][a-z0-9-]*$`，且必须在宿主内置图标白名单内（`frontend/src/plugins/icon-names.ts`；SDK 判定函数 `plugin.IsBuiltinIconNameSyntax`）。未知名不渲染图标。
+- **插件包内相对路径**：如 `icons/bilibili.svg`、`assets/logo.png`；允许扩展名 `.svg` `.png` `.jpg` `.jpeg` `.webp` `.gif` `.ico` `.avif`。拒绝外链 URL、绝对路径、`..` 穿越与 symlink；文件缺失、读取失败或非图片扩展名按未提供图标处理。SDK 判定函数 `plugin.IsIconAssetPath`；conformance 校验路径合法（可选传 `PluginDir` 时校验文件存在）。
+
+**回退语义**：未知名、文件缺失、读取失败、非法写法一律静默回退（不显示图标 / 回落默认图标），**不拒装、不报错、不阻塞该插件其余贡献**。包内资产经宿主公开只读路由 `GET /api/plugin-icons/:id/assets/*path` 提供（2MB 上限、nosniff、SVG CSP 禁脚本、404 不泄漏路径；边界见 [security.md](security.md)）。
+
+### refresh 名单
+
+动作结果 / 贡献声明里的 `refresh` 告诉宿主失效哪几块缓存，语义名固定五个，前后端同源（SDK `plugin.RefreshTargets` / `plugin.ValidRefreshTarget`）：
+
+| 值 | 失效的缓存 |
+| --- | --- |
+| `entries` | 条目列表 / 条目展示缓存 |
+| `feeds` | 订阅源列表与元信息 |
+| `filters` | 过滤规则 / 智能文件夹 |
+| `views` | 视图声明与视图数据 |
+| `decorations` | 条目装饰（高亮/下划线/批注区间） |
+
+名单外的值被前端静默忽略；conformance 契约校验对声明中的未知 refresh 值报错（开发期可见，运行期不阻断）。
+
+### 动作结果错误码（`errorCode`）
+
+动作 `Invoke` 结果可带可选 `errorCode`（与 `message` 并存；协议与标准码见 [protocol.md](protocol.md)）。前端按错误码给恢复引导，`message` 仍作为兜底文案展示：
+
+| `errorCode` | 前端恢复引导 |
+| --- | --- |
+| `not_configured` | 引导去插件设置补齐配置（打开设置 → 插件该插件区） |
+| `auth_expired` | 引导去授权 / 站点凭证（打开凭证区或重新登录入口） |
+| `rate_limited` | 提示稍后重试，不给出直达设置 |
+| `upstream_error` | 提示上游出错、可重试 |
+
+未知 code 忽略、保持原 `message` 展示；旧插件不带 `errorCode` 时行为完全不变。
 
 ### 宿主声明式 UI（不写 HTML 的首选路径）
 
@@ -111,6 +147,16 @@
 | `permissions` | 宿主注入，插件填了也会被覆盖 |
 
 `kind: "custom"` 必须声明 `ui:custom` 权限，否则宿主丢弃该视图。自定义视图的静态资源通过 `GET /api/plugins/<id>/ui/<path>` 提供。
+
+### 沙箱自绘页：宿主没有的界面形态的逃生舱
+
+当声明式贡献（area 贡献、组件树、`formModal` / `linkResult` / `panel`）覆盖不了目标界面形态时，沙箱自绘页是默认逃生舱：插件自带 HTML 页面跑在 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` iframe 里，经 bridge v2 与宿主通信。可用的自绘入口：
+
+- **`kind: "custom"` 视图**：视图切换器里的整页沙箱 iframe（上表 `views` 声明，`entry` 指向页面）。
+- **动作结果 `kind: "pageModal"`**：顶层插件模态框（桌面居中 / 移动底部抽屉）加载沙箱页面，适合右键菜单等「一点就卸载」的触发器；`context` 经 `host:init.context` 原样注入，页面用 `krss.close()` 关闭（协议见 [protocol.md](protocol.md)）。
+- **富面板 `page`**：`entry.detail.footer`、`settings.section`、`feed.edit`、`add-feed.source`、`reader.sidebar`、`entry.detail.sidebar` 挂点内嵌沙箱面板。
+
+已有能力（bridge v2，见下文「bridge v2 API」）：插件数据 KV、设置 / 站点凭证读写、条目 / 订阅只读查询、动作直调、宿主代抓、宿主效果（染色/纸纹等）、后台任务、导航 / toast / 确认 / 复制 / 外链 / 存文件、主题与语言跟随。最小接入：manifest 声明 `ui:custom` 权限与 `views`（或贡献 `page` / 动作结果 `pageModal`）→ 页面引入 `./bridge.js` → `krss.ready()` + `krss.onInit(...)` 读取上下文与主题。仍会逼作者「回宿主加 area」的能力缺口属于后续路线，见 [design/plugin-system-upgrade/DESIGN.md](../design/plugin-system-upgrade/DESIGN.md)。
 
 ## 沙箱页面
 
