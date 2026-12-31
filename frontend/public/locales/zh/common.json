@@ -717,6 +717,7 @@
     "models_library": "模型库",
     "models_library_hint": "同一个提供商可添加多个模型；默认模型用于「当前使用」，分场景可另选这里的其他模型。",
     "models_library_empty": "还没有模型，点「探测模型」或手动添加",
+    "model_required": "至少添加一个模型后再保存。",
     "add_model": "添加模型",
     "probe_result": "探测到 {{count}} 个模型",
     "probe_add_all": "全部加入",
