@@ -88,6 +88,8 @@ type Meta struct {
 	// （`<pluginId>.<name>`，规则见 capability_keys.go）。自定义 key 必须归属本插件命名空间；
 	// 加载时校验，非法 / 跨命名空间的 key 拒装。声明 ≠ 授权：通用派发仍要过目标侧门禁。
 	Provides []string `json:"provides,omitempty"`
+	// CLI 声明式 CLI 运行时（transport = "cli-json"）的命令声明；仅该传输形态使用。
+	CLI *CliJSONSpec `json:"cli,omitempty"`
 }
 
 // NetworkConfig 插件 manifest 的网络策略。插件只能声明「怎么走」（模式），
