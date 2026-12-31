@@ -167,6 +167,11 @@ func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favor
 		if created.IsZero() {
 			created = now
 		}
+		// 防御：任何入库路径都不允许把零值 saved_at 写成 0001-01-01。
+		savedAt := item.SavedAt
+		if savedAt.IsZero() {
+			savedAt = created
+		}
 		var published interface{}
 		if item.PublishedAt != nil && !item.PublishedAt.IsZero() {
 			published = formatTime(*item.PublishedAt)
@@ -181,7 +186,7 @@ func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favor
 		}
 		if _, err := stmt.ExecContext(ctx,
 			id, item.Source, item.SourceItemID, item.Title, item.URL, item.Author, item.AuthorURL,
-			item.CoverURL, item.Summary, item.Content, item.Folder, item.ScopeKey, kind, kindSource, published, formatTime(item.SavedAt),
+			item.CoverURL, item.Summary, item.Content, item.Folder, item.ScopeKey, kind, kindSource, published, formatTime(savedAt),
 			item.SourceMeta, item.Stats, formatTime(created), formatTime(now),
 		); err != nil {
 			return fmt.Errorf("upsert favorite %s/%s: %w", item.Source, item.SourceItemID, err)

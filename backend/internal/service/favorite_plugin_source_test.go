@@ -273,10 +273,10 @@ func TestFavoritePluginSource_ScopePersistAndLoadMore(t *testing.T) {
 		scopePage: func(_ context.Context, _, _, scopeKey, cursor, _ string) (plugin.FavoriteScopePage, error) {
 			scopePages[scopeKey]++
 			return plugin.FavoriteScopePage{
-				Items: []plugin.FavoriteItem{{ID: scopeKey + "-1", Title: scopeKey, URL: "https://zhihu.com/" + scopeKey}},
-				HasMore:  scopeKey == "fav-1",
+				Items:      []plugin.FavoriteItem{{ID: scopeKey + "-1", Title: scopeKey, URL: "https://zhihu.com/" + scopeKey}},
+				HasMore:    scopeKey == "fav-1",
 				NextCursor: "next-" + scopeKey,
-				Total:    3,
+				Total:      3,
 			}, nil
 		},
 	}
@@ -497,4 +497,65 @@ func TestFavoritePluginSource_ConcurrencyMutex(t *testing.T) {
 	}
 	wg.Wait()
 	require.Equal(t, 1, maxInFlight, "同来源并发必须串行，不允许重入")
+}
+
+// 插件条目 savedAt：插件给值用插件值；缺失时已有保留原值，新条目按 now 递减兜底，绝不落零值；
+// Stats 里的 platforms 一并入库并保留。
+func TestFavoritePluginSource_SavedAtAndPlatforms(t *testing.T) {
+	ctx := context.Background()
+	svc, favRepo, _ := newFavoritePluginService(t)
+	call := 0
+	explicit, _ := time.Parse(time.RFC3339, "2025-01-02T03:04:05Z")
+	bridge := &fakeFavoriteBridge{
+		entries: []plugin.FavoriteSourceEntry{{
+			PluginID: "githubstars",
+			Desc:     plugin.FavoriteSourceDescriptor{ID: "stars", Label: "GitHub 星标"},
+		}},
+		pull: func(_ context.Context, _, _, _ string) (plugin.FavoriteList, error) {
+			call++
+			items := []plugin.FavoriteItem{
+				{
+					ID: "repo-new", Title: "new", URL: "https://github.com/a/new",
+					Stats: &plugin.FavoriteStats{Language: "Go", Platforms: []string{"macos", "docker"}},
+				},
+				{ID: "repo-fallback", Title: "fallback", URL: "https://github.com/a/fallback"},
+			}
+			if call > 1 {
+				items[1].SavedAt = explicit.Format(time.RFC3339)
+			}
+			return plugin.FavoriteList{Items: items, Done: true}, nil
+		},
+	}
+	service.SetPluginExtensionBridge(bridge)
+	t.Cleanup(func() { service.SetPluginExtensionBridge(nil) })
+
+	results, err := svc.Sync(ctx, "githubstars.stars")
+	require.NoError(t, err)
+	require.Empty(t, results[0].Error)
+
+	list, _, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "githubstars.stars"})
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	first := map[string]model.Favorite{}
+	for _, item := range list {
+		first[item.SourceItemID] = item
+	}
+	require.False(t, first["repo-new"].SavedAt.IsZero())
+	require.False(t, first["repo-fallback"].SavedAt.IsZero())
+	require.Greater(t, first["repo-new"].SavedAt.Year(), 2000)
+	require.True(t, first["repo-new"].SavedAt.After(first["repo-fallback"].SavedAt), "无 savedAt 的新条目应按 sync 时间递减排序")
+	require.Contains(t, first["repo-new"].Stats, `"platforms":["macos","docker"]`)
+
+	// 第二次同步：repo-new 无 savedAt → 保留原值；repo-fallback 给出显式 savedAt → 用插件值。
+	results, err = svc.Sync(ctx, "githubstars.stars")
+	require.NoError(t, err)
+	require.Empty(t, results[0].Error)
+	list, _, err = favRepo.List(ctx, repository.FavoriteListParams{Source: "githubstars.stars"})
+	require.NoError(t, err)
+	second := map[string]model.Favorite{}
+	for _, item := range list {
+		second[item.SourceItemID] = item
+	}
+	require.True(t, second["repo-new"].SavedAt.Equal(first["repo-new"].SavedAt), "已有 savedAt 应保留")
+	require.True(t, second["repo-fallback"].SavedAt.Equal(explicit), "插件显式 savedAt 应生效")
 }

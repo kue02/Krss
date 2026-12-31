@@ -30,6 +30,8 @@ export interface FavoriteStats {
   latestReleaseUrl?: string;
   /** 最新版本发布时间（RFC3339，可选）。 */
   latestReleaseAt?: string;
+  /** 支持的平台标识（确定性顺序，如 macos / windows / linux / ios / android / docker / web / cli）。 */
+  platforms?: string[];
 }
 
 /** 收藏视图条目：自己在外部平台收藏的内容（不是订阅源抓来的条目，没有已读状态）。 */

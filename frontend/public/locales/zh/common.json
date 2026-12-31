@@ -3136,6 +3136,7 @@
     "summarize": "总结",
     "summarize_failed": "总结失败",
     "stats_updated": "更新于 {{time}}",
+    "stats_platforms": "支持平台",
     "cookie_input_generic_placeholder": "粘贴 Cookie 或 Token",
     "save_credential": "保存",
     "credential_accounts_label": "账号",

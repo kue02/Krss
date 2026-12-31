@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
@@ -310,4 +311,27 @@ func TestFavoriteToResponse_IncludesStatsAndDropsInvalidJSON(t *testing.T) {
 
 	item.Stats = "{not-json"
 	require.Nil(t, favoriteToResponse(item).Stats)
+}
+
+func TestFavoriteToResponse_SavedAtFallback(t *testing.T) {
+	published := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	updated := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
+	created := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+
+	// 零值 savedAt + publishedAt：回退 publishedAt，绝不输出 0001-01-01。
+	resp := favoriteToResponse(model.Favorite{ID: 1, Source: "githubstars.stars", PublishedAt: &published})
+	require.Equal(t, "2026-03-04T05:06:07Z", resp.SavedAt)
+
+	// 无 publishedAt：回退 updatedAt。
+	resp = favoriteToResponse(model.Favorite{ID: 1, Source: "githubstars.stars", UpdatedAt: updated})
+	require.Equal(t, "2026-05-06T07:08:09Z", resp.SavedAt)
+
+	// 无 updatedAt：回退 createdAt。
+	resp = favoriteToResponse(model.Favorite{ID: 1, Source: "githubstars.stars", CreatedAt: created})
+	require.Equal(t, "2026-02-03T04:05:06Z", resp.SavedAt)
+
+	// 有 savedAt：原样使用。
+	saved := time.Date(2025, 12, 31, 23, 59, 58, 0, time.UTC)
+	resp = favoriteToResponse(model.Favorite{ID: 1, Source: "githubstars.stars", SavedAt: saved, CreatedAt: created})
+	require.Equal(t, "2025-12-31T23:59:58Z", resp.SavedAt)
 }

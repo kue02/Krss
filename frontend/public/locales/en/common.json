@@ -3136,6 +3136,7 @@
     "summarize": "Summarize",
     "summarize_failed": "Summarization failed",
     "stats_updated": "Updated {{time}}",
+    "stats_platforms": "Supported platforms",
     "cookie_input_generic_placeholder": "Paste Cookie or Token",
     "save_credential": "Save",
     "credential_accounts_label": "Accounts",

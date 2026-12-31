@@ -5,6 +5,25 @@ import { cn } from "@/lib/utils";
 import { formatRelativeTime } from "@/lib/date-utils";
 import type { FavoriteStats } from "@/types/favorites";
 
+/** 平台标识 → 展示名（与宿主/插件约定的确定性标识对齐）。 */
+const PLATFORM_LABELS: Record<string, string> = {
+  macos: "macOS",
+  mac: "macOS",
+  windows: "Windows",
+  win: "Windows",
+  linux: "Linux",
+  ios: "iOS",
+  android: "Android",
+  docker: "Docker",
+  web: "Web",
+  cli: "CLI",
+};
+
+function platformLabel(platform: string): string {
+  const key = platform.trim().toLowerCase();
+  return PLATFORM_LABELS[key] ?? platform.trim();
+}
+
 /** 星标数缩写（1.2k / 3.4k）。 */
 const compactNumber = new Intl.NumberFormat("zh-CN", {
   notation: "compact",
@@ -41,6 +60,32 @@ export function FavoriteStatsRow({ stats, className }: FavoriteStatsRowProps) {
           }}
         />
         <span className="truncate">{stats.language}</span>
+      </span>,
+    );
+  }
+
+  const platforms = Array.from(
+    new Set(
+      (stats.platforms ?? [])
+        .map((platform) => platformLabel(platform))
+        .filter(Boolean),
+    ),
+  );
+  if (platforms.length > 0) {
+    items.push(
+      <span
+        key="platforms"
+        className="inline-flex flex-wrap items-center gap-1"
+        aria-label={t("favorites.stats_platforms")}
+      >
+        {platforms.map((label) => (
+          <span
+            key={label}
+            className="inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80"
+          >
+            {label}
+          </span>
+        ))}
       </span>,
     );
   }

@@ -48,8 +48,22 @@ func favoriteToResponse(item model.Favorite) favoriteItemResponse {
 		Folder:       item.Folder,
 		Kind:         item.Kind,
 		KindSource:   item.KindSource,
-		SavedAt:      item.SavedAt.UTC().Format(time.RFC3339),
 	}
+	// 旧数据可能残留零值 saved_at：回退 publishedAt / updatedAt / createdAt，绝不返回 0001-01-01。
+	saved := item.SavedAt
+	if saved.IsZero() {
+		switch {
+		case item.PublishedAt != nil && !item.PublishedAt.IsZero():
+			saved = *item.PublishedAt
+		case !item.UpdatedAt.IsZero():
+			saved = item.UpdatedAt
+		case !item.CreatedAt.IsZero():
+			saved = item.CreatedAt
+		default:
+			saved = time.Now().UTC()
+		}
+	}
+	resp.SavedAt = saved.UTC().Format(time.RFC3339)
 	if item.PublishedAt != nil && !item.PublishedAt.IsZero() {
 		published := item.PublishedAt.UTC().Format(time.RFC3339)
 		resp.PublishedAt = &published

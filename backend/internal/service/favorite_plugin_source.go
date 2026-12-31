@@ -414,10 +414,27 @@ func (s *favoriteService) upsertPluginItems(ctx context.Context, sourceKey strin
 	if len(items) == 0 {
 		return nil
 	}
+	existing, err := s.repo.ListSavedAt(ctx, sourceKey)
+	if err != nil {
+		existing = map[string]time.Time{}
+	}
+	now := s.now().UTC()
+	fallbackSeq := 0
 	models := make([]model.Favorite, 0, len(items))
 	keep := make([]string, 0, len(items))
 	for _, item := range items {
 		m := pluginFavoriteToModel(sourceKey, item)
+		// 插件没给收藏时间时：已有条目保留原 saved_at；新条目按 sync 时间递减 1s 兜底，
+		// 保持列表倒序稳定，绝不写入 0001-01-01。
+		if m.SavedAt.IsZero() {
+			if prev, ok := existing[item.ID]; ok && !prev.IsZero() {
+				m.SavedAt = prev
+			} else {
+				m.SavedAt = now.Add(-time.Duration(fallbackSeq) * time.Second)
+				fallbackSeq++
+			}
+		}
+		existing[item.ID] = m.SavedAt
 		if scopeKey != "" {
 			m.ScopeKey = scopeKey
 		}
@@ -657,8 +674,14 @@ func pluginFavoriteToModel(sourceKey string, item plugin.FavoriteItem) model.Fav
 		KindSource:   model.FavoriteKindSourceAuto,
 	}
 	if item.PublishedAt != "" {
-		if t, err := time.Parse(time.RFC3339, item.PublishedAt); err == nil {
+		if t, err := time.Parse(time.RFC3339, item.PublishedAt); err == nil && !t.IsZero() {
+			t = t.UTC()
 			fav.PublishedAt = &t
+		}
+	}
+	if item.SavedAt != "" {
+		if t, err := time.Parse(time.RFC3339, item.SavedAt); err == nil && !t.IsZero() {
+			fav.SavedAt = t.UTC()
 		}
 	}
 	return fav

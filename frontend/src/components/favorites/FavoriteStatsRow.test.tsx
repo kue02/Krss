@@ -19,6 +19,7 @@ const stats: FavoriteStats = {
   updatedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
   latestRelease: "v1.4.9",
   latestReleaseUrl: "https://github.com/kue02/krss/releases/tag/v1.4.9",
+  platforms: ["macos", "windows", "linux", "docker"],
 };
 
 describe("FavoriteStatsRow · 紧凑属性行", () => {
@@ -27,6 +28,10 @@ describe("FavoriteStatsRow · 紧凑属性行", () => {
     expect(screen.getByText("TypeScript")).toBeTruthy();
     expect(screen.getByText(/1\.2k|1234/)).toBeTruthy();
     expect(screen.getByText("MIT")).toBeTruthy();
+    expect(screen.getByText("macOS")).toBeTruthy();
+    expect(screen.getByText("Windows")).toBeTruthy();
+    expect(screen.getByText("Linux")).toBeTruthy();
+    expect(screen.getByText("Docker")).toBeTruthy();
     expect(screen.getByText(/favorites.stats_updated/)).toBeTruthy();
     const link = screen.getByRole("link", { name: "v1.4.9" });
     expect(link.getAttribute("href")).toBe(
@@ -54,5 +59,29 @@ describe("FavoriteStatsRow · 紧凑属性行", () => {
     render(<FavoriteStatsRow stats={{ latestRelease: "v0.2.0" }} />);
     expect(screen.getByText("v0.2.0")).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
+  });
+});
+
+describe("FavoriteStatsRow · 支持平台标签", () => {
+  it("按给定顺序渲染平台标签，去重且未知标识原样展示", () => {
+    const { container } = render(
+      <FavoriteStatsRow
+        stats={{ platforms: ["macos", "macos", "android", "web", "custom-os"] }}
+      />,
+    );
+    const labels = Array.from(container.querySelectorAll("span.bg-muted")).map(
+      (node) => node.textContent,
+    );
+    expect(labels).toEqual(["macOS", "Android", "Web", "custom-os"]);
+    expect(container.querySelectorAll("span.bg-muted")).toHaveLength(4);
+  });
+
+  it("platforms 为空/缺省时不占位，仅渲染其他属性", () => {
+    const { container, rerender } = render(
+      <FavoriteStatsRow stats={{ language: "Go", platforms: [] }} />,
+    );
+    expect(container.querySelectorAll("span.bg-muted")).toHaveLength(0);
+    rerender(<FavoriteStatsRow stats={{ platforms: ["cli"] }} />);
+    expect(screen.getByText("CLI")).toBeTruthy();
   });
 });
