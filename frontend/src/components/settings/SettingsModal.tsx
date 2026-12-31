@@ -219,15 +219,27 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
   const handleSaveAndLeave = React.useCallback(async () => {
     const entries = getDirtySettings();
     setLeaving(true);
+    let savedOk = true;
     try {
-      await Promise.all(entries.map((entry) => entry.save?.()));
+      const results = await Promise.all(
+        entries.map((entry) => entry.save?.()),
+      );
+      savedOk = results.every((result) => result !== false);
+    } catch {
+      savedOk = false;
     } finally {
       setLeaving(false);
-      clearDirtySettings();
-      const action = pendingLeave;
-      setPendingLeave(null);
-      action?.();
     }
+    // 任一设置页保存失败（如 AI 行内草稿校验不通过）：不关闭设置、不清脏标记，
+    // 留在设置页让用户修改；提示由对应页自己展示。
+    if (!savedOk) {
+      setPendingLeave(null);
+      return;
+    }
+    clearDirtySettings();
+    const action = pendingLeave;
+    setPendingLeave(null);
+    action?.();
   }, [pendingLeave]);
 
   const handleDiscard = React.useCallback(() => {

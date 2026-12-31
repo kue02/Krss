@@ -420,8 +420,10 @@ export function AISettings() {
   >("idle");
   const behaviorBaselineRef = useRef<string | null>(null);
   const providerDirtyRef = useRef(false);
-  /** 行内提供商编辑区：打开/切换时滚到可见位置 */
+  /** 行内提供商编辑区：打开/切换时滚到可见位置并接管焦点 */
   const providerEditorRef = useRef<HTMLDivElement | null>(null);
+  /** 行内删除确认条的「取消」按钮：展开后自动聚焦，Esc 可取消 */
+  const deleteCancelRef = useRef<HTMLButtonElement | null>(null);
   /** 分场景模型区块：阅读画像卡片里的「去设置场景」滚动定位用 */
   const sceneSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -767,12 +769,21 @@ export function AISettings() {
   const scrollToEditor = () => {
     if (typeof window === "undefined") return;
     window.requestAnimationFrame?.(() => {
-      providerEditorRef.current?.scrollIntoView?.({
+      const panel = providerEditorRef.current;
+      panel?.scrollIntoView?.({
         block: "nearest",
         behavior: "smooth",
       });
+      // 行内展开后把焦点交给编辑区（tabIndex=-1），键盘/读屏不会停在原地
+      panel?.focus?.({ preventScroll: true });
     });
   };
+
+  // 删除确认条出现时聚焦「取消」，避免焦点仍留在垃圾桶上；Esc 取消见容器 onKeyDown
+  useEffect(() => {
+    if (!pendingDeleteProvider) return;
+    deleteCancelRef.current?.focus();
+  }, [pendingDeleteProvider]);
 
   /** 正在编辑且草稿有改动时，不允许直接切到别的提供商/新建，避免无提示丢改动 */
   const ensureDraftReplaceable = () => {
@@ -830,6 +841,7 @@ export function AISettings() {
   };
 
   const handleCancelDraft = () => {
+    const cancelledId = draft?.id;
     setDraft(null);
     setDraftBaseline(null);
     setProviderStep("connection");
@@ -838,6 +850,20 @@ export function AISettings() {
     setNewModelInput("");
     setTestResult(null);
     setError(null);
+    // 收起编辑区后把焦点还给触发行：编辑 → 对应「编辑」按钮；新建 → 顶部「添加」
+    if (typeof window !== "undefined") {
+      window.requestAnimationFrame?.(() => {
+        const selector =
+          cancelledId === null
+            ? '[data-testid="provider-add-button"]'
+            : cancelledId
+              ? `[data-testid="provider-edit-${cancelledId}"]`
+              : null;
+        if (selector) {
+          document.querySelector<HTMLButtonElement>(selector)?.focus();
+        }
+      });
+    }
   };
 
   const patchDraft = (patch: Partial<ProviderDraft>) => {
@@ -928,6 +954,7 @@ export function AISettings() {
   const persistProviders = async (
     list: AIProviderConfig[],
     activeId: string,
+    options?: { preserveError?: boolean },
   ): Promise<AISettingsType | null> => {
     if (!settings) return null;
     const clean = list.filter((item) => !item.placeholder);
@@ -943,7 +970,8 @@ export function AISettings() {
       activeProviderId: active ? active.id : undefined,
     };
     setIsSaving(true);
-    setError(null);
+    // 关闭设置时草稿校验失败但行为区仍要落库：保留草稿的行内报错，别被这次保存清掉
+    if (!options?.preserveError) setError(null);
     try {
       const saved = await updateAISettings(payload);
       queryClient.setQueryData(["aiSettings"], saved);
@@ -981,6 +1009,8 @@ export function AISettings() {
     const ro = parseRequestOptions(draft.requestOptionsText);
     if (!ro.ok) {
       setError(t("ai_settings.request_options_invalid"));
+      setAiSubTab("models");
+      scrollToEditor();
       return null;
     }
     const isNew = draft.id === null;
@@ -991,6 +1021,9 @@ export function AISettings() {
     if (models.length === 0 || !models[0]?.trim()) {
       setError(t("ai_settings.model_required"));
       setProviderStep("models");
+      // 关闭设置点「保存并离开」时若停在行为子标签，切回模型页让行内错误可见
+      setAiSubTab("models");
+      scrollToEditor();
       return null;
     }
     const entry: AIProviderConfig = {
@@ -1024,6 +1057,21 @@ export function AISettings() {
     setProbeError(null);
     setNewModelInput("");
     return { providers: list, activeId: nextActive };
+  };
+
+  const closeDeleteConfirm = (restoreId: string | null, focusAdd = false) => {
+    setPendingDeleteProvider(null);
+    if (typeof window === "undefined") return;
+    window.requestAnimationFrame?.(() => {
+      const selector = focusAdd
+        ? '[data-testid="provider-add-button"]'
+        : restoreId
+          ? `[data-testid="provider-delete-${restoreId}"]`
+          : null;
+      if (selector) {
+        document.querySelector<HTMLButtonElement>(selector)?.focus();
+      }
+    });
   };
 
   const handleDeleteProvider = async (id: string) => {
@@ -1103,7 +1151,7 @@ export function AISettings() {
     behaviorBaselineRef.current !== null &&
     behaviorSnapshot !== null &&
     behaviorSnapshot !== behaviorBaselineRef.current;
-  const flushPending = async () => {
+  const flushPending = async (): Promise<boolean> => {
     // 只有草稿真的有改动才保存；只是展开了行内编辑区（草稿 pristine，甚至还没模型）
     // 不应该在关闭设置时被强行保存/报错，更不能吃掉行为区待落库的改动。
     let providersForFlush = realProviders;
@@ -1111,27 +1159,30 @@ export function AISettings() {
     if (draft && providerDirty) {
       const savedDraft = await handleSaveDraft();
       if (!savedDraft) {
-        // 草稿此刻不合法（如新提供商没模型 / 请求参数 JSON 填错）保存失败时，
-        // 行为区的改动仍然是合法的，不能因为草稿失败被一起吞掉。
+        // 草稿此刻不合法（如新提供商没模型 / 请求参数 JSON 填错）保存失败时：
+        // 行为区的改动仍然合法，先单独落库；同时返回 false，让设置弹窗留在原地，
+        // 不关闭窗口、不丢弃用户已填写的草稿。
         if (behaviorDirty) {
-          await persistProviders(realProviders, activeProviderId);
+          await persistProviders(realProviders, activeProviderId, {
+            preserveError: true,
+          });
         }
-        return;
+        return false;
       }
       providersForFlush = savedDraft.providers;
       activeForFlush = savedDraft.activeId;
     }
     if (behaviorDirty) {
-      await persistProviders(providersForFlush, activeForFlush);
+      const saved = await persistProviders(providersForFlush, activeForFlush);
+      return saved !== null;
     }
+    return true;
   };
   useSettingsDirty(
     "ai",
     providerDirty || behaviorDirty,
     t("settings.dirty_label_ai"),
-    () => {
-      void flushPending();
-    },
+    () => flushPending(),
   );
 
   useEffect(() => {
@@ -1376,14 +1427,20 @@ export function AISettings() {
             ? "https://api.typesafe.ai"
             : t("ai_settings.leave_empty_for_default");
     const labelClass = "text-xs font-medium text-foreground";
+    const editorId = `provider-editor-${draft.id ?? "new"}`;
+    const editorTitleId = `${editorId}-title`;
 
     return (
       <div
         ref={providerEditorRef}
+        id={editorId}
+        role="region"
+        aria-labelledby={editorTitleId}
+        tabIndex={-1}
         data-testid="provider-editor-panel"
         data-step={step}
         className={cn(
-          "bg-secondary/25 px-4 py-4",
+          "bg-secondary/25 px-4 py-4 outline-none",
           isNew ? "border-b border-border/50" : "border-t border-border/50",
         )}
       >
@@ -1400,7 +1457,10 @@ export function AISettings() {
               )}
             </span>
             <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-foreground">
+              <h3
+                id={editorTitleId}
+                className="text-sm font-semibold text-foreground"
+              >
                 {isNew
                   ? t("ai_settings.add_provider_title")
                   : t("ai_settings.edit_provider_title")}
@@ -1972,7 +2032,16 @@ export function AISettings() {
         description={currentProviderText}
         descriptionMode="inline"
         action={
-          <Button size="sm" variant="primary" onPress={handleStartCreate}>
+          <Button
+            size="sm"
+            variant="primary"
+            data-testid="provider-add-button"
+            aria-expanded={draft?.id === null}
+            aria-controls={
+              draft?.id === null ? "provider-editor-new" : undefined
+            }
+            onPress={handleStartCreate}
+          >
             <Plus className="size-3.5" />
             {t("ai_settings.add_provider")}
           </Button>
@@ -2012,6 +2081,7 @@ export function AISettings() {
               const isActive = item.id === activeProviderId;
               const isEditing = draft?.id === item.id;
               const models = providerModels(item);
+              const rowEditorId = `provider-editor-${item.id}`;
               // 名字就是协议名（后端合成 / 用户没改名）时用本地化协议名，别显示两遍
               const protocolLabel = t(`ai_settings.provider_${item.provider}`);
               const displayName =
@@ -2043,6 +2113,7 @@ export function AISettings() {
                     <button
                       type="button"
                       aria-expanded={isEditing}
+                      aria-controls={isEditing ? rowEditorId : undefined}
                       onClick={() => handleSelectProvider(item.id)}
                       className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                     >
@@ -2119,7 +2190,9 @@ export function AISettings() {
                       <Button
                         size="sm"
                         variant={isEditing ? "secondary" : "ghost"}
+                        data-testid={`provider-edit-${item.id}`}
                         aria-expanded={isEditing}
+                        aria-controls={isEditing ? rowEditorId : undefined}
                         className="h-8 gap-1.5 px-2.5"
                         onPress={() => handleSelectProvider(item.id)}
                       >
@@ -2160,12 +2233,22 @@ export function AISettings() {
                     <div
                       data-testid={`provider-delete-confirm-${item.id}`}
                       role="group"
-                      aria-label={t("ai_settings.delete_provider_title")}
+                      aria-labelledby={`provider-delete-title-${item.id}`}
+                      aria-live="polite"
+                      onKeyDown={(event) => {
+                        if (event.key !== "Escape") return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        closeDeleteConfirm(item.id);
+                      }}
                       className="border-t border-border/50 bg-destructive/[0.04] px-4 py-3"
                     >
                       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                         <div className="min-w-0">
-                          <p className="text-xs font-medium text-foreground">
+                          <p
+                            id={`provider-delete-title-${item.id}`}
+                            className="text-xs font-medium text-foreground"
+                          >
                             {t("ai_settings.delete_provider_title")}
                           </p>
                           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
@@ -2181,10 +2264,11 @@ export function AISettings() {
                         </div>
                         <div className="flex shrink-0 items-center justify-end gap-2">
                           <Button
+                            ref={deleteCancelRef}
                             size="sm"
                             variant="ghost"
                             className="h-8"
-                            onPress={() => setPendingDeleteProvider(null)}
+                            onPress={() => closeDeleteConfirm(item.id)}
                           >
                             {t("actions.cancel")}
                           </Button>
@@ -2195,7 +2279,7 @@ export function AISettings() {
                             isDisabled={isSaving}
                             onPress={() => {
                               const target = pendingDeleteProvider;
-                              setPendingDeleteProvider(null);
+                              closeDeleteConfirm(null, true);
                               if (target) void handleDeleteProvider(target.id);
                             }}
                           >

@@ -1366,12 +1366,20 @@ describe("AISettings 推荐场景与生效提供商提示", () => {
     const entry = getDirtySettings().find(
       (e) => e.label === "settings.dirty_label_ai",
     );
-    await entry!.save!();
+    const saveResult = await entry!.save!();
+    expect(saveResult).toBe(false);
 
     await waitFor(() => expect(updateAISettings).toHaveBeenCalled());
     const payload = updateAISettings.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(payload.autoTranslate).toBe(true);
     expect(payload.providers).toEqual([]);
+    // 保存失败后切回模型子标签并滚到编辑区，错误不能被藏在行为页后面
+    await waitFor(() =>
+      expect(screen.getAllByText("ai_settings.model_required").length).toBeGreaterThan(0),
+    );
+    expect(
+      screen.getByTestId("provider-editor-panel").getAttribute("data-step"),
+    ).toBe("models");
   });
 
   it("关闭设置时：行内编辑草稿与行为改动同时落库，不互相覆盖", async () => {
@@ -1436,7 +1444,7 @@ describe("AISettings 推荐场景与生效提供商提示", () => {
       (e) => e.label === "settings.dirty_label_ai",
     );
     expect(entry?.save).toBeTruthy();
-    await entry!.save!();
+    expect(await entry!.save!()).toBe(true);
 
     await waitFor(() =>
       expect(updateAISettings.mock.calls.length).toBeGreaterThanOrEqual(2),
@@ -1452,4 +1460,74 @@ describe("AISettings 推荐场景与生效提供商提示", () => {
   });
 
 
+
+  it("行内编辑与删除确认条支持键盘焦点回退和 Esc 取消", async () => {
+    const initial = {
+      provider: "openai",
+      apiKey: "sk-a",
+      baseUrl: "https://api.openai.com/v1",
+      model: "gpt-4o-mini",
+      requestOptions: {},
+      summaryLanguage: "zh-CN",
+      translateChannel: "google",
+      translateChannels: ["google"],
+      fallbackToModel: true,
+      useProxy: false,
+      autoTranslate: false,
+      autoSummary: false,
+      qualityRescoreOnFullText: true,
+      rateLimit: 0,
+      activeProviderId: "p1",
+      providers: [
+        {
+          id: "p1",
+          provider: "openai",
+          name: "主力",
+          apiKey: "sk-a",
+          baseUrl: "https://api.openai.com/v1",
+          model: "gpt-4o-mini",
+          models: ["gpt-4o-mini"],
+        },
+      ],
+    };
+    getAISettings.mockResolvedValueOnce(initial as never);
+    renderSettings();
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-item-p1")).toBeTruthy(),
+    );
+
+    const editButton = screen.getByTestId("provider-edit-p1");
+    fireEvent.click(editButton);
+    const panel = await screen.findByTestId("provider-editor-panel");
+    expect(panel.getAttribute("role")).toBe("region");
+    expect(panel.getAttribute("aria-labelledby")).toBe(
+      "provider-editor-p1-title",
+    );
+    expect(editButton.getAttribute("aria-controls")).toBe("provider-editor-p1");
+    await waitFor(() => expect(document.activeElement).toBe(panel));
+
+    // 收起编辑区后焦点回到触发的「编辑」按钮
+    fireEvent.click(
+      screen.getByRole("button", { name: "ai_settings.collapse_editor" }),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(editButton));
+    expect(screen.queryByTestId("provider-editor-panel")).toBeNull();
+
+    // 删除确认条自动聚焦「取消」，Esc 可取消并把焦点还给垃圾桶
+    const deleteButton = screen.getByTestId("provider-delete-p1");
+    fireEvent.click(deleteButton);
+    const confirm = await screen.findByTestId("provider-delete-confirm-p1");
+    const cancel = within(confirm).getByRole("button", {
+      name: "actions.cancel",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
+    expect(confirm.getAttribute("aria-labelledby")).toBe(
+      "provider-delete-title-p1",
+    );
+    fireEvent.keyDown(cancel, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("provider-delete-confirm-p1")).toBeNull(),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(deleteButton));
+  });
 });
