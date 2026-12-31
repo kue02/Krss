@@ -98,6 +98,23 @@ SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实�
 
 宿主校验 `apiVersion`；不匹配时拒绝启动该插件（不进入崩溃重启循环）。
 
+### 插件间互调（`/host/invoke`）
+
+通用派发入口 `POST /api/plugins/:id/capabilities/:key` 除内置能力词外，也接受插件自定义命名空间 key，形如 `<pluginId>.<localName>`（两段均匹配 `[A-Za-z0-9][A-Za-z0-9._-]*`，总长 ≤ 64，拒绝冒号 / 斜杠 / 空白 / 控制字符；规则见 [manifest.md](manifest.md#provides-与自定义能力-key)）。插件在 manifest `provides` 声明对外 key，加载期校验自定义 key 必须归属本插件命名空间。
+
+插件 A 调插件 B 的能力走独立通道：
+
+```
+POST /api/plugins/<self>/host/invoke
+← {"target": "<目标插件 id>", "key": "<目标能力 key>", "payload": <不透明 JSON>}
+→ {"result": <CapabilityResult>}
+```
+
+- **门禁**：调用方必须声明并授权 `plugin.invoke`（未授权 403）；目标插件必须存在且已启用；目标 key 必须在目标 `provides`（兜底 `/meta` 自报）内；宿主再按目标 key 复用目标自己的声明 / 授权门禁。
+- **调用链限制**：互调链最多 5 跳（超限 `ErrPluginInteropDepthExceeded`，409）；链路上已出现过的插件再被调判成环（`ErrPluginInteropCycle`，含 A 调 A 自调用，409）；单跳超时 15s；错误链原样保留回传调用方；目标不可达 / 超时 502。
+- **SDK**：外部插件经 `Host.InvokePluginCapability(ctx, targetPluginID, key, payload)` 发起（见 [go-api.md](go-api.md#宿主只读数据--凭证--写操作sdkhost)）；内置插件不走本通道，直接调宿主 service 层同名方法。
+- **边界**：本通道目前**未加审计日志**；旧插件零改动，不实现 `plugin.invoke` 就与该通道完全无关。
+
 ## 设置
 
 ```json
@@ -592,3 +609,6 @@ SDK conformance（开发期契约自检）对声明做严格校验，运行期�
 - **图标**：`icon` 写法必须是合法内置图标名或包内资产相对路径（`plugin.IsBuiltinIconNameSyntax` / `plugin.IsIconAssetPath`）；conformance 可选传 `PluginDir` 时校验资产文件存在。运行期未知名 / 缺失 / 读取失败静默回退，不拒装、不阻塞其余贡献。
 - **组件树**：conformance 仍用严格 `ValidateComponentTree` 对未知组件、超 8 层、超 200 节点报错；运行期归一化改为清洗降级——未知组件节点跳过（保留其余合法节点）、超深度 / 超节点截断并记 warn，area 贡献不再因组件树问题整条丢弃。
 - **capabilities**：manifest 声明标签与进程 `/meta.capabilities` 自报不一致只列诊断 issue（`capability.mismatch`），不构成 conformance 硬失败，旧插件不受影响。
+- **provides / 自定义 key**：`provides` 内自定义 key 必须格式合法且归属本插件命名空间；内置词与内部时机 key 走内置轨。
+- **cli-json**：`transport=cli-json` 必须带合法 `cli` 段（`plugin.NormalizeCliJSONSpec`：contract 已知、command 目录内相对路径、限额在区间内），并声明契约所需权限词。
+- **权限词 / 事件 / replaces**：逐条命中 SDK 词表；`plugin.invoke` 为互调专用权限词。

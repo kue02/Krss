@@ -140,6 +140,13 @@
 - **不下发敏感值**：issues 与诊断结构化字段一律不含插件设置值、站点凭证、Cookie、Token、代理配置、MCP 配置、同步字段或插件动作私有配置；`subject` 等标识字段只用插件 id、贡献 id、权限词、能力 key 等公开标识。
 - 日志尾部仍是插件原始输出（既有口径），复制 / 下载前需人工检查；issues JSON 随诊断「复制 / 下载 JSON」一并导出，但不携带上面的敏感值。
 
+### 2.5.4 插件间互调门禁（`/host/invoke`）
+
+- **调用方门**：发起互调的插件必须声明并授权 `plugin.invoke`；未声明 / 未授权一律 403，不进目标插件。
+- **目标门**：目标插件必须存在且已启用；目标 key 必须在目标 `provides`（兜底 `/meta` 自报）内；宿主再复用目标能力自己的声明 / 授权门禁，互调不放大任一插件的既有数据面。
+- **链路上限**：最多 5 跳、成环（含自调用）即拒（409）；单跳 15s 超时；目标不可达 502；错误链原样回传。
+- **残留边界**：互调通道目前**未加审计日志**；互调发生在已授权插件之间，宿主不区分调用方与目标的信任层级。
+
 ### 2.6 包签名与本地上传确认
 
 **签名策略**（设置项 `plugin.signing_policy` / 环境变量 `KRSS_PLUGIN_SIGN_POLICY`）：
@@ -180,6 +187,17 @@
 - **响应头**：`X-Content-Type-Options: nosniff`；SVG 额外挂 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`，防止直接打开 SVG 文档时跑脚本 / 偷登录态。
 - **不泄漏路径**：文件缺失、读取失败、非法路径统一 404，响应不返回插件目录结构或真实绝对路径；路由不下发任何插件设置值、凭证或插件数据。
 - **生命周期**：插件停用 / 卸载后对应资产直接 404；前端加载失败回退默认图标，不阻塞其余贡献渲染。
+
+### 2.7.2 cli-json 子进程边界（`transport: "cli-json"`）
+
+cli-json 插件不起常驻进程，宿主每次调用短生命周期拉起外部命令（契约见 [manifest.md](manifest.md#cli-json-运行时)）：
+
+- **无 shell 拼接**：命令与参数经 `exec.CommandContext` 逐元素传入 argv，参数数组里的空格 / 引号 / `;` / `|` 一律作为普通字符，不被二次解释；不做 shell 解析。
+- **命令位置**：`command` 限定在插件安装目录内（相对路径）；拒绝绝对路径、`..` 穿越、symlink 与目录外解释器；工作目录 = 插件目录。
+- **环境变量**：最小白名单（`PATH` / `LANG` / `LC_ALL` / `TZ` / `SSL_CERT_*` / 代理系列），`HOME` / `TMPDIR` / `TMP` / `TEMP` / `XDG_*` 指到插件目录内专属子目录；不透传宿主 token、凭证与敏感 env；持久数据目录经 `KRSS_PLUGIN_DATA_DIR` 注入。
+- **资源与回收**：stdout 上限 `maxOutputBytes`（缺省 256KiB，1KiB–10MiB）；stderr 保留前 4KiB 进错误信息；超时（缺省 8s，100–30000ms）按整棵进程组回收，避免派生孙进程残留。
+- **出网残留警示**：CLI 自己发起的出网连接宿主拦不住（不经过代抓守卫）；需要出网的命令必须在 manifest 声明 `network` 权限与 `network.hosts` 并走授权，与 http 轨同一口径。
+- **未做项（如实记录）**：解释器白名单（python3 / node 等）尚未限制；Windows 侧 Job Object 进程树隔离未实现；stdout 报文里的 `errorCode` 目前仅作为消息前缀传递，未映射到 `InvokeResult.errorCode`。
 
 ### 2.8 插件包成员 registry 拉取
 

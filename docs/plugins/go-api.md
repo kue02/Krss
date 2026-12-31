@@ -25,10 +25,12 @@ type Meta struct {
     SDKVersion     string   `json:"sdkVersion,omitempty"`     // 构建所用 SDK 版本，缺省 = 旧插件不校验
     MinHostVersion string   `json:"minHostVersion,omitempty"` // 要求的最低宿主版本，缺省 = 不限制
     Builtin        bool     `json:"builtin"`
-    Transport      string   `json:"transport,omitempty"`      // builtin | http
+    Transport      string   `json:"transport,omitempty"`      // builtin | http | cli-json
     DefaultEnabled *bool    `json:"defaultEnabled,omitempty"` // nil = 默认启用
     Permissions    []string `json:"permissions,omitempty"`
     Replaces       []string `json:"replaces,omitempty"`       // 申请接管的核心设施，见下
+    Provides       []string `json:"provides,omitempty"`       // 对外派发的能力 key（内置词或本插件命名空间自定义 key）
+    CLI            *CliJSONSpec `json:"cli,omitempty"`        // 仅 transport=cli-json，见下「cli-json 运行时」
     PublicRoutes   []PublicRoute `json:"publicRoutes,omitempty"` // 匿名公开只读前缀，需 public:http
     APIRoutes      []APIRoute    `json:"apiRoutes,omitempty"`    // 需鉴权 API 前缀，需 api:http
     Network        *NetworkConfig `json:"network,omitempty"`   // 出网策略，见下
@@ -223,6 +225,15 @@ _ = host.DeleteFilter(ctx, "9", false)                           // revert=true 
 
 入参类型：`HostFeedInput` / `HostFeedUpdate` / `HostFolderInput` / `HostFolderUpdate` / `HostFilterInput` / `HostEntryStateUpdate` / `HostMarkAllReadRequest`；`*Update` 中 nil 指针字段表示不修改。错误映射：未声明 / 未授权 403、实体不存在 404、参数非法 400，包装为 `*HostError`（带 `Status` / `Reason`）；宿主写服务暂不可用 503。
 
+插件间互调（`plugin.invoke` 权限）：
+
+```go
+result, err := host.InvokePluginCapability(ctx, "bark", "bark.notify", json.RawMessage(`{"text":"hi"}`))
+```
+
+- 调用另一个已启用插件对外派发的能力；`targetPluginID` 为目标插件 id，`key` 为目标内置能力词或自定义命名空间 key，`payload` 为不透明 JSON。
+- 门禁与链路限制：调用方需声明 / 授权 `plugin.invoke`；目标存在且启用、key 在目标 `provides` 内；互调链 ≤ 5 跳、成环（含自调用）409，单跳 15s 超时，目标不可达 502，错误链原样回传。协议见 [protocol.md](protocol.md#插件间互调hostinvoke)。
+
 ## 需鉴权 API 路由 APIHTTPProvider
 
 在 manifest `apiRoutes` 声明前缀并授予 `api:http` 后，插件实现可选接口即可对外提供读取/写入 API（例如 Google Reader API / Fever API 服务端）。SDK 自动托管 `POST /api` 并在 `/meta` 自报 `api-http`；请求 `Path` 为命中前缀剥离后的相对路径，鉴权、业务限流与协议语义由插件自行实现。
@@ -382,6 +393,16 @@ type Invoker      interface { Invoke(ctx context.Context, req InvokeRequest) (In
 订阅变更失败不通过 RPC 错误抛出，统一放在 `SyncResponse.Error`（`SyncError{Code, Message, UpstreamStatus, Retryable}`）；宿主按 `Code` 映射 HTTP 状态、原样透出 `Message`。支持的写操作、额外字段、文件夹约束与新增路由由 manifest `sync` 段声明（见 [manifest.md](manifest.md)）。
 
 完整载荷类型（`SyncRequest` / `SyncResponse` / `SyncPullResult` / `SyncFeed` / `SyncEntry` / `SyncChange` / `SyncPushResult` / `SyncPushFailure` / `SyncFeedCreateRequest` / `SyncFeedUpdateRequest` / `SyncFeedDeleteRequest` / `SyncError`）见 SDK `sdk/plugin/sync.go`；语义、宿主行为与 HTTP 接口见 [sync-source.md](sync-source.md)。
+
+## cli-json 运行时
+
+`transport: "cli-json"` 插件由宿主侧适配器包装外部命令，插件 SDK 侧只提供清单类型与归一化函数（`sdk/plugin/cli_json.go`），不常驻进程：
+
+- `CliJSONSpec`：manifest `cli` 段（`Contract` / `Command` / `Args` / `TimeoutMs` / `MaxOutputBytes` / `Provider`）。
+- `CliJSONPlaceholders`：参数占位符名单（`targetLang` / `sourceLang` / `providerId` / `text` / `texts` / `request`）；`CliJSONPlaceholderValues` 为一次调用的取值表；`ResolveCliJSONArgs` 逐个替换占位符（解析后仍是单独 argv 元素）。
+- `CliJSONEnvelope`：stdin 报文 `{Request, Settings}`，不含宿主凭证 / token。
+- `NormalizeCliJSONSpec(spec)`：校验并归一化 `cli` 段（填缺省值、裁空白、拒绝非法形状）；conformance / 上传校验复用。
+- 首批仅 `translate` 契约；favorite / sync 等契约未做。进程边界与出网残留警示见 [security.md](security.md#272-cli-json-子进程边界transport-cli-json)。示例插件：`examples/cli-translate-demo/`。
 
 ## 流水线阶段 PipelineStage
 
@@ -578,3 +599,25 @@ func (h *Host) HostDeleteTheme(ctx, themeID string) error              // 删除
 - 联系不上插件（进程没起 / socket 连不上 / 超时 / 报文坏）→ 宿主回 502。
 - 插件正常收到请求但报错（参数不对、先选中文字等）→ 宿主回 4xx，`err.Error()` 原样给用户。
 - 协议版本不兼容 → 宿主不重启插件，插件卡片显示错误，需要用新 SDK 重新编译。
+
+## 作者工具链（`sdk/cmd/krss-plugin`）
+
+SDK module 内自带最小作者 CLI，在 SDK 目录下运行：
+
+```bash
+go run ./cmd/krss-plugin <命令> [参数]
+```
+
+| 命令 | 说明 |
+| --- | --- |
+| `init <dir> --id <id> --name <名称> [--kind basic|sandbox-view] [--description 文本] [--version 0.0.1] [--force]` | 生成插件骨架；`basic` 为最小动作插件，`sandbox-view` 为沙箱自绘视图模板（衔接 [ui.md](ui.md) 逃生舱小节）；目标目录非空且未给 `--force` 时不写文件。 |
+| `validate <dir>` | 静态校验 `plugin.json`：必填项、id 与目录名一致、SemVer、权限词 / 事件名 / replaces、图标写法与本地资产存在性、entrypoint、contributions / views / areas（复用 SDK `NormalizeAreaContributions` 与严格组件树校验）、refresh 名单、i18n 中英齐备、network hosts、dependencies、routes 前缀语法。有错误退出码 1，仅警告或通过退出码 0。 |
+| `test <dir>` | 在插件目录执行 `go test ./...`，输出透传，退出码与 `go test` 一致；缺 `go.mod` 时给出 `go mod init` + 引入 SDK 引导。 |
+
+契约断言 helper 在 `sdk/plugin/conformance`，插件在自己的 `go test` 里调用：
+
+- `AssertAction(t, action)`：动作身份契约（ID / Label 非空）。
+- `AssertInvoker(t, action)`：断言实现 `plugin.Invoker`（界面可直调）。
+- `AssertActionResult(t, result)`：校验一次 `InvokeResult` 的 kind / level / refresh / errorCode 合法。
+
+CLI 用法细节见 `sdk/cmd/krss-plugin/README.md`。

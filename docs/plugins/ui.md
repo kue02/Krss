@@ -197,13 +197,23 @@
 
 ### 沙箱自绘页：宿主没有的界面形态的逃生舱
 
-当声明式贡献（area 贡献、组件树、`formModal` / `linkResult` / `panel`）覆盖不了目标界面形态时，沙箱自绘页是默认逃生舱：插件自带 HTML 页面跑在 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` iframe 里，经 bridge v2 与宿主通信。可用的自绘入口：
+**选型原则**：能用声明式路径（area 贡献、组件树、`formModal` / `linkResult` / `panel`、统一区域数据源）就不要自绘——声明式由宿主原生渲染，跟随主题 / 响应式 / 触控尺寸与无障碍。声明式覆盖不了目标形态（自绘列表 / 看板 / 工具条 / 自定义布局、复杂卡片组合、宿主没有现成挂点的整页工具）时，沙箱自绘页是默认逃生舱：插件自带 HTML 页面跑在 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` iframe 里，经 bridge v2 与宿主通信。
+
+可用的自绘入口：
 
 - **`kind: "custom"` 视图**：视图切换器里的整页沙箱 iframe（上表 `views` 声明，`entry` 指向页面）。
 - **动作结果 `kind: "pageModal"`**：顶层插件模态框（桌面居中 / 移动底部抽屉）加载沙箱页面，适合右键菜单等「一点就卸载」的触发器；`context` 经 `host:init.context` 原样注入，页面用 `krss.close()` 关闭（协议见 [protocol.md](protocol.md)）。
 - **富面板 `page`**：`entry.detail.footer`、`settings.section`、`feed.edit`、`add-feed.source`、`reader.sidebar`、`entry.detail.sidebar` 挂点内嵌沙箱面板。
 
-已有能力（bridge v2，见下文「bridge v2 API」）：插件数据 KV、设置 / 站点凭证读写、条目 / 订阅只读查询、动作直调、宿主代抓、宿主效果（染色/纸纹等）、后台任务、导航 / toast / 确认 / 复制 / 外链 / 存文件、主题与语言跟随。最小接入：manifest 声明 `ui:custom` 权限与 `views`（或贡献 `page` / 动作结果 `pageModal`）→ 页面引入 `./bridge.js` → `krss.ready()` + `krss.onInit(...)` 读取上下文与主题。仍会逼作者「回宿主加 area」的能力缺口属于后续路线，见 [design/plugin-system-upgrade/DESIGN.md](../design/plugin-system-upgrade/DESIGN.md)。
+**bridge v2 已有能力**（见下文「bridge v2 API」）：插件数据 KV、设置 / 站点凭证读写、条目只读查询与已读 / 星标写回（`entries.setRead` / `entries.setStarred`，`entries:write`）、订阅只读列表、动作直调、宿主代抓、宿主效果（染色 / 纸纹等）、后台任务、导航（切视图 / 打开条目 / 打开设置弹窗）、toast / 确认 / 复制 / 外链 / 存文件、主题与语言跟随。
+
+**已知缺口（如实记录，未实现）**：
+
+- `entries.query` 回执不含已读 / 星标状态；无条目批量写、订阅写、文件夹写的 bridge 通道（写订阅 / 文件夹走 Go 侧 Host 方法，沙箱页面不可达）。
+- 无跨插件导航 / 跨插件调用；`onNavigate` 只在 custom 视图等部分承载透传，`PluginPanel` 富面板与 `pageModal` 模态框暂不支持导航目标（见 [navigate 说明](#界面与导航ui--navigate)）。
+- 宿主主动事件目前只推主题 / 语言变化，selection 等事件仍是预留。
+
+**最小接入**：manifest 声明 `ui:custom` 权限与 `views`（或贡献 `page` / 动作结果 `pageModal`）→ 页面引入 `./bridge.js` → `krss.ready()` + `krss.onInit(...)` 读取上下文与主题。最小可运行示例：`examples/plugin-sandbox-view/`（含 Go 侧 Meta / UIAssets、沙箱页面与契约自检测试）；脚手架 `krss-plugin init --kind sandbox-view` 生成同形态骨架。
 
 ## 沙箱页面
 
@@ -291,7 +301,9 @@
 | 调用 | 参数 | 返回 | 所需权限 |
 | --- | --- | --- | --- |
 | `krss.entries.get(entryId)` | `entryId` 非空字符串 | `Promise<entry \| null>`；条目正文取决于权限（见下） | `entries:read` 或 `entries:full` |
-| `krss.entries.query(options?)` | `options.filter?`, `options.limit?`, `options.offset?` | `Promise<entry[]>`（只含身份与展示字段，**绝不下发正文**） | `entries:read` 或 `entries:full` |
+| `krss.entries.query(options?)` | `options.filter?`, `options.limit?`, `options.offset?` | `Promise<entry[]>`（只含身份与展示字段，**绝不下发正文**；回执也不含已读 / 星标状态） | `entries:read` 或 `entries:full` |
+| `krss.entries.setRead(entryId, read)` | `entryId` 非空；`read` 布尔 | `Promise<true>`（复用宿主 `/host/entries/:id/read`） | `entries:write` |
+| `krss.entries.setStarred(entryId, starred)` | `entryId` 非空；`starred` 布尔 | `Promise<true>`（复用宿主 `/host/entries/:id/starred`） | `entries:write` |
 | `krss.feeds.list()` | — | `Promise<feed[]>`（只含身份与展示字段，不含凭证/代理配置） | `feeds:read` 或 `feeds:write` |
 | `krss.panels.list({entryId})` | `entryId` 非空字符串 | `Promise<panel[]>`：`{plugin, id, title, icon, page, order}`，按 `order` 升序 | `entries:read` 或 `entries:full` |
 
@@ -343,7 +355,7 @@
 | --- | --- | --- | --- |
 | `krss.toast(message)` | `message` 任意值，转字符串 | — | 无 |
 | `krss.confirm(title, body?)` | `title`, `body` 转字符串 | `Promise<boolean>`（宿主没接确认能力时一律回 `false`） | 无 |
-| `krss.navigate({viewId?, entryId?})` | 二选一，均转字符串 | — | 无；只允许「切视图 / 打开条目」，其余键丢掉（沙箱不能揣任意 URL 进宿主路由） |
+| `krss.navigate({viewId?, entryId?, settings?})` | `viewId` / `entryId` / `settings:true` 三选一，均转字符串；优先级 viewId → entryId → settings | — | 无；只允许「切视图 / 打开条目 / 打开宿主设置弹窗插件标签页」，其余键丢掉（沙箱不能揣任意 URL 进宿主路由）。**限制**：`PluginPanel` 富面板与 `pageModal` 模态框的 SandboxFrame 暂未透传 `onNavigate`，`settings`（以及 viewId / entryId）在这两类承载里不生效；仅 custom 视图等已透传 onNavigate 的页面可用。 |
 | `krss.copyText(text)` | `text` 转字符串，上限 1 MiB | `Promise<true>` | 无；宿主优先 `navigator.clipboard.writeText`，被拒时用 `execCommand("copy")` 回退（并恢复原焦点），失败 reject |
 | `krss.openExternal(url)` | 仅绝对 `http://` / `https://` | `Promise<true>` | 无；宿主以 `window.open(url, "_blank", "noopener,noreferrer")` 打开，非法 scheme 或调用抛异常时 reject；浏览器拦截弹窗不报错 |
 | `krss.saveFile(filename, content, mime?)` | 文件名宿主清洗（去路径/控制字符、限长 200），内容上限 10 MiB，mime 缺省 `text/plain;charset=utf-8` | `Promise<true>` | 无；宿主用 Blob 触发下载，超限 reject |
@@ -368,6 +380,7 @@ bridge 每条消息对应的权限门（宿主 `frontend/src/plugins/bridge.ts`�
 | `loginVerify.createSession/resume` | `plugin:loginVerify.*` | `credentials` | `permission denied: credentials` |
 | `entries.get` | `plugin:entries.get` | `entries:read` 或 `entries:full` | `permission denied: entries:read` |
 | `entries.query` | `plugin:entries.query` | `entries:read` 或 `entries:full` | `permission denied: entries:read` |
+| `entries.setRead` / `entries.setStarred` | `plugin:entries.setRead` / `plugin:entries.setStarred` | `entries:write` | `permission denied: entries:write` |
 | `panels.list` | `plugin:panels.list` | `entries:read` 或 `entries:full` | `permission denied: entries:read` |
 | `feeds.list` | `plugin:feeds.list` | `feeds:read` 或 `feeds:write` | `permission denied` |
 | `net.get` | `plugin:net.get` | `network` | `permission denied: network` |
@@ -393,6 +406,8 @@ plugin:loginVerify.createSession      {id, descriptor}
 plugin:loginVerify.resume             {id, token}
 plugin:entries.get                   {id, entryId}
 plugin:entries.query                 {id, filter?, limit?, offset?}
+plugin:entries.setRead              {id, entryId, read}
+plugin:entries.setStarred            {id, entryId, starred}
 plugin:feeds.list                    {id}
 plugin:panels.list                   {id, entryId}
 plugin:actions.invoke                {id, actionId, params?}

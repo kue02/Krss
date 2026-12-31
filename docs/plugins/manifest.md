@@ -33,11 +33,13 @@
 | `icon` | 否 | 插件图标，两种来源二选一：包内相对路径文件（如 `"icon.svg"`），或外部 `https://` 网址（详见下文 [icon](#icon)）。未声明 / 来源非法时前端统一显示默认图标。界面贡献上的 `icon`（area 贡献、modal、RowAction、组件树、声明式面板、legacy 贡献、`badges[].icon`）另支持内置 lucide 图标名，规则见 [ui.md](ui.md#图标icon)。 |
 | `sdkVersion` | 否 | 插件构建所用 SDK 的语义版本（如 `0.1.7`）。宿主在安装/更新时校验内嵌 SDK 是否兼容；缺省 = 声明该字段之前的旧插件，按现状放行。规则见下文 [兼容声明](#兼容声明)。 |
 | `minHostVersion` | 否 | 插件要求的最低宿主应用版本（如 `1.4.9`）。宿主版本低于它时安装/更新被拒绝并提示升级宿主；缺省 = 不限制。 |
-| `transport` | 否 | 空值按 `http` 处理；外部插件固定 `http`。 |
+| `transport` | 否 | 插件运行时形态：空值按 `http`（常驻 Go 二进制 + Unix socket HTTP 协议）；可选 `cli-json`（声明式包装外部 CLI，不起常驻进程，见下文 [cli-json 运行时](#cli-json-运行时)）。 |
 | `entrypoint` | 是 | 可执行文件相对路径（相对插件目录），必须是存在的普通文件。 |
 | `autostart` | 否 | 仅作为首次登记时的默认启用建议；当前安全策略下**所有新发现外部插件一律先停用**，需要在界面手动打开。 |
 | `badges` | 否 | 订阅图标角标声明 `[{"id","label","description","icon?","lifecycle?"}]`：`label`（≤64）与 `description`（≤280）必填；`lifecycle` 取 `persistent`（默认）或 `oneshot`；动态文案与「有没有新变化」由 `FeedBadgeProvider` 按订阅返回（见 [protocol.md](protocol.md) 的 `/feed-badges`）。 |
 | `capabilities` | 否 | **仅是 manifest 声明标签，已废弃、不参与 RPC 能力派发**。`feed-icon` / `readability` / `original-site` 这几类 RPC 发不发，由插件进程 `/meta.capabilities` 自报的能力决定（见 [protocol.md](protocol.md)）。不要按 manifest `capabilities` 以为某项能力已生效。诊断数据会同时比对「manifest 声明标签」与「运行进程自报能力」，两者不一致时列一条 `capability.mismatch` issue（仅提示，不构成 conformance 硬失败，旧插件标签与 `/meta` 允许不同）。 |
+| `provides` | 否 | 本插件对外派发的能力 key 声明（见下文 [provides 与自定义能力 key](#provides-与自定义能力-key)）。内置词直接放行；自定义 key 形如 `<pluginId>.<localName>`，加载期校验必须归属本插件命名空间。 |
+| `cli` | 条件 | 仅 `transport: "cli-json"` 使用：声明包装的外部命令、参数占位符与限额（见下文 [cli-json 运行时](#cli-json-运行时)）；其它传输形态不读此字段。 |
 | `permissions` | 否 | 向宿主申请的数据能力，见下表。 |
 | `dependencies` | 否 | 插件依赖的其他插件：`[{"id":"core","minVersion":"1.2.0","optional":false}]`。必选依赖必须已安装、已启用、版本 ≥ `minVersion` 才能启用本插件；被其他已启用插件必选依赖时禁止停用/卸载（409）。`minVersion` 必须为空或严格 SemVer；不能依赖自己或重复。见下文 [dependencies](#dependencies)。 |
 | `replaces` | 否 | 声明本插件要接管（替换）的宿主核心设施，见下文 [replaces](#replaces)。 |
@@ -101,6 +103,7 @@
 | `mcp.tool` | 提供 MCP 出站工具：声明工具并响应 `call`；按 `mcp.tool` 能力派发。 |
 | `search.provider` | 提供条目搜索之外的补充结果 / 建议；按 `search.provider` 能力派发。 |
 | `comments.provider` | 提供评论数据（声明评论来源并响应顶层评论 / 楼中楼回复拉取）；按 `comments.provider` 能力派发，契约见 [go-api.md](go-api.md)「评论区来源」。 |
+| `plugin.invoke` | 插件间互调：允许经宿主通道调用另一个已启用插件对外派发的能力（SDK `Host.InvokePluginCapability`，协议见 [protocol.md](protocol.md#插件间互调hostinvoke)）；未声明 / 未授权时互调回 403。 |
 | `ui:custom` | 自绘界面面板：允许注册 `kind: "custom"` 视图、声明 `feed.edit` 等 `page` 富面板并访问 `/api/plugins/<id>/ui/*` 沙箱资源（`host:init` 会携带当前 `entry` / `feed` 上下文）。 |
 | `settings` | **宿主内部词**，不是可向用户授予的能力：不出现在授权面板 / 安装确认清单里。它是 bridge `settings.get/set` 的读写门（凭证读写改由 `credentials` 门禁）；写进 manifest 时上传校验与契约自检都放行。 |
 
@@ -290,6 +293,69 @@
 
 > 只有声明了 `sync.source` 能力并授权的插件，`sync` 段才会被宿主用于订阅写路由；具体 op 载荷与错误码见 [sync-source.md](sync-source.md)。
 
+## provides 与自定义能力 key
+
+通用能力派发入口 `POST /api/plugins/:id/capabilities/:key` 认两条轨，共存、向后兼容：
+
+- **内置能力词**：宿主设施命名（`sync.source` / `translate.text` / `mcp.tool` 等，词表以 SDK `plugin.IsCapabilityWord` 为准），按既有权限门禁派发。
+- **自定义命名空间 key**：插件自己实现、宿主没有对应设施的能力，形如 `<pluginId>.<localName>`，如 `bark.notify`、`bilibili.fetch-thread`。
+
+规则：
+
+- 整条 key 两段式，两段均匹配 `[A-Za-z0-9][A-Za-z0-9._-]*`，总长 ≤ 64；拒绝冒号、斜杠、空白、控制字符与空段；分隔点取第一个 `.`。
+- manifest `provides` 声明本插件对外派发的 key；加载期校验：内置词直接放行，自定义 key 必须格式合法且归属本插件命名空间（`plugin.CustomCapabilityOwnedBy`），不属于自己命名空间的 key 安装 / 登记时拒绝。
+- 派发门禁：目标插件必须存在且已启用；key 必须在目标 `provides`（兜底 `/meta` 自报）内；宿主再按目标 key 走目标自己的声明 / 授权门禁。
+- 插件间互调经 `POST /host/invoke` 通道，调用方需声明并授权 `plugin.invoke`，协议见 [protocol.md](protocol.md#插件间互调hostinvoke)。
+
+## cli-json 运行时
+
+`transport: "cli-json"` 是除常驻 Go 进程外的第二种运行时形态：插件**不起常驻进程**，宿主在每次能力调用时短生命周期拉起一次外部命令，请求 JSON 走 stdin、响应 JSON 从 stdout 取回，映射到既有 SDK 契约。首批只落地 **`translate`（翻译通道）** 契约；favorite / sync 等其它契约未做。
+
+```json
+{
+  "transport": "cli-json",
+  "permissions": ["translate.text"],
+  "cli": {
+    "contract": "translate",
+    "command": "./translate.sh",
+    "args": ["--target", "{{targetLang}}"],
+    "timeoutMs": 5000,
+    "maxOutputBytes": 262144,
+    "provider": { "id": "demo", "label": "本地 CLI 示例翻译" }
+  }
+}
+```
+
+| `cli` 字段 | 说明 |
+| --- | --- |
+| `contract` | 契约名，首批仅 `"translate"`；决定 stdin / stdout 的 JSON 形状。 |
+| `command` | 插件目录内的相对可执行脚本路径（如 `./translate.sh`）；解释器由脚本 shebang 提供；拒绝绝对路径、`..` 穿越、符号链接与目录外解释器。 |
+| `args` | 静态参数数组（≤16 个元素，单元素 ≤4096 字节）；元素可含占位符（见下）。占位符解析后仍是**单独一个 argv 元素**，不会被 shell 拆分。 |
+| `timeoutMs` | 单次调用超时毫秒；范围 100–30000，缺省 8000；超时强杀进程组。 |
+| `maxOutputBytes` | stdout 最大读取字节数；范围 1KiB–10MiB，缺省 256KiB。 |
+| `provider` | 对外暴露的 Provider 描述 `{id, label}`；缺省用 id `default`。 |
+
+**参数占位符**（`args` 元素内 `{{name}}` 整体替换）：
+
+| 占位符 | 取值 |
+| --- | --- |
+| `{{targetLang}}` | 目标语言（TranslateRequest.targetLang） |
+| `{{sourceLang}}` | 源语言（可为空） |
+| `{{providerId}}` | Provider 描述 id |
+| `{{text}}` | 首条待翻译文本（批量时为空；批量完整内容走 stdin JSON） |
+| `{{texts}}` | 全部待翻译文本的 JSON 数组 |
+| `{{request}}` | 完整请求对象的 JSON 字符串 |
+
+**stdin 信封**（宿主 → 命令）：`{"request": <契约请求本体>, "settings": <插件自己的 settings>}`；不含宿主凭证 / token。
+
+**stdout 报文**（命令 → 宿主）：
+
+- 成功：`{"texts": ["译文", ...]}`，返回条数必须与请求条数一致。
+- 失败：`{"error": "可读错误"}`，可选带 `errorCode`；当前错误码仅作为消息前缀（`[<errorCode>] <error>`）传递，**未映射到 `InvokeResult.errorCode`**。
+- 非零退出码：stderr 截取前 4KiB 拼成可读错误；stdout 超出 `maxOutputBytes` 判超限错误。
+
+**安全边界与残留限制**：命令不经 shell（argv 逐个元素传入）；环境变量最小白名单，HOME / TMPDIR / XDG_* 指到插件专属目录；工作目录 = 插件目录。**CLI 自己发起的出网连接宿主拦不住**：需要出网的命令必须声明 `network` 权限与 `network.hosts`，授权门禁与 http 轨一致。解释器白名单（python3 / node 等）与 Windows Job Object 隔离尚未实现。运行态诊断字段 `runtime.cliJson = {contract, command, lastOk, lastError, lastInvokedAt}`。conformance 校验 `cli` 段合法形状与所需权限词。示例：`examples/cli-translate-demo/`。详细进程边界见 [security.md](security.md#272-cli-json-子进程边界transport-cli-json)。
+
 ## 兼容声明
 
 `sdkVersion` / `minHostVersion` 是可选的向后兼容声明；缺省时宿主不据此拦截（声明字段之前的存量旧插件照常安装）。
@@ -306,7 +372,7 @@
 - 包大小 ≤ 64MB，解压后总量 ≤ 256MB，文件数 ≤ 2000。
 - `plugin.json` 可以在 zip 根目录，也可以在唯一的顶层目录内；Finder 压缩产生的 `__MACOSX/`、`.DS_Store`、`._*` 会自动跳过。
 - 拒绝绝对路径、`..` 越界路径、符号链接。
-- `id` 必须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`；`name`、`version` 不能为空；`transport` 只能省略（默认 `http`）或显式写 `http`。
+- `id` 必须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`；`name`、`version` 不能为空；`transport` 只能省略（默认 `http`）或显式写 `http` / `cli-json`。
 - `entrypoint` 必须是包内已存在的普通文件；上传时若缺可执行位会自动补上。
 - `id` 已存在 → 409，不会覆盖。
 - 安装成功后插件目录落在数据目录 `plugins/<id>/`，新装插件默认停用，需在设置页确认声明权限后才启用（仅旧版内置插件升级迁移会自动授权并启用）。
