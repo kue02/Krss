@@ -271,3 +271,31 @@ func TestExternalMemory_ReadOnlyNoWrites(t *testing.T) {
 	after := snapshotTables()
 	require.Equal(t, before, after, "外部记忆服务不得写回任何 DB 表")
 }
+
+// fakeMemorySourceWithProviders 同时实现 Provider 清单，验证状态里的人话名称。
+type fakeMemorySourceWithProviders struct {
+	*fakeMemorySource
+	infos []ProviderInfo
+}
+
+func (f *fakeMemorySourceWithProviders) Providers(_ context.Context, _ string) ([]ProviderInfo, error) {
+	return f.infos, nil
+}
+
+// Status 的 Provider 标签优先展示 Provider 清单里的声明名称，而不是内部 provider id。
+func TestExternalMemory_StatusUsesProviderLabel(t *testing.T) {
+	source := &fakeMemorySourceWithProviders{
+		fakeMemorySource: &fakeMemorySource{ref: &plugin.ProviderRef{Kind: plugin.ProviderKindMemory, PluginID: "nowledge-mem", ID: "nowledgemem"}},
+		infos: []ProviderInfo{{
+			Kind: plugin.ProviderKindMemory, PluginID: "nowledge-mem", ID: "nowledgemem", Label: "Nowledge Mem",
+		}},
+	}
+	invoker := &fakeMemoryInvoker{result: memCapabilityResult(plugin.MemoryResponse{Items: []plugin.MemoryItem{{ID: "m1", Title: "记忆"}}})}
+	svc := NewExternalMemoryService(source).(*externalMemoryService).WithInvoker(invoker).(*externalMemoryService)
+
+	status := svc.Status(context.Background())
+	require.True(t, status.Configured)
+	require.NotNil(t, status.Provider)
+	require.Equal(t, "Nowledge Mem", status.Provider.Label)
+	require.Equal(t, "nowledgemem", status.Provider.ID)
+}

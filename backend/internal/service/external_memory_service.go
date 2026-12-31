@@ -285,6 +285,28 @@ func (s *externalMemoryService) BonusFor(entry model.Entry, tags []repository.En
 	return ExternalMemoryHit{Bonus: best, Label: bestLabel, ID: bestID, Source: bestSource}
 }
 
+// providerLabel 优先取 Provider 清单里声明的人话名称（如「Nowledge Mem」）；查不到时回落 provider id。
+// 经由可选窄接口读取，不要求测试替身实现完整 ProviderService。
+func (s *externalMemoryService) providerLabel(ctx context.Context, ref *plugin.ProviderRef) string {
+	type providerLister interface {
+		Providers(ctx context.Context, kind string) ([]ProviderInfo, error)
+	}
+	lister, ok := s.providers.(providerLister)
+	if !ok {
+		return ref.ID
+	}
+	items, err := lister.Providers(ctx, plugin.ProviderKindMemory)
+	if err != nil {
+		return ref.ID
+	}
+	for _, item := range items {
+		if item.PluginID == ref.PluginID && item.ID == ref.ID && strings.TrimSpace(item.Label) != "" {
+			return item.Label
+		}
+	}
+	return ref.ID
+}
+
 func (s *externalMemoryService) Status(ctx context.Context) ExternalMemoryStatus {
 	status := ExternalMemoryStatus{ItemCount: 0}
 	if s.providers != nil {
@@ -295,7 +317,7 @@ func (s *externalMemoryService) Status(ctx context.Context) ExternalMemoryStatus
 				Kind:     plugin.ProviderKindMemory,
 				PluginID: ref.PluginID,
 				ID:       ref.ID,
-				Label:    ref.ID,
+				Label:    s.providerLabel(ctx, ref),
 				Selected: true,
 			}
 		}

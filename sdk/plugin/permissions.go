@@ -43,6 +43,11 @@ const PermissionMCPTool = "mcp.tool"
 // 结果 / 建议。契约见 search.go。
 const PermissionSearchProvider = "search.provider"
 
+// PermissionLocalNetwork 「访问本机回环网络」——允许插件进程直连本机回环地址上的服务
+// （如本机运行的 Nowledge Mem、Ollama 等）；macOS seatbelt 默认封回环出站，声明并获授权后
+// 仅放行回环出站，入站与子进程派生仍然禁止。不是通用能力词，只影响沙箱。
+const PermissionLocalNetwork = "local.network"
+
 // permissionEntry 词表单一出处：顺序即 PermissionWords() 的排序。
 // 加词只在这里加一行（词 + 中英说明），IsValidPermission / PermissionWords /
 // PermissionDescription 全部从这张表派生，不再另抄。
@@ -68,6 +73,7 @@ var permissionTable = []permissionEntry{
 	{PermissionFiltersWrite, PermissionText{Zh: "写入过滤规则（新建 / 修改 / 删除 / 启停）", En: "Write filter rules (create / update / delete / toggle)"}},
 	{PermissionFoldersWrite, PermissionText{Zh: "写入文件夹（新建 / 重命名 / 移动 / 删除）", En: "Write folders (create / rename / move / delete)"}},
 	{PermissionNetwork, PermissionText{Zh: "访问网络（由宿主代抓，只限声明的域名）", En: "Network access (fetched by the host, declared hosts only)"}},
+	{PermissionLocalNetwork, PermissionText{Zh: "访问本机回环网络（连接本机运行的服务，如 Nowledge Mem）", En: "Access local loopback network (connect to services running on this machine, e.g. Nowledge Mem)"}},
 	{PermissionPublicHTTP, PermissionText{Zh: "提供匿名公开只读路由（由宿主限流并转发）", En: "Serve public read-only routes (rate-limited and proxied by host)"}},
 	{PermissionAPIHTTP, PermissionText{Zh: "提供需鉴权的对外 API 路由（插件自行鉴权，允许读写请求）", En: "Serve authenticated external API routes (plugin-authenticated read/write)"}},
 	{PermissionRemoteAccess, PermissionText{Zh: "提供远程访问（把 Krss 通过隧道开放到外网 / Tailnet）", En: "Provide remote access (expose Krss through a tunnel)"}},
