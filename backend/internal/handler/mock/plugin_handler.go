@@ -136,6 +136,45 @@ func (mr *MockpluginMarketIconProviderMockRecorder) FetchPluginMarketIcon(ctx, i
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchPluginMarketIcon", reflect.TypeOf((*MockpluginMarketIconProvider)(nil).FetchPluginMarketIcon), ctx, id)
 }
 
+// MockpluginMarketIconSourceProvider is a mock of pluginMarketIconSourceProvider interface.
+type MockpluginMarketIconSourceProvider struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginMarketIconSourceProviderMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginMarketIconSourceProviderMockRecorder is the mock recorder for MockpluginMarketIconSourceProvider.
+type MockpluginMarketIconSourceProviderMockRecorder struct {
+	mock *MockpluginMarketIconSourceProvider
+}
+
+// NewMockpluginMarketIconSourceProvider creates a new mock instance.
+func NewMockpluginMarketIconSourceProvider(ctrl *gomock.Controller) *MockpluginMarketIconSourceProvider {
+	mock := &MockpluginMarketIconSourceProvider{ctrl: ctrl}
+	mock.recorder = &MockpluginMarketIconSourceProviderMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginMarketIconSourceProvider) EXPECT() *MockpluginMarketIconSourceProviderMockRecorder {
+	return m.recorder
+}
+
+// FetchPluginMarketIconFromSource mocks base method.
+func (m *MockpluginMarketIconSourceProvider) FetchPluginMarketIconFromSource(ctx context.Context, id, source string) (service.IconAsset, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FetchPluginMarketIconFromSource", ctx, id, source)
+	ret0, _ := ret[0].(service.IconAsset)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FetchPluginMarketIconFromSource indicates an expected call of FetchPluginMarketIconFromSource.
+func (mr *MockpluginMarketIconSourceProviderMockRecorder) FetchPluginMarketIconFromSource(ctx, id, source any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchPluginMarketIconFromSource", reflect.TypeOf((*MockpluginMarketIconSourceProvider)(nil).FetchPluginMarketIconFromSource), ctx, id, source)
+}
+
 // MockpluginSizeProvider is a mock of pluginSizeProvider interface.
 type MockpluginSizeProvider struct {
 	ctrl     *gomock.Controller

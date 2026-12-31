@@ -105,23 +105,6 @@ func (s *favoriteService) UpdateSiteCredentialAccountFields(ctx context.Context,
 	return s.creds.UpdateAccountFields(ctx, site, strings.TrimSpace(accountID), values)
 }
 
-// listCookieAccounts 列出某站点的登录账号（主账号在最前）。
-func (s *favoriteService) listCookieAccounts(ctx context.Context, site string) []FavoriteCookieAccount {
-	if s.creds == nil {
-		return nil
-	}
-	return s.creds.ListAccounts(ctx, site)
-}
-
-// cookieAccountCookies 返回某站点全部账号的 Cookie（取消收藏回原平台时逐个尝试）。
-func (s *favoriteService) cookieAccountCookies(ctx context.Context, site string) []string {
-	accounts := s.listCookieAccounts(ctx, site)
-	out := make([]string, 0, len(accounts))
-	for _, account := range accounts {
-		out = append(out, account.Cookie)
-	}
-	return out
-}
 
 // WithSiteProfileResolver 接上昵称/头像补全（收藏侧测试/启动装配入口，实际补全在凭证层）。
 func (s *favoriteService) WithSiteProfileResolver(resolver SiteProfileResolver) *favoriteService {

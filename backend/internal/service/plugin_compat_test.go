@@ -49,10 +49,10 @@ func TestCheckSDKCompat(t *testing.T) {
 		require.NoError(t, checkSDKCompat(host))
 	})
 	t.Run("0.x minor 不匹配拦截（双向）", func(t *testing.T) {
-		err := checkSDKCompat("0.2.0")
+		err := checkSDKCompat("0.1.0")
 		require.ErrorIs(t, err, ErrPluginIncompatibleSDK)
 		require.Contains(t, err.Error(), "minor")
-		// 插件基于更旧的 0.0.x 编译，宿主 0.1.x 的 minor 也对不上，同样拦截。
+		// 插件基于更旧的 0.0.x 编译，宿主 0.2.x 的 minor 也对不上，同样拦截。
 		err = checkSDKCompat("0.0.9")
 		require.ErrorIs(t, err, ErrPluginIncompatibleSDK)
 		require.Contains(t, err.Error(), "minor")
@@ -82,11 +82,11 @@ func TestCheckPluginCompatibility(t *testing.T) {
 	})
 
 	t.Run("SDK 0.x minor 不匹配带结构化原因", func(t *testing.T) {
-		compat := CheckPluginCompatibility("0.2.0", "")
+		compat := CheckPluginCompatibility("0.1.0", "")
 		require.False(t, compat.Compatible)
 		require.Len(t, compat.Issues, 1)
 		require.Equal(t, PluginCompatSDKMinor, compat.Issues[0].Code)
-		require.Equal(t, "0.2.0", compat.Issues[0].RequiredVersion)
+		require.Equal(t, "0.1.0", compat.Issues[0].RequiredVersion)
 		require.Equal(t, plugin.SDKVersion, compat.Issues[0].CurrentVersion)
 	})
 

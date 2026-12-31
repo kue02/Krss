@@ -268,6 +268,7 @@ func main() {
 	var siteCredentialService service.SiteCredentialService
 	// 收藏仓储先于插件服务创建：收藏详情评论目标（favorite:<id>）按收藏原站 URL 匹配评论来源。
 	favoriteRepo := repository.NewFavoriteRepository(dbConn)
+	favoriteAIRepo := repository.NewFavoriteAIRepository(dbConn)
 	pluginService := service.NewPluginService(pluginRegistry, pluginRepo, settingsRepo,
 		service.WithPluginHost(pluginHost),
 		// 界面直调（56-5）要按选择补条目/订阅/规则明细；只读 GetByID，走现成仓储。
@@ -458,8 +459,9 @@ func main() {
 	bilibiliPlayService.SetSiteCredential(siteCredentialService)
 	favoriteService := service.FavoriteService(service.NewFavoriteService(favoriteRepo, settingsRepo, siteCredentialService, clientFactory).
 		WithReadability(readabilityService).
-		WithAudioResolver(bilibiliPlayService).
 		WithSiteProfileResolver(service.NewHTTPSiteProfileResolver(clientFactory)).
+		WithAIService(aiService).
+		WithFavoriteAIRepo(favoriteAIRepo).
 		// 首次同步后自动后台补齐各收藏夹全部页（限速、风控冷却后自动续跑、重启后按持久化游标续拉）。
 		WithAutoBackfill(backfillCtx))
 	siteCredentialHandler := handler.NewSiteCredentialHandler(favoriteService)

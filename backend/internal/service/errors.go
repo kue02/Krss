@@ -189,3 +189,12 @@ var (
 	// ErrPluginRequiredByDependents 插件被其他已启用插件必选依赖，拒绝停用 / 卸载 → 409。
 	ErrPluginRequiredByDependents = errors.New("plugin required by enabled dependents")
 )
+
+// 收藏模块（来源逻辑已插件化；宿主只做存取与桥接派发）。
+var (
+	ErrFavoriteNotFound       = errors.New("收藏条目不存在")
+	ErrFavoriteLoginRequired  = errors.New("未登录或登录已过期")
+	ErrFavoriteInvalidKind    = errors.New("不支持的收藏类型")
+	ErrFavoriteSourceUnknown  = errors.New("不支持的收藏来源")
+	ErrFavoriteRiskControl    = errors.New("来源平台风控拦截")
+)

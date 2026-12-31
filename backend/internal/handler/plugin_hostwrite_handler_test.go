@@ -110,6 +110,15 @@ func (f *fakeHostWriteAPI) PluginHostSaveCredentials(_ context.Context, _, site 
 	f.gotCredentialsSite, f.gotCredentialsValues = site, values
 	return f.err
 }
+func (f *fakeHostWriteAPI) PluginHostCredentialsForAccount(_ context.Context, _, _, accountID string) (map[string]string, error) {
+	return f.credentials, f.err
+}
+func (f *fakeHostWriteAPI) PluginHostCredentialAccounts(_ context.Context, _, _ string) ([]plugin.HostCredentialAccount, error) {
+	return []plugin.HostCredentialAccount{}, f.err
+}
+func (f *fakeHostWriteAPI) PluginHostRSSHub(_ context.Context, _ string) (plugin.RSSHubConfig, error) {
+	return plugin.RSSHubConfig{BaseURL: "https://rsshub.app"}, f.err
+}
 
 func newHostWriteHTTP(fake *fakeHostWriteAPI) *echo.Echo {
 	e := echo.New()
