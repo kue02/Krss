@@ -348,7 +348,7 @@ func grantedPermissionWords(effective map[string]bool, permissions []string) []s
 }
 
 // findAreaContribution 统一形状的区域贡献里有没有声明这个动作（K0 · F1）。
-// surface = area；命中顺序：入口动作 → 数据源查询动作 → 行内动作。
+// surface = area；命中顺序：入口动作 → 数据源查询动作 → 数据源详情动作 → 行内动作。
 // 返回该贡献与「这次调用所需的能力词」（入口/查询 = 贡献级；行内 = 贡献级 ∪ 行内动作级）。
 // 能力词按声明顺序去重：贡献级与行内动作级常声明同一个词，不去重的话未授权报错里
 // 会把它列两遍（门禁语义不变 —— 重复项本来就逐条校验，去重后仍是逐条校验）。
@@ -364,6 +364,9 @@ func findAreaContribution(items []plugin.AreaContribution, surface plugin.Surfac
 			continue
 		}
 		if item.Query.Action != "" && item.Query.Action == actionID {
+			return item, dedupePermissions(item.RequirePermissions), true
+		}
+		if item.Query.Detail != nil && item.Query.Detail.Action != "" && item.Query.Detail.Action == actionID {
 			return item, dedupePermissions(item.RequirePermissions), true
 		}
 		for _, row := range item.Query.Actions {
