@@ -380,6 +380,10 @@ type SettingsService interface {
 	SetReadingProfileLearned(ctx context.Context, learned, learnedAt string) error
 	// ClearReadingProfileLearned 清空行为学到的偏好与时间戳。
 	ClearReadingProfileLearned(ctx context.Context) error
+	// GetRecommendPreferences 读推荐档位 / 探索槽 / 新源 / 回访 / 会话稳定设置；未配置返回默认值。
+	GetRecommendPreferences(ctx context.Context) (*RecommendPreferences, error)
+	// SetRecommendPreferences 校验并保存推荐设置（主题最多 8 项，订阅 id 必须为正整数）。
+	SetRecommendPreferences(ctx context.Context, prefs *RecommendPreferences) error
 }
 
 type settingsService struct {

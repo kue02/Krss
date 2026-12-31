@@ -93,12 +93,24 @@ type ReadingDecisionScorer interface {
 	RescoreAsync(ctx context.Context, limit int) int
 }
 
+// tagCandidateSink 阅读判定命中主题后写入受控标签库的窄接口（TagService 实现；nil = 不写标签）。
+type tagCandidateSink interface {
+	AssignCandidate(ctx context.Context, entryID int64, name, typ, source string, confidence float64) (*repository.Tag, error)
+}
+
 type readingDecisionScorer struct {
 	ai       decisionJudgeAI
 	repo     repository.EntryAIDecisionRepository
 	resolver decisionEntryResolver
 	profiles decisionProfileReader
 	entries  decisionEntryGetter
+	tags     tagCandidateSink
+}
+
+// WithTagSink 注入受控标签库：判定出的 topic 只是候选标签（Jev choice），通过归一化 / 黑名单后才入库。
+func (s *readingDecisionScorer) WithTagSink(sink tagCandidateSink) *readingDecisionScorer {
+	s.tags = sink
+	return s
 }
 
 // NewReadingDecisionScorer 建阅读判定器。依赖都用窄接口，既方便接线也方便黑盒测试替身。
@@ -310,5 +322,11 @@ func (s *readingDecisionScorer) judgeAndSave(ctx context.Context, entry model.En
 		Topic:       score.Topic,
 	}); err != nil {
 		logger.Warn("reading decision save failed", "module", "service", "action", "save", "resource", "entry_ai_decision", "result", "failed", "entry_id", entry.ID, "error", err)
+		return
+	}
+	if s.tags != nil && strings.TrimSpace(score.Topic) != "" {
+		if _, tagErr := s.tags.AssignCandidate(ctx, entry.ID, score.Topic, tagTypeTopic, "jev", score.Confidence); tagErr != nil {
+			logger.Warn("reading decision tag candidate failed", "module", "service", "action", "tag", "resource", "tag", "result", "failed", "entry_id", entry.ID, "error", tagErr)
+		}
 	}
 }

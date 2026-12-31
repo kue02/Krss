@@ -61,6 +61,19 @@ func (f *fakeHostDataAPI) PluginHostEntryIDs(_ context.Context, pluginID string,
 	return f.ids, f.idsErr
 }
 
+func (f *fakeHostDataAPI) PluginHostTags(_ context.Context, pluginID string, _ bool) ([]plugin.HostTag, error) {
+	f.gotPluginID = pluginID
+	return nil, nil
+}
+func (f *fakeHostDataAPI) PluginHostEntryTags(_ context.Context, pluginID, _ string) ([]plugin.HostEntryTag, error) {
+	f.gotPluginID = pluginID
+	return nil, nil
+}
+func (f *fakeHostDataAPI) PluginHostRecommendPreferences(_ context.Context, pluginID string) (plugin.HostRecommendPreferences, error) {
+	f.gotPluginID = pluginID
+	return plugin.HostRecommendPreferences{}, nil
+}
+
 func (f *fakeHostDataAPI) PluginHostSemanticSearch(_ context.Context, pluginID string, _ plugin.HostSemanticSearchQuery) (plugin.HostSemanticSearchResponse, error) {
 	f.gotPluginID = pluginID
 	return plugin.HostSemanticSearchResponse{}, nil

@@ -288,6 +288,9 @@ func (h *SettingsHandler) RegisterRoutes(g *echo.Group) {
 	g.POST("/settings/network/test", h.TestNetworkProxy)
 	g.GET("/settings/appearance", h.GetAppearanceSettings)
 	g.PUT("/settings/appearance", h.UpdateAppearanceSettings)
+	// 推荐视图设置（迁移 95）：主题/订阅档位、探索槽、新源试用、回访槽、高产源上限、会话稳定时长。
+	g.GET("/settings/recommend", h.GetRecommendPreferences)
+	g.PUT("/settings/recommend", h.UpdateRecommendPreferences)
 	// 界面设置整包（21 批）：跨设备/换浏览器/清缓存都不丢
 	g.GET("/settings/ui", h.GetUISettings)
 	g.PUT("/settings/ui", h.UpdateUISettings)
@@ -1125,4 +1128,68 @@ func floatPtrValue(v *float64) float64 {
 		return 0
 	}
 	return *v
+}
+
+type recommendPreferencesRequest struct {
+	TopicLevels         map[string]string `json:"topicLevels"`
+	FeedLevels          map[string]string `json:"feedLevels"`
+	DailySourceCap      *int              `json:"dailySourceCap"`
+	ExplorationEnabled  *bool             `json:"explorationEnabled"`
+	NewSourceEnabled    *bool             `json:"newSourceEnabled"`
+	RevisitEnabled      *bool             `json:"revisitEnabled"`
+	SessionStableMinute *int              `json:"sessionStableMinutes"`
+}
+
+// GetRecommendPreferences 返回推荐设置（未配置时返回默认值）。
+func (h *SettingsHandler) GetRecommendPreferences(c echo.Context) error {
+	prefs, err := h.service.GetRecommendPreferences(c.Request().Context())
+	if err != nil {
+		logger.Error("recommend preferences get failed", "module", "handler", "action", "get", "resource", "settings", "result", "failed", "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "failed to get recommend preferences"})
+	}
+	return c.JSON(http.StatusOK, prefs)
+}
+
+// UpdateRecommendPreferences 校验并保存推荐设置；未传的开关保持默认（探索/新源/回访默认开）。
+func (h *SettingsHandler) UpdateRecommendPreferences(c echo.Context) error {
+	var req recommendPreferencesRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request body"})
+	}
+	prefs := &service.RecommendPreferences{
+		TopicLevels:         req.TopicLevels,
+		FeedLevels:          req.FeedLevels,
+		DailySourceCap:      5,
+		ExplorationEnabled:  true,
+		NewSourceEnabled:    true,
+		RevisitEnabled:      true,
+		SessionStableMinute: 30,
+	}
+	if req.DailySourceCap != nil {
+		prefs.DailySourceCap = *req.DailySourceCap
+	}
+	if req.ExplorationEnabled != nil {
+		prefs.ExplorationEnabled = *req.ExplorationEnabled
+	}
+	if req.NewSourceEnabled != nil {
+		prefs.NewSourceEnabled = *req.NewSourceEnabled
+	}
+	if req.RevisitEnabled != nil {
+		prefs.RevisitEnabled = *req.RevisitEnabled
+	}
+	if req.SessionStableMinute != nil {
+		prefs.SessionStableMinute = *req.SessionStableMinute
+	}
+	if err := h.service.SetRecommendPreferences(c.Request().Context(), prefs); err != nil {
+		if errors.Is(err, service.ErrInvalid) {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
+		}
+		logger.Error("recommend preferences update failed", "module", "handler", "action", "update", "resource", "settings", "result", "failed", "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "failed to update recommend preferences"})
+	}
+	saved, err := h.service.GetRecommendPreferences(c.Request().Context())
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "failed to get recommend preferences"})
+	}
+	return c.JSON(http.StatusOK, saved)
 }

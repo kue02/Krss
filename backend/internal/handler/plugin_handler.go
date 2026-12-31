@@ -148,6 +148,9 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/:id/host/semantic-search", h.PluginHostSemanticSearch)
 	g.GET("/plugins/:id/host/embedding-status", h.PluginHostEmbeddingStatus)
 	g.GET("/plugins/:id/host/entries/:entryId/similar", h.PluginHostSimilar)
+	g.GET("/plugins/:id/host/entries/:entryId/tags", h.PluginHostEntryTags)
+	g.GET("/plugins/:id/host/tags", h.PluginHostTags)
+	g.GET("/plugins/:id/host/recommend-preferences", h.PluginHostRecommendPreferences)
 	// 站点凭证（插件 token 域，复用站点共享凭证层）：GET 读声明站点字段，PUT 写字段。
 	g.GET("/plugins/:id/host/credentials", h.PluginHostCredentials)
 	g.PUT("/plugins/:id/host/credentials", h.PluginHostSaveCredentials)
@@ -156,6 +159,8 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.POST("/plugins/:id/host/entries/mark-all-read", h.PluginHostEntryMarkAllRead)
 	g.POST("/plugins/:id/host/entries/:entryId/read", h.PluginHostEntryMarkRead)
 	g.POST("/plugins/:id/host/entries/:entryId/starred", h.PluginHostEntryMarkStarred)
+	g.POST("/plugins/:id/host/entries/impressions", h.PluginHostRecordImpressions)
+	g.POST("/plugins/:id/host/entries/:entryId/dwell", h.PluginHostRecordDwell)
 	g.POST("/plugins/:id/host/feeds", h.PluginHostCreateFeed)
 	g.PUT("/plugins/:id/host/feeds/:feedId", h.PluginHostUpdateFeed)
 	g.POST("/plugins/:id/host/feeds/:feedId/move", h.PluginHostMoveFeed)

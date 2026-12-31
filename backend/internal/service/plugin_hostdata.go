@@ -46,6 +46,10 @@ type PluginHostDataDeps struct {
 	Recommend RecommendService
 	// Embedding 语义检索（issue #23）：插件宿主数据 API 的语义搜索 / 找相似；nil = 语义搜索回退关键词、找相似返回不可用。
 	Embedding EmbeddingService
+	// Tags Jev 受控标签库（迁移 95）：插件只读标签与本条目标签；nil = 返回空列表。
+	Tags repository.TagRepository
+	// Settings 插件读推荐设置快照；nil = 返回默认偏好。
+	Settings SettingsService
 }
 
 // ErrPluginHostDataSemanticUnavailable 插件调宿主找相似时语义检索未配置 / 不可用（503）。
@@ -813,10 +817,10 @@ func (s *pluginService) PluginHostSemanticSearch(ctx context.Context, pluginID s
 		})
 		if searchErr == nil {
 			return plugin.HostSemanticSearchResponse{
-				Query:    query,
-				Mode:     "semantic",
-				Total:    result.Total,
-				Hits:     s.hostSemanticHits(ctx, deps, result.Hits),
+				Query: query,
+				Mode:  "semantic",
+				Total: result.Total,
+				Hits:  s.hostSemanticHits(ctx, deps, result.Hits),
 			}, nil
 		}
 		fallbackReason = EmbeddingErrorReason(searchErr)
@@ -933,5 +937,125 @@ func (s *pluginService) PluginHostSimilar(ctx context.Context, pluginID string, 
 	return plugin.HostSimilarResponse{
 		EntryID: strconv.FormatInt(entryID, 10),
 		Hits:    s.hostSemanticHits(ctx, deps, result.Hits),
+	}, nil
+}
+
+// PluginHostTags 列出 Jev 受控标签库（entries:read）。
+func (s *pluginService) PluginHostTags(ctx context.Context, pluginID string, includeCandidates bool) ([]plugin.HostTag, error) {
+	if _, _, err := s.hostPermission(ctx, pluginID, permEntriesRead); err != nil {
+		return nil, err
+	}
+	deps, err := s.hostDataDeps()
+	if err != nil {
+		return nil, err
+	}
+	if deps.Tags == nil {
+		return []plugin.HostTag{}, nil
+	}
+	tags, err := deps.Tags.ListTags(ctx, includeCandidates)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]plugin.HostTag, 0, len(tags))
+	for _, tag := range tags {
+		out = append(out, hostTagFromRepo(tag))
+	}
+	return out, nil
+}
+
+// PluginHostEntryTags 读取条目标签（entries:read）。
+func (s *pluginService) PluginHostEntryTags(ctx context.Context, pluginID, entryID string) ([]plugin.HostEntryTag, error) {
+	if _, _, err := s.hostPermission(ctx, pluginID, permEntriesRead); err != nil {
+		return nil, err
+	}
+	deps, err := s.hostDataDeps()
+	if err != nil {
+		return nil, err
+	}
+	id, err := parseHostID(entryID)
+	if err != nil {
+		return nil, err
+	}
+	if deps.Tags == nil {
+		return []plugin.HostEntryTag{}, nil
+	}
+	grouped, err := deps.Tags.ListEntryTags(ctx, []int64{id})
+	if err != nil {
+		return nil, err
+	}
+	items := grouped[id]
+	out := make([]plugin.HostEntryTag, 0, len(items))
+	for _, item := range items {
+		out = append(out, plugin.HostEntryTag{
+			Tag:        hostTagFromRepo(item.Tag),
+			Source:     item.Source,
+			Confidence: math.Round(item.Confidence*1000) / 1000,
+		})
+	}
+	return out, nil
+}
+
+func hostTagFromRepo(tag repository.Tag) plugin.HostTag {
+	aliases := tag.Aliases
+	if aliases == nil {
+		aliases = []string{}
+	}
+	out := plugin.HostTag{
+		ID:          strconv.FormatInt(tag.ID, 10),
+		Name:        tag.Name,
+		Slug:        tag.Slug,
+		Type:        tag.Type,
+		Aliases:     aliases,
+		Description: tag.Description,
+		RefCount:    tag.RefCount,
+		Status:      tag.Status,
+		Preference:  tag.Preference,
+	}
+	if tag.MergedInto != nil {
+		out.MergedInto = strconv.FormatInt(*tag.MergedInto, 10)
+	}
+	if !tag.FirstSeenAt.IsZero() {
+		out.FirstSeenAt = tag.FirstSeenAt.UTC().Format(time.RFC3339)
+	}
+	if !tag.CreatedAt.IsZero() {
+		out.CreatedAt = tag.CreatedAt.UTC().Format(time.RFC3339)
+	}
+	if !tag.UpdatedAt.IsZero() {
+		out.UpdatedAt = tag.UpdatedAt.UTC().Format(time.RFC3339)
+	}
+	return out
+}
+
+// PluginHostRecommendPreferences 读取推荐设置快照（entries:read；只读）。
+func (s *pluginService) PluginHostRecommendPreferences(ctx context.Context, pluginID string) (plugin.HostRecommendPreferences, error) {
+	if _, _, err := s.hostPermission(ctx, pluginID, permEntriesRead); err != nil {
+		return plugin.HostRecommendPreferences{}, err
+	}
+	deps, err := s.hostDataDeps()
+	if err != nil {
+		return plugin.HostRecommendPreferences{}, err
+	}
+	prefs := &RecommendPreferences{
+		TopicLevels:         map[string]string{},
+		FeedLevels:          map[string]string{},
+		DailySourceCap:      recommendDefaultDailySource,
+		ExplorationEnabled:  true,
+		NewSourceEnabled:    true,
+		RevisitEnabled:      true,
+		SessionStableMinute: recommendSessionStableMinutes,
+	}
+	if deps.Settings != nil {
+		if loaded, loadErr := deps.Settings.GetRecommendPreferences(ctx); loadErr == nil && loaded != nil {
+			prefs = loaded
+		}
+	}
+	return plugin.HostRecommendPreferences{
+		TopicLevels:         prefs.TopicLevels,
+		FeedLevels:          prefs.FeedLevels,
+		DailySourceCap:      prefs.DailySourceCap,
+		ExplorationEnabled:  prefs.ExplorationEnabled,
+		NewSourceEnabled:    prefs.NewSourceEnabled,
+		RevisitEnabled:      prefs.RevisitEnabled,
+		SessionStableMinute: prefs.SessionStableMinute,
 	}, nil
 }
