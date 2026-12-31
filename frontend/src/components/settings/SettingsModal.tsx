@@ -19,7 +19,7 @@ import { AutomationSettings } from "./tabs/AutomationSettings";
 import { CredentialsSettings } from "./tabs/CredentialsSettings";
 import { NetworkSettings } from "./tabs/NetworkSettings";
 import { AdvancedSettings } from "./tabs/AdvancedSettings";
-import { RecommendTagsSettings } from "./tabs/RecommendTagsSettings";
+import { RecommendSettings } from "./tabs/RecommendSettings";
 import { cn } from "@/lib/utils";
 import { HostSelect } from "@/plugins/HostSelect";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -306,7 +306,7 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
       case "advanced":
         return <AdvancedSettings />;
       case "recommend-tags":
-        return <RecommendTagsSettings />;
+        return <RecommendSettings />;
       default:
         return null;
     }

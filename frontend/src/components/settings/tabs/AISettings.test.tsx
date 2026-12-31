@@ -291,7 +291,7 @@ describe("AI 子标签结构", () => {
   });
 });
 
-describe("AISettings 自动阅读画像卡片", () => {
+describe("AISettings 自动阅读画像卡片（只读）", () => {
   async function openProfile() {
     const view = renderSettings();
     await waitFor(() => screen.getByText("ai_settings.providers"));
@@ -300,7 +300,7 @@ describe("AISettings 自动阅读画像卡片", () => {
     return view;
   }
 
-  it("只读展示自动画像 learned；不渲染手写 textarea / 保存 / 重新判定按钮", async () => {
+  it("只读展示 learned 与短期变化；不渲染手写 textarea / 保存 / 重建 / 清空 / 历史入口", async () => {
     const { container } = await openProfile();
     await waitFor(() => {
       expect(screen.getByTestId("reading-profile-learned")).toBeTruthy();
@@ -308,111 +308,31 @@ describe("AISettings 自动阅读画像卡片", () => {
     expect(
       screen.getByTestId("reading-profile-learned").textContent,
     ).toContain("想看：\n- 独立游戏\n不想看：\n- 营销广告");
-    expect(screen.getByText("ai_settings.profile_updated_at", { exact: false })).toBeTruthy();
-    // 旧的手写输入与保存 / 重新判定入口已删除
-    expect(screen.queryByText("ai_settings.profile_interests")).toBeNull();
-    expect(screen.queryByText("ai_settings.profile_skip")).toBeNull();
-    expect(screen.queryByText("ai_settings.profile_save")).toBeNull();
-    expect(screen.queryByText("ai_settings.profile_rescore")).toBeNull();
-    expect(container.querySelector("[data-testid='reading-profile-learned'] textarea")).toBeNull();
+    expect(
+      screen.getByText("ai_settings.profile_updated_at", { exact: false }),
+    ).toBeTruthy();
+    expect(
+      container.querySelector("[data-testid='reading-profile-learned'] textarea"),
+    ).toBeNull();
+    for (const key of [
+      "ai_settings.profile_clear_learned",
+      "ai_settings.profile_regenerate",
+      "ai_settings.profile_backfill",
+      "ai_settings.profile_history_show",
+      "ai_settings.profile_interests",
+      "ai_settings.profile_save",
+      "ai_settings.profile_rescore",
+    ]) {
+      expect(screen.queryByText(key)).toBeNull();
+    }
   });
 
-  it("画像为空时展示冷启动空态，清空按钮禁用", async () => {
+  it("画像为空时展示冷启动空态", async () => {
     getReadingProfile.mockResolvedValueOnce({ learned: "", learnedAt: "" });
     await openProfile();
     await waitFor(() => {
       expect(screen.getByText("ai_settings.profile_learned_empty")).toBeTruthy();
     });
-    const clearButton = screen.getByRole("button", {
-      name: "ai_settings.profile_clear_learned",
-    }) as HTMLButtonElement;
-    expect(clearButton.disabled).toBe(true);
-    const regenButton = screen.getByRole("button", {
-      name: "ai_settings.profile_regenerate",
-    }) as HTMLButtonElement;
-    expect(regenButton.disabled).toBe(false);
-  });
-
-  it("点「重新生成」立即学习、回填画像并触发重判", async () => {
-    await openProfile();
-    await waitFor(() => screen.getByTestId("reading-profile-learned"));
-    // 文案会随状态从「重新生成」变成「生成中…」，用当前可见的重新生成按钮触发
-    fireEvent.click(
-      screen.getByRole("button", { name: "ai_settings.profile_regenerate" }),
-    );
-
-    await waitFor(() => {
-      expect(learnReadingProfile).toHaveBeenCalledTimes(1);
-    });
-    await waitFor(() => {
-      expect(
-        screen.getByTestId("reading-profile-learned").textContent,
-      ).toContain("想看：\n- 独立游戏\n- 机械键盘\n不想看：\n- 营销广告");
-      expect(rescoreDecisions).toHaveBeenCalledWith(200);
-    });
-  });
-
-  it("已有画像时，清空经二次确认后调用清空接口并回到空态", async () => {
-    await openProfile();
-    await waitFor(() => screen.getByTestId("reading-profile-learned"));
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "ai_settings.profile_clear_learned" }),
-    );
-    const confirmButtons = screen.getAllByText(
-      "ai_settings.profile_clear_learned",
-      { selector: "button" },
-    );
-    fireEvent.click(confirmButtons[confirmButtons.length - 1]!);
-
-    await waitFor(() => {
-      expect(clearReadingProfileLearned).toHaveBeenCalledTimes(1);
-    });
-    await waitFor(() => {
-      expect(screen.getByText("ai_settings.profile_learned_empty")).toBeTruthy();
-    });
-  });
-
-  it("重新生成失败时保留旧画像并显示错误", async () => {
-    learnReadingProfile.mockRejectedValueOnce(new Error("model down"));
-    await openProfile();
-    await waitFor(() => screen.getByTestId("reading-profile-learned"));
-    expect(
-      screen.getByTestId("reading-profile-learned").textContent,
-    ).toContain("想看：\n- 独立游戏\n不想看：\n- 营销广告");
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "ai_settings.profile_regenerate" }),
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("ai_settings.profile_learn_failed")).toBeTruthy();
-    });
-    expect(
-      screen.getByTestId("reading-profile-learned").textContent,
-    ).toContain("想看：\n- 独立游戏\n不想看：\n- 营销广告");
-  });
-
-  it("清空失败时保留旧画像并显示错误", async () => {
-    clearReadingProfileLearned.mockRejectedValueOnce(new Error("boom"));
-    await openProfile();
-    await waitFor(() => screen.getByTestId("reading-profile-learned"));
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "ai_settings.profile_clear_learned" }),
-    );
-    const confirmButtons = screen.getAllByText(
-      "ai_settings.profile_clear_learned",
-      { selector: "button" },
-    );
-    fireEvent.click(confirmButtons[confirmButtons.length - 1]!);
-
-    await waitFor(() => {
-      expect(screen.getByText("ai_settings.profile_clear_failed")).toBeTruthy();
-    });
-    expect(
-      screen.getByTestId("reading-profile-learned").textContent,
-    ).toContain("想看：\n- 独立游戏\n不想看：\n- 营销广告");
   });
 });
 

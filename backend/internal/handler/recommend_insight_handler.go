@@ -1,197 +1,222 @@
 package handler
 
 import (
-	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/labstack/echo/v4"
 
 	"krss/backend/internal/service"
-	"krss/backend/pkg/logger"
 )
 
-// RecommendInsightHandler 推荐解释 / 规则建议 / 影子规则 / 推荐简报接口。
+// RecommendInsightHandler 推荐极简化后的只读诊断 + 少看约束 + 外部记忆状态接口。
+// 旧的规则建议 / 影子规则 / 推荐简报接口已随推荐极简化一并移除（契约 §1）。
 type RecommendInsightHandler struct {
-	svc service.RecommendInsightService
+	recommend   service.RecommendService
+	constraints service.RecommendConstraintsService
+	memory      service.ExternalMemoryService
+	providers   service.ProviderService
 }
 
-// NewRecommendInsightHandler 建推荐洞察 handler。
-func NewRecommendInsightHandler(svc service.RecommendInsightService) *RecommendInsightHandler {
-	return &RecommendInsightHandler{svc: svc}
+// NewRecommendInsightHandler 装配推荐相关 handler；各依赖可为 nil（对应能力降级为 503/空）。
+func NewRecommendInsightHandler(
+	recommend service.RecommendService,
+	constraints service.RecommendConstraintsService,
+	memory service.ExternalMemoryService,
+	providers service.ProviderService,
+) *RecommendInsightHandler {
+	return &RecommendInsightHandler{
+		recommend:   recommend,
+		constraints: constraints,
+		memory:      memory,
+		providers:   providers,
+	}
 }
 
-// RegisterRoutes 注册推荐洞察相关端点（挂在 /api 组下）。
+// RegisterRoutes 注册推荐相关路由。
 func (h *RecommendInsightHandler) RegisterRoutes(g *echo.Group) {
-	g.GET("/recommend/diagnose", h.Diagnose)
-	g.GET("/recommend/suggestions", h.ListSuggestions)
-	g.POST("/recommend/suggestions/apply", h.ApplySuggestion)
-	g.GET("/recommend/shadow-rules", h.ListShadowRules)
-	g.POST("/recommend/shadow-rules", h.CreateShadowRule)
-	g.POST("/recommend/shadow-rules/:id/enable", h.EnableShadowRule)
-	g.DELETE("/recommend/shadow-rules/:id", h.DeleteShadowRule)
-	g.GET("/recommend/briefing", h.GetBriefing)
-	g.POST("/recommend/briefing", h.GenerateBriefing)
+	g.GET("/recommend/diagnose", h.DiagnoseEntry)
+	g.GET("/recommend/constraints", h.ListConstraints)
+	g.POST("/recommend/constraints", h.CreateConstraint)
+	g.DELETE("/recommend/constraints/:id", h.RevokeConstraint)
+	g.GET("/recommend/entries/:entryId/feedback-options", h.FeedbackOptions)
+	g.GET("/recommend/memory/status", h.MemoryStatus)
+	g.POST("/recommend/memory/refresh", h.MemoryRefresh)
+	g.DELETE("/plugins/providers/:kind", h.ClearProvider)
 }
 
-func writeRecommendInsightError(c echo.Context, err error) error {
-	status := http.StatusInternalServerError
-	switch {
-	case errors.Is(err, service.ErrInvalid):
-		status = http.StatusBadRequest
-	case errors.Is(err, service.ErrNotFound):
-		status = http.StatusNotFound
-	case errors.Is(err, service.ErrConflict):
-		status = http.StatusConflict
+// DiagnoseEntry 返回单条条目打分诊断（契约 §8）。
+// @Summary Recommend entry diagnose
+// @Description Return the scoring diagnosis for a single entry (read-only; no profile/feedback/cache writes).
+// @Tags recommend
+// @Produce json
+// @Param entryId query string true "Entry ID (snowflake)"
+// @Success 200 {object} service.RecommendDiagnosis
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Router /recommend/diagnose [get]
+func (h *RecommendInsightHandler) DiagnoseEntry(c echo.Context) error {
+	if h.recommend == nil {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend service unavailable"})
 	}
-	if status == http.StatusInternalServerError {
-		logger.Warn("recommend insight failed", "module", "handler", "action", "insight", "resource", "recommend", "result", "failed", "error", err)
-		return c.JSON(status, errorResponse{Error: "internal error"})
-	}
-	msg := err.Error()
-	msg = strings.TrimPrefix(msg, service.ErrInvalid.Error()+": ")
-	msg = strings.TrimPrefix(msg, service.ErrConflict.Error()+": ")
-	msg = strings.TrimPrefix(msg, service.ErrNotFound.Error()+": ")
-	if msg == "" || msg == err.Error() {
-		msg = err.Error()
-	}
-	return c.JSON(status, errorResponse{Error: msg})
-}
-
-// Diagnose 返回单条条目「为什么进 / 没进推荐」及打分 trace。
-func (h *RecommendInsightHandler) Diagnose(c echo.Context) error {
-	if h.svc == nil {
-		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend insight unavailable"})
-	}
-	entryID, err := strconv.ParseInt(strings.TrimSpace(c.QueryParam("entryId")), 10, 64)
-	if err != nil || entryID <= 0 {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "entryId is required"})
-	}
-	diag, err := h.svc.DiagnoseEntry(c.Request().Context(), entryID)
+	entryID, err := parseQueryID(c, "entryId")
 	if err != nil {
-		return writeRecommendInsightError(c, err)
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entry id"})
+	}
+	diag, err := h.recommend.DiagnoseEntry(c.Request().Context(), entryID)
+	if err != nil {
+		return writeServiceError(c, err)
 	}
 	return c.JSON(http.StatusOK, diag)
 }
 
-// ListSuggestions 返回近 30 天显式反馈归纳的规则建议（只建议不生效）。
-func (h *RecommendInsightHandler) ListSuggestions(c echo.Context) error {
-	if h.svc == nil {
-		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend insight unavailable"})
+// ListConstraints 返回当前生效的少看约束。
+// @Summary List recommend constraints
+// @Description List active low-priority constraints (soft down-weight ×0.5).
+// @Tags recommend
+// @Produce json
+// @Success 200 {object} object
+// @Router /recommend/constraints [get]
+func (h *RecommendInsightHandler) ListConstraints(c echo.Context) error {
+	if h.constraints == nil {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "constraints unavailable"})
 	}
-	items, err := h.svc.ListRuleSuggestions(c.Request().Context())
+	items, err := h.constraints.List(c.Request().Context())
 	if err != nil {
-		return writeRecommendInsightError(c, err)
-	}
-	if items == nil {
-		items = []service.RecommendRuleSuggestion{}
+		return writeServiceError(c, err)
 	}
 	return c.JSON(http.StatusOK, map[string]any{"items": items})
 }
 
-// ApplySuggestion 采纳一条规则建议（写入唯一 live 推荐设置 / 标签偏好）。
-func (h *RecommendInsightHandler) ApplySuggestion(c echo.Context) error {
-	if h.svc == nil {
-		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend insight unavailable"})
+type createConstraintRequest struct {
+	Dimension string `json:"dimension"`
+	Value     string `json:"value"`
+	Label     string `json:"label"`
+}
+
+// CreateConstraint 新增一条少看约束（同 dimension+value 复用并刷新过期时间）。
+// @Summary Create recommend constraint
+// @Description Add a low-priority constraint; same dimension+value reuses the existing row and refreshes expiry.
+// @Tags recommend
+// @Accept json
+// @Produce json
+// @Param request body createConstraintRequest true "Constraint to create"
+// @Success 200 {object} service.ConstraintView
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Router /recommend/constraints [post]
+func (h *RecommendInsightHandler) CreateConstraint(c echo.Context) error {
+	if h.constraints == nil {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "constraints unavailable"})
 	}
-	var req struct {
-		Dimension string `json:"dimension"`
-		Value     string `json:"value"`
-		Effect    string `json:"effect"`
-	}
+	var req createConstraintRequest
 	if err := c.Bind(&req); err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request body"})
 	}
-	if err := h.svc.ApplyRuleSuggestion(c.Request().Context(), req.Dimension, req.Value, req.Effect); err != nil {
-		return writeRecommendInsightError(c, err)
-	}
-	return c.JSON(http.StatusOK, map[string]any{"applied": true})
-}
-
-// ListShadowRules 返回影子规则及命中 / 一致率进度。
-func (h *RecommendInsightHandler) ListShadowRules(c echo.Context) error {
-	if h.svc == nil {
-		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend insight unavailable"})
-	}
-	items, err := h.svc.ListShadowRules(c.Request().Context())
+	item, err := h.constraints.Create(c.Request().Context(), req.Dimension, req.Value, req.Label)
 	if err != nil {
-		return writeRecommendInsightError(c, err)
+		return writeServiceError(c, err)
 	}
-	if items == nil {
-		items = []service.ShadowRuleView{}
-	}
-	return c.JSON(http.StatusOK, map[string]any{"items": items})
+	return c.JSON(http.StatusOK, item)
 }
 
-// CreateShadowRule 新建影子规则（先只观察）。
-func (h *RecommendInsightHandler) CreateShadowRule(c echo.Context) error {
-	if h.svc == nil {
-		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend insight unavailable"})
+// RevokeConstraint 撤销一条少看约束。
+// @Summary Revoke recommend constraint
+// @Description Revoke a constraint by ID.
+// @Tags recommend
+// @Produce json
+// @Param id path int true "Constraint ID"
+// @Success 200 {object} object
+// @Failure 404 {object} errorResponse
+// @Router /recommend/constraints/{id} [delete]
+func (h *RecommendInsightHandler) RevokeConstraint(c echo.Context) error {
+	if h.constraints == nil {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "constraints unavailable"})
 	}
-	var req service.ShadowRuleInput
-	if err := c.Bind(&req); err != nil {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request body"})
-	}
-	view, err := h.svc.CreateShadowRule(c.Request().Context(), req)
+	id, err := parseIDParam(c, "id")
 	if err != nil {
-		return writeRecommendInsightError(c, err)
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid id"})
 	}
-	return c.JSON(http.StatusCreated, view)
+	if err := h.constraints.Revoke(c.Request().Context(), id); err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, map[string]any{"revoked": true})
 }
 
-// EnableShadowRule 达门槛后把影子规则写入正式推荐设置。
-func (h *RecommendInsightHandler) EnableShadowRule(c echo.Context) error {
-	if h.svc == nil {
-		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend insight unavailable"})
+// FeedbackOptions 返回「调整」弹窗可选的订阅 / 作者 / 标签。
+// @Summary Feedback options for an entry
+// @Description Return selectable feed / author / tags for the "adjust" dialog of an entry.
+// @Tags recommend
+// @Produce json
+// @Param entryId path int true "Entry ID"
+// @Success 200 {object} service.FeedbackOptions
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Router /recommend/entries/{entryId}/feedback-options [get]
+func (h *RecommendInsightHandler) FeedbackOptions(c echo.Context) error {
+	if h.constraints == nil {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "constraints unavailable"})
 	}
-	id, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
-	if err != nil || id <= 0 {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid rule id"})
-	}
-	view, err := h.svc.EnableShadowRule(c.Request().Context(), id)
+	entryID, err := parseIDParam(c, "entryId")
 	if err != nil {
-		return writeRecommendInsightError(c, err)
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entry id"})
 	}
-	return c.JSON(http.StatusOK, view)
-}
-
-// DeleteShadowRule 删除影子规则。
-func (h *RecommendInsightHandler) DeleteShadowRule(c echo.Context) error {
-	if h.svc == nil {
-		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend insight unavailable"})
-	}
-	id, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
-	if err != nil || id <= 0 {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid rule id"})
-	}
-	if err := h.svc.DeleteShadowRule(c.Request().Context(), id); err != nil {
-		return writeRecommendInsightError(c, err)
-	}
-	return c.JSON(http.StatusOK, map[string]any{"deleted": true})
-}
-
-// GetBriefing 返回最近一次生成的推荐简报缓存。
-func (h *RecommendInsightHandler) GetBriefing(c echo.Context) error {
-	if h.svc == nil {
-		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend insight unavailable"})
-	}
-	view, err := h.svc.GetBriefing(c.Request().Context())
+	opts, err := h.constraints.FeedbackOptions(c.Request().Context(), entryID)
 	if err != nil {
-		return writeRecommendInsightError(c, err)
+		return writeServiceError(c, err)
 	}
-	return c.JSON(http.StatusOK, view)
+	return c.JSON(http.StatusOK, opts)
 }
 
-// GenerateBriefing 用当前推荐前排条目生成轻量简报（force=true 时忽略 6 小时缓存）。
-func (h *RecommendInsightHandler) GenerateBriefing(c echo.Context) error {
-	if h.svc == nil {
-		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend insight unavailable"})
+// MemoryStatus 返回外部记忆 Provider 的连接 / 缓存状态。
+// @Summary External memory status
+// @Description Return connection / cache status of the selected external memory provider.
+// @Tags recommend
+// @Produce json
+// @Success 200 {object} service.ExternalMemoryStatus
+// @Router /recommend/memory/status [get]
+func (h *RecommendInsightHandler) MemoryStatus(c echo.Context) error {
+	if h.memory == nil {
+		return c.JSON(http.StatusOK, service.ExternalMemoryStatus{ItemCount: 0})
 	}
-	force := strings.TrimSpace(c.QueryParam("force"))
-	view, err := h.svc.GenerateBriefing(c.Request().Context(), force == "1" || strings.EqualFold(force, "true"))
-	if err != nil {
-		return writeRecommendInsightError(c, err)
+	return c.JSON(http.StatusOK, h.memory.Status(c.Request().Context()))
+}
+
+// MemoryRefresh 强制重新召回外部记忆。
+// @Summary Refresh external memory
+// @Description Force a fresh recall of external memory, bypassing the TTL cache.
+// @Tags recommend
+// @Produce json
+// @Success 200 {object} service.ExternalMemoryStatus
+// @Router /recommend/memory/refresh [post]
+func (h *RecommendInsightHandler) MemoryRefresh(c echo.Context) error {
+	if h.memory == nil {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "memory unavailable"})
 	}
-	return c.JSON(http.StatusOK, view)
+	h.memory.Refresh(c.Request().Context())
+	return c.JSON(http.StatusOK, h.memory.Status(c.Request().Context()))
+}
+
+// ClearProvider 清除某一类 Provider 的显式选择（回到默认回落）。
+// @Summary Clear provider selection
+// @Description Clear the explicit provider selection for a given kind, falling back to the default sole-provider behavior.
+// @Tags plugins
+// @Produce json
+// @Param kind path string true "Provider kind"
+// @Success 200 {object} object
+// @Router /plugins/providers/{kind} [delete]
+func (h *RecommendInsightHandler) ClearProvider(c echo.Context) error {
+	if h.providers == nil {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "providers unavailable"})
+	}
+	kind := c.Param("kind")
+	if err := h.providers.ClearProviderByKind(c.Request().Context(), kind); err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, map[string]any{"cleared": true, "kind": kind})
+}
+
+// parseQueryID 解析 query 上的整型 id（诊断等只读接口用 query 传 entryId）。
+func parseQueryID(c echo.Context, name string) (int64, error) {
+	return strconv.ParseInt(c.QueryParam(name), 10, 64)
 }

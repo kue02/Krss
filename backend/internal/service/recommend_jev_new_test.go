@@ -107,27 +107,24 @@ func TestScoreEntryDetailed_ShownDecayAndDwell(t *testing.T) {
 	require.InDelta(t, base+recommendDwellBonus, dwelled.score, 1e-9)
 }
 
-func TestScoreEntryDetailed_TopicFeedAndTagPreferences(t *testing.T) {
+// 契约 §3：手动档位（主题/订阅/作者）与标签 focus/more/less 不再参与打分；
+// 只有 tag.preference=ignore 保留为硬过滤。这里断言这些字段不再改变分数。
+func TestScoreEntryDetailed_ManualLevelsNoLongerScore(t *testing.T) {
 	svc := &recommendService{now: time.Now}
 	now := time.Now()
 	entry := model.Entry{ID: 1, FeedID: 2, PublishedAt: &now}
 	d := model.EntryAIDecision{Want: 0.7, SkipProb: 0.2}
-	base := svc.scoreEntry(entry, d, true, 0.1, now, false)
-
-	less := svc.scoreEntryDetailed(entry, d, true, 0.1, now, false, scoredEntry{topicLevel: recommendTopicLevelLess})
-	require.InDelta(t, base-recommendTopicLevelDelta, less.score, 1e-9)
-	more := svc.scoreEntryDetailed(entry, d, true, 0.1, now, false, scoredEntry{topicLevel: recommendTopicLevelMore})
-	require.InDelta(t, base+recommendTopicLevelDelta, more.score, 1e-9)
-
-	feedLess := svc.scoreEntryDetailed(entry, d, true, 0.1, now, false, scoredEntry{feedLevel: recommendFeedLevelLess})
-	require.InDelta(t, base*recommendFeedWeightLess, feedLess.score, 1e-9)
-	feedMore := svc.scoreEntryDetailed(entry, d, true, 0.1, now, false, scoredEntry{feedLevel: recommendFeedLevelMore})
-	require.InDelta(t, base*recommendFeedWeightMore, feedMore.score, 1e-9)
-
-	tagFocus := svc.scoreEntryDetailed(entry, d, true, 0.1, now, false, scoredEntry{tagPref: tagPrefFocus})
-	require.InDelta(t, base+recommendTopicLevelDelta, tagFocus.score, 1e-9)
-	tagLess := svc.scoreEntryDetailed(entry, d, true, 0.1, now, false, scoredEntry{tagPref: tagPrefLess})
-	require.InDelta(t, base-recommendTopicLevelDelta, tagLess.score, 1e-9)
+	base := svc.scoreEntryDetailed(entry, d, true, 0.1, now, false, scoredEntry{})
+	variants := []scoredEntry{
+		{topicLevel: "less"}, {topicLevel: "more"},
+		{feedLevel: "less"}, {feedLevel: "more"},
+		{authorLevel: "less"}, {authorLevel: "more"},
+		{tagPref: tagPrefFocus}, {tagPref: tagPrefMore}, {tagPref: tagPrefLess},
+	}
+	for _, v := range variants {
+		got := svc.scoreEntryDetailed(entry, d, true, 0.1, now, false, v)
+		require.InDelta(t, base.score, got.score, 1e-9, "level/tagPref must not affect score: %+v", v)
+	}
 }
 
 func TestBuildRecommendReasons_QualityAndSlots(t *testing.T) {
@@ -292,18 +289,14 @@ func TestRecommendPreferencesSanitize(t *testing.T) {
 		DailySourceCap: 5, ExplorationEnabled: true, NewSourceEnabled: true, RevisitEnabled: true, SessionStableMinute: 30,
 	})
 	require.NoError(t, err)
-	require.Equal(t, map[string]string{"AI": "more"}, clean.TopicLevels)
+	// 手动档位字段仅作兼容读写，不校验档位取值，key 做 trim 后原样保留。
+	require.Equal(t, map[string]string{"AI": "more", "生活": "normal"}, clean.TopicLevels)
 	require.Equal(t, map[string]string{"12": "less"}, clean.FeedLevels)
+	require.Equal(t, ExplorationLevelStandard, clean.ExplorationLevel)
 
 	_, err = sanitizeRecommendPreferences(&RecommendPreferences{DailySourceCap: 99})
 	require.ErrorIs(t, err, ErrInvalid)
-	_, err = sanitizeRecommendPreferences(&RecommendPreferences{FeedLevels: map[string]string{"abc": "more"}})
-	require.ErrorIs(t, err, ErrInvalid)
-	tooMany := map[string]string{}
-	for i := 0; i < 9; i++ {
-		tooMany[string(rune('A'+i))] = "more"
-	}
-	_, err = sanitizeRecommendPreferences(&RecommendPreferences{TopicLevels: tooMany})
+	_, err = sanitizeRecommendPreferences(&RecommendPreferences{SessionStableMinute: 999})
 	require.ErrorIs(t, err, ErrInvalid)
 }
 
@@ -385,14 +378,11 @@ func TestScoreEntryDetailed_LowQualityFloorHoldsAfterBoosts(t *testing.T) {
 	now := time.Now()
 	entry := model.Entry{ID: 1, FeedID: 2, PublishedAt: &now}
 	d := model.EntryAIDecision{Want: 0.9, SkipProb: 0.1}
-	// 低质条目叠满停留奖励、主题多看、标签关注、订阅多看后仍必须被硬底压在 0.35（审查 P1-1）。
+	// 低质条目叠满停留奖励后仍必须被硬底压在 0.35（审查 P1-1）。
 	out := svc.scoreEntryDetailed(entry, d, true, 0.1, now, false, scoredEntry{
 		qualityScored: true,
 		quality:       model.EntryAIQuality{Quality: 20},
 		dwellBoost:    true,
-		topicLevel:    recommendTopicLevelMore,
-		tagPref:       tagPrefFocus,
-		feedLevel:     recommendFeedLevelMore,
 	})
 	require.LessOrEqual(t, out.score, recommendQualityFloorScore+1e-9)
 }

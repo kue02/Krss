@@ -836,3 +836,39 @@ func TestSettingsService_SetAISettings_EmbeddingExplicitZeroHonored(t *testing.T
 	require.Equal(t, service.DefaultEmbeddingScopeDays, got.EmbeddingScopeDays)
 	require.Equal(t, service.DefaultEmbeddingMinSimilarity, got.EmbeddingMinSimilarity)
 }
+
+func TestSettingsService_ExplorationLevelPersistence(t *testing.T) {
+	repo := newSettingsRepoStub()
+	svc := service.NewSettingsService(repo, ai.NewRateLimiter(0))
+	ctx := context.Background()
+
+	def, err := svc.GetRecommendPreferences(ctx)
+	require.NoError(t, err)
+	require.Equal(t, service.ExplorationLevelStandard, def.ExplorationLevel)
+
+	require.NoError(t, svc.SetRecommendPreferences(ctx, &service.RecommendPreferences{ExplorationLevel: service.ExplorationLevelMore}))
+	got, err := svc.GetRecommendPreferences(ctx)
+	require.NoError(t, err)
+	require.Equal(t, service.ExplorationLevelMore, got.ExplorationLevel)
+
+	require.NoError(t, svc.SetRecommendPreferences(ctx, &service.RecommendPreferences{ExplorationLevel: service.ExplorationLevelLess}))
+	got, err = svc.GetRecommendPreferences(ctx)
+	require.NoError(t, err)
+	require.Equal(t, service.ExplorationLevelLess, got.ExplorationLevel)
+
+	// 只改其它字段不丢探索程度。
+	require.NoError(t, svc.SetRecommendPreferences(ctx, &service.RecommendPreferences{
+		ExplorationLevel: got.ExplorationLevel,
+		DailySourceCap:   12,
+	}))
+	got, err = svc.GetRecommendPreferences(ctx)
+	require.NoError(t, err)
+	require.Equal(t, service.ExplorationLevelLess, got.ExplorationLevel)
+	require.Equal(t, 12, got.DailySourceCap)
+
+	// 非法值回落 standard。
+	require.NoError(t, svc.SetRecommendPreferences(ctx, &service.RecommendPreferences{ExplorationLevel: "bogus"}))
+	got, err = svc.GetRecommendPreferences(ctx)
+	require.NoError(t, err)
+	require.Equal(t, service.ExplorationLevelStandard, got.ExplorationLevel)
+}

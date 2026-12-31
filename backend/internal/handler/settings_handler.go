@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -1139,6 +1140,7 @@ type recommendPreferencesRequest struct {
 	NewSourceEnabled    *bool             `json:"newSourceEnabled"`
 	RevisitEnabled      *bool             `json:"revisitEnabled"`
 	SessionStableMinute *int              `json:"sessionStableMinutes"`
+	ExplorationLevel    *string           `json:"explorationLevel"`
 }
 
 // GetRecommendPreferences 返回推荐设置（未配置时返回默认值）。
@@ -1171,6 +1173,7 @@ func (h *SettingsHandler) UpdateRecommendPreferences(c echo.Context) error {
 		NewSourceEnabled:    true,
 		RevisitEnabled:      true,
 		SessionStableMinute: 30,
+		ExplorationLevel:    service.ExplorationLevelStandard,
 	}
 	if current != nil {
 		for k, v := range current.TopicLevels {
@@ -1187,6 +1190,7 @@ func (h *SettingsHandler) UpdateRecommendPreferences(c echo.Context) error {
 		prefs.NewSourceEnabled = current.NewSourceEnabled
 		prefs.RevisitEnabled = current.RevisitEnabled
 		prefs.SessionStableMinute = current.SessionStableMinute
+		prefs.ExplorationLevel = current.ExplorationLevel
 	}
 	if req.TopicLevels != nil {
 		prefs.TopicLevels = req.TopicLevels
@@ -1211,6 +1215,9 @@ func (h *SettingsHandler) UpdateRecommendPreferences(c echo.Context) error {
 	}
 	if req.SessionStableMinute != nil {
 		prefs.SessionStableMinute = *req.SessionStableMinute
+	}
+	if req.ExplorationLevel != nil && strings.TrimSpace(*req.ExplorationLevel) != "" {
+		prefs.ExplorationLevel = *req.ExplorationLevel
 	}
 	if err := h.service.SetRecommendPreferences(c.Request().Context(), prefs); err != nil {
 		if errors.Is(err, service.ErrInvalid) {

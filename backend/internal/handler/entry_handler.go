@@ -82,6 +82,7 @@ func (h *EntryHandler) RegisterRoutes(g *echo.Group) {
 	g.POST("/entries/:id/read-complete", h.MarkReadComplete)
 	g.POST("/entries/:id/interested", h.MarkInterested)
 	g.POST("/entries/:id/not-interested", h.MarkNotInterested)
+	g.POST("/entries/:id/more-like", h.MarkMoreLike)
 	g.POST("/entries/:id/fetch-readable", h.FetchReadable)
 	g.POST("/entries/:id/quality/rescore", h.RescoreQuality)
 	g.GET("/entries/:id/original-site", h.OriginalSite)
@@ -116,6 +117,7 @@ type entryResponse struct {
 	Interested    bool    `json:"interested"`
 	NotInterested bool    `json:"notInterested"`
 	ReadCompleted bool    `json:"readCompleted"`
+	MoreLike      bool    `json:"moreLike"`
 	OpenedAt      *string `json:"openedAt,omitempty"`
 	OpenCount     int     `json:"openCount"`
 	FilterID      *string `json:"filterId,omitempty"`
@@ -203,6 +205,10 @@ type notInterestedRequest struct {
 	Value *bool `json:"value"`
 }
 
+type moreLikeRequest struct {
+	Value *bool `json:"value"`
+}
+
 type openEntryResponse struct {
 	EntryID   string `json:"entryId"`
 	OpenCount int    `json:"openCount"`
@@ -223,6 +229,11 @@ type notInterestedResponse struct {
 type interestedResponse struct {
 	EntryID    string `json:"entryId"`
 	Interested bool   `json:"interested"`
+}
+
+type moreLikeResponse struct {
+	EntryID  string `json:"entryId"`
+	MoreLike bool   `json:"moreLike"`
 }
 
 type starredCountResponse struct {
@@ -1406,6 +1417,37 @@ func (h *EntryHandler) MarkNotInterested(c echo.Context) error {
 	})
 }
 
+// MarkMoreLike 「多看这类」：true 置 more_like=1、已读，清感兴趣/不感兴趣；false 仅撤销 more_like。
+// @Summary Toggle more-like flag
+// @Description Set/clear the more-like flag; true marks the entry read and clears interested/not-interested; false only clears more-like.
+// @Tags entries
+// @Accept json
+// @Produce json
+// @Param id path int true "Entry ID"
+// @Param request body moreLikeRequest true "More-like value"
+// @Success 200 {object} moreLikeResponse
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Router /entries/{id}/more-like [post]
+func (h *EntryHandler) MarkMoreLike(c echo.Context) error {
+	id, err := parseIDParam(c, "id")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid id"})
+	}
+	var req moreLikeRequest
+	if err := c.Bind(&req); err != nil || req.Value == nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "value is required"})
+	}
+	moreLike, err := h.service.MarkMoreLike(c.Request().Context(), id, *req.Value)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, moreLikeResponse{
+		EntryID:  strconv.FormatInt(id, 10),
+		MoreLike: moreLike,
+	})
+}
+
 // GetStarredCount returns the count of starred entries.
 // @Summary Get starred count
 // @Description Get the total count of starred entries
@@ -1530,6 +1572,7 @@ func toEntryResponse(e model.Entry) entryResponse {
 		Interested:      e.Interested,
 		NotInterested:   e.NotInterested,
 		ReadCompleted:   e.ReadCompleted,
+		MoreLike:        e.MoreLike,
 		OpenCount:       e.OpenCount,
 		FilterID:        idPtrToString(e.FilterID),
 		AutoTranslate:   e.AutoTranslate,

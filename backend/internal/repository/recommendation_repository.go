@@ -204,7 +204,7 @@ func (r *recommendationRepository) TopicActivityStats(ctx context.Context) ([]To
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT TRIM(d.topic),
 		        MAX(COALESCE(e.opened_at, e.updated_at, e.created_at)),
-		        SUM(CASE WHEN e.starred = 1 OR e.read_completed = 1 OR e.interested = 1 THEN 1 ELSE 0 END)
+		        SUM(CASE WHEN e.starred = 1 OR e.read_completed = 1 OR e.interested = 1 OR e.more_like = 1 THEN 1 ELSE 0 END)
 		   FROM entries e
 		   INNER JOIN entry_ai_decision d ON d.entry_id = e.id
 		  WHERE TRIM(d.topic) != ''

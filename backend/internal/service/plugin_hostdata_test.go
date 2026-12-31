@@ -215,6 +215,9 @@ func (f *fakeRecommendService) ListRecommendedFolded(context.Context, int, int) 
 	return &service.RecommendFoldedResult{}, nil
 }
 func (f *fakeRecommendService) CountRecommendedFolded(context.Context) (int, error) { return 0, nil }
+func (f *fakeRecommendService) DiagnoseEntry(context.Context, int64) (*service.RecommendDiagnosis, error) {
+	return nil, nil
+}
 
 func hostStrPtr(s string) *string { return &s }
 

@@ -355,6 +355,8 @@ export interface Entry {
   interested?: boolean;
   /** 阅读反馈：不感兴趣（可撤销；置真同时标已读，仅从推荐未读候选剔除，普通视图与推荐「全部」仍显示） */
   notInterested?: boolean;
+  /** 阅读反馈：多看这类（显式正向信号，置真同时标已读，进入画像正例；与 interested/starred 不重复加权） */
+  moreLike?: boolean;
   /** 阅读反馈：读完（滚动到 ≥90% / 播客播放 ≥90% 后落库） */
   readCompleted?: boolean;
   /** 最近一次打开详情的时间（RFC3339）；未打开过为空 */
@@ -407,93 +409,75 @@ export interface EntryListParams {
   offset?: number;
 }
 
-/** 推荐设置（GET/PUT /api/settings/recommend）：档位、槽位与排序稳定。 */
+/** 探索程度预设：少 / 标准 / 多（推荐设置唯一可调的排序档）。 */
+export type ExplorationLevel = "less" | "standard" | "more";
+
+/** 推荐设置（GET/PUT /api/settings/recommend）：极简化后只剩探索程度预设。 */
 export interface RecommendationPreferences {
-  topicLevels: Record<string, string>;
-  feedLevels: Record<string, string>;
-  /** 作者档位：规范化小写作者名 → more / less（统一策略，迁移 97 起） */
-  authorLevels?: Record<string, string>;
-  dailySourceCap: number;
-  explorationEnabled: boolean;
-  newSourceEnabled: boolean;
-  revisitEnabled: boolean;
-  sessionStableMinutes: number;
+  explorationLevel: ExplorationLevel;
 }
 
-/** 阅读画像学习报告：样本组成与标签摘要（只读，用于解释画像怎么来的）。 */
-export interface ReadingProfileSampleCounts {
-  explicitPositive: number;
-  implicitPositive: number;
-  explicitNegative: number;
-  implicitNegative: number;
-}
+/** 少看约束维度：作者 / 订阅 / 标签。 */
+export type RecommendConstraintDimension = "author" | "feed" | "tag";
 
-export interface ReadingProfileTagCount {
-  name: string;
-  count: number;
-}
-
-export interface ReadingProfileReport {
-  trigger?: string;
-  sampleCounts: ReadingProfileSampleCounts;
-  recentSampleCounts: ReadingProfileSampleCounts;
-  topTags?: ReadingProfileTagCount[];
-  shortTerm?: string;
-  windowDays?: number;
-  recentWindowDays?: number;
-  generatedAt?: string;
-  customPromptApplied?: boolean;
-}
-
-/** 画像学习历史快照。 */
-export interface ReadingProfileHistoryItem {
-  id: number;
-  ranAt: string;
-  trigger: string;
-  learned: string;
-  shortTerm?: string;
-  report?: ReadingProfileReport;
-}
-
-/** 推荐规则建议（只建议不自动生效）。 */
-export interface RecommendRuleSuggestion {
-  id: string;
-  dimension: "feed" | "author" | "tag" | string;
+/** 一条少看约束（GET /api/recommend/constraints；DELETE /api/recommend/constraints/:id）。 */
+export interface RecommendConstraint {
+  /** 后端主键可能是数字，前端按 number|string 归一化处理。 */
+  id: number | string;
+  dimension: RecommendConstraintDimension;
+  /** 规范值（tag_id 字符串 / 作者规范键 / feed_id）；展示名用 label */
   value: string;
+  /** 展示名（标签名 / 作者 / 订阅标题） */
   label: string;
-  effect: string;
-  reason: string;
-  positive: number;
-  negative: number;
-  sampleSize: number;
-}
-
-/** 影子规则（先观察命中与显式反馈一致率，达门槛才能启用）。 */
-export interface RecommendShadowRule {
-  id: number;
-  name: string;
-  dimension: "feed" | "author" | "tag" | string;
-  value: string;
-  label: string;
-  effect: string;
-  status: "shadow" | "active" | string;
-  matches: number;
-  positive: number;
-  negative: number;
-  labeled: number;
-  agreement: number;
-  ready: boolean;
   createdAt?: string;
-  updatedAt?: string;
+  expiresAt?: string;
 }
 
-/** 推荐简报（轻量缓存，只保留最新一条）。 */
-export interface RecommendBriefing {
-  available: boolean;
-  content?: string;
-  generatedAt?: string;
-  entryIds?: string[];
-  profileHash?: string;
+/** 某篇条目负反馈选项里的标签（GET /api/recommend/entries/:entryId/feedback-options）。 */
+export interface FeedbackOptionTag {
+  id: string;
+  name: string;
+  slug?: string;
+}
+
+/** 负反馈选项里的作者（无作者时 key/label 均为空串）。 */
+export interface FeedbackOptionAuthor {
+  key: string;
+  label: string;
+}
+
+/** 某篇条目可用于「调整」负反馈的选项（标签多选 + 少看作者 + 少看订阅）。 */
+export interface FeedbackOptions {
+  entryId: string;
+  feed: { id: string; title: string };
+  author: FeedbackOptionAuthor;
+  tags: FeedbackOptionTag[];
+  notInterested: boolean;
+  moreLike: boolean;
+}
+
+/** 外部记忆当前选中的 Provider 引用（GET /api/recommend/memory/status）。 */
+export interface MemoryProviderRef {
+  kind: string;
+  pluginId: string;
+  id: string;
+  label: string;
+  selected: boolean;
+}
+
+/** 外部记忆 Provider 状态（GET /api/recommend/memory/status）。 */
+export interface MemoryStatus {
+  configured: boolean;
+  provider: MemoryProviderRef | null;
+  connected: boolean;
+  /** 上次召回时间（RFC3339；空串 = 未召回过） */
+  lastRecallAt: string;
+  /** 缓存到期时间（RFC3339；空串 = 无有效缓存） */
+  cacheExpiresAt: string;
+  /** 缓存的记忆条目数 */
+  itemCount: number;
+  /** 最近一次错误；空串 = 无错误 */
+  lastError: string;
 }
 
 export interface RecommendScoreTraceItem {
@@ -509,45 +493,46 @@ export interface RecommendReasonItem {
   impact: string;
 }
 
-/** 条目推荐诊断：与列表同一套 trace 与跳过原因。 */
+/** 诊断里命中的少看约束。 */
+export interface RecommendDiagnosisConstraintHit {
+  dimension: RecommendConstraintDimension;
+  value: string;
+  label: string;
+}
+
+/** 诊断里外部记忆命中片段。 */
+export interface RecommendDiagnosisMemoryHit {
+  id: string;
+  title: string;
+  source?: string;
+  bonus: number;
+}
+
+/** 条目推荐诊断：与列表同一套拆解、跳过原因、少看约束与外部记忆命中。 */
 export interface RecommendDiagnosis {
   entryId: string;
+  entryTitle?: string;
+  entryAuthor?: string;
+  entryTags?: string[];
   recommended: boolean;
   position?: number;
   score?: number;
   source?: number;
-  reasons?: RecommendReasonItem[];
-  trace?: RecommendScoreTraceItem[];
   interestBucket?: string;
   slot?: string;
-  strongNegativeOverride?: boolean;
+  reasons?: RecommendReasonItem[];
+  trace?: RecommendScoreTraceItem[];
   skipReasons?: string[];
-  entryTitle?: string;
-  entryAuthor?: string;
-  entryTags?: string[];
-}
-
-/** Jev 受控标签库标签（candidate 满 3 条自动 active）。 */
-export interface Tag {
-  id: string;
-  name: string;
-  slug: string;
-  type: "topic" | "entity" | "format" | string;
-  aliases: string[];
-  description: string;
-  refCount: number;
-  status: "candidate" | "active" | "archived" | string;
-  mergedInto?: string;
-  preference: "" | "focus" | "less" | "more" | "ignore" | string;
-  firstSeenAt: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface EntryTag {
-  tag: Tag;
-  source: string;
-  confidence: number;
+  /** 命中的少看约束 */
+  constraintHits?: RecommendDiagnosisConstraintHit[];
+  /** 少看约束乘数（无命中省略，命中时为 0.5） */
+  constraintMultiplier?: number;
+  /** 外部记忆命中片段 */
+  externalMemory?: RecommendDiagnosisMemoryHit[];
+  /** 外部记忆加分合计 */
+  memoryBonus?: number;
+  /** 打分链路拆解（兼容旧字段名 breakdown） */
+  breakdown?: RecommendScoreTraceItem[];
 }
 
 /** 订阅条目统计（GET /api/feeds/:id/stats，编辑订阅弹窗顶部统计条）。 */

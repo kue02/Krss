@@ -53,6 +53,7 @@ var capabilityWords = map[string]bool{
 	PermissionASRTranscribe:     true,
 	PermissionNotifySend:        true,
 	PermissionEmbeddingGenerate: true,
+	PermissionMemoryContext:     true,
 	PermissionFavoritesSync:     true,
 	PermissionFavoritesWrite:    true,
 	PermissionMCPTool:           true,

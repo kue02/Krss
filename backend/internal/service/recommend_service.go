@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -13,7 +15,6 @@ import (
 
 	"github.com/kue02/krss/sdk/model"
 	"krss/backend/internal/repository"
-	"krss/backend/pkg/logger"
 )
 
 // 推荐视图 v1 · 候选与多样性边界（设计稿 §2.1 / §2.3）。
@@ -26,8 +27,6 @@ const (
 	recommendDiversityPerTopic = 4
 	recommendListDfltLimit     = 50
 	recommendListMaxLimit      = 100
-	// 会话内排序稳定默认 30 分钟（NewsNest：列表进入时排一次，阅读期间不重排）。
-	recommendSessionStableMinutes = 30
 )
 
 // 打分权重（设计稿 §2.2）：集中一处，前后端不要另造数字。
@@ -63,11 +62,6 @@ const (
 	recommendDwellBonus        = 0.5
 	recommendDwellMinMs        = 3000
 	recommendDwellMinSamples   = 200
-	recommendTopicLevelDelta   = 0.10
-	recommendFeedWeightLess    = 0.75
-	recommendFeedWeightMore    = 1.25
-	recommendFeedWeightMin     = 0.5
-	recommendFeedWeightMax     = 1.5
 	recommendExploreQualityMin = 60
 	recommendExploreEveryN     = 10
 	recommendNewSourceDays     = 14
@@ -76,6 +70,11 @@ const (
 	recommendRevisitHighCount  = 2
 	recommendQualityReasonMin  = 70
 	recommendRecommendSlotTop  = 10
+
+	// 少看约束命中：最终分统一 ×0.5，多个维度同时命中只乘一次（契约 §4）。
+	recommendConstraintMultiplier = 0.5
+	// 外部记忆情境加分封顶（契约 §7）：放在约束乘数之前，让少看乘数也作用于它。
+	recommendExternalMemoryMaxBonus = 0.08
 )
 
 // 来源分每类反馈的系数（§2.2 来源分 + 感兴趣/不感兴趣变更）。
@@ -126,8 +125,6 @@ type RecommendQuery struct {
 	FolderID   *int64
 	// Refresh 显式刷新：跳过 30 分钟会话排序快照，立即按当前信号重排（下拉刷新 / 手动刷新）。
 	Refresh bool
-	// SkipShadowObservation 诊断等只读查询不写入影子规则命中统计。
-	SkipShadowObservation bool
 }
 
 // RecommendCountResult 推荐计数结果：Total 为当前查询范围（含订阅/文件夹筛选）的条数；
@@ -137,12 +134,23 @@ type RecommendCountResult struct {
 	FeedCounts map[int64]int
 }
 
+// externalMemoryScorer 打分链消费的外部记忆窄接口（由 ExternalMemoryService 实现）。
+type externalMemoryScorer interface {
+	// Recall 取当前有效快照（未配置 / 失败返回空快照）。
+	Recall(ctx context.Context) ExternalMemorySnapshot
+	// Peek 只读当前内存快照，不调用 Provider、不写缓存（诊断等只读路径）。
+	Peek(ctx context.Context) ExternalMemorySnapshot
+	// BonusFor 对单条条目做确定性匹配，返回加分与理由标签。
+	BonusFor(entry model.Entry, tags []repository.EntryTag, snap ExternalMemorySnapshot) ExternalMemoryHit
+}
+
 // recommendEntryRepository 推荐服务对条目仓储的窄接口。
 type recommendEntryRepository interface {
 	ListRecommendedCandidates(ctx context.Context, since time.Time, limit int) ([]repository.RecommendedCandidate, error)
 	ListRecommendedAll(ctx context.Context, since time.Time, limit int) ([]repository.RecommendedCandidate, error)
 	ListRecommendedFoldedCandidates(ctx context.Context, since time.Time, limit int) ([]repository.RecommendedCandidate, error)
 	FeedFeedbackStats(ctx context.Context, since time.Time) (map[int64]repository.FeedFeedbackStat, error)
+	GetByID(ctx context.Context, id int64) (model.Entry, error)
 }
 
 // recommendDecisionRepository 推荐服务对判定仓储的窄接口。
@@ -176,17 +184,22 @@ type RecommendService interface {
 	// ListRecommendedFolded / CountRecommendedFolded：推荐折叠页脚（与推荐候选同 7 天窗、排除静音/已反馈）。
 	ListRecommendedFolded(ctx context.Context, limit, offset int) (*RecommendFoldedResult, error)
 	CountRecommendedFolded(ctx context.Context) (int, error)
+	// DiagnoseEntry 返回单条条目的打分诊断（只读，不写影子统计/简报/画像/外部记忆缓存）。
+	DiagnoseEntry(ctx context.Context, entryID int64) (*RecommendDiagnosis, error)
 }
 
 type recommendService struct {
-	entries     recommendEntryRepository
-	decisions   recommendDecisionRepository
-	profiles    recommendProfileSource
-	now         func() time.Time
-	quality     recommendQualityRepository
-	tags        recommendTagRepository
-	recSignals  recommendSignalRepository
-	shadowRules repository.RecommendShadowRuleRepository
+	entries    recommendEntryRepository
+	decisions  recommendDecisionRepository
+	profiles   recommendProfileSource
+	now        func() time.Time
+	quality    recommendQualityRepository
+	tags       recommendTagRepository
+	recSignals recommendSignalRepository
+	// constraints 少看约束只读来源（可选；由 RecommendConstraintRepository 实现）。
+	constraints RecommendConstraintMatcher
+	// memory 外部记忆情境加分来源（可选；由 ExternalMemoryService 实现）。
+	memory externalMemoryScorer
 
 	cacheMu    sync.Mutex
 	orderCache map[string]recommendOrderCacheEntry
@@ -224,10 +237,18 @@ func (s *recommendService) WithRecommendationRepository(repo repository.Recommen
 	return s
 }
 
-// WithShadowRuleRepository 注入影子规则仓储（仅记录命中与显式反馈一致率，不参与打分；main 装配用）。
-func (s *recommendService) WithShadowRuleRepository(repo repository.RecommendShadowRuleRepository) RecommendService {
-	if repo != nil {
-		s.shadowRules = repo
+// WithConstraints 注入少看约束仓储（main 装配用；不扩 RecommendService 接口）。
+func (s *recommendService) WithConstraints(matcher RecommendConstraintMatcher) RecommendService {
+	if matcher != nil {
+		s.constraints = matcher
+	}
+	return s
+}
+
+// WithMemory 注入外部记忆打分来源（main 装配用；不扩 RecommendService 接口）。
+func (s *recommendService) WithMemory(mem ExternalMemoryService) RecommendService {
+	if mem != nil {
+		s.memory = mem
 	}
 	return s
 }
@@ -275,8 +296,15 @@ type scoredEntry struct {
 	tagPref        string
 	activeTagIDs   []int64
 	interestBucket string
-	// strongNegativeOverride：最近 30 天显式「不感兴趣」命中了同订阅/作者/标签，最终分只压低一次到 ≤0.25。
-	strongNegativeOverride bool
+	// constraintHits 命中的生效少看约束（维度/值/展示名）；打分链统一 ×0.5 只乘一次。
+	constraintHits []ConstraintHit
+	// constraintApplied 该条目是否已乘过少看约束乘数（避免重复乘）。
+	constraintApplied bool
+	// memoryBonus 外部记忆情境加分（封顶 0.08）；memoryHitLabel 用于理由标注。
+	memoryBonus     float64
+	memoryHitLabel  string
+	memoryHitID     string
+	memoryHitSource string
 	// fallbackTagBoost：冷启动（空画像/无判定）时历史正反馈标签重叠弱加成，仅这一处生效。
 	fallbackTagBoost float64
 	trace            []ScoreTraceItem
@@ -290,6 +318,11 @@ type recommendOrderCacheEntry struct {
 
 // ListRecommended 取条目（unreadOnly=true 未读候选；false 返回 7 天窗内未读+已读全部）→ 打分 → 排序 → 多样性 rerank → 分页。
 func (s *recommendService) ListRecommended(ctx context.Context, limit, offset int, query RecommendQuery) (*RecommendResult, error) {
+	return s.listRecommended(ctx, limit, offset, query, false)
+}
+
+// listRecommended 是推荐列表打分管线；peekMemory=true 时外部记忆只 Peek 不 Recall（诊断等只读路径）。
+func (s *recommendService) listRecommended(ctx context.Context, limit, offset int, query RecommendQuery, peekMemory bool) (*RecommendResult, error) {
 	if limit <= 0 {
 		limit = recommendListDfltLimit
 	}
@@ -368,7 +401,6 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 		feedCreated   map[int64]time.Time
 		topicStats    []repository.TopicActivityStat
 		dislikedCats  map[string]bool
-		dislikeKeys   repository.DislikeOverride
 		affinity      repository.InterestAffinity
 		engagedByFeed map[int64]int
 	)
@@ -391,9 +423,6 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 			if loaded, loadErr := insight.FeedEngagedCounts(ctx, now.Add(-recommendOriginDwellWindow), dwellThreshold); loadErr == nil {
 				engagedByFeed = loaded
 			}
-			if loaded, loadErr := insight.ExplicitNegativeKeys(ctx, now.Add(-recommendOriginDwellWindow)); loadErr == nil {
-				dislikeKeys = loaded
-			}
 			if loaded, loadErr := insight.InterestAffinity(ctx, now.Add(-recommendOriginDwellWindow)); loadErr == nil {
 				affinity = buildInterestAffinity(loaded)
 			}
@@ -403,6 +432,23 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 		if n := engagedByFeed[feedID]; n > 0 {
 			stat.Engaged = n
 			stats[feedID] = stat
+		}
+	}
+
+	// 少看约束生效集合（失败按空集合继续，不阻断推荐）。
+	var constraintSets map[string]map[string]string
+	if s.constraints != nil {
+		if sets, loadErr := s.constraints.ActiveSets(ctx, now); loadErr == nil {
+			constraintSets = sets
+		}
+	}
+	// 外部记忆快照（未配置 / 失败 / 超时返回空快照，零回归）。
+	memSnap := ExternalMemorySnapshot{}
+	if s.memory != nil {
+		if peekMemory {
+			memSnap = s.memory.Peek(ctx)
+		} else {
+			memSnap = s.memory.Recall(ctx)
 		}
 	}
 
@@ -438,20 +484,13 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 			base.quality = q
 			base.qualityScored = true
 		}
-		if level := strings.ToLower(strings.TrimSpace(prefs.FeedLevels[strconv.FormatInt(cand.Entry.FeedID, 10)])); level != "" {
-			base.feedLevel = level
-		}
-		if authorKey := repository.NormalizeAuthorKey(author); authorKey != "" {
-			if level := strings.ToLower(strings.TrimSpace(prefs.AuthorLevels[authorKey])); level != "" {
-				base.authorLevel = level
-			}
-		}
 		if dwellThreshold > 0 && base.signal.DwellMs >= dwellThreshold {
 			base.dwellBoost = true
 		}
 		ignored := false
 		negativeTag := false
-		for _, item := range tagMap[cand.Entry.ID] {
+		entryTags := tagMap[cand.Entry.ID]
+		for _, item := range entryTags {
 			if item.Tag.Status == tagStatusActive {
 				base.activeTagIDs = append(base.activeTagIDs, item.Tag.ID)
 				if affinity.PositiveTags[item.Tag.ID] == 0 && affinity.NegativeTags[item.Tag.ID] > 0 {
@@ -461,41 +500,31 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 			if base.tagID == 0 && item.Tag.Status == tagStatusActive {
 				base.tagID = item.Tag.ID
 			}
-			if item.Tag.Preference != "" {
-				switch item.Tag.Preference {
-				case tagPrefIgnore:
-					ignored = true
-				case tagPrefFocus:
-					base.tagPref = tagPrefFocus
-				case tagPrefMore:
-					if base.tagPref == "" {
-						base.tagPref = tagPrefMore
-					}
-				case tagPrefLess:
-					if base.tagPref == "" || base.tagPref == tagPrefMore {
-						base.tagPref = tagPrefLess
-					}
-				}
+			if item.Tag.Preference == tagPrefIgnore {
+				ignored = true
 			}
 		}
 		if ignored {
 			continue
 		}
-		// 受控标签偏好优先于主题档位：命中标签偏好时不再叠加主题档位，避免同一偏好重复加减。
-		if base.tagPref == "" && hasDecision {
-			if level := strings.ToLower(strings.TrimSpace(prefs.TopicLevels[strings.TrimSpace(d.Topic)])); level != "" {
-				base.topicLevel = level
-			}
-		}
-		base.strongNegativeOverride = matchesDislikeOverride(cand.Entry.FeedID, author, base.activeTagIDs, dislikeKeys)
+		// 少看约束命中：feed_id / 作者规范键 / active 标签 id 任一命中，只乘一次 0.5。
+		base.constraintHits = matchConstraints(cand.Entry, author, base.activeTagIDs, constraintSets)
 		if basic || !hasDecision {
-			base.fallbackTagBoost = fallbackTagOverlap(base.activeTagIDs, affinity, base.tagPref)
+			base.fallbackTagBoost = fallbackTagOverlap(base.activeTagIDs, affinity)
+		}
+		// 外部记忆情境加分（封顶 0.08；放在约束乘数之前）。
+		if s.memory != nil {
+			hit := s.memory.BonusFor(cand.Entry, entryTags, memSnap)
+			base.memoryBonus = hit.Bonus
+			base.memoryHitLabel = hit.Label
+			base.memoryHitID = hit.ID
+			base.memoryHitSource = hit.Source
 		}
 		qualityCategory := ""
 		if base.qualityScored {
 			qualityCategory = strings.TrimSpace(base.quality.Category)
 		}
-		base.interestBucket = classifyInterestBucket(base.activeTagIDs, cand.Entry.FeedID, qualityCategory, base.qualityScored, base.tagPref, affinity, negativeTag)
+		base.interestBucket = classifyInterestBucket(base.activeTagIDs, cand.Entry.FeedID, qualityCategory, base.qualityScored, affinity, negativeTag)
 		scored = append(scored, s.scoreEntryDetailed(cand.Entry, d, hasDecision, source, now, basic, base))
 	}
 
@@ -511,9 +540,6 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 	})
 
 	scored = diversifyRecommend(scored)
-	if offset == 0 && !query.SkipShadowObservation && s.shadowRules != nil {
-		s.recordShadowHits(ctx, scored, tagMap, now)
-	}
 	scored = applyRecommendSlots(scored, prefs, qualityMap, feedCreated, topicStats, dislikedCats, now)
 	scored = s.stabilizeRecommendOrder(scored, s.orderCacheKey(profileHash, query, prefs), time.Duration(prefs.SessionStableMinute)*time.Minute, now, query.Refresh)
 
@@ -535,14 +561,17 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 		itemReasons := buildRecommendReasons(se, stats[se.cand.Entry.FeedID])
 		reasons[entryID] = itemReasons
 		diagnostics[entryID] = RecommendDiagnostic{
-			EntryID:                entryID,
-			Score:                  se.score,
-			Source:                 se.source,
-			Reasons:                itemReasons,
-			Trace:                  sanitizeScoreTrace(se.trace),
-			InterestBucket:         se.interestBucket,
-			Slot:                   se.slot,
-			StrongNegativeOverride: se.strongNegativeOverride,
+			EntryID:        entryID,
+			Score:          se.score,
+			Source:         se.source,
+			Reasons:        itemReasons,
+			Trace:          sanitizeScoreTrace(se.trace),
+			InterestBucket: se.interestBucket,
+			Slot:           se.slot,
+			ConstraintHits: se.constraintHits,
+			ConstraintMult: multiplierIfApplied(se.constraintApplied),
+			ExternalMemory: memoryDiagnosticHits(se),
+			MemoryBonus:    se.memoryBonus,
 		}
 	}
 
@@ -558,47 +587,24 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 	}, nil
 }
 
-// recordShadowHits 影子规则只观察：记录本次推荐候选池中命中规则的条目（唯一键去重，显式反馈一致率由仓储汇总）。
-// 只在 offset==0 时记一次，失败仅告警不阻断推荐列表。
-func (s *recommendService) recordShadowHits(ctx context.Context, scored []scoredEntry, tagMap map[int64][]repository.EntryTag, now time.Time) {
-	rules, err := s.shadowRules.ListShadowRules(ctx)
-	if err != nil {
-		logger.Warn("recommend shadow rules list failed", "module", "service", "action", "shadow", "resource", "shadow_rule", "result", "failed", "error", err)
-		return
+func multiplierIfApplied(applied bool) float64 {
+	if applied {
+		return recommendConstraintMultiplier
 	}
-	for _, rule := range rules {
-		if rule.Status != "shadow" {
-			continue
-		}
-		ids := make([]int64, 0, 32)
-		for _, se := range scored {
-			matched := false
-			switch rule.Dimension {
-			case "feed":
-				matched = strconv.FormatInt(se.cand.Entry.FeedID, 10) == rule.Value
-			case "author":
-				if se.cand.Entry.Author != nil {
-					matched = repository.NormalizeAuthorKey(*se.cand.Entry.Author) == rule.Value
-				}
-			case "tag":
-				for _, item := range tagMap[se.cand.Entry.ID] {
-					if item.Tag.Status == tagStatusActive && strconv.FormatInt(item.Tag.ID, 10) == rule.Value {
-						matched = true
-						break
-					}
-				}
-			}
-			if matched {
-				ids = append(ids, se.cand.Entry.ID)
-			}
-		}
-		if len(ids) == 0 {
-			continue
-		}
-		if hitErr := s.shadowRules.RecordShadowHits(ctx, rule.ID, ids, now); hitErr != nil {
-			logger.Warn("recommend shadow hit record failed", "module", "service", "action", "shadow", "resource", "shadow_rule", "result", "failed", "rule_id", rule.ID, "error", hitErr)
-		}
+	return 0
+}
+
+// memoryDiagnosticHits 把单条最优外部记忆命中组装成诊断展示项（契约 §8）。
+func memoryDiagnosticHits(se scoredEntry) []MemoryDiagnosticHit {
+	if se.memoryBonus <= 0 || se.memoryHitLabel == "" {
+		return nil
 	}
+	return []MemoryDiagnosticHit{{
+		ID:     se.memoryHitID,
+		Title:  se.memoryHitLabel,
+		Source: se.memoryHitSource,
+		Bonus:  se.memoryBonus,
+	}}
 }
 
 // CountRecommended 返回与列表同口径的条目总数（unreadOnly=true 未读候选；false 7 天窗全部）；不打分、不 rerank。
@@ -741,6 +747,194 @@ func (s *recommendService) CountRecommendedFolded(ctx context.Context) (int, err
 	return len(candidates), nil
 }
 
+// DiagnoseEntry 返回单条条目的打分诊断（只读，不写影子统计/简报/画像/外部记忆缓存）。
+func (s *recommendService) DiagnoseEntry(ctx context.Context, entryID int64) (*RecommendDiagnosis, error) {
+	now := s.now()
+	entry, err := s.entries.GetByID(ctx, entryID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	decisionMap := map[int64]model.EntryAIDecision{}
+	if s.decisions != nil {
+		if loaded, derr := s.decisions.GetByEntryIDs(ctx, []int64{entryID}); derr == nil {
+			decisionMap = loaded
+		}
+	}
+	d, hasDecision := decisionMap[entryID]
+
+	qualityMap := s.loadRecommendQuality(ctx, []int64{entryID})
+	signals, dwellThreshold := s.loadRecommendSignals(ctx, []int64{entryID})
+	tagsMap := s.loadRecommendTags(ctx, []int64{entryID})
+	stats, _ := s.entries.FeedFeedbackStats(ctx, now.Add(-recommendStatsWindow))
+
+	// 画像亲和（与列表同口径；加载失败按空画像继续，不阻断诊断）。
+	affinity := repository.InterestAffinity{}
+	if s.recSignals != nil {
+		if insight, ok := s.recSignals.(repository.RecommendationInsightRepository); ok {
+			if loaded, loadErr := insight.InterestAffinity(ctx, now.Add(-recommendOriginDwellWindow)); loadErr == nil {
+				affinity = buildInterestAffinity(loaded)
+			}
+		}
+	}
+
+	author := ""
+	if entry.Author != nil {
+		author = strings.TrimSpace(*entry.Author)
+	}
+	base := scoredEntry{
+		cand:        repository.RecommendedCandidate{Entry: entry},
+		source:      sourceScore(stats[entry.FeedID]),
+		hasDecision: hasDecision,
+		decision:    d,
+		signal:      signals[entryID],
+	}
+	if q, ok := qualityMap[entryID]; ok {
+		base.quality = q
+		base.qualityScored = true
+	}
+	if dwellThreshold > 0 && base.signal.DwellMs >= dwellThreshold {
+		base.dwellBoost = true
+	}
+	entryTags := tagsMap[entryID]
+	negativeTag := false
+	ignoredTag := false
+	for _, item := range entryTags {
+		if item.Tag.Status == tagStatusActive {
+			base.activeTagIDs = append(base.activeTagIDs, item.Tag.ID)
+			if affinity.PositiveTags[item.Tag.ID] == 0 && affinity.NegativeTags[item.Tag.ID] > 0 {
+				negativeTag = true
+			}
+		}
+		if item.Tag.Preference == tagPrefIgnore {
+			ignoredTag = true
+		}
+	}
+	// 少看约束命中（只读）。
+	if s.constraints != nil {
+		if sets, loadErr := s.constraints.ActiveSets(ctx, now); loadErr == nil {
+			base.constraintHits = matchConstraints(entry, author, base.activeTagIDs, sets)
+		}
+	}
+	// 外部记忆情境加分：只读 Peek，不触发 Provider 调用、不写缓存。
+	if s.memory != nil {
+		memSnap := s.memory.Peek(ctx)
+		hit := s.memory.BonusFor(entry, entryTags, memSnap)
+		base.memoryBonus = hit.Bonus
+		base.memoryHitLabel = hit.Label
+		base.memoryHitID = hit.ID
+		base.memoryHitSource = hit.Source
+	}
+	base.interestBucket = classifyInterestBucket(base.activeTagIDs, entry.FeedID, qualityCategory(base.quality, base.qualityScored), base.qualityScored, affinity, negativeTag)
+	scored := s.scoreEntryDetailed(entry, d, hasDecision, base.source, now, false, base)
+
+	// recommended / position：复用未读推荐管线（peekMemory=true，只读不写外部记忆缓存）扫前 500 条；
+	// 管线异常时降级为未进推荐，不影响本条诊断本身的打分展示。
+	recommended := false
+	position := 0
+	if list, listErr := s.listRecommended(ctx, recommendCandidateLimit, 0, RecommendQuery{UnreadOnly: true, Refresh: true}, true); listErr == nil {
+		for i, listed := range list.Entries {
+			if listed.ID == entryID {
+				recommended = true
+				position = i + 1
+				break
+			}
+		}
+	}
+
+	skipReasons := diagnoseSkipReasons(entry, ignoredTag, now)
+
+	reasons := buildRecommendReasons(scored, stats[entry.FeedID])
+	if reasons == nil {
+		reasons = []RecommendReason{}
+	}
+	trace := sanitizeScoreTrace(scored.trace)
+	if trace == nil {
+		trace = []ScoreTraceItem{}
+	}
+
+	return &RecommendDiagnosis{
+		EntryID:        strconv.FormatInt(entryID, 10),
+		EntryTitle:     strings.TrimSpace(safeEntryTitle(entry.Title)),
+		EntryAuthor:    author,
+		EntryTags:      diagnoseEntryTagNames(entryTags),
+		Recommended:    recommended,
+		Position:       position,
+		Score:          scored.score,
+		Source:         scored.source,
+		Reasons:        reasons,
+		Trace:          trace,
+		InterestBucket: scored.interestBucket,
+		Slot:           scored.slot,
+		SkipReasons:    skipReasons,
+		ConstraintHits: scored.constraintHits,
+		ConstraintMult: multiplierIfApplied(scored.constraintApplied),
+		ExternalMemory: memoryDiagnosticHits(scored),
+		MemoryBonus:    scored.memoryBonus,
+	}, nil
+}
+
+// diagnoseSkipReasons 与列表硬过滤口径一致：静音/折叠/已读/感兴趣/不感兴趣/忽略标签/超出 7 天窗口。
+func diagnoseSkipReasons(entry model.Entry, ignoredTag bool, now time.Time) []string {
+	reasons := []string{}
+	if entry.Muted {
+		reasons = append(reasons, "muted")
+	}
+	if entry.Folded {
+		reasons = append(reasons, "folded")
+	}
+	if entry.Read {
+		reasons = append(reasons, "read")
+	}
+	if entry.Interested {
+		reasons = append(reasons, "interested")
+	}
+	if entry.NotInterested {
+		reasons = append(reasons, "not_interested")
+	}
+	if ignoredTag {
+		reasons = append(reasons, "ignored_tag")
+	}
+	if recommendAgeHours(entry, now) > recommendCandidateWindow.Hours() {
+		reasons = append(reasons, "out_of_window")
+	}
+	return reasons
+}
+
+// diagnoseEntryTagNames 取该条目未归档标签名（去重、去空白）。
+func diagnoseEntryTagNames(entryTags []repository.EntryTag) []string {
+	names := []string{}
+	seen := map[string]bool{}
+	for _, item := range entryTags {
+		if item.Tag.Status == tagStatusArchived {
+			continue
+		}
+		name := strings.TrimSpace(item.Tag.Name)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	return names
+}
+
+func safeEntryTitle(title *string) string {
+	if title == nil {
+		return ""
+	}
+	return *title
+}
+
+func qualityCategory(q model.EntryAIQuality, scored bool) string {
+	if !scored {
+		return ""
+	}
+	return strings.TrimSpace(q.Category)
+}
+
 // scoreEntry 单条打分（§2.2）：画像空走基础公式；有判定走判定公式；无判定走无判定公式。
 // 保持旧签名给既有单测用：不叠加质量轴 / 曝光 / 停留 / 档位（List 走 scoreEntryDetailed）。
 func (s *recommendService) scoreEntry(entry model.Entry, d model.EntryAIDecision, hasDecision bool, source float64, now time.Time, basic bool) float64 {
@@ -831,95 +1025,67 @@ func (s *recommendService) scoreEntryDetailed(entry model.Entry, d model.EntryAI
 		out.trace = append(out.trace, ScoreTraceItem{Key: "dwell_bonus", Label: "长停留阅读 +0.5", Delta: recommendDwellBonus})
 	}
 
-	// 主题档位：画像主题少看/多看 −/+0.10；命中受控标签偏好时不叠加（同一偏好只生效一次）。
-	if out.tagPref == "" {
-		switch out.topicLevel {
-		case recommendTopicLevelLess:
-			final -= recommendTopicLevelDelta
-			out.trace = append(out.trace, ScoreTraceItem{Key: "topic_level", Label: "主题少看 -0.10", Delta: -recommendTopicLevelDelta})
-		case recommendTopicLevelMore:
-			final += recommendTopicLevelDelta
-			out.trace = append(out.trace, ScoreTraceItem{Key: "topic_level", Label: "主题多看 +0.10", Delta: recommendTopicLevelDelta})
-		}
-	}
-	switch out.tagPref {
-	case tagPrefFocus:
-		final += recommendTopicLevelDelta
-		out.trace = append(out.trace, ScoreTraceItem{Key: "tag_preference", Label: "关注标签 +0.10", Delta: recommendTopicLevelDelta})
-	case tagPrefMore:
-		final += recommendTopicLevelDelta / 2
-		out.trace = append(out.trace, ScoreTraceItem{Key: "tag_preference", Label: "多看标签 +0.05", Delta: recommendTopicLevelDelta / 2})
-	case tagPrefLess:
-		final -= recommendTopicLevelDelta
-		out.trace = append(out.trace, ScoreTraceItem{Key: "tag_preference", Label: "少看标签 -0.10", Delta: -recommendTopicLevelDelta})
-	}
-
-	// 订阅档位 × 作者档位：少看 ×0.75 / 多看 ×1.25，合并后限幅 0.5–1.5（一次乘完，避免重复限幅/叠加）。
-	feedWeight, feedLabel := calcFeedWeight(out.feedLevel)
-	authorWeight, authorLabel := calcAuthorWeight(out.authorLevel)
-	combinedWeight := feedWeight * authorWeight
-	if combinedWeight < recommendMultiplierMin {
-		combinedWeight = recommendMultiplierMin
-	}
-	if combinedWeight > recommendMultiplierMax {
-		combinedWeight = recommendMultiplierMax
-	}
-	if math.Abs(combinedWeight-1) > 1e-9 {
-		final *= combinedWeight
-		labelParts := make([]string, 0, 2)
-		if feedLabel != "" {
-			labelParts = append(labelParts, feedLabel)
-		}
-		if authorLabel != "" {
-			labelParts = append(labelParts, authorLabel)
-		}
+	// 外部记忆情境加分：封顶 0.08，只在确定性匹配命中时给分；放在少看约束乘数之前，
+	// 让少看乘数也作用于该加分（不越过约束）。
+	if out.memoryBonus > 0 {
+		before := final
+		final = clamp01(final + out.memoryBonus)
 		out.trace = append(out.trace, ScoreTraceItem{
-			Key:        "affinity_multiplier",
-			Label:      strings.Join(labelParts, " + ") + fmt.Sprintf(" ×%.2f", combinedWeight),
-			Multiplier: combinedWeight,
+			Key:   "external_memory",
+			Label: "来自外部记忆：" + out.memoryHitLabel,
+			Delta: final - before,
 		})
 	}
+
+	// 少看约束命中：多个维度同时命中只乘一次 0.5；不是硬过滤，不击穿低质硬底（硬底在最后收口）。
+	if len(out.constraintHits) > 0 {
+		before := final
+		final *= recommendConstraintMultiplier
+		out.constraintApplied = true
+		label := "少看约束命中 ×0.50"
+		if len(out.constraintHits) == 1 {
+			label = "少看约束命中「" + out.constraintHits[0].Label + "」 ×0.50"
+		}
+		out.trace = append(out.trace, ScoreTraceItem{
+			Key:        "constraint_multiplier",
+			Label:      label,
+			Multiplier: recommendConstraintMultiplier,
+		})
+		_ = before
+	}
+
 	if final < 0 {
 		final = 0
 	}
-	if final > recommendFeedWeightMax {
-		final = recommendFeedWeightMax
-	}
-	// 低质硬底必须在所有加分/乘数之后再次收敛，否则停留奖励、主题档位或订阅多看看会把
-	// 质量分 <40 或低质广告的条目重新抬回高分（审查 P1-1）。
+	// 低质硬底最终收口：位于所有加分 / 乘数之后，避免停留奖励、外部记忆加分把低质条目抬回高分。
 	if out.qualityScored {
 		q := out.quality
 		if q.Quality < recommendQualityFloor || (q.IsAd && q.Quality < recommendLowQualityAdFloor) {
 			beforeFloor := final
 			final = math.Min(final, recommendQualityFloorScore)
 			if beforeFloor-final > 1e-9 {
-				out.trace = append(out.trace, ScoreTraceItem{Key: "quality_floor_final", Label: "低质硬底二次收口 ≤0.35", Delta: final - beforeFloor})
+				out.trace = append(out.trace, ScoreTraceItem{Key: "quality_floor_final", Label: "低质硬底最终收口 ≤0.35", Delta: final - beforeFloor})
 			}
 		}
-	}
-	// 强负覆盖：最近 30 天显式「不感兴趣」命中同订阅/作者/标签，最终分只压低一次到 ≤0.25（最严者生效）。
-	if out.strongNegativeOverride {
-		before := final
-		final = math.Min(final, recommendStrongNegativeCap)
-		out.trace = append(out.trace, ScoreTraceItem{Key: "strong_negative_override", Label: "不感兴趣强负覆盖 ≤0.25", Delta: final - before})
 	}
 	out.score = final
 	return out
 }
 
-// sourceScore 来源分：raw_feed 按明确反馈加权（星标 +6、读完 +4、感兴趣 +4、静音 -3.5、折叠 -1.5），
-// 显式「不感兴趣」改由强负覆盖统一处理，不在这里重复扣分；
+// sourceScore 来源分：raw_feed 按明确反馈加权（星标 +6、读完 +4、感兴趣 +4、多看这类 +4、静音 -3.5、折叠 -1.5），
+// 「多看这类」与星标/读完/感兴趣同一篇只计一次（SQL 侧按 OR 去重）；显式「不感兴趣」只压单篇，不在这里重复扣分；
 // 打开过的条目只给很弱的正权（+0.5），长停留达标按篇数每篇 +0.5（与画像同阈值），均不进入 clear_signals 置信度；
 // 没有任何明确反馈、只有打开或长停留弱信号时置信度固定 0.1（借鉴 Dibao 的来源分置信度）。
 func sourceScore(stat repository.FeedFeedbackStat) float64 {
 	raw := recommendPerStarred*float64(stat.Starred) +
 		recommendPerReadCompleted*float64(stat.ReadCompleted) +
 		recommendPerInterested*float64(stat.Interested) +
+		recommendPerInterested*float64(stat.MoreLike) +
 		recommendPerMuted*float64(stat.Muted) +
 		recommendPerFolded*float64(stat.Folded) +
 		recommendPerOpened*float64(stat.Opened) +
 		recommendEngagedWeight*float64(stat.Engaged)
-	clear := stat.Starred + stat.ReadCompleted + stat.Interested + stat.Muted + stat.Folded
+	clear := stat.Starred + stat.ReadCompleted + stat.Interested + stat.MoreLike + stat.Muted + stat.Folded
 	clearFactor := clamp01(float64(clear) / recommendSourceClearDivisor)
 	if clear == 0 && (stat.Opened > 0 || stat.Engaged > 0) {
 		clearFactor = recommendOpenOnlyConfidence
@@ -1047,24 +1213,8 @@ func buildRecommendReasons(se scoredEntry, stat repository.FeedFeedbackStat) []R
 		}
 	}
 
-	if se.strongNegativeOverride {
-		add("strong_negative", "命中了你的「不感兴趣」· 强负覆盖", "negative")
-	}
-	if se.authorLevel != "" {
-		author := ""
-		if se.cand.Entry.Author != nil {
-			author = strings.TrimSpace(*se.cand.Entry.Author)
-		}
-		switch se.authorLevel {
-		case recommendAuthorLevelMore:
-			if author != "" {
-				add("author_level", "常看作者「"+author+"」· 已加权", "positive")
-			} else {
-				add("author_level", "常看作者 · 已加权", "positive")
-			}
-		case recommendAuthorLevelLess:
-			add("author_level", "少看作者 · 已降权", "negative")
-		}
+	if se.memoryBonus > 0 && se.memoryHitLabel != "" {
+		add("memory", "来自外部记忆："+se.memoryHitLabel, "positive")
 	}
 	if se.fallbackTagBoost > 0 {
 		add("fallback_tags", "按星标/已读的标签重叠加权", "positive")
@@ -1284,7 +1434,7 @@ func applyRecommendSlots(items []scoredEntry, prefs *RecommendPreferences, quali
 			ptr := make(map[string]int, len(buckets))
 			mixed := make([]scoredEntry, 0, len(items))
 			for pos := 0; pos < len(items); pos++ {
-				target := interestMixPattern[pos%recommendInterestMixBlock]
+				target := mixPatternForLevel(prefs.ExplorationLevel)[pos%recommendInterestMixBlock]
 				pick := -1
 				if queue := buckets[target]; ptr[target] < len(queue) {
 					for ptr[target] < len(queue) && used[queue[ptr[target]]] {

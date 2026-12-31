@@ -15,6 +15,10 @@ import {
 import type { FetchSettings, DomainRateLimit } from "@/types/settings";
 import { AutoRefreshHistorySection } from "@/components/settings/tabs/AutoRefreshHistorySection";
 import {
+  EntryDiagnosisSection,
+  MemoryProviderSection,
+} from "@/components/settings/tabs/RecommendAdvancedSections";
+import {
   SectionCard,
   SettingRow,
 } from "@/components/settings/settings-primitives";
@@ -246,6 +250,10 @@ export function AdvancedSettings() {
     <div className="space-y-5">
       {/* 自动刷新历史（用户 12-17；第十九批重做）：定时刷新结果不再弹框，来这里回看。 */}
       <AutoRefreshHistorySection />
+
+      {/* 推荐系统：条目诊断 + 外部记忆 Provider */}
+      <EntryDiagnosisSection />
+      <MemoryProviderSection />
 
       {/* 拉取：频率与并发（用户 11-20；第五批 I 收拢为折叠行） */}
       <section

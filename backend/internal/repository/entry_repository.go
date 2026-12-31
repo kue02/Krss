@@ -151,6 +151,8 @@ type FeedFeedbackStat struct {
 	Folded        int
 	Interested    int
 	NotInterested int
+	// MoreLike 近窗内「多看这类」且未被星标/读完/感兴趣重复计入的条目数（显式正例，按篇去重只计一次）。
+	MoreLike int
 	// Opened 近窗内打开过的条目数（opened_at 非空或 open_count > 0）；弱正信号，仅参与来源分，
 	// 单独出现时只给很低置信度（借鉴 Dibao：open 不单独形成强偏好）。
 	Opened int
@@ -212,6 +214,8 @@ type EntryRepository interface {
 	SetInterested(ctx context.Context, id int64, value bool) error
 	// SetNotInterested 置/清「不感兴趣」：true 同时标已读并清感兴趣；false 仅撤销。
 	SetNotInterested(ctx context.Context, id int64, value bool) error
+	// SetMoreLike 「多看这类」：true 置 more_like=1、read=1，清 interested/not_interested；false 仅撤销 more_like。
+	SetMoreLike(ctx context.Context, id int64, value bool) error
 	UpdateReadableContent(ctx context.Context, id int64, content string) error
 	MarkAllAsRead(ctx context.Context, feedID *int64, folderID *int64, contentType *string) error
 	// MarkAllAsReadScoped 按列表筛选口径（星标 / 已静音 / 订阅 / 文件夹子树 / 内容类型）把命中的未读标已读。
@@ -284,7 +288,7 @@ func NewEntryRepository(db dbtx) EntryRepository {
 func (r *entryRepository) GetByID(ctx context.Context, id int64) (model.Entry, error) {
 	row := r.db.QueryRowContext(
 		ctx,
-		`SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, folded, filter_id, auto_translate, auto_summary, created_at, updated_at, enclosure_url, enclosure_type, duration_seconds, interested, not_interested, read_completed, opened_at, open_count
+		`SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, folded, filter_id, auto_translate, auto_summary, created_at, updated_at, enclosure_url, enclosure_type, duration_seconds, interested, not_interested, read_completed, opened_at, open_count, more_like
 		 FROM entries WHERE id = ?`,
 		id,
 	)
@@ -314,7 +318,7 @@ func (r *entryRepository) GetByIDs(ctx context.Context, ids []int64) ([]model.En
 		args = append(args, id)
 	}
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, folded, filter_id, auto_translate, auto_summary, created_at, updated_at, enclosure_url, enclosure_type, duration_seconds, interested, not_interested, read_completed, opened_at, open_count
+		`SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, folded, filter_id, auto_translate, auto_summary, created_at, updated_at, enclosure_url, enclosure_type, duration_seconds, interested, not_interested, read_completed, opened_at, open_count, more_like
 		 FROM entries WHERE id IN (`+placeholders+`)`, args...)
 	if err != nil {
 		return nil, err
@@ -415,7 +419,7 @@ func (r *entryRepository) SearchEntries(ctx context.Context, p SearchParams) (Se
 	query := `
 		SELECT e.id, e.feed_id, e.hash, e.title, e.url, ` + listContentExpr(ListContentTruncate) + `, NULL, e.thumbnail_url, e.author,
 		       e.published_at, e.read, e.starred, e.muted, e.folded, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at, e.enclosure_url, e.enclosure_type, e.duration_seconds,
-		       e.interested, e.not_interested, e.read_completed, e.opened_at, e.open_count,
+		       e.interested, e.not_interested, e.read_completed, e.opened_at, e.open_count, e.more_like,
 		       CASE WHEN e.search_text <> ''
 		            THEN substr(e.search_text, max(instr(lower(e.search_text), lower(?)) - 40, 1), 140)
 		            ELSE '' END
@@ -469,7 +473,7 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 	query := `
 		SELECT e.id, e.feed_id, e.hash, e.title, e.url, ` + listContentExpr(filter.ContentTruncate) + `, NULL, e.thumbnail_url, e.author,
 		       e.published_at, e.read, e.starred, e.muted, e.folded, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at, e.enclosure_url, e.enclosure_type, e.duration_seconds,
-		       e.interested, e.not_interested, e.read_completed, e.opened_at, e.open_count,
+		       e.interested, e.not_interested, e.read_completed, e.opened_at, e.open_count, e.more_like,
 		       EXISTS(SELECT 1 FROM podcast_transcript_sources ts WHERE ts.entry_id = e.id) AS has_transcript
 		FROM entries e` + join + where + `
 		ORDER BY ` + entryListOrderBy(filter.Order)
@@ -992,7 +996,7 @@ func scanEntry(s entryScanner) (model.Entry, error) {
 	var publishedAt sql.NullString
 	var createdAt, updatedAt string
 	var readInt, starredInt, mutedInt, foldedInt, autoTranslateInt, autoSummaryInt int
-	var interestedInt, notInterestedInt, readCompletedInt, openCountInt int
+	var interestedInt, notInterestedInt, readCompletedInt, openCountInt, moreLikeInt int
 	var filterID sql.NullInt64
 	var durationSeconds sql.NullInt64
 	var openedAt sql.NullString
@@ -1001,7 +1005,7 @@ func scanEntry(s entryScanner) (model.Entry, error) {
 		&e.ID, &e.FeedID, &e.Hash, &e.Title, &e.URL, &e.Content, &e.ReadableContent, &e.ThumbnailURL, &e.Author,
 		&publishedAt, &readInt, &starredInt, &mutedInt, &foldedInt, &filterID, &autoTranslateInt, &autoSummaryInt, &createdAt, &updatedAt,
 		&e.EnclosureURL, &e.EnclosureType, &durationSeconds,
-		&interestedInt, &notInterestedInt, &readCompletedInt, &openedAt, &openCountInt,
+		&interestedInt, &notInterestedInt, &readCompletedInt, &openedAt, &openCountInt, &moreLikeInt,
 	)
 	if err != nil {
 		return model.Entry{}, err
@@ -1017,6 +1021,7 @@ func scanEntry(s entryScanner) (model.Entry, error) {
 	e.NotInterested = notInterestedInt == 1
 	e.ReadCompleted = readCompletedInt == 1
 	e.OpenCount = openCountInt
+	e.MoreLike = moreLikeInt == 1
 	if openedAt.Valid {
 		e.OpenedAt = parseTimePtr(openedAt.String)
 	}
@@ -1318,7 +1323,7 @@ func (r *entryRepository) ExistsByHash(ctx context.Context, feedID int64, hash s
 }
 
 func (r *entryRepository) GetExistingEntry(ctx context.Context, feedID int64, hash string, rawURL string) (*model.Entry, error) {
-	const columns = `SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, folded, filter_id, auto_translate, auto_summary, created_at, updated_at, enclosure_url, enclosure_type, duration_seconds, interested, not_interested, read_completed, opened_at, open_count
+	const columns = `SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, folded, filter_id, auto_translate, auto_summary, created_at, updated_at, enclosure_url, enclosure_type, duration_seconds, interested, not_interested, read_completed, opened_at, open_count, more_like
 	 FROM entries`
 
 	if hash != "" {
@@ -1481,12 +1486,14 @@ func (r *entryRepository) UpdateStarredStatus(ctx context.Context, id int64, sta
 	return err
 }
 
-// MarkOpened 累加打开次数并刷新最近打开时间；随后回读返回最新 open_count / opened_at。
+// MarkOpened 记录打开：同一自然日内重复打开同一篇只计一次（open_count 不累加），
+// 仅刷新 opened_at；跨天再次打开才 +1。opened_at 始终刷新为当前时间（可测）。
 func (r *entryRepository) MarkOpened(ctx context.Context, id int64) (int, time.Time, error) {
 	now := formatTime(time.Now())
+	// 只有 opened_at 为空或上次打开不在今天（UTC 自然日）时才把 open_count +1。
 	_, err := r.db.ExecContext(
 		ctx,
-		`UPDATE entries SET open_count = open_count + 1, opened_at = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE entries SET open_count = open_count + CASE WHEN opened_at IS NULL OR date(opened_at) <> date('now') THEN 1 ELSE 0 END, opened_at = ?, updated_at = ? WHERE id = ?`,
 		now, now, id,
 	)
 	if err != nil {
@@ -1519,7 +1526,7 @@ func (r *entryRepository) SetInterested(ctx context.Context, id int64, value boo
 	if value {
 		_, err := r.db.ExecContext(
 			ctx,
-			`UPDATE entries SET interested = 1, read = 1, not_interested = 0, updated_at = ? WHERE id = ?`,
+			`UPDATE entries SET interested = 1, read = 1, not_interested = 0, more_like = 0, updated_at = ? WHERE id = ?`,
 			now, id,
 		)
 		return err
@@ -1538,7 +1545,7 @@ func (r *entryRepository) SetNotInterested(ctx context.Context, id int64, value 
 	if value {
 		_, err := r.db.ExecContext(
 			ctx,
-			`UPDATE entries SET not_interested = 1, read = 1, interested = 0, updated_at = ? WHERE id = ?`,
+			`UPDATE entries SET not_interested = 1, read = 1, interested = 0, more_like = 0, updated_at = ? WHERE id = ?`,
 			now, id,
 		)
 		return err
@@ -1551,11 +1558,30 @@ func (r *entryRepository) SetNotInterested(ctx context.Context, id int64, value 
 	return err
 }
 
+// SetMoreLike 「多看这类」：true 置 more_like=1、read=1，清 interested/not_interested；false 仅撤销 more_like。
+func (r *entryRepository) SetMoreLike(ctx context.Context, id int64, value bool) error {
+	now := formatTime(time.Now())
+	if value {
+		_, err := r.db.ExecContext(
+			ctx,
+			`UPDATE entries SET more_like = 1, read = 1, interested = 0, not_interested = 0, updated_at = ? WHERE id = ?`,
+			now, id,
+		)
+		return err
+	}
+	_, err := r.db.ExecContext(
+		ctx,
+		`UPDATE entries SET more_like = 0, updated_at = ? WHERE id = ?`,
+		now, id,
+	)
+	return err
+}
+
 // recommendCandidateColumns 推荐候选 SELECT 的条目列（与 scanEntry 对齐，末尾再追加订阅标题一列）。
 func recommendCandidateColumns() string {
 	return `e.id, e.feed_id, e.hash, e.title, e.url, ` + listContentExpr(0) + `, e.readable_content, e.thumbnail_url, e.author,
        e.published_at, e.read, e.starred, e.muted, e.folded, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at, e.enclosure_url, e.enclosure_type, e.duration_seconds,
-       e.interested, e.not_interested, e.read_completed, e.opened_at, e.open_count`
+       e.interested, e.not_interested, e.read_completed, e.opened_at, e.open_count, e.more_like`
 }
 
 // appendRecommendedScope 把推荐视图第一栏选中的订阅/文件夹过滤下推到 SQL，
@@ -1729,7 +1755,8 @@ func (r *entryRepository) FeedFeedbackStats(ctx context.Context, since time.Time
 		        SUM(CASE WHEN folded = 1 THEN 1 ELSE 0 END),
 		        SUM(CASE WHEN interested = 1 THEN 1 ELSE 0 END),
 		        SUM(CASE WHEN not_interested = 1 THEN 1 ELSE 0 END),
-		        SUM(CASE WHEN opened_at IS NOT NULL OR open_count > 0 THEN 1 ELSE 0 END)
+		        SUM(CASE WHEN opened_at IS NOT NULL OR open_count > 0 THEN 1 ELSE 0 END),
+		        SUM(CASE WHEN more_like = 1 AND starred = 0 AND read_completed = 0 AND interested = 0 THEN 1 ELSE 0 END)
 		   FROM entries
 		  WHERE COALESCE(published_at, created_at) >= ?
 		  GROUP BY feed_id`,
@@ -1743,10 +1770,10 @@ func (r *entryRepository) FeedFeedbackStats(ctx context.Context, since time.Time
 	stats := make(map[int64]FeedFeedbackStat)
 	for rows.Next() {
 		var (
-			feedID                                                                   int64
-			starred, readCompleted, muted, folded, interested, notInterested, opened int
+			feedID                                                                                  int64
+			starred, readCompleted, muted, folded, interested, notInterested, opened, moreLikeCount int
 		)
-		if err := rows.Scan(&feedID, &starred, &readCompleted, &muted, &folded, &interested, &notInterested, &opened); err != nil {
+		if err := rows.Scan(&feedID, &starred, &readCompleted, &muted, &folded, &interested, &notInterested, &opened, &moreLikeCount); err != nil {
 			return nil, err
 		}
 		stats[feedID] = FeedFeedbackStat{
@@ -1757,6 +1784,7 @@ func (r *entryRepository) FeedFeedbackStats(ctx context.Context, since time.Time
 			Interested:    interested,
 			NotInterested: notInterested,
 			Opened:        opened,
+			MoreLike:      moreLikeCount,
 		}
 	}
 	return stats, rows.Err()
@@ -1776,10 +1804,12 @@ func (r *entryRepository) feedbackSampleRowsWindow(ctx context.Context, positive
 	if limit <= 0 {
 		return nil, nil
 	}
-	where := `(e.starred = 1 OR e.read_completed = 1 OR e.interested = 1)`
-	kindExpr := `CASE WHEN e.starred = 1 THEN 'starred' WHEN e.read_completed = 1 THEN 'read_completed' ELSE 'interested' END`
+	where := `(e.starred = 1 OR e.read_completed = 1 OR e.interested = 1 OR e.more_like = 1)`
+	kindExpr := `CASE WHEN e.starred = 1 THEN 'starred' WHEN e.read_completed = 1 THEN 'read_completed' WHEN e.more_like = 1 THEN 'more_like' ELSE 'interested' END`
 	if !positive {
-		where = `(e.muted = 1 OR e.folded = 1 OR e.not_interested = 1)`
+		// 负例 = not_interested 且未同时为显式正例；静音/折叠仍按硬过滤口径归入负例。
+		where = `(e.muted = 1 OR e.folded = 1 OR e.not_interested = 1)
+			  AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1 OR e.more_like = 1)`
 		kindExpr = `CASE WHEN e.muted = 1 THEN 'muted' WHEN e.folded = 1 THEN 'folded' ELSE 'not_interested' END`
 	}
 	query := `SELECT e.id, e.feed_id, COALESCE(e.title, ''), f.title, COALESCE(fl.name, ''), ` + kindExpr + `
@@ -1852,7 +1882,7 @@ func (r *entryRepository) feedbackImplicitPositiveRowsWindow(ctx context.Context
 		   INNER JOIN feeds f ON e.feed_id = f.id
 		   LEFT JOIN filters fl ON fl.id = e.filter_id
 		  WHERE es.dwell_ms >= ?
-		    AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1)
+		    AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1 OR e.more_like = 1)
 		    AND NOT (e.muted = 1 OR e.folded = 1 OR e.not_interested = 1)
 		    AND NOT EXISTS (SELECT 1 FROM entry_tags iet INNER JOIN tags it ON it.id = iet.tag_id WHERE iet.entry_id = e.id AND it.preference = 'ignore')`
 	args := []interface{}{dwellThreshold}
@@ -1900,7 +1930,7 @@ func (r *entryRepository) feedbackImplicitNegativeRowsWindow(ctx context.Context
 		    AND e.opened_at IS NULL
 		    AND COALESCE(e.read, 0) = 0
 		    AND es.dwell_ms < ?
-		    AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1)
+		    AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1 OR e.more_like = 1)
 		    AND NOT (e.muted = 1 OR e.folded = 1 OR e.not_interested = 1)
 		    AND NOT EXISTS (SELECT 1 FROM entry_tags iet INNER JOIN tags it ON it.id = iet.tag_id WHERE iet.entry_id = e.id AND it.preference = 'ignore')`
 	args := []interface{}{dwellThreshold}
@@ -2050,12 +2080,12 @@ func (r *entryRepository) LatestFeedbackSignalAt(ctx context.Context) (*time.Tim
 	err = r.db.QueryRowContext(ctx,
 		`SELECT MAX(ts) FROM (
 		   SELECT strftime('%Y-%m-%dT%H:%M:%fZ', COALESCE(updated_at, created_at)) AS ts FROM entries
-		    WHERE starred = 1 OR read_completed = 1 OR interested = 1 OR muted = 1 OR folded = 1 OR not_interested = 1
+		    WHERE starred = 1 OR read_completed = 1 OR interested = 1 OR more_like = 1 OR muted = 1 OR folded = 1 OR not_interested = 1
 		   UNION ALL
 		   SELECT strftime('%Y-%m-%dT%H:%M:%fZ', es.last_dwell_at) AS ts FROM entry_signals es
 		   INNER JOIN entries e ON e.id = es.entry_id
 		    WHERE es.last_dwell_at IS NOT NULL AND es.dwell_ms >= ?
-		      AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1)
+		      AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1 OR e.more_like = 1)
 		      AND NOT (e.muted = 1 OR e.folded = 1 OR e.not_interested = 1)
 		   UNION ALL
 		   SELECT strftime('%Y-%m-%dT%H:%M:%fZ', es.last_shown_at) AS ts FROM entry_signals es
@@ -2063,7 +2093,7 @@ func (r *entryRepository) LatestFeedbackSignalAt(ctx context.Context) (*time.Tim
 		    WHERE es.shown_count >= 2 AND es.last_shown_at IS NOT NULL
 		      AND COALESCE(e.open_count, 0) = 0 AND e.opened_at IS NULL AND COALESCE(e.read, 0) = 0
 		      AND es.dwell_ms < ?
-		      AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1)
+		      AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1 OR e.more_like = 1)
 		      AND NOT (e.muted = 1 OR e.folded = 1 OR e.not_interested = 1)
 		 )`,
 		threshold, threshold,

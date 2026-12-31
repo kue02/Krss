@@ -15,27 +15,21 @@ const (
 	recommendDefaultDailySource = 5
 	recommendMinDailySource     = 1
 	recommendMaxDailySource     = 50
-	recommendMaxTopicLevels     = 8
-	recommendMaxFeedLevels      = 500
-	recommendMaxAuthorLevels    = 200
-	recommendTopicLevelLess     = "less"
-	recommendTopicLevelMore     = "more"
-	recommendTopicLevelNormal   = "normal"
-	recommendFeedLevelLess      = "less"
-	recommendFeedLevelMore      = "more"
-	recommendFeedLevelNormal    = "normal"
-	recommendAuthorLevelLess    = "less"
-	recommendAuthorLevelMore    = "more"
-	recommendAuthorLevelNormal  = "normal"
+	recommendSessionStableMinutes = 30
+
+	// 探索程度预设（只控制探索配比槽，不改打分公式）。
+	ExplorationLevelLess     = "less"
+	ExplorationLevelStandard = "standard"
+	ExplorationLevelMore     = "more"
 )
 
 var errInvalidRecommendPreferences = fmt.Errorf("%w: recommend preferences", ErrInvalid)
 
-// RecommendPreferences 推荐视图的可调档位（迁移 95 / 设置→推荐；唯一 live 规则来源）：
-//   - topic_levels：画像主题行少看/多看，命中条目 −/+0.10；条目命中受控标签偏好时不再叠加主题档位；
-//   - feed_levels：订阅少看/多看，最终分 ×0.75 / ×1.25；与作者档位合并后限幅 0.5–1.5；
-//   - author_levels：作者少看/多看（key 为 trim+小写规范化作者），与订阅档位同规则；
-//   - 其余为兴趣配比（沿用 explorationEnabled 开关）、新源试用、回访槽、高产源日上限与排序会话稳定时长。
+// RecommendPreferences 推荐视图设置。
+//
+// 说明：topicLevels / feedLevels / authorLevels / dailySourceCap / explorationEnabled /
+// newSourceEnabled / revisitEnabled / sessionStableMinutes 仅为老库 JSON 兼容读写保留，
+// 打分链不再消费手动档位（契约 §3）。新的可配置项只有 explorationLevel（探索程度预设）。
 type RecommendPreferences struct {
 	TopicLevels         map[string]string `json:"topicLevels"`
 	FeedLevels          map[string]string `json:"feedLevels"`
@@ -45,6 +39,8 @@ type RecommendPreferences struct {
 	NewSourceEnabled    bool              `json:"newSourceEnabled"`
 	RevisitEnabled      bool              `json:"revisitEnabled"`
 	SessionStableMinute int               `json:"sessionStableMinutes"`
+	// ExplorationLevel 探索程度预设：less / standard / more，只调整兴趣配比槽。
+	ExplorationLevel string `json:"explorationLevel"`
 }
 
 func defaultRecommendPreferences() *RecommendPreferences {
@@ -57,6 +53,16 @@ func defaultRecommendPreferences() *RecommendPreferences {
 		NewSourceEnabled:    true,
 		RevisitEnabled:      true,
 		SessionStableMinute: recommendSessionStableMinutes,
+		ExplorationLevel:    ExplorationLevelStandard,
+	}
+}
+
+func normalizeExplorationLevel(in string) string {
+	switch strings.ToLower(strings.TrimSpace(in)) {
+	case ExplorationLevelLess, ExplorationLevelMore:
+		return strings.ToLower(strings.TrimSpace(in))
+	default:
+		return ExplorationLevelStandard
 	}
 }
 
@@ -100,24 +106,14 @@ func sanitizeRecommendPreferences(in *RecommendPreferences) (*RecommendPreferenc
 	if in == nil {
 		return out, nil
 	}
+	// 手动档位字段仅做兼容读写，打分链不再消费；这里仍裁掉非法值以保持存储干净。
 	topics := make(map[string]string)
 	for rawTopic, rawLevel := range in.TopicLevels {
 		topic := strings.TrimSpace(rawTopic)
 		if topic == "" || len([]rune(topic)) > 80 {
-			return nil, errInvalidRecommendPreferences
-		}
-		level := strings.ToLower(strings.TrimSpace(rawLevel))
-		switch level {
-		case "", recommendTopicLevelNormal:
 			continue
-		case recommendTopicLevelLess, recommendTopicLevelMore:
-		default:
-			return nil, errInvalidRecommendPreferences
 		}
-		if len(topics) >= recommendMaxTopicLevels {
-			return nil, errInvalidRecommendPreferences
-		}
-		topics[topic] = level
+		topics[topic] = strings.ToLower(strings.TrimSpace(rawLevel))
 	}
 	out.TopicLevels = topics
 
@@ -125,20 +121,9 @@ func sanitizeRecommendPreferences(in *RecommendPreferences) (*RecommendPreferenc
 	for rawFeed, rawLevel := range in.FeedLevels {
 		id, err := strconv.ParseInt(strings.TrimSpace(rawFeed), 10, 64)
 		if err != nil || id <= 0 {
-			return nil, errInvalidRecommendPreferences
-		}
-		level := strings.ToLower(strings.TrimSpace(rawLevel))
-		switch level {
-		case "", recommendFeedLevelNormal:
 			continue
-		case recommendFeedLevelLess, recommendFeedLevelMore:
-		default:
-			return nil, errInvalidRecommendPreferences
 		}
-		if len(feeds) >= recommendMaxFeedLevels {
-			return nil, errInvalidRecommendPreferences
-		}
-		feeds[strconv.FormatInt(id, 10)] = level
+		feeds[strconv.FormatInt(id, 10)] = strings.ToLower(strings.TrimSpace(rawLevel))
 	}
 	out.FeedLevels = feeds
 
@@ -146,20 +131,9 @@ func sanitizeRecommendPreferences(in *RecommendPreferences) (*RecommendPreferenc
 	for rawAuthor, rawLevel := range in.AuthorLevels {
 		author := repository.NormalizeAuthorKey(rawAuthor)
 		if author == "" || len([]rune(author)) > 80 {
-			return nil, errInvalidRecommendPreferences
-		}
-		level := strings.ToLower(strings.TrimSpace(rawLevel))
-		switch level {
-		case "", recommendAuthorLevelNormal:
 			continue
-		case recommendAuthorLevelLess, recommendAuthorLevelMore:
-		default:
-			return nil, errInvalidRecommendPreferences
 		}
-		if len(authors) >= recommendMaxAuthorLevels {
-			return nil, errInvalidRecommendPreferences
-		}
-		authors[author] = level
+		authors[author] = strings.ToLower(strings.TrimSpace(rawLevel))
 	}
 	out.AuthorLevels = authors
 
@@ -180,5 +154,6 @@ func sanitizeRecommendPreferences(in *RecommendPreferences) (*RecommendPreferenc
 	} else {
 		out.SessionStableMinute = in.SessionStableMinute
 	}
+	out.ExplorationLevel = normalizeExplorationLevel(in.ExplorationLevel)
 	return out, nil
 }

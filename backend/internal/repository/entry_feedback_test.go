@@ -27,7 +27,17 @@ func newFeedbackEntry(t *testing.T, repo repository.EntryRepository, feedID int6
 	return model.Entry{}
 }
 
-// TestEntryRepository_MarkOpened 累加打开次数、刷新 opened_at（每次调用累加）。
+// hasSampleEntry 判断样本列表中是否存在指定条目；positive=true 查正例，false 查负例。
+func hasSampleEntry(samples []repository.FeedbackSample, entryID int64, positive bool) bool {
+	for _, s := range samples {
+		if s.EntryID == entryID && s.Positive == positive {
+			return true
+		}
+	}
+	return false
+}
+
+// TestEntryRepository_MarkOpened 同一自然日内重复打开只计一次；跨天再次打开才 +1。
 func TestEntryRepository_MarkOpened(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := repository.NewEntryRepository(db)
@@ -40,14 +50,28 @@ func TestEntryRepository_MarkOpened(t *testing.T) {
 	require.Equal(t, 1, count)
 	require.False(t, openedAt.IsZero())
 
+	// 当天再开一次：open_count 不累加，只刷新 opened_at。
+	count, openedAt, err = repo.MarkOpened(ctx, entry.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+	require.NotNil(t, openedAt)
+
+	fetched, err := repo.GetByID(ctx, entry.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, fetched.OpenCount)
+	require.NotNil(t, fetched.OpenedAt)
+
+	// 把上次打开时间改到昨天，再开一次应跨天 +1。
+	yesterday := time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339Nano)
+	_, err = db.ExecContext(ctx, `UPDATE entries SET opened_at = ? WHERE id = ?`, yesterday, entry.ID)
+	require.NoError(t, err)
 	count, _, err = repo.MarkOpened(ctx, entry.ID)
 	require.NoError(t, err)
 	require.Equal(t, 2, count)
 
-	fetched, err := repo.GetByID(ctx, entry.ID)
+	fetched, err = repo.GetByID(ctx, entry.ID)
 	require.NoError(t, err)
 	require.Equal(t, 2, fetched.OpenCount)
-	require.NotNil(t, fetched.OpenedAt)
 }
 
 // TestEntryRepository_MarkReadComplete 置读完并标已读（幂等）。
@@ -87,11 +111,20 @@ func TestEntryRepository_SetNotInterested(t *testing.T) {
 	require.True(t, fetched.Read, "点不感兴趣应同时标已读")
 	require.False(t, fetched.Interested)
 
+	// 置不感兴趣后进入负例样本；撤销后按当前 flags 不再算负例。
+	samples, err := repo.ListRecentFeedbackSamples(ctx, 20, 20)
+	require.NoError(t, err)
+	require.True(t, hasSampleEntry(samples, entry.ID, false), "置不感兴趣应进入负例样本")
+
 	require.NoError(t, repo.SetNotInterested(ctx, entry.ID, false))
 	fetched, err = repo.GetByID(ctx, entry.ID)
 	require.NoError(t, err)
 	require.False(t, fetched.NotInterested)
 	require.True(t, fetched.Read, "撤销不感兴趣保留已读")
+
+	samples, err = repo.ListRecentFeedbackSamples(ctx, 20, 20)
+	require.NoError(t, err)
+	require.False(t, hasSampleEntry(samples, entry.ID, false), "撤销不感兴趣后应撤销负例")
 
 	// 条目仍存在（不删条目）。
 	require.NotZero(t, fetched.ID)

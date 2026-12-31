@@ -30,6 +30,16 @@ vi.mock("@/api", () => ({
     timeoutSeconds: 15,
   })),
   updateFetchSettings: vi.fn(),
+  diagnoseRecommendEntry: vi.fn(async () => null),
+  getRecommendMemoryStatus: vi.fn(async () => null),
+  refreshRecommendMemory: vi.fn(async () => null),
+}));
+
+vi.mock("@/plugins/api", () => ({
+  MEMORY_PROVIDER_KIND: "memory",
+  fetchProviders: vi.fn(async () => []),
+  selectProvider: vi.fn(),
+  clearPluginProvider: vi.fn(),
 }));
 
 const RECORD = {

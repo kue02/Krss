@@ -7,13 +7,6 @@ import (
 	"time"
 )
 
-// DislikeOverride 显式「不感兴趣」的强负覆盖键集合（最近 30 天）；命中任意一项只压低一次最终分。
-type DislikeOverride struct {
-	FeedIDs map[int64]bool
-	Authors map[string]bool
-	TagIDs  map[int64]bool
-}
-
 // InterestAffinity 历史显式反馈沉淀的主题亲和（兴趣配比与无模型冷启动共用）。
 type InterestAffinity struct {
 	PositiveTags       map[int64]int
@@ -22,31 +15,16 @@ type InterestAffinity struct {
 	PositiveFeeds      map[int64]bool
 }
 
-// DimensionFeedback 单个维度（订阅/作者/标签）的显式反馈计数。
-type DimensionFeedback struct {
-	Positive int
-	Negative int
-}
-
-// DimensionFeedbackStats 规则建议用的三维度显式反馈汇总。
-type DimensionFeedbackStats struct {
-	Feeds   map[int64]DimensionFeedback
-	Authors map[string]DimensionFeedback
-	Tags    map[int64]DimensionFeedback
-}
-
 // RecommendationInsightRepository 推荐策略需要的聚合查询（可选能力，由 recommendationRepository 实现）。
 // 不扩 RecommendationRepository 主接口，避免只为新增分析能力改动测试替身。
 type RecommendationInsightRepository interface {
 	FeedEngagedCounts(ctx context.Context, since time.Time, dwellThresholdMs int64) (map[int64]int, error)
-	ExplicitNegativeKeys(ctx context.Context, since time.Time) (DislikeOverride, error)
 	InterestAffinity(ctx context.Context, since time.Time) (InterestAffinity, error)
-	DimensionFeedbackStats(ctx context.Context, since time.Time) (DimensionFeedbackStats, error)
 }
 
-// NormalizeAuthorKey 作者维度统一规范：trim + 小写；空串表示未知作者。
+// NormalizeAuthorKey 作者维度统一规范：trim + 小写 + 折叠内部连续空白；空串表示未知作者。
 func NormalizeAuthorKey(raw string) string {
-	return strings.ToLower(strings.TrimSpace(raw))
+	return strings.ToLower(strings.Join(strings.Fields(raw), " "))
 }
 
 func (r *recommendationRepository) FeedEngagedCounts(ctx context.Context, since time.Time, dwellThresholdMs int64) (map[int64]int, error) {
@@ -56,7 +34,7 @@ func (r *recommendationRepository) FeedEngagedCounts(ctx context.Context, since 
 		   INNER JOIN entry_signals es ON es.entry_id = e.id
 		  WHERE es.dwell_ms >= ?
 		    AND COALESCE(e.published_at, e.created_at) >= ?
-		    AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1)
+		    AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1 OR e.more_like = 1)
 		    AND NOT (e.muted = 1 OR e.folded = 1 OR e.not_interested = 1)
 		  GROUP BY e.feed_id`,
 		dwellThresholdMs, formatTime(since),
@@ -77,66 +55,6 @@ func (r *recommendationRepository) FeedEngagedCounts(ctx context.Context, since 
 	return out, rows.Err()
 }
 
-func (r *recommendationRepository) ExplicitNegativeKeys(ctx context.Context, since time.Time) (DislikeOverride, error) {
-	out := DislikeOverride{
-		FeedIDs: make(map[int64]bool),
-		Authors: make(map[string]bool),
-		TagIDs:  make(map[int64]bool),
-	}
-	rows, err := r.db.QueryContext(ctx,
-		`SELECT DISTINCT feed_id, COALESCE(author, '')
-		   FROM entries
-		  WHERE not_interested = 1
-		    AND COALESCE(published_at, created_at) >= ?`,
-		formatTime(since),
-	)
-	if err != nil {
-		return out, fmt.Errorf("explicit negative keys: %w", err)
-	}
-	for rows.Next() {
-		var feedID int64
-		var author string
-		if err := rows.Scan(&feedID, &author); err != nil {
-			rows.Close()
-			return out, err
-		}
-		if feedID > 0 {
-			out.FeedIDs[feedID] = true
-		}
-		if key := NormalizeAuthorKey(author); key != "" {
-			out.Authors[key] = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return out, err
-	}
-	rows.Close()
-
-	tagRows, err := r.db.QueryContext(ctx,
-		`SELECT DISTINCT et.tag_id
-		   FROM entries e
-		   INNER JOIN entry_tags et ON et.entry_id = e.id
-		   INNER JOIN tags t ON t.id = et.tag_id
-		  WHERE e.not_interested = 1
-		    AND COALESCE(e.published_at, e.created_at) >= ?
-		    AND t.status = 'active'`,
-		formatTime(since),
-	)
-	if err != nil {
-		return out, fmt.Errorf("explicit negative tag keys: %w", err)
-	}
-	defer tagRows.Close()
-	for tagRows.Next() {
-		var id int64
-		if err := tagRows.Scan(&id); err != nil {
-			return out, err
-		}
-		out.TagIDs[id] = true
-	}
-	return out, tagRows.Err()
-}
-
 func (r *recommendationRepository) InterestAffinity(ctx context.Context, since time.Time) (InterestAffinity, error) {
 	out := InterestAffinity{
 		PositiveTags:       make(map[int64]int),
@@ -149,7 +67,7 @@ func (r *recommendationRepository) InterestAffinity(ctx context.Context, since t
 		   FROM entries e
 		   INNER JOIN entry_tags et ON et.entry_id = e.id
 		   INNER JOIN tags t ON t.id = et.tag_id
-		  WHERE (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1)
+		  WHERE (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1 OR e.more_like = 1)
 		    AND COALESCE(e.published_at, e.created_at) >= ?
 		    AND t.status != 'archived'
 		    AND t.preference != 'ignore'
@@ -212,7 +130,7 @@ func (r *recommendationRepository) InterestAffinity(ctx context.Context, since t
 		`SELECT DISTINCT TRIM(q.category)
 		   FROM entries e
 		   INNER JOIN entry_ai_quality q ON q.entry_id = e.id
-		  WHERE (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1)
+		  WHERE (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1 OR e.more_like = 1)
 		    AND COALESCE(e.published_at, e.created_at) >= ?
 		    AND TRIM(q.category) != ''`,
 		formatTime(since),
@@ -237,7 +155,7 @@ func (r *recommendationRepository) InterestAffinity(ctx context.Context, since t
 	feedRows, err := r.db.QueryContext(ctx,
 		`SELECT DISTINCT feed_id
 		   FROM entries
-		  WHERE (starred = 1 OR read_completed = 1 OR interested = 1)
+		  WHERE (starred = 1 OR read_completed = 1 OR interested = 1 OR more_like = 1)
 		    AND COALESCE(published_at, created_at) >= ?`,
 		formatTime(since),
 	)
@@ -255,100 +173,6 @@ func (r *recommendationRepository) InterestAffinity(ctx context.Context, since t
 		}
 	}
 	return out, feedRows.Err()
-}
-
-func (r *recommendationRepository) DimensionFeedbackStats(ctx context.Context, since time.Time) (DimensionFeedbackStats, error) {
-	out := DimensionFeedbackStats{
-		Feeds:   make(map[int64]DimensionFeedback),
-		Authors: make(map[string]DimensionFeedback),
-		Tags:    make(map[int64]DimensionFeedback),
-	}
-	feedRows, err := r.db.QueryContext(ctx,
-		`SELECT feed_id,
-		        SUM(CASE WHEN starred = 1 OR read_completed = 1 OR interested = 1 THEN 1 ELSE 0 END),
-		        SUM(CASE WHEN not_interested = 1 OR muted = 1 OR folded = 1 THEN 1 ELSE 0 END)
-		   FROM entries
-		  WHERE COALESCE(published_at, created_at) >= ?
-		  GROUP BY feed_id
-		 HAVING SUM(CASE WHEN starred = 1 OR read_completed = 1 OR interested = 1 THEN 1 ELSE 0 END) > 0
-		     OR SUM(CASE WHEN not_interested = 1 OR muted = 1 OR folded = 1 THEN 1 ELSE 0 END) > 0`,
-		formatTime(since),
-	)
-	if err != nil {
-		return out, fmt.Errorf("feed dimension feedback: %w", err)
-	}
-	for feedRows.Next() {
-		var id int64
-		var stat DimensionFeedback
-		if err := feedRows.Scan(&id, &stat.Positive, &stat.Negative); err != nil {
-			feedRows.Close()
-			return out, err
-		}
-		if id > 0 {
-			out.Feeds[id] = stat
-		}
-	}
-	if err := feedRows.Err(); err != nil {
-		feedRows.Close()
-		return out, err
-	}
-	feedRows.Close()
-
-	authorRows, err := r.db.QueryContext(ctx,
-		`SELECT TRIM(COALESCE(author, '')),
-		        SUM(CASE WHEN starred = 1 OR read_completed = 1 OR interested = 1 THEN 1 ELSE 0 END),
-		        SUM(CASE WHEN not_interested = 1 OR muted = 1 OR folded = 1 THEN 1 ELSE 0 END)
-		   FROM entries
-		  WHERE COALESCE(published_at, created_at) >= ?
-		    AND TRIM(COALESCE(author, '')) != ''
-		  GROUP BY LOWER(TRIM(COALESCE(author, '')))`,
-		formatTime(since),
-	)
-	if err != nil {
-		return out, fmt.Errorf("author dimension feedback: %w", err)
-	}
-	for authorRows.Next() {
-		var author string
-		var stat DimensionFeedback
-		if err := authorRows.Scan(&author, &stat.Positive, &stat.Negative); err != nil {
-			authorRows.Close()
-			return out, err
-		}
-		if key := NormalizeAuthorKey(author); key != "" {
-			out.Authors[key] = stat
-		}
-	}
-	if err := authorRows.Err(); err != nil {
-		authorRows.Close()
-		return out, err
-	}
-	authorRows.Close()
-
-	tagRows, err := r.db.QueryContext(ctx,
-		`SELECT et.tag_id,
-		        SUM(CASE WHEN e.starred = 1 OR e.read_completed = 1 OR e.interested = 1 THEN 1 ELSE 0 END),
-		        SUM(CASE WHEN e.not_interested = 1 OR e.muted = 1 OR e.folded = 1 THEN 1 ELSE 0 END)
-		   FROM entries e
-		   INNER JOIN entry_tags et ON et.entry_id = e.id
-		   INNER JOIN tags t ON t.id = et.tag_id
-		  WHERE COALESCE(e.published_at, e.created_at) >= ?
-		    AND t.status = 'active'
-		  GROUP BY et.tag_id`,
-		formatTime(since),
-	)
-	if err != nil {
-		return out, fmt.Errorf("tag dimension feedback: %w", err)
-	}
-	defer tagRows.Close()
-	for tagRows.Next() {
-		var id int64
-		var stat DimensionFeedback
-		if err := tagRows.Scan(&id, &stat.Positive, &stat.Negative); err != nil {
-			return out, err
-		}
-		out.Tags[id] = stat
-	}
-	return out, tagRows.Err()
 }
 
 var _ RecommendationInsightRepository = (*recommendationRepository)(nil)

@@ -5014,6 +5014,59 @@ const docTemplate = `{
                 }
             }
         },
+        "/entries/{id}/more-like": {
+            "post": {
+                "description": "Set/clear the more-like flag; true marks the entry read and clears interested/not-interested; false only clears more-like.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Toggle more-like flag",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "More-like value",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.moreLikeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.moreLikeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/entries/{id}/not-interested": {
             "post": {
                 "description": "Set/clear the not-interested flag; true also marks the entry read and clears interested; false only clears the flag.",
@@ -7247,6 +7300,35 @@ const docTemplate = `{
                 }
             }
         },
+        "/plugins/providers/{kind}": {
+            "delete": {
+                "description": "Clear the explicit provider selection for a given kind, falling back to the default sole-provider behavior.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "Clear provider selection",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Provider kind",
+                        "name": "kind",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                }
+            }
+        },
         "/podcast/entries/{entryId}/transcript": {
             "get": {
                 "description": "Get cached transcript, RSS transcript sources and current async job state.",
@@ -7743,6 +7825,227 @@ const docTemplate = `{
                         "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/recommend/constraints": {
+            "get": {
+                "description": "List active low-priority constraints (soft down-weight ×0.5).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recommend"
+                ],
+                "summary": "List recommend constraints",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Add a low-priority constraint; same dimension+value reuses the existing row and refreshes expiry.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recommend"
+                ],
+                "summary": "Create recommend constraint",
+                "parameters": [
+                    {
+                        "description": "Constraint to create",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.createConstraintRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.ConstraintView"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/recommend/constraints/{id}": {
+            "delete": {
+                "description": "Revoke a constraint by ID.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recommend"
+                ],
+                "summary": "Revoke recommend constraint",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Constraint ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/recommend/diagnose": {
+            "get": {
+                "description": "Return the scoring diagnosis for a single entry (read-only; no profile/feedback/cache writes).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recommend"
+                ],
+                "summary": "Recommend entry diagnose",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Entry ID (snowflake)",
+                        "name": "entryId",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.RecommendDiagnosis"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/recommend/entries/{entryId}/feedback-options": {
+            "get": {
+                "description": "Return selectable feed / author / tags for the \"adjust\" dialog of an entry.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recommend"
+                ],
+                "summary": "Feedback options for an entry",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.FeedbackOptions"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/recommend/memory/refresh": {
+            "post": {
+                "description": "Force a fresh recall of external memory, bypassing the TTL cache.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recommend"
+                ],
+                "summary": "Refresh external memory",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.ExternalMemoryStatus"
+                        }
+                    }
+                }
+            }
+        },
+        "/recommend/memory/status": {
+            "get": {
+                "description": "Return connection / cache status of the selected external memory provider.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "recommend"
+                ],
+                "summary": "External memory status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.ExternalMemoryStatus"
                         }
                     }
                 }
@@ -9240,6 +9543,20 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.createConstraintRequest": {
+            "type": "object",
+            "properties": {
+                "dimension": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.createFeedRequest": {
             "type": "object",
             "properties": {
@@ -9511,6 +9828,9 @@ const docTemplate = `{
                 },
                 "interested": {
                     "description": "阅读反馈信号（推荐视图 v1）：感兴趣 / 不感兴趣 / 读完 / 最近打开时间 / 累计打开次数。",
+                    "type": "boolean"
+                },
+                "moreLike": {
                     "type": "boolean"
                 },
                 "muted": {
@@ -10881,6 +11201,25 @@ const docTemplate = `{
             "properties": {
                 "targetId": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_handler.moreLikeRequest": {
+            "type": "object",
+            "properties": {
+                "value": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "internal_handler.moreLikeResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "moreLike": {
+                    "type": "boolean"
                 }
             }
         },
@@ -12583,6 +12922,17 @@ const docTemplate = `{
                 }
             }
         },
+        "krss_backend_internal_service.AuthorOption": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                }
+            }
+        },
         "krss_backend_internal_service.BackupImportResult": {
             "type": "object",
             "properties": {
@@ -12805,6 +13155,43 @@ const docTemplate = `{
                 }
             }
         },
+        "krss_backend_internal_service.ConstraintHit": {
+            "type": "object",
+            "properties": {
+                "dimension": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.ConstraintView": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "dimension": {
+                    "type": "string"
+                },
+                "expiresAt": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
         "krss_backend_internal_service.CredentialLibraryAccount": {
             "type": "object",
             "properties": {
@@ -12937,6 +13324,52 @@ const docTemplate = `{
                 }
             }
         },
+        "krss_backend_internal_service.ExternalMemoryProviderInfo": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "pluginId": {
+                    "type": "string"
+                },
+                "selected": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "krss_backend_internal_service.ExternalMemoryStatus": {
+            "type": "object",
+            "properties": {
+                "cacheExpiresAt": {
+                    "type": "string"
+                },
+                "configured": {
+                    "type": "boolean"
+                },
+                "connected": {
+                    "type": "boolean"
+                },
+                "itemCount": {
+                    "type": "integer"
+                },
+                "lastError": {
+                    "type": "string"
+                },
+                "lastRecallAt": {
+                    "type": "string"
+                },
+                "provider": {
+                    "$ref": "#/definitions/krss_backend_internal_service.ExternalMemoryProviderInfo"
+                }
+            }
+        },
         "krss_backend_internal_service.FavoriteScopeLoadResult": {
             "type": "object",
             "properties": {
@@ -13001,6 +13434,17 @@ const docTemplate = `{
                 }
             }
         },
+        "krss_backend_internal_service.FeedOption": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
         "krss_backend_internal_service.FeedSyncSourceInfo": {
             "type": "object",
             "properties": {
@@ -13012,6 +13456,32 @@ const docTemplate = `{
                 },
                 "pluginId": {
                     "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.FeedbackOptions": {
+            "type": "object",
+            "properties": {
+                "author": {
+                    "$ref": "#/definitions/krss_backend_internal_service.AuthorOption"
+                },
+                "entryId": {
+                    "type": "string"
+                },
+                "feed": {
+                    "$ref": "#/definitions/krss_backend_internal_service.FeedOption"
+                },
+                "moreLike": {
+                    "type": "boolean"
+                },
+                "notInterested": {
+                    "type": "boolean"
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.TagOption"
+                    }
                 }
             }
         },
@@ -13495,6 +13965,23 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "url": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.MemoryDiagnosticHit": {
+            "type": "object",
+            "properties": {
+                "bonus": {
+                    "type": "number"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "title": {
                     "type": "string"
                 }
             }
@@ -14415,6 +14902,94 @@ const docTemplate = `{
                 }
             }
         },
+        "krss_backend_internal_service.RecommendDiagnosis": {
+            "type": "object",
+            "properties": {
+                "constraintHits": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.ConstraintHit"
+                    }
+                },
+                "constraintMultiplier": {
+                    "type": "number"
+                },
+                "entryAuthor": {
+                    "type": "string"
+                },
+                "entryId": {
+                    "type": "string"
+                },
+                "entryTags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "entryTitle": {
+                    "type": "string"
+                },
+                "externalMemory": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.MemoryDiagnosticHit"
+                    }
+                },
+                "interestBucket": {
+                    "type": "string"
+                },
+                "memoryBonus": {
+                    "type": "number"
+                },
+                "position": {
+                    "type": "integer"
+                },
+                "reasons": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.RecommendReason"
+                    }
+                },
+                "recommended": {
+                    "type": "boolean"
+                },
+                "score": {
+                    "type": "number"
+                },
+                "skipReasons": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "slot": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "number"
+                },
+                "trace": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.ScoreTraceItem"
+                    }
+                }
+            }
+        },
+        "krss_backend_internal_service.RecommendReason": {
+            "type": "object",
+            "properties": {
+                "impact": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
         "krss_backend_internal_service.RefreshFeedResult": {
             "type": "object",
             "properties": {
@@ -14487,6 +15062,23 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/krss_backend_internal_service.RemoteAccessItem"
                     }
+                }
+            }
+        },
+        "krss_backend_internal_service.ScoreTraceItem": {
+            "type": "object",
+            "properties": {
+                "delta": {
+                    "type": "number"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "multiplier": {
+                    "type": "number"
                 }
             }
         },
@@ -14594,6 +15186,20 @@ const docTemplate = `{
                 },
                 "syncing": {
                     "type": "boolean"
+                }
+            }
+        },
+        "krss_backend_internal_service.TagOption": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string"
                 }
             }
         },

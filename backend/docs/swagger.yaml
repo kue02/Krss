@@ -412,6 +412,15 @@ definitions:
       sort:
         type: string
     type: object
+  internal_handler.createConstraintRequest:
+    properties:
+      dimension:
+        type: string
+      label:
+        type: string
+      value:
+        type: string
+    type: object
   internal_handler.createFeedRequest:
     properties:
       folderId:
@@ -595,6 +604,8 @@ definitions:
         type: string
       interested:
         description: 阅读反馈信号（推荐视图 v1）：感兴趣 / 不感兴趣 / 读完 / 最近打开时间 / 累计打开次数。
+        type: boolean
+      moreLike:
         type: boolean
       muted:
         description: Muted 条目是被过滤规则静音的（列表默认隐藏，可在「已静音」里回看）。
@@ -1512,6 +1523,18 @@ definitions:
     properties:
       targetId:
         type: string
+    type: object
+  internal_handler.moreLikeRequest:
+    properties:
+      value:
+        type: boolean
+    type: object
+  internal_handler.moreLikeResponse:
+    properties:
+      entryId:
+        type: string
+      moreLike:
+        type: boolean
     type: object
   internal_handler.networkSettingsRequest:
     properties:
@@ -2649,6 +2672,13 @@ definitions:
         additionalProperties: {}
         type: object
     type: object
+  krss_backend_internal_service.AuthorOption:
+    properties:
+      key:
+        type: string
+      label:
+        type: string
+    type: object
   krss_backend_internal_service.BackupImportResult:
     properties:
       feedsCreated:
@@ -2797,6 +2827,30 @@ definitions:
         description: Total 评论总数（负数归零）。
         type: integer
     type: object
+  krss_backend_internal_service.ConstraintHit:
+    properties:
+      dimension:
+        type: string
+      label:
+        type: string
+      value:
+        type: string
+    type: object
+  krss_backend_internal_service.ConstraintView:
+    properties:
+      createdAt:
+        type: string
+      dimension:
+        type: string
+      expiresAt:
+        type: string
+      id:
+        type: integer
+      label:
+        type: string
+      value:
+        type: string
+    type: object
   krss_backend_internal_service.CredentialLibraryAccount:
     properties:
       avatar:
@@ -2886,6 +2940,36 @@ definitions:
       name:
         type: string
     type: object
+  krss_backend_internal_service.ExternalMemoryProviderInfo:
+    properties:
+      id:
+        type: string
+      kind:
+        type: string
+      label:
+        type: string
+      pluginId:
+        type: string
+      selected:
+        type: boolean
+    type: object
+  krss_backend_internal_service.ExternalMemoryStatus:
+    properties:
+      cacheExpiresAt:
+        type: string
+      configured:
+        type: boolean
+      connected:
+        type: boolean
+      itemCount:
+        type: integer
+      lastError:
+        type: string
+      lastRecallAt:
+        type: string
+      provider:
+        $ref: '#/definitions/krss_backend_internal_service.ExternalMemoryProviderInfo'
+    type: object
   krss_backend_internal_service.FavoriteScopeLoadResult:
     properties:
       added:
@@ -2928,6 +3012,13 @@ definitions:
       updatedAt:
         type: string
     type: object
+  krss_backend_internal_service.FeedOption:
+    properties:
+      id:
+        type: string
+      title:
+        type: string
+    type: object
   krss_backend_internal_service.FeedSyncSourceInfo:
     properties:
       icon:
@@ -2936,6 +3027,23 @@ definitions:
         type: string
       pluginId:
         type: string
+    type: object
+  krss_backend_internal_service.FeedbackOptions:
+    properties:
+      author:
+        $ref: '#/definitions/krss_backend_internal_service.AuthorOption'
+      entryId:
+        type: string
+      feed:
+        $ref: '#/definitions/krss_backend_internal_service.FeedOption'
+      moreLike:
+        type: boolean
+      notInterested:
+        type: boolean
+      tags:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.TagOption'
+        type: array
     type: object
   krss_backend_internal_service.ImportResult:
     properties:
@@ -3276,6 +3384,17 @@ definitions:
       size:
         type: integer
       url:
+        type: string
+    type: object
+  krss_backend_internal_service.MemoryDiagnosticHit:
+    properties:
+      bonus:
+        type: number
+      id:
+        type: string
+      source:
+        type: string
+      title:
         type: string
     type: object
   krss_backend_internal_service.NetworkSettings:
@@ -3897,6 +4016,64 @@ definitions:
       windowDays:
         type: integer
     type: object
+  krss_backend_internal_service.RecommendDiagnosis:
+    properties:
+      constraintHits:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.ConstraintHit'
+        type: array
+      constraintMultiplier:
+        type: number
+      entryAuthor:
+        type: string
+      entryId:
+        type: string
+      entryTags:
+        items:
+          type: string
+        type: array
+      entryTitle:
+        type: string
+      externalMemory:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.MemoryDiagnosticHit'
+        type: array
+      interestBucket:
+        type: string
+      memoryBonus:
+        type: number
+      position:
+        type: integer
+      reasons:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.RecommendReason'
+        type: array
+      recommended:
+        type: boolean
+      score:
+        type: number
+      skipReasons:
+        items:
+          type: string
+        type: array
+      slot:
+        type: string
+      source:
+        type: number
+      trace:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.ScoreTraceItem'
+        type: array
+    type: object
+  krss_backend_internal_service.RecommendReason:
+    properties:
+      impact:
+        type: string
+      label:
+        type: string
+      type:
+        type: string
+    type: object
   krss_backend_internal_service.RefreshFeedResult:
     properties:
       error:
@@ -3945,6 +4122,17 @@ definitions:
         items:
           $ref: '#/definitions/krss_backend_internal_service.RemoteAccessItem'
         type: array
+    type: object
+  krss_backend_internal_service.ScoreTraceItem:
+    properties:
+      delta:
+        type: number
+      key:
+        type: string
+      label:
+        type: string
+      multiplier:
+        type: number
     type: object
   krss_backend_internal_service.SettingsExport:
     properties:
@@ -4016,6 +4204,15 @@ definitions:
         type: string
       syncing:
         type: boolean
+    type: object
+  krss_backend_internal_service.TagOption:
+    properties:
+      id:
+        type: string
+      name:
+        type: string
+      slug:
+        type: string
     type: object
   krss_backend_internal_service.TranscriptGenerationRequest:
     properties:
@@ -8676,6 +8873,42 @@ paths:
       summary: Toggle interested flag
       tags:
       - entries
+  /entries/{id}/more-like:
+    post:
+      consumes:
+      - application/json
+      description: Set/clear the more-like flag; true marks the entry read and clears
+        interested/not-interested; false only clears more-like.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: More-like value
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.moreLikeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.moreLikeResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Toggle more-like flag
+      tags:
+      - entries
   /entries/{id}/not-interested:
     post:
       consumes:
@@ -10308,6 +10541,26 @@ paths:
       summary: Import Status
       tags:
       - opml
+  /plugins/providers/{kind}:
+    delete:
+      description: Clear the explicit provider selection for a given kind, falling
+        back to the default sole-provider behavior.
+      parameters:
+      - description: Provider kind
+        in: path
+        name: kind
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: object
+      summary: Clear provider selection
+      tags:
+      - plugins
   /podcast/entries/{entryId}/transcript:
     get:
       description: Get cached transcript, RSS transcript sources and current async
@@ -10643,6 +10896,155 @@ paths:
       summary: List proxy sources
       tags:
       - proxy
+  /recommend/constraints:
+    get:
+      description: List active low-priority constraints (soft down-weight ×0.5).
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: object
+      summary: List recommend constraints
+      tags:
+      - recommend
+    post:
+      consumes:
+      - application/json
+      description: Add a low-priority constraint; same dimension+value reuses the
+        existing row and refreshes expiry.
+      parameters:
+      - description: Constraint to create
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.createConstraintRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.ConstraintView'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Create recommend constraint
+      tags:
+      - recommend
+  /recommend/constraints/{id}:
+    delete:
+      description: Revoke a constraint by ID.
+      parameters:
+      - description: Constraint ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Revoke recommend constraint
+      tags:
+      - recommend
+  /recommend/diagnose:
+    get:
+      description: Return the scoring diagnosis for a single entry (read-only; no
+        profile/feedback/cache writes).
+      parameters:
+      - description: Entry ID (snowflake)
+        in: query
+        name: entryId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.RecommendDiagnosis'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Recommend entry diagnose
+      tags:
+      - recommend
+  /recommend/entries/{entryId}/feedback-options:
+    get:
+      description: Return selectable feed / author / tags for the "adjust" dialog
+        of an entry.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.FeedbackOptions'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Feedback options for an entry
+      tags:
+      - recommend
+  /recommend/memory/refresh:
+    post:
+      description: Force a fresh recall of external memory, bypassing the TTL cache.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.ExternalMemoryStatus'
+      summary: Refresh external memory
+      tags:
+      - recommend
+  /recommend/memory/status:
+    get:
+      description: Return connection / cache status of the selected external memory
+        provider.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.ExternalMemoryStatus'
+      summary: External memory status
+      tags:
+      - recommend
   /remote-access:
     get:
       description: 聚合所有声明 remote.access 的插件及其隧道状态；单条调用超时 / 失败 / panic 只把该条降级为 error，不阻塞其它插件。Message

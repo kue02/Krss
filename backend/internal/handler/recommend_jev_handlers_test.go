@@ -108,7 +108,7 @@ type recommendPrefsSettingsStub struct {
 
 func (s *recommendPrefsSettingsStub) GetRecommendPreferences(_ context.Context) (*service.RecommendPreferences, error) {
 	if s.prefs == nil {
-		return &service.RecommendPreferences{TopicLevels: map[string]string{}, FeedLevels: map[string]string{}, DailySourceCap: 5, ExplorationEnabled: true, NewSourceEnabled: true, RevisitEnabled: true, SessionStableMinute: 30}, nil
+		return &service.RecommendPreferences{TopicLevels: map[string]string{}, FeedLevels: map[string]string{}, DailySourceCap: 5, ExplorationEnabled: true, NewSourceEnabled: true, RevisitEnabled: true, SessionStableMinute: 30, ExplorationLevel: service.ExplorationLevelStandard}, nil
 	}
 	return s.prefs, nil
 }
@@ -135,7 +135,7 @@ func TestSettingsHandler_RecommendPreferences(t *testing.T) {
 	require.Equal(t, float64(5), got["dailySourceCap"])
 	require.Equal(t, true, got["explorationEnabled"])
 
-	c, rec = newJSONContext(e, http.MethodPut, "/api/settings/recommend", `{"topicLevels":{"AI":"more"},"feedLevels":{"12":"less"},"dailySourceCap":8,"explorationEnabled":false,"sessionStableMinutes":45}`, nil, nil)
+	c, rec = newJSONContext(e, http.MethodPut, "/api/settings/recommend", `{"topicLevels":{"AI":"more"},"feedLevels":{"12":"less"},"dailySourceCap":8,"explorationEnabled":false,"sessionStableMinutes":45,"explorationLevel":"more"}`, nil, nil)
 	require.NoError(t, h.UpdateRecommendPreferences(c))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NotNil(t, stub.setCalled)
@@ -145,8 +145,9 @@ func TestSettingsHandler_RecommendPreferences(t *testing.T) {
 	require.True(t, stub.setCalled.NewSourceEnabled)
 	require.True(t, stub.setCalled.RevisitEnabled)
 	require.Equal(t, 45, stub.setCalled.SessionStableMinute)
+	require.Equal(t, service.ExplorationLevelMore, stub.setCalled.ExplorationLevel)
 
-	// 局部更新：只传 dailySourceCap，已保存的主题/订阅档位和开关、稳定时长都原样保留。
+	// 局部更新：只传 dailySourceCap，已保存的主题/订阅档位和开关、稳定时长、探索程度都原样保留。
 	c, rec = newJSONContext(e, http.MethodPut, "/api/settings/recommend", `{"dailySourceCap":7}`, nil, nil)
 	require.NoError(t, h.UpdateRecommendPreferences(c))
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -154,6 +155,14 @@ func TestSettingsHandler_RecommendPreferences(t *testing.T) {
 	require.Equal(t, map[string]string{"AI": "more"}, stub.setCalled.TopicLevels)
 	require.Equal(t, map[string]string{"12": "less"}, stub.setCalled.FeedLevels)
 	require.False(t, stub.setCalled.ExplorationEnabled)
+	require.Equal(t, 45, stub.setCalled.SessionStableMinute)
+	require.Equal(t, service.ExplorationLevelMore, stub.setCalled.ExplorationLevel)
+
+	// 显式切到 less 覆盖当前探索程度。
+	c, rec = newJSONContext(e, http.MethodPut, "/api/settings/recommend", `{"explorationLevel":"less"}`, nil, nil)
+	require.NoError(t, h.UpdateRecommendPreferences(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, service.ExplorationLevelLess, stub.setCalled.ExplorationLevel)
 	require.Equal(t, 45, stub.setCalled.SessionStableMinute)
 
 	stub.setErr = fmt.Errorf("%w: preferences", service.ErrInvalid)

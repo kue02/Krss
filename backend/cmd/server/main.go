@@ -79,9 +79,7 @@ func main() {
 	settingsRepo := repository.NewSettingsRepository(dbConn)
 	// 推荐隐式反馈（曝光 / 停留）、受控标签库（迁移 95）。
 	recommendationRepo := repository.NewRecommendationRepository(dbConn)
-	recommendInsightRepo, _ := recommendationRepo.(repository.RecommendationInsightRepository)
-	recommendShadowRepo := repository.NewRecommendShadowRuleRepository(dbConn)
-	recommendBriefingRepo := repository.NewRecommendBriefingRepository(dbConn)
+	recommendConstraintRepo := repository.NewRecommendConstraintRepository(dbConn)
 	profileHistoryRepo := repository.NewProfileHistoryRepository(dbConn)
 	tagRepo := repository.NewTagRepository(dbConn)
 	aiSummaryRepo := repository.NewAISummaryRepository(dbConn)
@@ -232,12 +230,12 @@ func main() {
 		WithRecommendationRepository(repository.RecommendationRepository) service.RecommendService
 		WithQualityRepository(repository.EntryAIQualityRepository) service.RecommendService
 		WithTagRepository(repository.TagRepository) service.RecommendService
-		WithShadowRuleRepository(repository.RecommendShadowRuleRepository) service.RecommendService
+		WithConstraints(service.RecommendConstraintMatcher) service.RecommendService
 	}); ok {
 		configurable.WithRecommendationRepository(recommendationRepo)
 		configurable.WithQualityRepository(aiQualityRepo)
 		configurable.WithTagRepository(tagRepo)
-		configurable.WithShadowRuleRepository(recommendShadowRepo)
+		configurable.WithConstraints(recommendConstraintRepo)
 	}
 	recommendationSignals := service.NewRecommendationSignalService(recommendationRepo, entryRepo)
 	entryService := service.NewEntryService(entryRepo, feedRepo, folderRepo, filterRepo).
@@ -304,11 +302,8 @@ func main() {
 	entryHandler.WithProfileLearner(profileLearner)
 	aiDecisionHandler := handler.NewAIDecisionHandler(settingsService, decisionRepo, decisionScorer)
 	aiDecisionHandler.SetProfileLearner(profileLearner)
-	recommendInsightService := service.NewRecommendInsights(
-		recommendService, entryRepo, feedRepo, tagService, settingsService,
-		recommendInsightRepo, recommendShadowRepo, recommendBriefingRepo, settingsService, aiService,
-	)
-	recommendInsightHandler := handler.NewRecommendInsightHandler(recommendInsightService)
+	constraintTagResolver := &constraintTagLookup{repo: tagRepo}
+	recommendConstraintsService := service.NewRecommendConstraintsService(recommendConstraintRepo, entryRepo, feedRepo, constraintTagResolver)
 	authHandler := handler.NewAuthHandler(authService)
 	domainRateLimitHandler := handler.NewDomainRateLimitHandler(domainRateLimitService)
 	filterHandler := handler.NewFilterHandler(filterService)
@@ -483,6 +478,23 @@ func main() {
 		}
 	}()
 
+	externalMemoryService := service.NewExternalMemoryService(providerService)
+	if withUID, ok := externalMemoryService.(interface {
+		WithUserIDSource(func(context.Context) string) service.ExternalMemoryService
+	}); ok {
+		withUID.WithUserIDSource(func(ctx context.Context) string {
+			if setting, err := settingsRepo.Get(ctx, "user.username"); err == nil && setting != nil {
+				return setting.Value
+			}
+			return ""
+		})
+	}
+	if withMem, ok := recommendService.(interface {
+		WithMemory(service.ExternalMemoryService) service.RecommendService
+	}); ok {
+		withMem.WithMemory(externalMemoryService)
+	}
+	recommendInsightHandler := handler.NewRecommendInsightHandler(recommendService, recommendConstraintsService, externalMemoryService, providerService)
 	pluginHandler := handler.NewPluginHandler(pluginService)
 	exportHandler := handler.NewExportHandler(service.NewExportService(settingsService))
 	backupHandler := handler.NewBackupHandler(service.NewBackupService(folderRepo, feedRepo, settingsRepo, pluginRepo, mcpServerRepo))
@@ -789,4 +801,25 @@ func pluginAPIBase(addr string) string {
 		host = "127.0.0.1"
 	}
 	return "http://" + net.JoinHostPort(host, port)
+}
+
+// constraintTagLookup 是少看约束服务对标签仓储的窄接口适配：支持按 id 或 slug/别名解析标签。
+type constraintTagLookup struct {
+	repo repository.TagRepository
+}
+
+func (a *constraintTagLookup) GetEntryTags(ctx context.Context, entryID int64) ([]repository.EntryTag, error) {
+	m, err := a.repo.ListEntryTags(ctx, []int64{entryID})
+	return m[entryID], err
+}
+
+func (a *constraintTagLookup) LookupTag(ctx context.Context, value string) (*repository.Tag, error) {
+	if id, err := strconv.ParseInt(value, 10, 64); err == nil && id > 0 {
+		t, err := a.repo.GetTag(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return &t, nil
+	}
+	return a.repo.FindTagBySlugOrAlias(ctx, []string{value})
 }

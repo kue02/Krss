@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"math"
 	"strings"
 	"testing"
@@ -92,6 +93,10 @@ func (f *fakeRecommendEntries) FeedFeedbackStats(_ context.Context, _ time.Time)
 	return f.stats, nil
 }
 
+func (f *fakeRecommendEntries) GetByID(_ context.Context, _ int64) (model.Entry, error) {
+	return model.Entry{}, sql.ErrNoRows
+}
+
 type fakeRecommendDecisions struct {
 	byID map[int64]model.EntryAIDecision
 }
@@ -136,6 +141,8 @@ func TestSourceScore(t *testing.T) {
 
 	// 感兴趣：raw +4、clear +1（2 条感兴趣 → raw 8，clear 2）。
 	require.InDelta(t, math.Tanh(8.0/20.0)*0.18*0.2, sourceScore(repository.FeedFeedbackStat{Interested: 2}), 1e-12)
+	// 「多看这类」与感兴趣同权 +4，并计入 clear 置信度（按篇去重由 SQL 保证）。
+	require.InDelta(t, math.Tanh(8.0/20.0)*0.18*0.2, sourceScore(repository.FeedFeedbackStat{MoreLike: 2}), 1e-12)
 
 	// open 弱信号：没有明确反馈时置信度只有 0.1，raw 每打开 1 条 +0.5，单独出现也很小（不会单独越过来源阈值）。
 	openOnly := sourceScore(repository.FeedFeedbackStat{Opened: 4})
@@ -145,6 +152,12 @@ func TestSourceScore(t *testing.T) {
 	require.InDelta(t, math.Tanh(-3.5/20.0)*0.18*0.1, sourceScore(repository.FeedFeedbackStat{Muted: 1}), 1e-12, "只有负向明确反馈时不走 open-only 分支")
 	// 有明确反馈时 open 只加 raw，不改变 clearFactor。
 	require.InDelta(t, math.Tanh(7.0/20.0)*0.18*0.1, sourceScore(repository.FeedFeedbackStat{Starred: 1, Opened: 2}), 1e-12)
+
+	// 取消星标立即撤销来源分加分：starred 1 → 0，来源分回落到无信号的 0，无历史残留。
+	starred := repository.FeedFeedbackStat{Starred: 1}
+	unstarred := repository.FeedFeedbackStat{}
+	require.Greater(t, sourceScore(starred), sourceScore(unstarred))
+	require.Zero(t, sourceScore(unstarred))
 }
 
 func TestScoreEntry_Judged(t *testing.T) {

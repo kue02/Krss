@@ -68,6 +68,7 @@ var AllProviderKinds = []string{
 	ProviderKindTheme,
 	ProviderKindNotify,
 	ProviderKindEmbedding,
+	ProviderKindMemory,
 }
 
 // ValidProviderKind 判断 kind 是否已知。
