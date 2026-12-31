@@ -559,3 +559,59 @@ func TestFavoritePluginSource_SavedAtAndPlatforms(t *testing.T) {
 	require.True(t, second["repo-new"].SavedAt.Equal(first["repo-new"].SavedAt), "已有 savedAt 应保留")
 	require.True(t, second["repo-fallback"].SavedAt.Equal(explicit), "插件显式 savedAt 应生效")
 }
+
+// 插件声明条目内容形态：合法非 auto 值优先于宿主自动分类；非法 / auto / 空回退自动分类；
+// KindSource 仍记 auto，用户手动标注后同步不覆盖。
+func TestFavoritePluginSource_DeclaredKind(t *testing.T) {
+	ctx := context.Background()
+	svc, favRepo, _ := newFavoritePluginService(t)
+	bridge := &fakeFavoriteBridge{
+		entries: []plugin.FavoriteSourceEntry{{
+			PluginID: "githubstars",
+			Desc:     plugin.FavoriteSourceDescriptor{ID: "stars", Label: "GitHub 星标"},
+		}},
+		pull: func(_ context.Context, _, _, _ string) (plugin.FavoriteList, error) {
+			return plugin.FavoriteList{Items: []plugin.FavoriteItem{
+				{ID: "repo-article", Title: "kue02/krss", URL: "https://github.com/kue02/krss", Kind: model.FavoriteKindArticle},
+				{ID: "repo-upper", Title: "a/b", URL: "https://github.com/a/b", Kind: " Article "},
+				{ID: "repo-invalid", Title: "c/d", URL: "https://github.com/c/d", Kind: "bogus"},
+				{ID: "repo-auto", Title: "e/f", URL: "https://github.com/e/f", Kind: "auto"},
+				{ID: "repo-empty", Title: "g/h", URL: "https://github.com/g/h"},
+			}, Done: true}, nil
+		},
+	}
+	service.SetPluginExtensionBridge(bridge)
+	t.Cleanup(func() { service.SetPluginExtensionBridge(nil) })
+
+	results, err := svc.Sync(ctx, "githubstars.stars")
+	require.NoError(t, err)
+	require.Empty(t, results[0].Error)
+
+	load := func() map[string]model.Favorite {
+		list, _, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "githubstars.stars"})
+		require.NoError(t, err)
+		out := map[string]model.Favorite{}
+		for _, item := range list {
+			out[item.SourceItemID] = item
+		}
+		return out
+	}
+	first := load()
+	require.Equal(t, model.FavoriteKindArticle, first["repo-article"].Kind)
+	require.Equal(t, model.FavoriteKindSourceAuto, first["repo-article"].KindSource)
+	require.Equal(t, model.FavoriteKindArticle, first["repo-upper"].Kind, "声明值应忽略大小写与空白")
+	for _, id := range []string{"repo-invalid", "repo-auto", "repo-empty"} {
+		require.Equal(t, model.FavoriteKindOther, first[id].Kind, "%s 应回退自动分类（github 仓库自动结果为 other）", id)
+		require.Equal(t, model.FavoriteKindSourceAuto, first[id].KindSource)
+	}
+
+	// 用户手动标注 video 后，即使插件同步声明 article 也不被覆盖。
+	_, err = svc.SetKind(ctx, first["repo-article"].ID, model.FavoriteKindVideo)
+	require.NoError(t, err)
+	results, err = svc.Sync(ctx, "githubstars.stars")
+	require.NoError(t, err)
+	require.Empty(t, results[0].Error)
+	second := load()
+	require.Equal(t, model.FavoriteKindVideo, second["repo-article"].Kind)
+	require.Equal(t, model.FavoriteKindSourceManual, second["repo-article"].KindSource)
+}

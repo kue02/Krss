@@ -657,6 +657,10 @@ func joinPluginErrors(errs []string) string {
 
 // pluginFavoriteToModel 把 SDK 收藏条目投影成仓储模型。
 func pluginFavoriteToModel(sourceKey string, item plugin.FavoriteItem) model.Favorite {
+	kind := model.ClassifyFavoriteKind(sourceKey, item.URL, item.Title, item.Summary)
+	if declared := strings.ToLower(strings.TrimSpace(item.Kind)); declared != "" && declared != "auto" && model.IsValidFavoriteKind(declared) {
+		kind = declared
+	}
 	fav := model.Favorite{
 		Source:       sourceKey,
 		SourceItemID: item.ID,
@@ -670,7 +674,7 @@ func pluginFavoriteToModel(sourceKey string, item plugin.FavoriteItem) model.Fav
 		Folder:       item.FeedTitle,
 		SourceMeta:   item.Meta,
 		Stats:        favoriteStatsJSON(item.Stats),
-		Kind:         model.ClassifyFavoriteKind(sourceKey, item.URL, item.Title, item.Summary),
+		Kind:         kind,
 		KindSource:   model.FavoriteKindSourceAuto,
 	}
 	if item.PublishedAt != "" {
