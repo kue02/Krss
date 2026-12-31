@@ -135,7 +135,7 @@
 
 ### 2.5.3 诊断数据（issues）隐私红线
 
-`GET /api/plugins/:id/diagnostics` 新增的 `issues` 数组（结构 `{scope, subject?, code, severity, params?}` 与 code 表见 [../design/plugin-system-upgrade/DESIGN.md](../design/plugin-system-upgrade/DESIGN.md) §2 C1）只记录「为什么没显示 / 没生效」的判定线索：未知 / 非统一 area 贡献、归一丢弃原因、缺授权 / 未知权限词 / 缺失 host、未知 replaces、SDK / 宿主版本不兼容、依赖缺失 / 未启用、capabilities 不一致、icon 资产缺失等。
+`GET /api/plugins/:id/diagnostics` 新增的 `issues` 数组（结构 `{scope, subject?, code, severity, params?}` 与 code 表见 [../design/plugin-system-upgrade/DESIGN.md](../design/plugin-system-upgrade/DESIGN.md) §2 C1）只记录「为什么没显示 / 没生效」的判定线索：未知 / 非统一 area 贡献、归一丢弃原因、缺授权 / 未知权限词 / 缺失 host、未知 replaces、SDK / 宿主版本不兼容、依赖缺失 / 未启用、capabilities 不一致（`missing` / `extra`，未运行跳过）、icon 资产缺失（含 legacy `contributions[].icon`）等。
 
 - **不下发敏感值**：issues 与诊断结构化字段一律不含插件设置值、站点凭证、Cookie、Token、代理配置、MCP 配置、同步字段或插件动作私有配置；`subject` 等标识字段只用插件 id、贡献 id、权限词、能力 key 等公开标识。
 - 日志尾部仍是插件原始输出（既有口径），复制 / 下载前需人工检查；issues JSON 随诊断「复制 / 下载 JSON」一并导出，但不携带上面的敏感值。
@@ -144,6 +144,7 @@
 
 - **调用方门**：发起互调的插件必须声明并授权 `plugin.invoke`；未声明 / 未授权一律 403，不进目标插件。
 - **目标门**：目标插件必须存在且已启用；目标 key 必须在目标 `provides`（兜底 `/meta` 自报）内；宿主再复用目标能力自己的声明 / 授权门禁，互调不放大任一插件的既有数据面。
+- **链状态防伪造**：链状态随每跳请求体 `chain`（`depth` / `seen`）跨跳传递；宿主 handler 校验 `depth` 0–5、`seen` 每项非空 ≤64 字符且为合法插件 id、去重后 ≤6 条，伪造 / 非法链按 400 拒绝；旧插件不带 `chain` 按单跳处理。
 - **链路上限**：最多 5 跳、成环（含自调用）即拒（409）；单跳 15s 超时；目标不可达 502；错误链原样回传。
 - **残留边界**：互调通道目前**未加审计日志**；互调发生在已授权插件之间，宿主不区分调用方与目标的信任层级。
 
@@ -196,8 +197,10 @@ cli-json 插件不起常驻进程，宿主每次调用短生命周期拉起外�
 - **命令位置**：`command` 限定在插件安装目录内（相对路径）；拒绝绝对路径、`..` 穿越、symlink 与目录外解释器；工作目录 = 插件目录。
 - **环境变量**：最小白名单（`PATH` / `LANG` / `LC_ALL` / `TZ` / `SSL_CERT_*` / 代理系列），`HOME` / `TMPDIR` / `TMP` / `TEMP` / `XDG_*` 指到插件目录内专属子目录；不透传宿主 token、凭证与敏感 env；持久数据目录经 `KRSS_PLUGIN_DATA_DIR` 注入。
 - **资源与回收**：stdout 上限 `maxOutputBytes`（缺省 256KiB，1KiB–10MiB）；stderr 保留前 4KiB 进错误信息；超时（缺省 8s，100–30000ms）按整棵进程组回收，避免派生孙进程残留。
+- **错误文本脱敏（兜底，非完整扫描）**：stderr / stdout 错误文本只保留首个非空行、去除控制字符，对 `Authorization: Bearer/Basic`、`api_key`、`access_token`、`secret`、`token`、`password` 等常见形态把取值替换为 `<redacted>`，截断 512 rune；诊断 `LastError` 与回传错误同源脱敏。**这是尽力减少外泄面的兜底，不是完整凭证扫描**：命令把敏感信息拼进普通错误短语（如「登录用户 alice 的口令已失效」）不在覆盖范围内；命令不得在 stderr / stdout 回显凭证。
+- **错误码边界**：stdout 报文的 `errorCode` 经 `plugin.ValidErrorCode` 校验后包装成结构化错误 `cliJSONError{Code, Message}`（宿主侧可 `errors.As` 识别；非法 / 空 code 不落 Code，退化为纯文本）。但 cli-json 走能力派发 / 翻译通道（`TranslateResponse` 契约无 `ErrorCode` 字段），**不经过 `InvokeResult.errorCode`**，前端四码引导（ActionErrorBanner）对该通道不适用。
 - **出网残留警示**：CLI 自己发起的出网连接宿主拦不住（不经过代抓守卫）；需要出网的命令必须在 manifest 声明 `network` 权限与 `network.hosts` 并走授权，与 http 轨同一口径。
-- **未做项（如实记录）**：解释器白名单（python3 / node 等）尚未限制；Windows 侧 Job Object 进程树隔离未实现；stdout 报文里的 `errorCode` 目前仅作为消息前缀传递，未映射到 `InvokeResult.errorCode`。
+- **未做项（如实记录）**：解释器白名单（python3 / node 等）尚未限制；Windows 侧 Job Object 进程树隔离未实现；cli-json 错误码不透传前端引导通道。
 
 ### 2.8 插件包成员 registry 拉取
 

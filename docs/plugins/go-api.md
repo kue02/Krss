@@ -231,8 +231,8 @@ _ = host.DeleteFilter(ctx, "9", false)                           // revert=true 
 result, err := host.InvokePluginCapability(ctx, "bark", "bark.notify", json.RawMessage(`{"text":"hi"}`))
 ```
 
-- 调用另一个已启用插件对外派发的能力；`targetPluginID` 为目标插件 id，`key` 为目标内置能力词或自定义命名空间 key，`payload` 为不透明 JSON。
-- 门禁与链路限制：调用方需声明 / 授权 `plugin.invoke`；目标存在且启用、key 在目标 `provides` 内；互调链 ≤ 5 跳、成环（含自调用）409，单跳 15s 超时，目标不可达 502，错误链原样回传。协议见 [protocol.md](protocol.md#插件间互调hostinvoke)。
+- 调用另一个已启用插件对外派发的能力；`targetPluginID` 为目标插件 id，`key` 为目标内置能力词或自定义命名空间 key，`payload` 为不透明 JSON。链状态从 ctx 读取并随请求体 `chain`（`depth` / `seen`）跨跳传递，SDK `plugin.InteropChain`。
+- 门禁与链路限制：调用方需声明 / 授权 `plugin.invoke`；目标存在且启用、key 在目标 `provides` 内；宿主校验链状态（depth 0–5、seen 合法且去重 ≤6 条，伪造 / 非法链 400）；互调链 ≤ 5 跳、成环（含自调用）409，单跳 15s 超时，目标不可达 502，错误链原样回传。协议见 [protocol.md](protocol.md#插件间互调hostinvoke)。
 
 ## 需鉴权 API 路由 APIHTTPProvider
 
@@ -402,6 +402,7 @@ type Invoker      interface { Invoke(ctx context.Context, req InvokeRequest) (In
 - `CliJSONPlaceholders`：参数占位符名单（`targetLang` / `sourceLang` / `providerId` / `text` / `texts` / `request`）；`CliJSONPlaceholderValues` 为一次调用的取值表；`ResolveCliJSONArgs` 逐个替换占位符（解析后仍是单独 argv 元素）。
 - `CliJSONEnvelope`：stdin 报文 `{Request, Settings}`，不含宿主凭证 / token。
 - `NormalizeCliJSONSpec(spec)`：校验并归一化 `cli` 段（填缺省值、裁空白、拒绝非法形状）；conformance / 上传校验复用。
+- 错误处理：stdout `errorCode` 经 `plugin.ValidErrorCode` 校验后包装为宿主侧结构化错误 `cliJSONError{Code, Message}`（可 `errors.As` 识别；非法 / 空 code 不落 Code，退化为纯文本）；错误文本经兜底脱敏（首行、去控制字符、常见凭证形态替换 `<redacted>`、512 rune 截断）。cli-json 走能力派发 / 翻译通道（`TranslateResponse` 无 `ErrorCode` 字段），**不经过 `InvokeResult.errorCode`**，前端四码引导对该通道不适用。
 - 首批仅 `translate` 契约；favorite / sync 等契约未做。进程边界与出网残留警示见 [security.md](security.md#272-cli-json-子进程边界transport-cli-json)。示例插件：`examples/cli-translate-demo/`。
 
 ## 流水线阶段 PipelineStage
@@ -610,9 +611,9 @@ go run ./cmd/krss-plugin <命令> [参数]
 
 | 命令 | 说明 |
 | --- | --- |
-| `init <dir> --id <id> --name <名称> [--kind basic|sandbox-view] [--description 文本] [--version 0.0.1] [--force]` | 生成插件骨架；`basic` 为最小动作插件，`sandbox-view` 为沙箱自绘视图模板（衔接 [ui.md](ui.md) 逃生舱小节）；目标目录非空且未给 `--force` 时不写文件。 |
-| `validate <dir>` | 静态校验 `plugin.json`：必填项、id 与目录名一致、SemVer、权限词 / 事件名 / replaces、图标写法与本地资产存在性、entrypoint、contributions / views / areas（复用 SDK `NormalizeAreaContributions` 与严格组件树校验）、refresh 名单、i18n 中英齐备、network hosts、dependencies、routes 前缀语法。有错误退出码 1，仅警告或通过退出码 0。 |
-| `test <dir>` | 在插件目录执行 `go test ./...`，输出透传，退出码与 `go test` 一致；缺 `go.mod` 时给出 `go mod init` + 引入 SDK 引导。 |
+| `init <dir> --id <id> --name <名称> [--kind basic|sandbox-view] [--description 文本] [--version 0.0.1] [--force]` | 生成插件骨架；`basic` 为最小动作插件，`sandbox-view` 为沙箱自绘视图模板（衔接 [ui.md](ui.md) 逃生舱小节）；目标目录非空且未给 `--force` 时不写文件。SDK 定位顺序：环境变量 `KRSS_SDK_PATH` → 从当前工作目录向上找 module 为 `github.com/kue02/krss/sdk` 的 go.mod → 从可执行位置向上找；定位到后在生成的 `go.mod` 注入本地 `replace github.com/kue02/krss/sdk => <abs path>` 并复制 SDK go.sum，两模板开箱 `validate` + `test` 可离线跑通。**独立发版前**：删掉 `go.mod` 里的本地 `replace` 行及其注释，再 `go mod tidy`。 |
+| `validate <dir>` | 静态校验 `plugin.json`：必填项、id 与目录名一致、SemVer、权限词 / 事件名 / replaces、图标写法与本地资产存在性、entrypoint、contributions / views / areas（复用 SDK `NormalizeAreaContributions` 与严格组件树校验）、refresh 名单、i18n 中英齐备、network hosts、dependencies、routes 前缀语法；`provides` 字段校验：内置词放行，自定义 `<pluginId>.<name>` 必须归属本插件命名空间（非法 / 跨命名空间报错，重复声明警告）。有错误退出码 1，仅警告或通过退出码 0。 |
+| `test <dir>` | 在插件目录执行 `go test ./...`，输出透传，退出码与 `go test` 一致；跑前自动补齐 SDK 本地 `replace` / go.sum 并 `go mod tidy` 对齐间接依赖（tidy 失败不阻断，告警后继续；缺 `go.mod` 时给出 `go mod init` + 引入 SDK 引导）。 |
 
 契约断言 helper 在 `sdk/plugin/conformance`，插件在自己的 `go test` 里调用：
 

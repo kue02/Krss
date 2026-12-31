@@ -96,7 +96,7 @@
 | `placeholder` | 输入框占位文案 |
 | `filters` | 声明式筛选字段（见下）；当前选中值由宿主随动作参数带回 |
 | `sortOptions` | 声明式排序选项（见下）；当前选中项由宿主随动作参数带回 |
-| `pageSize` | 每页条数 `0..100`；`0`/缺省 = 插件自己定页大小，宿主不主动分页 |
+| `pageSize` | 每页条数 `0..100`；`>0` 时宿主把 `pageSize` 并入查询 `params`（与 filters / sort / cursor 同形）；`0`/缺省 = 插件自己定页大小，宿主不分页 |
 | `item` | 结果行组件与默认 props（每行 props 与它合并，行覆盖默认） |
 | `actions` | 行内动作（宿主把被点行的 `{key, props}` 作为 `payload` 带给动作） |
 | `detail` | 行点击查看详情的动作（可选，见下）；不点行不请求，避免列表 N+1 |
@@ -122,7 +122,7 @@
 | `direction` | `asc`（缺省）/ `desc`；未知取值清空 |
 | `default` | 缺省选中；多个默认只认第一个 |
 
-**动作参数契约**：宿主在动作 `params` 上合并 `filters`（`{[筛选键]: 选中值}`，空值不带）、`sort`（`{key, direction}`）、`cursor`（仅翻页时带，不透明游标原样回传）；`query` 仍是输入框内容，行内动作 `payload` 仍是 `{key, props}`。
+**动作参数契约**：宿主在动作 `params` 上合并 `filters`（`{[筛选键]: 选中值}`，空值不带）、`sort`（`{key, direction}`）、`pageSize`（`>0` 时）、`cursor`（仅列表翻页时带，不透明游标原样回传）；`query` 仍是输入框内容，行内动作 `payload` 仍是 `{key, props}`。按需详情动作的 `params` 带当前 filters / sort / pageSize，**不带 cursor**；行数据字段留在 `payload`，不与 params 冲突。
 
 **数据载荷**：`{items: [{key, props}], total, nextCursor?, hasMore?}`。`nextCursor` 是下一页不透明游标（空 = 没有下一页）；`hasMore` 表示是否还有下一页。两者都缺省 = 一次性返回全部，宿主不画「加载更多」；翻页时宿主追加新行、不清空已有列表。
 
@@ -138,6 +138,8 @@
 - **插件包内相对路径**：如 `icons/bilibili.svg`、`assets/logo.png`；允许扩展名 `.svg` `.png` `.jpg` `.jpeg` `.webp` `.gif` `.ico` `.avif`。拒绝外链 URL、绝对路径、`..` 穿越与 symlink；文件缺失、读取失败或非图片扩展名按未提供图标处理。SDK 判定函数 `plugin.IsIconAssetPath`；conformance 校验路径合法（可选传 `PluginDir` 时校验文件存在）。
 
 **回退语义**：未知名、文件缺失、读取失败、非法写法一律静默回退（不显示图标 / 回落默认图标），**不拒装、不报错、不阻塞该插件其余贡献**。包内资产经宿主公开只读路由 `GET /api/plugin-icons/:id/assets/*path` 提供（2MB 上限、nosniff、SVG CSP 禁脚本、404 不泄漏路径；边界见 [security.md](security.md)）。
+
+诊断 `icon.missing` 覆盖上述所有位置（含 legacy `contributions[].icon`，`where` 形如 `contributions.<id>.icon`）；内置图标名 / 空值跳过不记。
 
 ### refresh 名单
 
@@ -210,7 +212,7 @@
 **已知缺口（如实记录，未实现）**：
 
 - `entries.query` 回执不含已读 / 星标状态；无条目批量写、订阅写、文件夹写的 bridge 通道（写订阅 / 文件夹走 Go 侧 Host 方法，沙箱页面不可达）。
-- 无跨插件导航 / 跨插件调用；`onNavigate` 只在 custom 视图等部分承载透传，`PluginPanel` 富面板与 `pageModal` 模态框暂不支持导航目标（见 [navigate 说明](#界面与导航ui--navigate)）。
+- 无跨插件导航 / 跨插件调用。导航目标（切视图 / 打开条目 / 打开设置弹窗）已在 custom 视图、`PluginPanel` 富面板、`pageModal` 页面模态框透传（共享导航工厂）；`entryId` / `viewId` 在没有列表 / 视图上下文的入口静默忽略。仍未接 `onNavigate` 的内嵌沙箱：设置页插件面板（`PluginsSettings`）、订阅编辑弹窗（`EditFeedDialog`）；`modal` 原生声明式弹框由宿主原生控件渲染、无 iframe，不走 bridge 导航（见 [navigate 说明](#界面与导航ui--navigate)）。
 - 宿主主动事件目前只推主题 / 语言变化，selection 等事件仍是预留。
 
 **最小接入**：manifest 声明 `ui:custom` 权限与 `views`（或贡献 `page` / 动作结果 `pageModal`）→ 页面引入 `./bridge.js` → `krss.ready()` + `krss.onInit(...)` 读取上下文与主题。最小可运行示例：`examples/plugin-sandbox-view/`（含 Go 侧 Meta / UIAssets、沙箱页面与契约自检测试）；脚手架 `krss-plugin init --kind sandbox-view` 生成同形态骨架。
@@ -355,7 +357,7 @@
 | --- | --- | --- | --- |
 | `krss.toast(message)` | `message` 任意值，转字符串 | — | 无 |
 | `krss.confirm(title, body?)` | `title`, `body` 转字符串 | `Promise<boolean>`（宿主没接确认能力时一律回 `false`） | 无 |
-| `krss.navigate({viewId?, entryId?, settings?})` | `viewId` / `entryId` / `settings:true` 三选一，均转字符串；优先级 viewId → entryId → settings | — | 无；只允许「切视图 / 打开条目 / 打开宿主设置弹窗插件标签页」，其余键丢掉（沙箱不能揣任意 URL 进宿主路由）。**限制**：`PluginPanel` 富面板与 `pageModal` 模态框的 SandboxFrame 暂未透传 `onNavigate`，`settings`（以及 viewId / entryId）在这两类承载里不生效；仅 custom 视图等已透传 onNavigate 的页面可用。 |
+| `krss.navigate({viewId?, entryId?, settings?})` | `viewId` / `entryId` / `settings:true` 三选一，均转字符串；优先级 viewId → entryId → settings | — | 无；只允许「切视图 / 打开条目 / 打开宿主设置弹窗插件标签页」，其余键丢掉（沙箱不能揣任意 URL 进宿主路由）。custom 视图、`PluginPanel` 富面板、`pageModal` 页面模态框均已透传导航；`entryId` / `viewId` 在无列表 / 视图上下文的入口静默忽略。设置页插件面板、订阅编辑弹窗内嵌沙箱仍未接 `onNavigate`；原生声明式 `modal` 弹框无 iframe，不走 bridge 导航。 |
 | `krss.copyText(text)` | `text` 转字符串，上限 1 MiB | `Promise<true>` | 无；宿主优先 `navigator.clipboard.writeText`，被拒时用 `execCommand("copy")` 回退（并恢复原焦点），失败 reject |
 | `krss.openExternal(url)` | 仅绝对 `http://` / `https://` | `Promise<true>` | 无；宿主以 `window.open(url, "_blank", "noopener,noreferrer")` 打开，非法 scheme 或调用抛异常时 reject；浏览器拦截弹窗不报错 |
 | `krss.saveFile(filename, content, mime?)` | 文件名宿主清洗（去路径/控制字符、限长 200），内容上限 10 MiB，mime 缺省 `text/plain;charset=utf-8` | `Promise<true>` | 无；宿主用 Blob 触发下载，超限 reject |
@@ -421,7 +423,7 @@ plugin:net.get                       {id, url, method?, headers?, body?}
 plugin:ui.toast                      {message}
 plugin:ui.confirm                    {id, title, body}
 plugin:ui.close                      {}（请求宿主关闭承载页面模态框）
-plugin:navigate                      {viewId? | entryId?}
+plugin:navigate                      {viewId? | entryId? | settings:boolean}
 plugin:clipboard.write               {id, text}
 plugin:external.open                 {id, url}
 plugin:file.save                     {id, filename, content, mime?}

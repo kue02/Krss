@@ -37,7 +37,7 @@
 | `entrypoint` | 是 | 可执行文件相对路径（相对插件目录），必须是存在的普通文件。 |
 | `autostart` | 否 | 仅作为首次登记时的默认启用建议；当前安全策略下**所有新发现外部插件一律先停用**，需要在界面手动打开。 |
 | `badges` | 否 | 订阅图标角标声明 `[{"id","label","description","icon?","lifecycle?"}]`：`label`（≤64）与 `description`（≤280）必填；`lifecycle` 取 `persistent`（默认）或 `oneshot`；动态文案与「有没有新变化」由 `FeedBadgeProvider` 按订阅返回（见 [protocol.md](protocol.md) 的 `/feed-badges`）。 |
-| `capabilities` | 否 | **仅是 manifest 声明标签，已废弃、不参与 RPC 能力派发**。`feed-icon` / `readability` / `original-site` 这几类 RPC 发不发，由插件进程 `/meta.capabilities` 自报的能力决定（见 [protocol.md](protocol.md)）。不要按 manifest `capabilities` 以为某项能力已生效。诊断数据会同时比对「manifest 声明标签」与「运行进程自报能力」，两者不一致时列一条 `capability.mismatch` issue（仅提示，不构成 conformance 硬失败，旧插件标签与 `/meta` 允许不同）。 |
+| `capabilities` | 否 | **仅是 manifest 声明标签，已废弃、不参与 RPC 能力派发**。`feed-icon` / `readability` / `original-site` 这几类 RPC 发不发，由插件进程 `/meta.capabilities` 自报的能力决定（见 [protocol.md](protocol.md)）。不要按 manifest `capabilities` 以为某项能力已生效。诊断会比对「manifest 声明标签」与运行态自报能力：`missing`=manifest 声明了但进程没自报，`extra`=进程自报了但 manifest 没声明；两侧都空不记；warning 级、`scope=capability`，params 只含能力名。插件未运行 / 适配器不提供自报列表（cli-json 轨）时跳过比对、不造假；比对读的是上一次注册保留的 meta，不是实时探针。不一致列一条 `capability.mismatch` issue（仅提示，不构成 conformance 硬失败，旧插件标签与 `/meta` 允许不同）。 |
 | `provides` | 否 | 本插件对外派发的能力 key 声明（见下文 [provides 与自定义能力 key](#provides-与自定义能力-key)）。内置词直接放行；自定义 key 形如 `<pluginId>.<localName>`，加载期校验必须归属本插件命名空间。 |
 | `cli` | 条件 | 仅 `transport: "cli-json"` 使用：声明包装的外部命令、参数占位符与限额（见下文 [cli-json 运行时](#cli-json-运行时)）；其它传输形态不读此字段。 |
 | `permissions` | 否 | 向宿主申请的数据能力，见下表。 |
@@ -305,7 +305,7 @@
 - 整条 key 两段式，两段均匹配 `[A-Za-z0-9][A-Za-z0-9._-]*`，总长 ≤ 64；拒绝冒号、斜杠、空白、控制字符与空段；分隔点取第一个 `.`。
 - manifest `provides` 声明本插件对外派发的 key；加载期校验：内置词直接放行，自定义 key 必须格式合法且归属本插件命名空间（`plugin.CustomCapabilityOwnedBy`），不属于自己命名空间的 key 安装 / 登记时拒绝。
 - 派发门禁：目标插件必须存在且已启用；key 必须在目标 `provides`（兜底 `/meta` 自报）内；宿主再按目标 key 走目标自己的声明 / 授权门禁。
-- 插件间互调经 `POST /host/invoke` 通道，调用方需声明并授权 `plugin.invoke`，协议见 [protocol.md](protocol.md#插件间互调hostinvoke)。
+- 插件间互调经 `POST /host/invoke` 通道，调用方需声明并授权 `plugin.invoke`；链状态随请求体 `chain`（depth / seen）跨跳传递，宿主校验非法链 400，协议见 [protocol.md](protocol.md#插件间互调hostinvoke)。
 
 ## cli-json 运行时
 
@@ -318,7 +318,7 @@
   "cli": {
     "contract": "translate",
     "command": "./translate.sh",
-    "args": ["--target", "{{targetLang}}"],
+    "args": ["--target", "{{targetLang}}", "--texts", "{{texts}}"],
     "timeoutMs": 5000,
     "maxOutputBytes": 262144,
     "provider": { "id": "demo", "label": "本地 CLI 示例翻译" }
@@ -351,10 +351,10 @@
 **stdout 报文**（命令 → 宿主）：
 
 - 成功：`{"texts": ["译文", ...]}`，返回条数必须与请求条数一致。
-- 失败：`{"error": "可读错误"}`，可选带 `errorCode`；当前错误码仅作为消息前缀（`[<errorCode>] <error>`）传递，**未映射到 `InvokeResult.errorCode`**。
-- 非零退出码：stderr 截取前 4KiB 拼成可读错误；stdout 超出 `maxOutputBytes` 判超限错误。
+- 失败：`{"error": "可读错误"}`，可选带 `errorCode`；`errorCode` 经 `plugin.ValidErrorCode` 校验后包装成结构化错误（宿主侧可 `errors.As` 识别；非法 / 空 code 不落 Code，退化为纯文本）。cli-json 走能力派发 / 翻译通道，`TranslateResponse` 契约无 `ErrorCode` 字段，**不经过 `InvokeResult.errorCode`**，前端四码引导对该通道不适用。
+- 非零退出码：stderr 截取前 4KiB 拼成可读错误。错误文本只留首个非空行、去控制字符、对常见凭证形态脱敏、截断 512 rune（兜底非完整扫描，命令不得在 stderr / stdout 回显凭证）；stdout 超出 `maxOutputBytes` 判超限错误。
 
-**安全边界与残留限制**：命令不经 shell（argv 逐个元素传入）；环境变量最小白名单，HOME / TMPDIR / XDG_* 指到插件专属目录；工作目录 = 插件目录。**CLI 自己发起的出网连接宿主拦不住**：需要出网的命令必须声明 `network` 权限与 `network.hosts`，授权门禁与 http 轨一致。解释器白名单（python3 / node 等）与 Windows Job Object 隔离尚未实现。运行态诊断字段 `runtime.cliJson = {contract, command, lastOk, lastError, lastInvokedAt}`。conformance 校验 `cli` 段合法形状与所需权限词。示例：`examples/cli-translate-demo/`。详细进程边界见 [security.md](security.md#272-cli-json-子进程边界transport-cli-json)。
+**安全边界与残留限制**：命令不经 shell（argv 逐个元素传入）；环境变量最小白名单，HOME / TMPDIR / XDG_* 指到插件专属目录；工作目录 = 插件目录。**CLI 自己发起的出网连接宿主拦不住**：需要出网的命令必须声明 `network` 权限与 `network.hosts`，授权门禁与 http 轨一致。解释器白名单（python3 / node 等）与 Windows Job Object 隔离尚未实现。运行态诊断字段 `runtime.cliJson = {contract, command, lastOk, lastError, lastInvokedAt}`（`lastError` 同源脱敏）。conformance 校验 `cli` 段合法形状与所需权限词。示例：`examples/cli-translate-demo/`（`translate.sh` 经 `--texts {{texts}}` 按输入条数逐条返回示例译文；脚本用逗号计数文本条数，含逗号的文本属示例局限）。详细进程边界见 [security.md](security.md#272-cli-json-子进程边界transport-cli-json)。
 
 ## 兼容声明
 
