@@ -11,7 +11,7 @@ import { SyncFeedFieldControl } from "@/components/settings/SyncFeedFieldControl
 import { fieldShowsInEdit } from "@/plugins/syncFields";
 import { findPluginById, usePluginCatalog } from "@/plugins/usePluginCatalog";
 import { PluginIcon } from "@/plugins/icons";
-import { isPluginIconName } from "@/plugins/icon-names";
+import { resolvePluginIcon } from "@/plugins/plugin-icon-resolve";
 import { PluginDeclarativePanel } from "@/plugins/DeclarativePanel";
 import { useContributions } from "@/plugins/useContributions";
 import type {
@@ -727,7 +727,7 @@ export function FolderOverridesDialog({
           const meta = sync?.meta ?? panelGroup?.meta;
           const name = sync?.name ?? panelGroup?.name ?? card.pluginId;
           const iconName = meta?.icon;
-          const hasIcon = Boolean(iconName && isPluginIconName(iconName));
+          const hasIcon = Boolean(iconName && resolvePluginIcon(iconName, card.pluginId).kind !== "none");
           return (
             <section
               key={card.pluginId}
@@ -740,6 +740,7 @@ export function FolderOverridesDialog({
                   {hasIcon ? (
                     <PluginIcon
                       name={iconName}
+                      pluginId={card.pluginId}
                       className="size-4"
                       strokeWidth={1.75}
                     />

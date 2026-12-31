@@ -15,7 +15,7 @@ import {
   type ResolvedRowAction,
 } from "./ComponentTree";
 import { PluginFieldControl } from "./fields";
-import { PluginIcon } from "./icons";
+import { PluginIcon, PluginIconProvider } from "./icons";
 import { PluginModal } from "./PluginModal";
 import { PluginRadixModal } from "./PluginRadixModal";
 import { SandboxFrame } from "./SandboxFrame";
@@ -404,7 +404,13 @@ export function AreaEntry({ contribution, selection, variant, className }: AreaE
   if (!fitsAreaSelection(contribution, selection)) return null;
 
   const label = kind === "action" ? t("plugin_area.run") : t("plugin_area.open");
-  const icon = <PluginIcon name={contribution.icon} className="size-4 shrink-0 text-muted-foreground" />;
+  const icon = (
+    <PluginIcon
+      name={contribution.icon}
+      pluginId={contribution.plugin}
+      className="size-4 shrink-0 text-muted-foreground"
+    />
+  );
 
   // 贡献自报「整行入口」（`variant: "entry"`）：虚线整行按钮 = 图标块 + 两行文案 + 右箭头
   if (contribution.variant === "entry" && variant !== "menu" && variant !== "row") {
@@ -421,7 +427,12 @@ export function AreaEntry({ contribution, selection, variant, className }: AreaE
         data-slot="plugin-area-entry"
       >
         <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-          <PluginIcon name={contribution.icon} className="size-5" strokeWidth={1.75} />
+          <PluginIcon
+            name={contribution.icon}
+            pluginId={contribution.plugin}
+            className="size-5"
+            strokeWidth={1.75}
+          />
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="text-sm font-medium text-foreground">{title}</span>
@@ -624,18 +635,22 @@ function StateBlock({
   fallbackTitle,
   fallbackDescription,
   icon,
+  pluginId,
   slot,
   children,
 }: {
   fallbackTitle: string;
   fallbackDescription?: string;
   icon?: string;
+  pluginId?: string;
   slot: string;
   children?: ReactNode;
 }) {
   return (
     <div className="flex flex-col items-center gap-1 py-6 text-center" data-slot={slot}>
-      {icon && <PluginIcon name={icon} className="size-6 text-muted-foreground" />}
+      {icon && (
+        <PluginIcon name={icon} pluginId={pluginId} className="size-6 text-muted-foreground" />
+      )}
       <p className="text-sm font-medium text-foreground">{fallbackTitle}</p>
       {fallbackDescription && <p className="text-xs text-muted-foreground">{fallbackDescription}</p>}
       {children}
@@ -671,6 +686,7 @@ function AreaRow({
         variant={props.variant === "card" ? "card" : undefined}
         actions={actions}
         onAction={onAction}
+        pluginId={ctx.plugin}
       />
     );
   }
@@ -1003,7 +1019,11 @@ function AreaQueryPanelBody({
         data-slot="plugin-area-idle"
       >
         {states.idle.icon && (
-          <PluginIcon name={states.idle.icon} className="size-6 text-muted-foreground/60" />
+          <PluginIcon
+            name={states.idle.icon}
+            pluginId={contribution.plugin}
+            className="size-6 text-muted-foreground/60"
+          />
         )}
         <p className="text-xs text-muted-foreground">{idleTitle}</p>
         {idleOwnDescription && <p className="text-xs text-muted-foreground">{idleOwnDescription}</p>}
@@ -1012,6 +1032,7 @@ function AreaQueryPanelBody({
       <StateBlock
         slot="plugin-area-idle"
         icon={states?.idle?.icon}
+        pluginId={contribution.plugin}
         fallbackTitle={idleTitle}
         fallbackDescription={idleDescription}
       />
@@ -1048,7 +1069,11 @@ function AreaQueryPanelBody({
     states?.empty?.variant === "inline" ? (
       <div className="flex flex-col items-center gap-2 py-10 text-center" data-slot="plugin-area-empty">
         {states.empty.icon && (
-          <PluginIcon name={states.empty.icon} className="size-6 text-muted-foreground/60" />
+          <PluginIcon
+            name={states.empty.icon}
+            pluginId={contribution.plugin}
+            className="size-6 text-muted-foreground/60"
+          />
         )}
         <p className="text-xs text-muted-foreground">{emptyTitle}</p>
         {emptyOwnDescription && <p className="text-xs text-muted-foreground">{emptyOwnDescription}</p>}
@@ -1058,6 +1083,7 @@ function AreaQueryPanelBody({
         <StateBlock
           slot="plugin-area-empty-state"
           icon={states?.empty?.icon}
+          pluginId={contribution.plugin}
           fallbackTitle={emptyTitle}
           fallbackDescription={emptyDescription}
         />
@@ -1207,6 +1233,7 @@ function AreaModalShell({
   title,
   description,
   icon,
+  pluginId,
   size,
   container = "heroui",
   testId,
@@ -1216,6 +1243,7 @@ function AreaModalShell({
   title: string;
   description?: string;
   icon?: string;
+  pluginId?: string;
   size?: ModalSize;
   container?: ModalContainer;
   testId: string;
@@ -1231,6 +1259,7 @@ function AreaModalShell({
         title={title}
         description={description}
         icon={icon}
+        pluginId={pluginId}
         size={size}
         footer={footer}
         data-testid={testId}
@@ -1245,6 +1274,7 @@ function AreaModalShell({
       onClose={close}
       title={title}
       icon={icon}
+      pluginId={pluginId}
       size={size}
       footer={footer}
       data-testid={testId}
@@ -1303,6 +1333,7 @@ function AreaModalView({ view }: { view: ModalView }) {
       title={text(view.spec.title)}
       description={description}
       icon={view.spec.icon}
+      pluginId={view.plugin}
       size={view.spec.size}
       container={container}
       testId="plugin-area-modal"
@@ -1347,6 +1378,7 @@ function AreaQueryView({ view }: { view: QueryView }) {
       title={text(modal?.title) || text(view.contribution.title)}
       description={text(modal?.description) || undefined}
       icon={modal?.icon ?? view.contribution.icon}
+      pluginId={view.plugin}
       size={modal?.size}
       container={container}
       testId="plugin-area-query-modal"
@@ -1498,6 +1530,7 @@ function AreaFormView({ view }: { view: FormView }) {
     <AreaModalShell
       title={text(view.contribution.title)}
       icon={view.contribution.icon}
+      pluginId={view.plugin}
       testId="plugin-area-form"
       footer={
         <>
@@ -1611,9 +1644,11 @@ function AreaFormModalView({ view }: { view: FormModalView }) {
         : "primary";
 
   return (
+    <PluginIconProvider pluginId={view.plugin}>
     <AreaModalShell
       title={title}
       icon={view.spec.icon}
+      pluginId={view.plugin}
       size={view.spec.size ?? "md"}
       testId="plugin-area-form-modal"
       footer={
@@ -1659,6 +1694,7 @@ function AreaFormModalView({ view }: { view: FormModalView }) {
         )}
       </div>
     </AreaModalShell>
+    </PluginIconProvider>
   );
 }
 
@@ -1679,6 +1715,7 @@ function AreaLinkResultView({ view }: { view: LinkResultView }) {
     <AreaModalShell
       title={title}
       icon={view.spec.icon}
+      pluginId={view.plugin}
       size={view.spec.size ?? "md"}
       testId="plugin-area-link-result"
       footer={

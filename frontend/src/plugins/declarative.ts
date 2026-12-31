@@ -8,6 +8,7 @@ import {
   type ModalSize,
   type PluginText,
 } from "./areas";
+import { isValidIconReferenceSyntax } from "./plugin-icon-resolve";
 
 /**
  * 声明式宿主 UI 协议（与 `sdk/plugin/declarative.go` 一一对应，纯 JSON）。
@@ -47,7 +48,6 @@ const MAX_JSON_STRING = 4096;
 const ACTION_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const FIELD_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const SURFACE_RE = /^[a-z][a-z0-9.]{0,64}$/;
-const ICON_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const ROW_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 export const FORM_FIELD_TYPES = [
@@ -281,7 +281,7 @@ function isPlainJson(value: unknown, depth: number): boolean {
 function parseIcon(raw: unknown): string | undefined | null {
   if (raw === undefined || raw === null || raw === "") return undefined;
   const value = asString(raw);
-  if (!value || !ICON_RE.test(value)) return null;
+  if (!isValidIconReferenceSyntax(value)) return null;
   return value;
 }
 

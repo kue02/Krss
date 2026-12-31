@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   areaEntryKind,
@@ -13,6 +16,7 @@ import {
   resolveDeep,
   resolveText,
   stateRows,
+  UNIFIED_AREAS,
   type TextContext,
 } from "./areas";
 
@@ -320,5 +324,76 @@ describe("isSafeHref", () => {
     expect(isSafeHref(undefined)).toBe(false);
     expect(isSafeHref(null)).toBe(false);
     expect(isSafeHref(42)).toBe(false);
+  });
+});
+
+/**
+ * 跨语言同源：SDK `sdk/plugin/area.go` 的 `Areas` 全集与 `unifiedAreas` 名单必须与前端
+ * `UNIFIED_AREAS` 一致。新增 area 漏改前端会在这里红；旧轨挂点（views / settings.section）
+ * 必须明确不被统一形状渲染。
+ *
+ * 解析方式：读 Go 源码，先收 `AreaX Area = "value"` 常量表，再按括号块取出 `Areas` 列表与
+ * `unifiedAreas` 表里的常量名，映射回字符串值；块匹配失败直接抛清晰错误，不做脆弱切分。
+ */
+function readSdkAreaSource(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const sdkPath = resolve(here, "..", "..", "..", "sdk", "plugin", "area.go");
+  if (!existsSync(sdkPath)) throw new Error(`SDK area.go 不存在: ${sdkPath}`);
+  return readFileSync(sdkPath, "utf-8");
+}
+
+function sdkAreaConstants(): Map<string, string> {
+  const source = readSdkAreaSource();
+  const constants = new Map<string, string>();
+  for (const match of source.matchAll(/\b(Area\w+)\s+Area\s*=\s*"([^"]+)"/g)) {
+    constants.set(match[1] as string, match[2] as string);
+  }
+  return constants;
+}
+
+function sdkIdentifiers(block: string, constants: Map<string, string>): string[] {
+  return [...block.matchAll(/\b(Area\w+)\b/g)].map((match) => {
+    const identifier = match[1] as string;
+    const value = constants.get(identifier);
+    if (!value) throw new Error(`SDK 常量 ${identifier} 没有取值`);
+    return value;
+  });
+}
+
+function sdkAreas(): { all: string[]; unified: string[] } {
+  const source = readSdkAreaSource();
+  const constants = sdkAreaConstants();
+  const allBlock = source.match(/var\s+Areas\s*=\s*\[\]Area\{([\s\S]*?)\n\}/);
+  if (!allBlock) throw new Error("SDK Areas 名单不存在");
+  const unifiedBlock = source.match(/unifiedAreas\s*=\s*map\[Area\]bool\{([\s\S]*?)\}/);
+  if (!unifiedBlock) throw new Error("SDK unifiedAreas 表不存在");
+  return {
+    all: sdkIdentifiers(allBlock[1] ?? "", constants),
+    unified: sdkIdentifiers(unifiedBlock[1] ?? "", constants),
+  };
+}
+
+describe("areas 跨语言同源", () => {
+  it("前端 UNIFIED_AREAS 与 SDK unifiedAreas 完全一致（取值、集合相等）", () => {
+    const { unified } = sdkAreas();
+    expect([...UNIFIED_AREAS].sort()).toEqual([...unified].sort());
+  });
+
+  it("SDK Areas 全集覆盖 unified 名单，且非 unified 项不被当作统一渲染", () => {
+    const { all, unified } = sdkAreas();
+    const allSet = new Set(all);
+    const unifiedSet = new Set(unified);
+    expect(unified.every((area) => allSet.has(area))).toBe(true);
+    for (const area of all) {
+      expect(isUnifiedArea(area)).toBe(unifiedSet.has(area));
+    }
+  });
+
+  it("旧轨挂点 views / settings.section 属于 Areas 但不被统一形状渲染", () => {
+    const { all } = sdkAreas();
+    expect(all).toContain("views");
+    expect(all).toContain("settings.section");
+    expect(isUnifiedArea("views")).toBe(false);
+    expect(isUnifiedArea("settings.section")).toBe(false);
   });
 });

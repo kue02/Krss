@@ -53,7 +53,7 @@ import { matchesPanel, normalizeMatch } from "@/plugins/panelSpec";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
 import { PluginDeclarativePanel } from "@/plugins/DeclarativePanel";
 import { PluginIcon } from "@/plugins/icons";
-import { isPluginIconName } from "@/plugins/icon-names";
+import { resolvePluginIcon } from "@/plugins/plugin-icon-resolve";
 import { fetchPlugins } from "@/plugins/api";
 import { useAreaContributions } from "@/plugins/useAreas";
 import { useContributions } from "@/plugins/useContributions";
@@ -2232,7 +2232,7 @@ export function EditFeedDialog({
             group.pluginId === syncPluginId &&
             group.entries.some((entry) => entry.kind === "sync");
           const iconName = meta?.icon;
-          const hasIcon = Boolean(iconName && isPluginIconName(iconName));
+          const hasIcon = Boolean(iconName && resolvePluginIcon(iconName, group.pluginId).kind !== "none");
           const collapsed = Boolean(collapsedPluginGroups[group.pluginId]);
           // 分组索引参与 id，避免不同 pluginId 清洗后撞名导致 aria-controls 指向错误面板
           const panelId = `feed-plugin-group-${groupIndex}-${group.pluginId.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
@@ -2259,6 +2259,7 @@ export function EditFeedDialog({
                     {hasIcon ? (
                       <PluginIcon
                         name={iconName}
+                        pluginId={group.pluginId}
                         className="size-4"
                         strokeWidth={1.75}
                       />
