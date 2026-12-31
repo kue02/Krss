@@ -167,6 +167,7 @@ const EMPTY_STATE_MESSAGE_KEYS: Record<ListViewType, string> = {
   video: "entry_list.no_videos",
   podcast: "entry_list.no_podcasts",
   recommended: "recommended.empty",
+  allview: "entry_list.no_entries",
 };
 
 interface EntryListProps {
@@ -237,9 +238,11 @@ export function EntryList({
   "use no memo";
 
   const { t } = useTranslation();
-  /** 推荐视图是混排，不参与「按视图」的设置表；退回 article 默认档。 */
+  /** 推荐 / 全部视图是混排，不参与「按视图」的设置表；退回 article 默认档。 */
   const recordKey: ContentType =
-    contentType === "recommended" ? "article" : contentType;
+    contentType === "recommended" || contentType === "allview"
+      ? "article"
+      : contentType;
   /**
    * 「已静音」是独立的回看态（2026-09-17 起入口在 设置 → 自动化）。
    *
@@ -309,6 +312,10 @@ export function EntryList({
   // 星标列表同样忽略未读筛选（看过了才收藏，只看未读没有意义）。
   const effectiveUnreadOnly = mutedOnly || starred ? false : unreadOnly;
   const isRecommendedView = contentType === "recommended";
+  /** 全部视图：与推荐视图共用同一套混排渲染，但去掉推荐专属（反馈 / 推荐原因 / 推荐查询）。 */
+  const isAllView = contentType === "allview";
+  /** 混合视图 = 推荐 | 全部：共用混排卡片渲染。 */
+  const isMixedView = isRecommendedView || isAllView;
   /* 推荐的专属数据/提示逻辑只在真正的推荐流里启用；从推荐视图点星标进来的
      星标列表（混合全部内容类型）仍复用混排卡片渲染，但不能误跑推荐折叠口径/推荐提示。 */
   const isRecommendedFeed = isRecommendedView && !starred;
@@ -552,8 +559,8 @@ export function EntryList({
   } = useReadDecisionSetting();
   /** 推荐视图当前选的是「跟随所属视图」：每条按所属内容类型视图自己的已读判定解析 */
   const recommendFollowReadDecision =
-    contentType === "recommended" &&
-    getReadDecision("recommended") === "followEntryView";
+    (contentType === "recommended" || contentType === "allview") &&
+    getReadDecision(contentType) === "followEntryView";
   /** 已读条目先别消失（设置项已移除，恒开）：摘除推迟到离开这个列表时 */
   const autoMarkOnOpen = marksReadOnOpenFor(contentType);
   // 已读按钮左键动作（全局设置「外观 → 视图 → 已读按钮」）：all=全部已读（默认）/ above=可视区域以上
@@ -827,9 +834,9 @@ export function EntryList({
     (entry: Entry): ScrollMarkReadTiming | null => {
       if (!recommendFollowReadDecision) return null;
       const entryView = resolveEntryViewType(feedsMap.get(entry.feedId)?.type);
-      return scrollTimingForEntry("recommended", entryView);
+      return scrollTimingForEntry(contentType, entryView);
     },
-    [recommendFollowReadDecision, feedsMap, scrollTimingForEntry],
+    [recommendFollowReadDecision, feedsMap, scrollTimingForEntry, contentType],
   );
 
   const foldersMap = useMemo(() => {
@@ -872,7 +879,7 @@ export function EntryList({
    * 这样同条目内切到最后一张后，左右箭头能继续切到下一条图片条目。
    */
   const recommendPictureGallery = useMemo<LightboxGalleryItem[]>(() => {
-    if (!isRecommendedView) return [];
+    if (!isMixedView) return [];
     return entries
       .filter((entry) => feedsMap.get(entry.feedId)?.type === "picture")
       .map((entry) => {
@@ -884,7 +891,7 @@ export function EntryList({
         return { entry, feed: feedsMap.get(entry.feedId), images };
       })
       .filter((item) => item.images.length > 0);
-  }, [isRecommendedView, entries, feedsMap]);
+  }, [isMixedView, entries, feedsMap]);
 
   // 推荐视图混排里的播客单集：进度条 / 播放按钮与播客视图同口径，播放上下文限定为推荐流里的播客条目。
   const podcastProgressMap = usePodcastProgressSnapshot();
@@ -896,7 +903,7 @@ export function EntryList({
     (entry) => feedsMap.get(entry.feedId)?.type === "podcast",
   );
   useEffect(() => {
-    if (!isRecommendedView) return;
+    if (!isMixedView) return;
     const tracks: PodcastTrack[] = [];
     for (const entry of entries) {
       const feed = feedsMap.get(entry.feedId);
@@ -905,16 +912,16 @@ export function EntryList({
       if (track) tracks.push(track);
     }
     setPodcastPlayContext(tracks);
-  }, [isRecommendedView, entries, feedsMap, setPodcastPlayContext]);
+  }, [isMixedView, entries, feedsMap, setPodcastPlayContext]);
   useEffect(() => {
-    if (!isRecommendedView || !hasRecommendedPodcast) return;
+    if (!isMixedView || !hasRecommendedPodcast) return;
     if (queryClient.getQueryData(["podcastProgress"])) return;
     void queryClient.prefetchQuery({
       queryKey: ["podcastProgress"],
       queryFn: getPodcastProgress,
       staleTime: 30_000,
     });
-  }, [isRecommendedView, hasRecommendedPodcast]);
+  }, [isMixedView, hasRecommendedPodcast]);
 
   /**
    * 「正文推入方向 = 向下」合列（方案 2 · 整列一起滚）的两件事：
@@ -950,7 +957,7 @@ export function EntryList({
    */
   const useVirtualList =
     !inlineNoVirtual &&
-    (contentType === "article" || isSocialView);
+    (contentType === "article" || isSocialView || isAllView);
   /**
    * 虚拟列表（文章 / 社媒）必须 `overflow-anchor:none` + JS 补「头部插入」：
    * 行是按 `estimateSize` 绝对定位的（社媒用 `transform: translateY(start)`），
@@ -1355,12 +1362,15 @@ export function EntryList({
     scrollKey,
     containerRef,
     entries,
-    /* 社交卡片变高，按 600px 估；Inoreader 列表是固定 42px 单行档；其余卡片档 148px */
-    estimateSize: isSocialView
-      ? VIRTUAL_SOCIAL_ESTIMATE_PX
-      : isArticlePlain
-        ? VIRTUAL_PLAIN_ROW_ESTIMATE_PX
-        : undefined,
+    /* 社交卡片变高，按 600px 估；Inoreader 列表是固定 42px 单行档；其余卡片档 148px；
+       全部视图混排卡片（图/视频/通知/社媒混杂）变高且无界，首屏按 360px 估，实测回填。 */
+    estimateSize: isAllView
+      ? 360
+      : isSocialView
+        ? VIRTUAL_SOCIAL_ESTIMATE_PX
+        : isArticlePlain
+          ? VIRTUAL_PLAIN_ROW_ESTIMATE_PX
+          : undefined,
   });
   // 供键盘 j/k 的 revealEntry 使用（把被虚拟化卸载的选中行滚回来）。
   useEffect(() => {
@@ -1508,7 +1518,7 @@ export function EntryList({
     } else if (selection.type === "all") {
       // 推荐视图是混排全类型的全局视图：刷新范围就是全部订阅（不能按 feeds.type 过滤成空集）。
       ids =
-        contentType === "recommended"
+        contentType === "recommended" || contentType === "allview"
           ? feeds.map((feed) => feed.id)
           : feeds
               .filter((feed) => (feed.type ?? "article") === contentType)
@@ -2038,6 +2048,8 @@ export function EntryList({
             return t("entry_list.all_social");
           case "recommended":
             return t("content_type.recommended");
+          case "allview":
+            return t("content_type.allview");
           default:
             return t("entry_list.all_articles");
         }
@@ -2074,9 +2086,9 @@ export function EntryList({
     const counts = unreadCounts.counts;
     switch (selection.type) {
       case "all":
-        // Sum all feeds' unread counts, filtered by contentType
+        // Sum all feeds' unread counts, filtered by contentType（全部视图 = 不限类型，求和全部）
         return feeds
-          .filter((f) => f.type === contentType)
+          .filter((f) => (contentType === "allview" ? true : f.type === contentType))
           .reduce((sum, f) => sum + (counts[f.id] ?? 0), 0);
       case "feed":
         return counts[selection.feedId] ?? 0;
@@ -2159,6 +2171,8 @@ export function EntryList({
           onMarkAboveEntry={handleMarkAboveEntry}
           onLongPress={handleEntryLongPress}
           isMobile={isMobile}
+          showFeedback={isRecommendedView}
+          mixedView={isAllView ? "allview" : "recommended"}
           articleExpandLong={expandLongByView?.article ?? false}
           socialExpandLong={expandLongByView?.social ?? false}
           pictureMultiStack={recommendPictureMultiStack}
@@ -2196,9 +2210,14 @@ export function EntryList({
           )
         : withEntrySelection(entry, card);
     if (isVirtual) {
+      // VirtualRow 只提供 data-index 与定位样式，不带混排流原有的居中限宽外壳；
+      // 这里补回同一层 mx-auto max-w-[clamp(45ch,60vw,65ch)]，保证全部视图（虚拟）
+      // 与推荐视图（非虚拟）卡片宽度、行长完全一致；不再叠 data-index 避免与 VirtualRow 重复。
       return (
         <Fragment key={entry.id}>
-          {wrapped}
+          <div className="mx-auto w-full max-w-[clamp(45ch,60vw,65ch)]">
+            {wrapped}
+          </div>
           {inlinePaneFor(entry.id)}
         </Fragment>
       );
@@ -2506,15 +2525,28 @@ export function EntryList({
                     handleRef={notificationTimelineRef}
                   />
                 )
-              ) : isRecommendedView ? (
-                /* 推荐视图混排：第一栏参与订阅 + 主区按条目所属类型用各自视图的原生卡片
+              ) : isMixedView ? (
+                /* 推荐 / 全部视图混排：按条目所属类型用各自视图的原生卡片
                    （社媒/文章卡、照片叠卡、视频、紧凑通知、播客行），点击条目再按所属类型打开详情。 */
                 <div
                   className="w-full py-1"
                   data-testid="recommend-mixed-stream"
                 >
-                  {entries.map((entry, index) =>
-                    renderRecommendRow(entry, index, false),
+                  {useVirtualList ? (
+                    /* 全部视图承载无界全量条目：接整列虚拟容器，只挂可视行 + overscan，
+                       行高由 VirtualRow 实测回填（与文章 / 社媒同一条虚拟化路径）。 */
+                    <VirtualizedArticleList
+                      virtualList={virtualList}
+                      entries={entries}
+                      disableTransform={inlineActive}
+                      renderItem={(entry, index) =>
+                        renderRecommendRow(entry, index, true)
+                      }
+                    />
+                  ) : (
+                    entries.map((entry, index) =>
+                      renderRecommendRow(entry, index, false),
+                    )
                   )}
                 </div>
               ) : isArticlePlain ? (

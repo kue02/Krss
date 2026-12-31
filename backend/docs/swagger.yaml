@@ -8289,9 +8289,9 @@ paths:
         name: folderId
         type: integer
       - description: Filter by content type (article, picture, video, notification,
-          social, podcast, recommended). recommended + starredOnly=true returns plain
-          starred entries across all content types (used by the starred view opened
-          from recommended).
+          social, podcast, recommended, allview). allview = no content-type filter
+          (all content types). recommended + starredOnly=true returns plain starred
+          entries across all content types (used by the starred view opened from recommended).
         in: query
         name: contentType
         type: string
@@ -8700,8 +8700,9 @@ paths:
         name: viewId
         type: integer
       - description: Content type (article, picture, video, notification, social,
-          podcast, recommended); recommended + starredOnly=true counts plain starred
-          entries across all content types
+          podcast, recommended, allview); allview = no content-type filter (all content
+          types); recommended + starredOnly=true counts plain starred entries across
+          all content types
         in: query
         name: contentType
         type: string
@@ -9416,7 +9417,8 @@ paths:
   /filters/view-counts:
     get:
       parameters:
-      - description: Only count this content type (article|picture|notification|social)
+      - description: Only count this content type (article|picture|video|notification|social|podcast|allview);
+          allview = no content-type filter (all content types)
         in: query
         name: contentType
         type: string
@@ -9427,6 +9429,10 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/internal_handler.viewCountsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
@@ -10833,6 +10839,13 @@ paths:
   /starred-count:
     get:
       description: Get the total count of starred entries
+      parameters:
+      - description: Only count this content type (article, picture, video, notification,
+          social, podcast, allview); allview = no content-type filter (all content
+          types)
+        in: query
+        name: contentType
+        type: string
       produces:
       - application/json
       responses:
@@ -10840,6 +10853,10 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/internal_handler.starredCountResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
       summary: Get starred count
       tags:
       - entries
@@ -10908,7 +10925,8 @@ paths:
         required: true
         type: integer
       - description: Only count this content type (article, picture, video, notification,
-          social)
+          social, podcast, allview); allview = no content-type filter (all content
+          types)
         in: query
         name: contentType
         type: string

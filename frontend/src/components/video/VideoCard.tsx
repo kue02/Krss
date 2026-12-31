@@ -67,6 +67,8 @@ interface VideoCardProps {
   mediaInlineHeader?: boolean;
   /** 推荐视图头像未读数（「未读数」未读样式用） */
   feedUnreadCount?: number;
+  /** 是否显示「感兴趣 / 不感兴趣」反馈按钮；默认显示（推荐流可整体关闭） */
+  showFeedback?: boolean;
 }
 
 /**
@@ -94,6 +96,7 @@ export const VideoCard = memo(function VideoCard({
   avatarAside = false,
   mediaInlineHeader = false,
   feedUnreadCount,
+  showFeedback = true,
 }: VideoCardProps) {
   const { t } = useTranslation();
   const isList = layout === "list";
@@ -333,6 +336,7 @@ export const VideoCard = memo(function VideoCard({
             onSelectFeedFromEntry={onSelectFeedFromEntry}
             timeLabel={publishedAt}
             showContentTypeBadge={showContentTypeBadge}
+            showFeedback={showFeedback}
             inlineHeader={mediaInlineHeader}
             mediaSlot={
               mediaInlineHeader ? (
@@ -454,10 +458,12 @@ export const VideoCard = memo(function VideoCard({
                   <span className="shrink-0">{publishedAt}</span>
                 </>
               )}
-              <EntryFeedbackButtons
-                entry={entry}
-                className={cn("ml-1", entryFeedbackHoverClass)}
-              />
+              {showFeedback && (
+                <EntryFeedbackButtons
+                  entry={entry}
+                  className={cn("ml-1", entryFeedbackHoverClass)}
+                />
+              )}
             </div>
             <EntryBriefLine entryId={entry.id} dimmed={entry.read} />
             {/* 推荐视图混排：视图标签 + 推荐理由标签（画像行）；普通视图 reasons 为空、不渲染 */}

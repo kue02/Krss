@@ -219,6 +219,19 @@ func TestSettingsService_AppearanceSettings_Defaults(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, settings.ContentTypes, len(service.DefaultAppearanceContentTypes))
 	require.Equal(t, service.DefaultAppearanceContentTypes[0], settings.ContentTypes[0])
+
+	// 新增一级视图 allview：默认可选，且排在 favorites 正上方（与迁移补入位置一致）。
+	allviewIndex, favoritesIndex := -1, -1
+	for i, ct := range settings.ContentTypes {
+		switch ct {
+		case "allview":
+			allviewIndex = i
+		case "favorites":
+			favoritesIndex = i
+		}
+	}
+	require.NotEqual(t, -1, allviewIndex, "default appearance types should include allview")
+	require.Equal(t, favoritesIndex-1, allviewIndex, "allview should sit right above favorites")
 }
 
 func TestSettingsService_AppearanceSettings_Validate(t *testing.T) {

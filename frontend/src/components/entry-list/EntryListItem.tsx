@@ -159,6 +159,8 @@ interface EntryListItemProps {
    * 不传则来源行保持原样不可点。
    */
   onSelectFeedFromEntry?: (feedId: string) => void;
+  /** 推荐视图：是否显示「感兴趣 / 不感兴趣」反馈按钮；默认显示（推荐流外可整体关闭） */
+  showFeedback?: boolean;
   style?: React.CSSProperties;
   "data-index"?: number;
   "data-entry-id"?: string;
@@ -381,6 +383,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
       onLongPress,
       onMarkAboveEntry,
       onSelectFeedFromEntry,
+      showFeedback = true,
       style,
       "data-index": dataIndex,
       "data-entry-id": dataEntryId,
@@ -986,6 +989,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                     timeLabel={publishedAt}
                     showContentTypeBadge={showContentTypeBadge}
                     showReasonChips
+                    showFeedback={showFeedback}
                     onSelectFeedFromEntry={onSelectFeedFromEntry}
                   />
                 )}
@@ -1342,6 +1346,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
         timeLabel={publishedAt}
         showContentTypeBadge={showContentTypeBadge}
         showReasonChips
+        showFeedback={showFeedback}
         onSelectFeedFromEntry={onSelectFeedFromEntry}
       />
     ) : (

@@ -194,8 +194,12 @@ export interface DomainRateLimitListResponse {
   items: DomainRateLimit[];
 }
 
-/** 设置 → 外观「分类视图」里可排序/隐藏的一级视图：六种内容类型 + 收藏 + 推荐。 */
-export type AppearanceViewType = ContentType | "favorites" | "recommended";
+/** 设置 → 外观「分类视图」里可排序/隐藏的一级视图：六种内容类型 + 收藏 + 推荐 + 全部。 */
+export type AppearanceViewType =
+  | ContentType
+  | "favorites"
+  | "recommended"
+  | "allview";
 
 export interface AppearanceSettings {
   contentTypes: AppearanceViewType[];

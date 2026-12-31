@@ -663,3 +663,46 @@ describe("ContentTypeSwitcher 收藏入口（合入主树）", () => {
     ).toEqual(["false", "false", "true"]);
   });
 });
+
+describe("ContentTypeSwitcher · 全部视图（allview）", () => {
+  const TYPES: AppearanceViewType[] = [
+    "recommended",
+    "allview",
+    "article",
+    "favorites",
+  ];
+  // counts 合计 = 238+0+1123+502+40+0 = 1903
+  const ALL_UNREAD = "1903";
+
+  it("当前视图为 allview：触发条显示「全部视图」与全部未读总数", () => {
+    renderSwitcher(TYPES, { active: "allview" });
+    const trigger = screen.getByTestId("view-switcher-trigger");
+    expect(trigger.textContent).toContain("content_type.allview");
+    expect(trigger.textContent).toContain(ALL_UNREAD);
+  });
+
+  it("面板里 allview 带全部未读总数，点选回调 allview", async () => {
+    const onSelect = vi.fn();
+    renderSwitcher(TYPES, { active: "article", onSelect });
+    const { board } = await openBoard();
+    const item = within(board)
+      .getAllByTestId("view-switcher-board-item")
+      .find((el) => el.getAttribute("data-type") === "allview")!;
+    expect(item).toBeTruthy();
+    expect(item.textContent).toContain(ALL_UNREAD);
+    fireEvent.click(item);
+    expect(onSelect).toHaveBeenCalledWith("allview");
+  });
+
+  it("favoritesActive 时 allview 不高亮（同推荐逻辑）", async () => {
+    renderSwitcher(TYPES, { active: "allview", favoritesActive: true });
+    const trigger = screen.getByTestId("view-switcher-trigger");
+    expect(trigger.textContent).toContain("favorites.title");
+    fireEvent.click(trigger);
+    const board = await screen.findByTestId("view-switcher-board");
+    const allviewItem = within(board)
+      .getAllByTestId("view-switcher-board-item")
+      .find((el) => el.getAttribute("data-type") === "allview")!;
+    expect(allviewItem.getAttribute("aria-pressed")).toBe("false");
+  });
+});

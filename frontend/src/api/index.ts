@@ -1187,7 +1187,13 @@ export async function flushPendingOfflineOps(): Promise<number> {
 export async function getViewCounts(
   contentType?: ListViewType,
 ): Promise<ViewCountsResponse> {
-  const query = contentType ? `?contentType=${encodeURIComponent(contentType)}` : "";
+  // 「推荐」是一级混排视图，不是后端内容类型（后端对未知 contentType 返回 400）；
+  // 这不是内容类型过滤，按不传处理，避免把字面量 recommended 发给接口。
+  const effectiveContentType =
+    contentType && contentType !== "recommended" ? contentType : undefined;
+  const query = effectiveContentType
+    ? `?contentType=${encodeURIComponent(effectiveContentType)}`
+    : "";
   return request<ViewCountsResponse>(`/api/filters/view-counts${query}`);
 }
 
@@ -2215,7 +2221,7 @@ export async function listFilterMatches(
  */
 export async function getViewMatchedFeeds(
   viewId: string,
-  contentType?: ContentType,
+  contentType?: ListViewType,
 ): Promise<ViewMatchedFeedsResponse> {
   const params = new URLSearchParams();
   if (contentType) params.set("contentType", contentType);

@@ -46,7 +46,8 @@
     "nav_label": "内容类型",
     "podcast": "播客",
     "favorites": "收藏",
-    "recommended": "推荐"
+    "recommended": "推荐",
+    "allview": "全部视图"
   },
   "recommended": {
     "empty": "暂无推荐",
@@ -1351,6 +1352,7 @@
     "feed": "订阅源",
     "folder": "文件夹",
     "no_articles": "暂无文章",
+    "no_entries": "暂无内容",
     "no_videos": "暂无视频",
     "no_pictures": "暂无图片",
     "no_notifications": "暂无通知",
@@ -1751,7 +1753,7 @@
   },
   "appearance_view": {
     "title": "按视图设置",
-    "description": "推荐 / 文章 / 图片 / 通知 / 社交 / 视频 / 播客各自独立",
+    "description": "推荐 / 全部 / 文章 / 图片 / 通知 / 社交 / 视频 / 播客 / 收藏各自独立",
     "mark_read_action_hint": "右键菜单始终提供另一个动作。全部视图通用",
     "fetch_readable": "缺全文时自动抓取",
     "expand_long": "长贴自动展开",
@@ -1795,6 +1797,9 @@
     "notification_layout_timeline": "时间轴",
     "notification_layout_cards": "卡片流",
     "notification_layout_hint": "时间轴为原形态（中轴 + 左右交替）；卡片流按日期分组、轻卡片排布",
+    "layout_list": "列表布局",
+    "layout_mixed": "混合布局",
+    "layout": "布局",
     "article_push_direction": "正文推入方向",
     "article_push_direction_hint": "正文面板进场的方向。「向下」= 条目栏与正文合为一列，正文接在列表末尾，点条目后继续往下滚就是正文。「无」= 不做任何转场，选中即瞬时显示。",
     "article_push_direction_right": "从右",
@@ -1871,7 +1876,9 @@
     "view_tab_notification": "通知",
     "view_tab_social": "社交",
     "view_tab_video": "视频",
-    "view_tab_podcast": "播客"
+    "view_tab_podcast": "播客",
+    "view_tab_allview": "全部视图",
+    "view_tab_favorites": "收藏"
   },
   "folder": {
     "create": "新增文件夹",

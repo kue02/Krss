@@ -54,6 +54,10 @@ interface RecommendedPictureCardProps {
   isMobile?: boolean;
   onMarkAboveEntry?: (entryId: string) => void;
   onLongPress?: (entry: Entry, point: { x: number; y: number }) => void;
+  /** 是否显示「感兴趣 / 不感兴趣」反馈按钮；默认显示（推荐流外可整体关闭） */
+  showFeedback?: boolean;
+  /** 所属混排视图：推荐 / 全部视图，各自有独立的「按视图设置 → 已读判定」。默认 recommended。 */
+  view?: "recommended" | "allview";
 }
 
 /**
@@ -78,13 +82,15 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
   isMobile = false,
   onMarkAboveEntry,
   onLongPress,
+  showFeedback = true,
+  view = "recommended",
 }: RecommendedPictureCardProps) {
   const { t } = useTranslation();
   const { getDecision } = useReadDecisionSetting();
-  // 推荐视图选「跟随所属视图」→ 灯箱按图片视图自己的已读判定解析；
-  // 其它档位仍按推荐视图自己的已读判定解析。
+  // 所属混排视图（推荐 / 全部视图）选「跟随所属视图」→ 灯箱按图片视图自己的已读判定解析；
+  // 其它档位仍按该混排视图自己的已读判定解析。
   const lightboxReadDecisionView =
-    getDecision("recommended") === "followEntryView" ? "picture" : "recommended";
+    getDecision(view) === "followEntryView" ? "picture" : view;
   const openLightbox = useLightboxStore((state) => state.open);
   const setDimension = useImageDimensionsStore((state) => state.setDimension);
   const markFailed = useImageDimensionsStore((state) => state.markFailed);
@@ -213,12 +219,14 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
       isUnread={!entry.read}
       isSelected={isSelected}
       onSelectFeedFromEntry={onSelectFeedFromEntry}
+      showFeedback={showFeedback}
       timeLabel={publishedAt}
       rootProps={{
         ...longPress.touchHandlers,
         "data-entry-card": "",
         "data-long-press-root": "",
         "data-testid": "recommend-picture-card",
+        "data-entry-id": entry.id,
         "data-stack-count": stacked ? stackTotal : undefined,
         "data-selected": isSelected ? "true" : undefined,
         onClick: handleSelect,

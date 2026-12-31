@@ -2,12 +2,19 @@ import { fireEvent, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Feed } from "@/types/api";
 
-const readDecisionState = vi.hoisted(() => ({ recommended: "clickOnly" }));
+const readDecisionState = vi.hoisted(() => ({
+  recommended: "clickOnly",
+  allview: "clickOnly",
+}));
 
 vi.mock("@/hooks/useReadDecisionSetting", () => ({
   useReadDecisionSetting: () => ({
     getDecision: (view: string) =>
-      view === "recommended" ? readDecisionState.recommended : "clickOnly",
+      view === "recommended"
+        ? readDecisionState.recommended
+        : view === "allview"
+          ? readDecisionState.allview
+          : "clickOnly",
   }),
 }));
 
@@ -299,6 +306,59 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
         "recommended",
       );
       ownRender.unmount();
+    } finally {
+      useLightboxStore.setState({ open: prevOpen });
+    }
+  });
+
+  it("全部视图使用自己的已读判定：allview=manual 时开灯箱按 allview 解析而非 recommended", () => {
+    const prevOpen = useLightboxStore.getState().open;
+    try {
+      readDecisionState.recommended = "clickOnly";
+      readDecisionState.allview = "manual";
+      const openSpy = vi.fn();
+      useLightboxStore.setState({ open: openSpy });
+      const r1 = render(
+        <RecommendedPictureCard
+          entry={entry}
+          feed={feed}
+          view="allview"
+          onSelect={() => undefined}
+        />,
+      );
+      fireEvent.click(r1.getByTestId("recommend-picture-print"));
+      expect(openSpy).toHaveBeenCalledWith(
+        entry,
+        feed,
+        expect.any(Array),
+        0,
+        undefined,
+        "allview",
+      );
+      r1.unmount();
+
+      readDecisionState.recommended = "manual";
+      readDecisionState.allview = "followEntryView";
+      const openSpy2 = vi.fn();
+      useLightboxStore.setState({ open: openSpy2 });
+      const r2 = render(
+        <RecommendedPictureCard
+          entry={entry}
+          feed={feed}
+          view="allview"
+          onSelect={() => undefined}
+        />,
+      );
+      fireEvent.click(r2.getByTestId("recommend-picture-print"));
+      expect(openSpy2).toHaveBeenCalledWith(
+        entry,
+        feed,
+        expect.any(Array),
+        0,
+        undefined,
+        "picture",
+      );
+      r2.unmount();
     } finally {
       useLightboxStore.setState({ open: prevOpen });
     }
