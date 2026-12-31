@@ -1803,7 +1803,7 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       const header = screen.getByTestId("plugin-bundle-header-starter");
       const headerMeta = header.querySelector('[data-slot="plugin-row-meta"]')!;
       expect(memberMeta.className).toContain(
-        "lg:grid-cols-[minmax(0,168px)_52px_56px_44px]",
+        "lg:grid-cols-[minmax(0,168px)_52px_64px_44px]",
       );
       expect(singleMeta.className).toBe(memberMeta.className);
       expect(headerMeta.className).toBe(memberMeta.className);
@@ -1825,6 +1825,33 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       ).toContain("size-8");
       expect(header.querySelector('[data-slot="plugin-row-name"]')!.className).toContain(
         "text-sm",
+      );
+    });
+
+    it("英文界面的来源徽章列放宽到 96px，避免社区/未审核长徽章压到版本号", async () => {
+      mocks.lang = "en";
+      mocks.fetchPlugins.mockResolvedValue([]);
+      mocks.fetchPluginMarket.mockResolvedValue([
+        {
+          id: "bark",
+          name: "Bark",
+          description: "Push to phone",
+          version: "0.0.2",
+          tier: "community",
+          reviewed: false,
+          platforms: {
+            "darwin-arm64": { url: "https://x", sha256: "a", size: 1 },
+          },
+          installed: false,
+          updateAvailable: false,
+        },
+      ]);
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      const row = await screen.findByTestId("plugin-market-item-bark");
+      const meta = row.querySelector('[data-slot="plugin-row-meta"]')!;
+      expect(meta.className).toContain(
+        "lg:grid-cols-[minmax(0,168px)_52px_96px_44px]",
       );
     });
 

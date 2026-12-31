@@ -601,6 +601,13 @@ function PluginListRow({
   action?: ReactNode;
   error?: ReactNode;
 }) {
+  const { i18n } = useTranslation();
+  // 中文来源徽章最宽「未审核」约 62px，英文 Community / Unreviewed 约 92–94px；
+  // 列宽必须跟着语言放宽，否则长徽章会压到右侧版本号列。其余列保持紧凑成组，不拉散。
+  const isEnglishLocale = (i18n?.language ?? "").toLowerCase().startsWith("en");
+  const metaGridCols = isEnglishLocale
+    ? "lg:grid-cols-[minmax(0,168px)_52px_96px_44px]"
+    : "lg:grid-cols-[minmax(0,168px)_52px_64px_44px]";
   const hasKind = Boolean(kindBadge);
   const mainBody = (
     <>
@@ -608,7 +615,10 @@ function PluginListRow({
       <span className="block min-w-0 flex-1">
         <span
           data-slot="plugin-row-meta"
-          className="flex flex-wrap items-center gap-x-2 gap-y-1 lg:grid lg:grid-cols-[minmax(0,168px)_52px_56px_44px] lg:items-center lg:gap-x-2"
+          className={cn(
+            "flex flex-wrap items-center gap-x-2 gap-y-1 lg:grid lg:items-center lg:gap-x-2",
+            metaGridCols,
+          )}
         >
           <span
             data-slot="plugin-row-name"
