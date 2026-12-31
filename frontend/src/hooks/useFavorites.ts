@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import {
   useInfiniteQuery,
   useMutation,
@@ -6,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import {
   getFavorite,
+  getFavoriteAI,
   getFavoriteContent,
   getFavoriteCount,
   getFavoriteStatus,
@@ -18,14 +20,17 @@ import {
   loadMoreFavoriteScope,
   removeFavorite,
   saveSiteCredential,
+  summarizeFavorite,
   syncFavoriteAccount,
   syncFavorites,
+  translateFavorite,
   updateFavoriteKind,
 } from "@/api";
 import i18n from "@/i18n";
 import { showToast } from "@/stores/toast-store";
 import { favoriteScopePollingInterval } from "@/components/favorites/favorite-scope-progress";
 import type {
+  FavoriteAIState,
   FavoriteKind,
   FavoriteSource,
   FavoriteSyncResult,
@@ -297,4 +302,95 @@ export function useDeleteFavoritePublicAccount() {
       void queryClient.invalidateQueries({ queryKey: ["favorites"] });
     },
   });
+}
+
+/** 收藏详情 AI：读取已有缓存，提供手动翻译 / 总结；成功后回填同一缓存。 */
+export function useFavoriteAI(id: string | null) {
+  const queryClient = useQueryClient();
+  const aiQuery = useQuery({
+    queryKey: ["favorites", "ai", id],
+    queryFn: () => getFavoriteAI(id!),
+    enabled: id !== null,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+  const translateMutation = useMutation<FavoriteAIState, Error, boolean>({
+    mutationFn: (force) => translateFavorite(id!, force),
+    onSuccess: (data) => {
+      queryClient.setQueryData<FavoriteAIState>(["favorites", "ai", id], (prev) => ({
+        ...prev,
+        ...data,
+      }));
+    },
+  });
+
+  const summarizeMutation = useMutation<{ summary: string }, Error, boolean>({
+    mutationFn: (force) => summarizeFavorite(id!, force),
+    onSuccess: (data) => {
+      queryClient.setQueryData<FavoriteAIState>(["favorites", "ai", id], (prev) => ({
+        ...prev,
+        summary: data.summary,
+      }));
+    },
+  });
+
+  return {
+    ai: aiQuery.data,
+    isTranslating: translateMutation.isPending,
+    isSummarizing: summarizeMutation.isPending,
+    translateError:
+      translateMutation.error instanceof Error
+        ? translateMutation.error.message
+        : null,
+    summaryError:
+      summarizeMutation.error instanceof Error
+        ? summarizeMutation.error.message
+        : null,
+    translate: translateMutation.mutate,
+    summarize: summarizeMutation.mutate,
+  };
+}
+
+/** 列表自动翻译：在途集合做并发上限控制，避免首屏一次性打满 AI 请求。 */
+const favoriteAiInFlight = new Set<string>();
+const MAX_FAVORITE_AI_CONCURRENCY = 3;
+
+/**
+ * 列表条目自动翻译：先读 `/ai` 缓存；缓存没有译文标题 / 摘要且开关开启时，
+ * 串行受并发上限地触发一次翻译，成功后回填缓存。失败静默回退原文。
+ */
+export function useFavoriteItemAI(id: string, enabled: boolean): FavoriteAIState | undefined {
+  const queryClient = useQueryClient();
+  const aiQuery = useQuery({
+    queryKey: ["favorites", "ai", id],
+    queryFn: () => getFavoriteAI(id),
+    enabled: enabled && Boolean(id),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+  const translateMutation = useMutation<FavoriteAIState, Error, boolean>({
+    mutationFn: () => translateFavorite(id, false),
+    onSuccess: (data) => {
+      queryClient.setQueryData<FavoriteAIState>(["favorites", "ai", id], (prev) => ({
+        ...prev,
+        ...data,
+      }));
+    },
+  });
+
+  useEffect(() => {
+    if (!enabled || !id || !aiQuery.isSuccess) return;
+    const ai = aiQuery.data;
+    if (ai?.translatedTitle || ai?.translatedSummary) return;
+    if (favoriteAiInFlight.has(id)) return;
+    if (favoriteAiInFlight.size >= MAX_FAVORITE_AI_CONCURRENCY) return;
+    favoriteAiInFlight.add(id);
+    translateMutation.mutate(false, {
+      onSettled: () => favoriteAiInFlight.delete(id),
+    });
+  }, [enabled, id, aiQuery.isSuccess, aiQuery.data, translateMutation]);
+
+  return aiQuery.data;
 }
