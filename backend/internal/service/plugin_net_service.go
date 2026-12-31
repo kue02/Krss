@@ -45,8 +45,9 @@ const (
 	// pluginNetRatePerMinute / pluginNetBurst 普通插件单插件限速（令牌桶）：每分钟 60 次、突发 20 次。
 	pluginNetRatePerMinute = 60
 	pluginNetBurst         = 20
-	// pluginNetRelaxedRatePerMinute / pluginNetRelaxedBurst 已授予 sync.source（订阅源）权限的插件
-	// 放宽到每分钟 600 次、突发 120：它要轮询多个订阅源，普通评论插件那档会误伤正常刷新（§2.5 限速分支）。
+	// pluginNetRelaxedRatePerMinute / pluginNetRelaxedBurst 已授予 sync.source（订阅源）或
+	// favorites.sync（收藏来源）权限的插件放宽到每分钟 600 次、突发 120：它们要批量拉取订阅 / 收藏
+	// （例如一页 100 个 GitHub 仓库逐个补最新 release），普通评论插件那档（60/20）会在 30s 首页预算内误伤（§2.5 限速分支）。
 	pluginNetRelaxedRatePerMinute = 600
 	pluginNetRelaxedBurst         = 120
 	// pluginNetCooldown 撞到限速后的冷却窗口：窗口内该插件的代抓一律拒。
@@ -442,7 +443,8 @@ func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req Plugi
 	}
 	// 限速与冷却（K0 · F2）：sync.source 已授权的插件放宽额度，其余走普通档。
 	ratePerMinute, burst := s.ratePerMinute, s.burst
-	if s.permissionProbe != nil && s.permissionProbe(ctx, pluginID, permSyncSource) {
+	if s.permissionProbe != nil && (s.permissionProbe(ctx, pluginID, permSyncSource) ||
+		s.permissionProbe(ctx, pluginID, plugin.PermissionFavoritesSync)) {
 		ratePerMinute, burst = pluginNetRelaxedRatePerMinute, pluginNetRelaxedBurst
 	}
 	if retryAfter, allowed := s.limiterFor(pluginID).allow(start, ratePerMinute, burst, s.cooldown); !allowed {

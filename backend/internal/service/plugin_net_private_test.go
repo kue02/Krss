@@ -219,15 +219,15 @@ func TestPluginNet_RateLimitBranch(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	newSvc := func(granted bool) *service.PluginNetService {
+	newSvc := func(granted string) *service.PluginNetService {
 		r := newNetRegistryWithHosts(t, "probe", []string{plugin.PermissionNetwork}, true, []string{"127.0.0.1"})
 		return service.NewPluginNetService(r,
 			service.WithPluginNetAllowPrivate(true),
-			service.WithPluginNetPermissionProbe(func(context.Context, string, string) bool { return granted }))
+			service.WithPluginNetPermissionProbe(func(_ context.Context, _ string, perm string) bool { return perm == granted }))
 	}
 
-	// 放宽档：25 连发全部成功。
-	relaxed := newSvc(true)
+	// 放宽档（sync.source）：25 连发全部成功。
+	relaxed := newSvc(plugin.PermissionSyncSource)
 	relaxedOK := 0
 	for i := 0; i < 25; i++ {
 		if _, err := relaxed.Fetch(context.Background(), "probe", service.PluginNetRequest{URL: srv.URL + "/x"}); err == nil {
@@ -236,8 +236,18 @@ func TestPluginNet_RateLimitBranch(t *testing.T) {
 	}
 	require.Equal(t, 25, relaxedOK)
 
+	// 放宽档（favorites.sync）：收藏来源插件批量补全时同样放宽，25 连发全部成功。
+	favorites := newSvc(plugin.PermissionFavoritesSync)
+	favoritesOK := 0
+	for i := 0; i < 25; i++ {
+		if _, err := favorites.Fetch(context.Background(), "probe", service.PluginNetRequest{URL: srv.URL + "/x"}); err == nil {
+			favoritesOK++
+		}
+	}
+	require.Equal(t, 25, favoritesOK)
+
 	// 普通档：突发 20，第 21 次起被限速。
-	normal := newSvc(false)
+	normal := newSvc("")
 	normalOK := 0
 	for i := 0; i < 25; i++ {
 		if _, err := normal.Fetch(context.Background(), "probe", service.PluginNetRequest{URL: srv.URL + "/x"}); err == nil {
