@@ -293,8 +293,46 @@ func (s *aiService) sceneSettingValue(ctx context.Context, key string) string {
 	return strings.TrimSpace(st.Value)
 }
 
+// resolveFullSourceContent 用 entryID 回库取完整源正文，避免前端列表预览截断后的
+// 正文（如 2000 字符）被直接送进摘要 / 翻译（issue #32）。
+//
+// 规则：
+//   - entryRepo 未配置、entryID 非法或查询失败 → 原样返回 reqContent；
+//   - 阅读模式且 readable_content 非空 → 用 readable_content；否则用 entry.content；
+//     库源都为空 → 原样返回 reqContent；
+//   - reqContent 为空 → 用库里的源正文；
+//   - reqContent 是库源的前缀（含全等，覆盖列表截断预览）→ 用库源全文；
+//   - 否则原样返回 reqContent（自动翻译流程传入的是译文 HTML，不是原文前缀，必须保留）。
+func (s *aiService) resolveFullSourceContent(ctx context.Context, entryID int64, isReadability bool, reqContent string) string {
+	if s.entryRepo == nil || entryID <= 0 {
+		return reqContent
+	}
+	entry, err := s.entryRepo.GetByID(ctx, entryID)
+	if err != nil {
+		logger.Warn("ai resolve full content failed, fallback to request content", "module", "service", "action", "fetch", "resource", "ai", "result", "degraded", "entry_id", entryID, "error", err)
+		return reqContent
+	}
+	dbSrc := ""
+	if isReadability && entry.ReadableContent != nil && strings.TrimSpace(*entry.ReadableContent) != "" {
+		dbSrc = *entry.ReadableContent
+	} else if entry.Content != nil && strings.TrimSpace(*entry.Content) != "" {
+		dbSrc = *entry.Content
+	}
+	if dbSrc == "" {
+		return reqContent
+	}
+	if reqContent == "" {
+		return dbSrc
+	}
+	if dbSrc == reqContent || strings.HasPrefix(dbSrc, reqContent) {
+		return dbSrc
+	}
+	return reqContent
+}
+
 func (s *aiService) Summarize(ctx context.Context, entryID int64, content, title string, isReadability bool) (<-chan string, <-chan error, error) {
 	language := s.GetSummaryLanguage(ctx)
+	content = s.resolveFullSourceContent(ctx, entryID, isReadability, content)
 	// 摘要场景选了「只用免费」或「只用本地规则」时不走模型调用；返回错误让 handler
 	// 按既有兜底路径调用 SummarizeLocal（它会按模式决定要不要先走免费翻译）。
 	if mode := s.summarySceneMode(ctx); mode != "" {
@@ -473,6 +511,7 @@ func (s *aiService) summarizeViaProvider(ctx context.Context, entryID int64, tit
 
 func (s *aiService) SummarizeLocal(ctx context.Context, entryID int64, content, title string, isReadability bool) (string, error) {
 	language := s.GetSummaryLanguage(ctx)
+	content = s.resolveFullSourceContent(ctx, entryID, isReadability, content)
 	// 选中 summary Provider 时先走插件生成；未选中 / 失败回落本地规则摘要（零回归）。
 	if summary, ok := s.summarizeViaProvider(ctx, entryID, title, content, language); ok {
 		if err := s.SaveSummary(ctx, entryID, isReadability, summary); err != nil {
@@ -2313,6 +2352,7 @@ func (s *aiService) SaveTranslation(ctx context.Context, entryID int64, isReadab
 // TranslateBlocks parses HTML into blocks and translates them in parallel.
 // Returns block info, a channel of results, an error channel, and any initial error.
 func (s *aiService) TranslateBlocks(ctx context.Context, entryID int64, content, title string, isReadability bool) ([]TranslateBlockInfo, <-chan TranslateBlockResult, <-chan error, error) {
+	content = s.resolveFullSourceContent(ctx, entryID, isReadability, content)
 	// Parse HTML into blocks
 	blocks, err := ai.ParseHTMLBlocks(content)
 	if err != nil {
