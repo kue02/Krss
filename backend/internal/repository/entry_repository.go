@@ -1807,29 +1807,24 @@ func (r *entryRepository) feedbackSampleRows(ctx context.Context, positive bool,
 	return out, rows.Err()
 }
 
-// feedbackDwellThreshold 计算长停留正例的阈值（ms）。
+// feedbackDwellThreshold 计算长停留正例的阈值（ms）：最近秩法直接 SQL 取 P75，
+// 样本 <20 退回 30s；避免把全表 dwell 行读进内存（每次信号门槛检查都会调用）。
 func (r *entryRepository) feedbackDwellThreshold(ctx context.Context) (int64, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT dwell_ms FROM entry_signals WHERE dwell_ms >= ? ORDER BY dwell_ms ASC`, feedbackDwellMinMs)
-	if err != nil {
-		return 0, fmt.Errorf("feedback dwell stats: %w", err)
+	var n int
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM entry_signals WHERE dwell_ms >= ?`, feedbackDwellMinMs).Scan(&n); err != nil {
+		return 0, fmt.Errorf("feedback dwell count: %w", err)
 	}
-	defer rows.Close()
-	values := make([]int64, 0, 64)
-	for rows.Next() {
-		var v int64
-		if err := rows.Scan(&v); err != nil {
-			return 0, err
-		}
-		values = append(values, v)
-	}
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-	n := len(values)
 	if n < feedbackDwellP75MinSamples {
 		return feedbackDwellFallbackMs, nil
 	}
-	threshold := values[int(float64(n-1)*0.75)]
+	offset := int(float64(n-1) * 0.75)
+	var threshold int64
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT dwell_ms FROM entry_signals WHERE dwell_ms >= ? ORDER BY dwell_ms ASC LIMIT 1 OFFSET ?`,
+		feedbackDwellMinMs, offset,
+	).Scan(&threshold); err != nil {
+		return 0, fmt.Errorf("feedback dwell p75: %w", err)
+	}
 	if threshold < feedbackDwellMinMs {
 		threshold = feedbackDwellMinMs
 	}
@@ -1885,6 +1880,7 @@ func (r *entryRepository) feedbackImplicitNegativeRows(ctx context.Context, dwel
 		  WHERE es.shown_count >= 2
 		    AND COALESCE(e.open_count, 0) = 0
 		    AND e.opened_at IS NULL
+		    AND COALESCE(e.read, 0) = 0
 		    AND es.dwell_ms < ?
 		    AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1)
 		    AND NOT (e.muted = 1 OR e.folded = 1 OR e.not_interested = 1)
@@ -2009,24 +2005,33 @@ func (r *entryRepository) ListRecentFeedbackSamples(ctx context.Context, positiv
 
 // LatestFeedbackSignalAt 最近一条反馈信号（星标/读完/感兴趣/静音/折叠/不感兴趣/长停留/多次曝光未打开）的更新时间；无信号返回 nil。
 func (r *entryRepository) LatestFeedbackSignalAt(ctx context.Context) (*time.Time, error) {
+	threshold, err := r.feedbackDwellThreshold(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var raw sql.NullString
 	// 统一归一为固定毫秒宽度的 UTC 文本再取 MAX，避免 RFC3339Nano 小数位长短不一时字典序误判。
-	err := r.db.QueryRowContext(ctx,
+	// 隐式分支与 ListRecentFeedbackSamples 使用同一阈值与排除条件，避免样本没变也触发重学。
+	err = r.db.QueryRowContext(ctx,
 		`SELECT MAX(ts) FROM (
 		   SELECT strftime('%Y-%m-%dT%H:%M:%fZ', COALESCE(updated_at, created_at)) AS ts FROM entries
 		    WHERE starred = 1 OR read_completed = 1 OR interested = 1 OR muted = 1 OR folded = 1 OR not_interested = 1
 		   UNION ALL
-		   SELECT strftime('%Y-%m-%dT%H:%M:%fZ', last_dwell_at) AS ts FROM entry_signals
-		    WHERE last_dwell_at IS NOT NULL AND dwell_ms >= ?
+		   SELECT strftime('%Y-%m-%dT%H:%M:%fZ', es.last_dwell_at) AS ts FROM entry_signals es
+		   INNER JOIN entries e ON e.id = es.entry_id
+		    WHERE es.last_dwell_at IS NOT NULL AND es.dwell_ms >= ?
+		      AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1)
+		      AND NOT (e.muted = 1 OR e.folded = 1 OR e.not_interested = 1)
 		   UNION ALL
 		   SELECT strftime('%Y-%m-%dT%H:%M:%fZ', es.last_shown_at) AS ts FROM entry_signals es
 		   INNER JOIN entries e ON e.id = es.entry_id
 		    WHERE es.shown_count >= 2 AND es.last_shown_at IS NOT NULL
-		      AND COALESCE(e.open_count, 0) = 0 AND e.opened_at IS NULL
+		      AND COALESCE(e.open_count, 0) = 0 AND e.opened_at IS NULL AND COALESCE(e.read, 0) = 0
+		      AND es.dwell_ms < ?
 		      AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1)
 		      AND NOT (e.muted = 1 OR e.folded = 1 OR e.not_interested = 1)
 		 )`,
-		feedbackDwellMinMs,
+		threshold, threshold,
 	).Scan(&raw)
 	if err != nil {
 		return nil, err

@@ -501,6 +501,12 @@ func TestEntryRepository_ListRecentFeedbackSamples_ImplicitSignalsAndTags(t *tes
 	_, err = db.ExecContext(ctx, `UPDATE entries SET muted = 1 WHERE id = ?`, muted.ID)
 	require.NoError(t, err)
 
+	markedRead := newFeedbackEntry(t, entryRepo, feedID, "手动标已读但没点开", "https://example.com/s8")
+	require.NoError(t, recRepo.RecordImpressions(ctx, []int64{markedRead.ID}, now))
+	require.NoError(t, recRepo.RecordImpressions(ctx, []int64{markedRead.ID}, now))
+	_, err = db.ExecContext(ctx, `UPDATE entries SET read = 1 WHERE id = ?`, markedRead.ID)
+	require.NoError(t, err)
+
 	samples, err := entryRepo.ListRecentFeedbackSamples(ctx, 20, 20)
 	require.NoError(t, err)
 	positives := map[int64]repository.FeedbackSample{}
@@ -525,6 +531,7 @@ func TestEntryRepository_ListRecentFeedbackSamples_ImplicitSignalsAndTags(t *tes
 	require.Equal(t, repository.FeedbackKindShownUnopened, negatives[ignored.ID].Kind)
 	require.Equal(t, 2, negatives[ignored.ID].ShownCount)
 	require.NotContains(t, negatives, openedRepeat.ID, "打开过的条目不算曝光未点")
+	require.NotContains(t, negatives, markedRead.ID, "手动标已读的条目不算曝光未点")
 	require.NotContains(t, negatives, shortDwell.ID)
 }
 
@@ -562,6 +569,12 @@ func TestEntryRepository_LatestFeedbackSignalAt_IncludesImplicitSignals(t *testi
 	require.NoError(t, err)
 	require.Nil(t, latest)
 
+	shortDwell := newFeedbackEntry(t, entryRepo, feedID, "短停留", "https://example.com/latest-short")
+	require.NoError(t, recRepo.AddDwell(ctx, shortDwell.ID, 2999, time.Now().Add(-time.Minute).UTC()))
+	latest, err = entryRepo.LatestFeedbackSignalAt(ctx)
+	require.NoError(t, err)
+	require.Nil(t, latest, "不足 3s 的停留不构成新信号")
+
 	dwellEntry := newFeedbackEntry(t, entryRepo, feedID, "长停留", "https://example.com/latest-dwell")
 	dwellAt := time.Now().Add(2 * time.Second).Truncate(time.Millisecond).UTC()
 	require.NoError(t, recRepo.AddDwell(ctx, dwellEntry.ID, 45000, dwellAt))
@@ -573,9 +586,49 @@ func TestEntryRepository_LatestFeedbackSignalAt_IncludesImplicitSignals(t *testi
 	shownEntry := newFeedbackEntry(t, entryRepo, feedID, "重复曝光", "https://example.com/latest-shown")
 	shownAt := dwellAt.Add(2 * time.Second).Truncate(time.Millisecond)
 	require.NoError(t, recRepo.RecordImpressions(ctx, []int64{shownEntry.ID}, shownAt))
+	latest, err = entryRepo.LatestFeedbackSignalAt(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, latest)
+	require.True(t, latest.Equal(dwellAt), "仅 1 次曝光不构成新信号")
+
 	require.NoError(t, recRepo.RecordImpressions(ctx, []int64{shownEntry.ID}, shownAt))
 	latest, err = entryRepo.LatestFeedbackSignalAt(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, latest)
 	require.True(t, latest.Equal(shownAt), "latest=%v want=%v", latest, shownAt)
+
+	// 单条新信号时间以最近一次为准；显式反馈即使没有隐式信号也进入结果（毫秒级归一）。
+	explicitAt := shownAt.Add(3 * time.Second)
+	_, err = db.ExecContext(ctx, `UPDATE entries SET updated_at = ? WHERE id = ?`, explicitAt.Format(time.RFC3339Nano), dwellEntry.ID)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE entries SET starred = 1 WHERE id = ?`, dwellEntry.ID)
+	require.NoError(t, err)
+	latest, err = entryRepo.LatestFeedbackSignalAt(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, latest)
+	require.True(t, latest.Equal(explicitAt.Truncate(time.Millisecond)), "latest=%v want=%v", latest, explicitAt)
+}
+
+// TestEntryRepository_ListRecentFeedbackSamples_FallbackThreshold 不足 20 条有效停留样本退回 30s 阈值。
+func TestEntryRepository_ListRecentFeedbackSamples_FallbackThreshold(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	entryRepo := repository.NewEntryRepository(db)
+	recRepo := repository.NewRecommendationRepository(db)
+	ctx := context.Background()
+	now := time.Now()
+	feedID := testutil.SeedFeed(t, db, model.Feed{Title: "F", URL: "u"})
+	// 19 条：首条 40s 超过 30s，其余 3s..20s 都不足 30s。
+	for i := 0; i < 19; i++ {
+		entry := newFeedbackEntry(t, entryRepo, feedID, "文章", "https://example.com/fb-"+time.Duration(i).String())
+		dwell := int64(3000 + i*1000)
+		if i == 0 {
+			dwell = 40000
+		}
+		require.NoError(t, recRepo.AddDwell(ctx, entry.ID, dwell, now))
+	}
+	samples, err := entryRepo.ListRecentFeedbackSamples(ctx, 20, 0)
+	require.NoError(t, err)
+	require.Len(t, samples, 1)
+	require.Equal(t, repository.FeedbackKindLongDwell, samples[0].Kind)
+	require.Equal(t, int64(40000), samples[0].DwellMs)
 }

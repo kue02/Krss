@@ -88,7 +88,9 @@ func (r *recommendationRepository) AddDwell(ctx context.Context, entryID int64, 
 		 SELECT id, 0, NULL, ?, ? FROM entries WHERE id = ?
 		 ON CONFLICT(entry_id) DO UPDATE SET
 		   dwell_ms = dwell_ms + excluded.dwell_ms,
-		   last_dwell_at = excluded.last_dwell_at`,
+		   last_dwell_at = CASE
+		     WHEN last_dwell_at IS NULL OR julianday(excluded.last_dwell_at) > julianday(last_dwell_at)
+		     THEN excluded.last_dwell_at ELSE last_dwell_at END`,
 		dwellMs, formatTime(at), entryID,
 	)
 	if err != nil {
