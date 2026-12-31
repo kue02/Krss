@@ -64,7 +64,7 @@ func (s *pluginService) FavoritePull(ctx context.Context, sourceKey, cursor stri
 	if _, _, err := s.hostPermission(ctx, pluginID, plugin.PermissionFavoritesSync); err != nil {
 		return plugin.FavoriteList{}, err
 	}
-	list, err := provider.PullFavorites(ctx, desc.ID, cursor)
+	list, err := provider.PullFavorites(ctx, plugin.FavoritePullRequest{SourceID: desc.ID, Cursor: cursor})
 	if err != nil {
 		return plugin.FavoriteList{}, err
 	}

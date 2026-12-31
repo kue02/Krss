@@ -40,9 +40,9 @@ type extProbePlugin struct {
 }
 
 func (p *extProbePlugin) FavoriteSources() []plugin.FavoriteSourceDescriptor { return p.favorites }
-func (p *extProbePlugin) PullFavorites(_ context.Context, sourceID, _ string) (plugin.FavoriteList, error) {
+func (p *extProbePlugin) PullFavorites(_ context.Context, req plugin.FavoritePullRequest) (plugin.FavoriteList, error) {
 	p.pullCalls++
-	p.lastPullSourceID = sourceID
+	p.lastPullSourceID = req.SourceID
 	return plugin.FavoriteList{
 		Items: []plugin.FavoriteItem{{ID: "fav-1", Title: "标题", URL: "https://example.com/1"}},
 		Done:  true,
