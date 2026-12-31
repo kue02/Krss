@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -29,6 +30,8 @@ type favoriteItemResponse struct {
 	KindSource   string  `json:"kindSource"`
 	PublishedAt  *string `json:"publishedAt,omitempty"`
 	SavedAt      string  `json:"savedAt"`
+	// Stats 插件来源附带的条目统计元数据（语言/星标/协议/更新时间/最新版本等）。
+	Stats json.RawMessage `json:"stats,omitempty"`
 }
 
 func favoriteToResponse(item model.Favorite) favoriteItemResponse {
@@ -50,6 +53,9 @@ func favoriteToResponse(item model.Favorite) favoriteItemResponse {
 	if item.PublishedAt != nil && !item.PublishedAt.IsZero() {
 		published := item.PublishedAt.UTC().Format(time.RFC3339)
 		resp.PublishedAt = &published
+	}
+	if raw := strings.TrimSpace(item.Stats); raw != "" && json.Valid([]byte(raw)) {
+		resp.Stats = json.RawMessage(raw)
 	}
 	return resp
 }

@@ -297,3 +297,17 @@ func TestFavoriteHandler_AI(t *testing.T) {
 		require.Equal(t, http.StatusBadGateway, rec.Code)
 	})
 }
+
+func TestFavoriteToResponse_IncludesStatsAndDropsInvalidJSON(t *testing.T) {
+	item := model.Favorite{
+		ID:     1,
+		Source: "githubstars.stars",
+		Title:  "longbridge/gpui-kit",
+		Stats:  `{"language":"Rust","hasStars":true,"stars":42,"license":"MIT","latestRelease":"v1.2.3"}`,
+	}
+	resp := favoriteToResponse(item)
+	require.JSONEq(t, item.Stats, string(resp.Stats))
+
+	item.Stats = "{not-json"
+	require.Nil(t, favoriteToResponse(item).Stats)
+}
