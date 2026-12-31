@@ -81,6 +81,7 @@ var permissionTable = []permissionEntry{
 	{PermissionClassifyTag, PermissionText{Zh: "作为条目分类通道（接收条目并返回标签 / 分类）", En: "Act as a classifier (receive an entry and return tags)"}},
 	{PermissionASRTranscribe, PermissionText{Zh: "作为音频转写通道（接收音频地址并返回转写文本）", En: "Act as an ASR channel (receive an audio URL and return a transcript)"}},
 	{PermissionNotifySend, PermissionText{Zh: "作为通知推送通道（接收通知内容并发出）", En: "Act as a notify channel (receive a message and deliver it)"}},
+	{PermissionEmbeddingGenerate, PermissionText{Zh: "作为文本向量化通道（接收文本并返回 embedding 向量）", En: "Act as an embedding channel (receive texts and return embedding vectors)"}},
 	{PermissionFavoritesSync, PermissionText{Zh: "提供收藏来源并拉取收藏（只读）", En: "Provide a favorite source and pull favorites (read-only)"}},
 	{PermissionFavoritesWrite, PermissionText{Zh: "取消其收藏来源的收藏", En: "Unfavorite items from its favorite source"}},
 	{PermissionMCPTool, PermissionText{Zh: "提供 MCP 工具（声明工具并响应调用）", En: "Provide MCP tools (declare tools and respond to calls)"}},

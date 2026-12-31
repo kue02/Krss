@@ -184,10 +184,36 @@ func main() {
 	// §2.6 周期任务调度器：按插件自报 TaskSchedule 自动提交后台任务。
 	taskScheduler := service.NewPluginTaskScheduler(pluginRegistry, taskManager, pluginTaskRepo)
 	providerService := service.NewProviderService(pluginRegistry, settingsRepo)
+	// 语义检索（issue #23）：sqlite-vec 向量索引 + embedding 后台 worker + 语义搜索 / 找相似。
+	// 出网客户端复用 aiService 的代理口径；未在 AI 设置里选 embedding 模型时回退选中的 embedding 插件 Provider。
+	embeddingRepo := repository.NewEmbeddingRepository(dbConn)
+	var embeddingHTTPClientFor func(ctx context.Context, baseURL string) *http.Client
+	if provider, ok := aiService.(interface {
+		EmbeddingHTTPClient(context.Context, string) *http.Client
+	}); ok {
+		embeddingHTTPClientFor = provider.EmbeddingHTTPClient
+	}
+	embeddingService := service.NewEmbeddingService(service.EmbeddingServiceDeps{
+		Repo:          embeddingRepo,
+		Entries:       entryRepo,
+		Settings:      settingsRepo,
+		HTTPClientFor: embeddingHTTPClientFor,
+	})
+	// 条目正文 / 摘要变化后重算向量（readability_service / ai_service 里的钩子）。
+	service.SetEntryEmbeddingReindexer(func(_ context.Context, entryID int64) {
+		embeddingService.EnqueueEntryIDs([]int64{entryID})
+	})
 	feedService := service.NewFeedService(feedRepo, folderRepo, entryRepo, iconService, settingsService, clientFactory, anubisSolver, filterService, mcpService).
 		WithQualityAutoScorer(qualityAutoScorer).
 		WithReadingDecisionScorer(decisionScorer).
 		WithPipeline(pipelineRunner)
+	// 语义检索（issue #23）：入库路径投递向量化队列。用可选能力断言接线，
+	// 避免把 setter 塞进 FeedService / RefreshService 接口（测试 stub / mock 不用跟着改）。
+	if setter, ok := feedService.(interface {
+		WithEmbeddingEnqueuer(service.EntryEmbeddingEnqueuer) service.FeedService
+	}); ok {
+		feedService = setter.WithEmbeddingEnqueuer(embeddingService)
+	}
 	// 条目列表要能按「保存筛选视图」（filters.kind = view）筛，所以 entryService 也拿到 filterRepo；
 	// 55-21：条目详情读取走插件阅读期处理（注册表没接上 = 老行为，原样返回）。
 	// 推荐视图 v1：候选过滤 + 打分 + 多样性 rerank + 理由生成。
@@ -215,6 +241,11 @@ func main() {
 		WithQualityAutoScorer(qualityAutoScorer).
 		// 阅读判定层 v1：入库后异步阅读判定。
 		WithReadingDecisionScorer(decisionScorer)
+	if setter, ok := refreshService.(interface {
+		WithEmbeddingEnqueuer(service.EntryEmbeddingEnqueuer) service.RefreshService
+	}); ok {
+		refreshService = setter.WithEmbeddingEnqueuer(embeddingService)
+	}
 	opmlService := service.NewOPMLService(folderService, feedService, refreshService, iconService, folderRepo, feedRepo)
 
 	// 代理媒体磁盘缓存（50-2）：图片/音视频取过一次就落盘，第二次起不再出网。
@@ -226,7 +257,8 @@ func main() {
 	folderHandler := handler.NewFolderHandler(folderService, proxySourceService)
 	feedHandler := handler.NewFeedHandler(feedService, refreshService, proxySourceService)
 	entryHandler := handler.NewEntryHandler(entryService, readabilityService, qualityAutoScorer).
-		WithRecommend(recommendService)
+		WithRecommend(recommendService).
+		WithEmbedding(embeddingService)
 	importTaskService := service.NewImportTaskService()
 	opmlHandler := handler.NewOPMLHandler(opmlService, importTaskService)
 	iconHandler := handler.NewIconHandler(iconService)
@@ -237,7 +269,7 @@ func main() {
 	proxySourceHandler := handler.NewProxySourceHandler(proxySourceService)
 	proxyRuleService := service.NewProxyRuleService(proxyRuleRepo)
 	proxyRuleHandler := handler.NewProxyRuleHandler(proxyRuleService)
-	aiHandler := handler.NewAIHandler(aiService)
+	aiHandler := handler.NewAIHandler(aiService).WithEmbedding(embeddingService)
 	aiQualityHandler := handler.NewAIQualityHandler(aiService, aiQualityRepo, entryRepo)
 	// 推荐视图 v1 · P：行为偏好归纳器（rescore 入队前 best-effort 调一次）。
 	profileLearner := service.NewProfileLearner(settingsService, entryRepo, aiService)
@@ -249,6 +281,12 @@ func main() {
 	filterHandler := handler.NewFilterHandler(filterService)
 	mcpOutboundService := service.NewMCPOutboundService(settingsRepo, entryService, feedRepo, folderRepo).
 		WithWriteDependencies(feedService, refreshService, filterService, aiService)
+	// 语义检索（issue #23）：search_semantic 工具依赖；同样用可选能力断言接线，不扩 MCPOutboundService 接口。
+	if withEmbedding, ok := mcpOutboundService.(interface {
+		WithEmbedding(service.EmbeddingService) service.MCPOutboundService
+	}); ok {
+		mcpOutboundService = withEmbedding.WithEmbedding(embeddingService)
+	}
 	mcpHandler := handler.NewMCPHandler(mcpService, mcpOutboundService)
 	mcpEndpointHandler := handler.NewMCPEndpointHandler(mcpOutboundService)
 
@@ -318,6 +356,7 @@ func main() {
 			Feeds:     feedRepo,
 			Filters:   filterRepo,
 			Recommend: recommendService,
+			Embedding: embeddingService,
 		}),
 		// 通用宿主写 API（/api/plugins/:id/host/*）：条目状态 / 订阅 / 文件夹 / 规则，复用现成业务服务。
 		service.WithPluginHostWrite(service.PluginHostWriteDeps{
@@ -357,6 +396,7 @@ func main() {
 		Entries:   entryRepo,
 		Refresh:   refreshService,
 		Icons:     iconService,
+		Embedding: embeddingService,
 	})
 	// builder 原地改的是同一个 *entryService / *refreshService 实例（entryHandler 等早先已持有同一接口），
 	// 这里不需要重新赋值（赋值反被 staticcheck 判为无效）。
@@ -479,6 +519,8 @@ func main() {
 	// 每轮定时刷新 tick 之后触发一轮同步源同步（与全局刷新同一间隔）。
 	sched.SetSyncSource(syncSourceService)
 	sched.Start()
+	// 语义检索后台 worker（入库队列消费 + pending 兜底扫描）：随进程启停。
+	embeddingService.Start(context.Background())
 
 	// Handle graceful shutdown
 	go func() {
@@ -492,6 +534,7 @@ func main() {
 		defer cancel()
 
 		sched.Stop()
+		embeddingService.Stop()
 		eventBus.Close()
 		readabilityService.Close()
 		proxyService.Close()

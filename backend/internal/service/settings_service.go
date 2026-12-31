@@ -80,6 +80,17 @@ type AISettings struct {
 	SceneRecommendProfile string `json:"sceneRecommendProfile"`
 	// SceneRecommendJudge 推荐 · 阅读判定场景。只能选 TypeSafe（jev）；空 = 不判定（不跟随当前使用）。
 	SceneRecommendJudge string `json:"sceneRecommendJudge"`
+	// SceneEmbedding 语义检索 · 向量化场景（issue #23）。只接受 openai / compatible 提供商；
+	// 空 = 不启用语义检索（不跟随当前使用）。
+	SceneEmbedding string `json:"sceneEmbedding"`
+	// 语义检索（embedding）参数：范围天数（0=不限）/ 总量上限 / 批量 / 文本截断（rune）/ 前缀 / 相似度阈值（0=不过滤）。
+	EmbeddingScopeDays     int     `json:"embeddingScopeDays"`
+	EmbeddingMaxEntries    int     `json:"embeddingMaxEntries"`
+	EmbeddingBatchSize     int     `json:"embeddingBatchSize"`
+	EmbeddingTextChars     int     `json:"embeddingTextChars"`
+	EmbeddingQueryPrefix   string  `json:"embeddingQueryPrefix"`
+	EmbeddingDocPrefix     string  `json:"embeddingDocPrefix"`
+	EmbeddingMinSimilarity float64 `json:"embeddingMinSimilarity"`
 	// QualityRescoreOnFullText 获取全文后是否重新打质量分（issue #12 阶段三）：默认 true。
 	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
@@ -215,6 +226,15 @@ const (
 	// 推荐视图两个独立场景：画像生成走普通聊天补全（禁 typesafe），阅读判定只接受 TypeSafe（空 = 不判定）。
 	keyAISceneRecommendProfile = "ai.scene_recommend_profile"
 	keyAISceneRecommendJudge   = "ai.scene_recommend_judge"
+	// 语义检索（issue #23）：embedding 场景 + 向量化参数；ai.embedding_model / ai.embedding_dim 为派生的索引元数据。
+	keyAISceneEmbedding         = "ai.scene_embedding"
+	keyAIEmbeddingScopeDays     = "ai.embedding_scope_days"
+	keyAIEmbeddingMaxEntries    = "ai.embedding_max_entries"
+	keyAIEmbeddingBatchSize     = "ai.embedding_batch_size"
+	keyAIEmbeddingTextChars     = "ai.embedding_text_chars"
+	keyAIEmbeddingQueryPrefix   = "ai.embedding_query_prefix"
+	keyAIEmbeddingDocPrefix     = "ai.embedding_doc_prefix"
+	keyAIEmbeddingMinSimilarity = "ai.embedding_min_similarity"
 	// 获取全文后是否重打分（issue #12 阶段三）：默认 true。
 	keyAIQualityRescoreOnFullText = "ai.quality_rescore_on_full_text"
 	// 旧手写画像键（阅读判定层 v1）：已废弃、不再读取/写入；仅保留在导入导出白名单里兼容旧备份。
@@ -478,6 +498,45 @@ func (s *settingsService) GetAISettings(ctx context.Context) (*AISettings, error
 	if val, err := s.getString(ctx, keyAISceneRecommendJudge); err == nil {
 		settings.SceneRecommendJudge = val
 	}
+	if val, err := s.getString(ctx, keyAISceneEmbedding); err == nil {
+		settings.SceneEmbedding = val
+	}
+	settings.EmbeddingScopeDays = DefaultEmbeddingScopeDays
+	if val, err := s.getString(ctx, keyAIEmbeddingScopeDays); err == nil && strings.TrimSpace(val) != "" {
+		if parsed, parseErr := strconv.Atoi(strings.TrimSpace(val)); parseErr == nil && parsed >= 0 {
+			settings.EmbeddingScopeDays = parsed
+		}
+	}
+	settings.EmbeddingMaxEntries = DefaultEmbeddingMaxEntries
+	if val, err := s.getString(ctx, keyAIEmbeddingMaxEntries); err == nil && strings.TrimSpace(val) != "" {
+		if parsed, parseErr := strconv.Atoi(strings.TrimSpace(val)); parseErr == nil && parsed > 0 {
+			settings.EmbeddingMaxEntries = parsed
+		}
+	}
+	settings.EmbeddingBatchSize = DefaultEmbeddingBatchSize
+	if val, err := s.getString(ctx, keyAIEmbeddingBatchSize); err == nil && strings.TrimSpace(val) != "" {
+		if parsed, parseErr := strconv.Atoi(strings.TrimSpace(val)); parseErr == nil && parsed > 0 {
+			settings.EmbeddingBatchSize = parsed
+		}
+	}
+	settings.EmbeddingTextChars = DefaultEmbeddingTextChars
+	if val, err := s.getString(ctx, keyAIEmbeddingTextChars); err == nil && strings.TrimSpace(val) != "" {
+		if parsed, parseErr := strconv.Atoi(strings.TrimSpace(val)); parseErr == nil && parsed > 0 {
+			settings.EmbeddingTextChars = parsed
+		}
+	}
+	if val, err := s.getString(ctx, keyAIEmbeddingQueryPrefix); err == nil {
+		settings.EmbeddingQueryPrefix = val
+	}
+	if val, err := s.getString(ctx, keyAIEmbeddingDocPrefix); err == nil {
+		settings.EmbeddingDocPrefix = val
+	}
+	settings.EmbeddingMinSimilarity = DefaultEmbeddingMinSimilarity
+	if val, err := s.getString(ctx, keyAIEmbeddingMinSimilarity); err == nil && strings.TrimSpace(val) != "" {
+		if parsed, parseErr := strconv.ParseFloat(strings.TrimSpace(val), 64); parseErr == nil {
+			settings.EmbeddingMinSimilarity = parsed
+		}
+	}
 
 	return settings, nil
 }
@@ -647,14 +706,85 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 		{keyAISceneRecommendProfile, settings.SceneRecommendProfile, false, false, false, false},
 		// 推荐 · 阅读判定：只接受 TypeSafe（jev）；空 = 不判定。
 		{keyAISceneRecommendJudge, settings.SceneRecommendJudge, false, false, true, true},
+		// 语义检索 · 向量化：只接受 openai / compatible（下面单独校验，空 = 不启用）。
+		{keyAISceneEmbedding, settings.SceneEmbedding, false, false, false, false},
 	}
 	for _, scene := range sceneValues {
 		stored, err := s.resolveSceneSetting(sceneProviders, scene.val, scene.freeAllowed, scene.localAllowed, scene.allowTypeSafe, scene.requireTypeSafe)
 		if err != nil {
 			return fmt.Errorf("set %s: %w", scene.key, err)
 		}
+		if scene.key == keyAISceneEmbedding && stored != "" {
+			// embedding 场景只接受 openai / compatible：anthropic 没有 OpenAI 兼容 /embeddings，typesafe 只做判定。
+			id, _ := splitSceneProvider(strings.TrimPrefix(stored, "provider:"))
+			for _, item := range sceneProviders {
+				if item.ID == id && !ai.SupportsEmbeddingProvider(item.Provider) {
+					return fmt.Errorf("set %s: %w: 语义检索只接受 OpenAI 或兼容接口（OpenAI-compatible）提供商，不支持 %s", scene.key, ErrInvalid, item.Provider)
+				}
+			}
+		}
 		values[scene.key] = stored
 	}
+
+	// 语义检索参数：整组字段都没传（旧客户端 / 测试构造的空结构体）时按默认值落库；
+	// 传了任意一个就按夹紧后的值写（scopeDays=0 表示不限时间，minSimilarity=0 表示不过滤）。
+	embeddingGroupPresent := settings.EmbeddingMaxEntries != 0 || settings.EmbeddingBatchSize != 0 || settings.EmbeddingTextChars != 0 || settings.EmbeddingScopeDays != 0 || settings.EmbeddingMinSimilarity != 0
+	if !embeddingGroupPresent {
+		values[keyAIEmbeddingScopeDays] = strconv.Itoa(DefaultEmbeddingScopeDays)
+		values[keyAIEmbeddingMaxEntries] = strconv.Itoa(DefaultEmbeddingMaxEntries)
+		values[keyAIEmbeddingBatchSize] = strconv.Itoa(DefaultEmbeddingBatchSize)
+		values[keyAIEmbeddingTextChars] = strconv.Itoa(DefaultEmbeddingTextChars)
+		values[keyAIEmbeddingMinSimilarity] = strconv.FormatFloat(DefaultEmbeddingMinSimilarity, 'f', -1, 64)
+	} else {
+		scopeDays := settings.EmbeddingScopeDays
+		if scopeDays < 0 {
+			scopeDays = DefaultEmbeddingScopeDays
+		}
+		if scopeDays > 36500 {
+			scopeDays = 36500
+		}
+		maxEntries := settings.EmbeddingMaxEntries
+		if maxEntries <= 0 {
+			maxEntries = DefaultEmbeddingMaxEntries
+		}
+		if maxEntries < 100 {
+			maxEntries = 100
+		}
+		if maxEntries > 200000 {
+			maxEntries = 200000
+		}
+		batchSize := settings.EmbeddingBatchSize
+		if batchSize <= 0 {
+			batchSize = DefaultEmbeddingBatchSize
+		}
+		if batchSize > MaxEmbeddingBatchSize {
+			batchSize = MaxEmbeddingBatchSize
+		}
+		textChars := settings.EmbeddingTextChars
+		if textChars <= 0 {
+			textChars = DefaultEmbeddingTextChars
+		}
+		if textChars < 200 {
+			textChars = 200
+		}
+		if textChars > 8000 {
+			textChars = 8000
+		}
+		minSimilarity := settings.EmbeddingMinSimilarity
+		if minSimilarity < 0 {
+			minSimilarity = 0
+		}
+		if minSimilarity > 1 {
+			minSimilarity = 1
+		}
+		values[keyAIEmbeddingScopeDays] = strconv.Itoa(scopeDays)
+		values[keyAIEmbeddingMaxEntries] = strconv.Itoa(maxEntries)
+		values[keyAIEmbeddingBatchSize] = strconv.Itoa(batchSize)
+		values[keyAIEmbeddingTextChars] = strconv.Itoa(textChars)
+		values[keyAIEmbeddingMinSimilarity] = strconv.FormatFloat(minSimilarity, 'f', -1, 64)
+	}
+	values[keyAIEmbeddingQueryPrefix] = truncateEmbeddingSettingText(settings.EmbeddingQueryPrefix)
+	values[keyAIEmbeddingDocPrefix] = truncateEmbeddingSettingText(settings.EmbeddingDocPrefix)
 
 	if err := s.repo.SetMany(ctx, values); err != nil {
 		logger.Warn("ai settings save failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
@@ -665,6 +795,16 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 	}
 	logger.Info("ai settings updated", "module", "service", "action", "update", "resource", "settings", "result", "ok", "provider", settings.Provider, "model", settings.Model, "rate_limit", rateLimit)
 	return nil
+}
+
+// truncateEmbeddingSettingText 前缀设置最多保留 200 个字符（防呆）。
+func truncateEmbeddingSettingText(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	runes := []rune(trimmed)
+	if len(runes) > 200 {
+		return string(runes[:200])
+	}
+	return trimmed
 }
 
 // splitSceneProvider 把 "provider:" 之后的部分拆成提供商 id 与可选模型（"id#model"）。
@@ -1748,6 +1888,14 @@ func importableSettingKeys() []string {
 		keyAISceneQuality,
 		keyAISceneRecommendProfile,
 		keyAISceneRecommendJudge,
+		keyAISceneEmbedding,
+		keyAIEmbeddingScopeDays,
+		keyAIEmbeddingMaxEntries,
+		keyAIEmbeddingBatchSize,
+		keyAIEmbeddingTextChars,
+		keyAIEmbeddingQueryPrefix,
+		keyAIEmbeddingDocPrefix,
+		keyAIEmbeddingMinSimilarity,
 		keyAIQualityRescoreOnFullText,
 		readingProfileSettingKey,
 		readingProfileLearnedKey,

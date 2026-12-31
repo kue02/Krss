@@ -105,6 +105,45 @@ type HostEntriesResponse struct {
 	Total   int         `json:"total"`
 }
 
+// HostSemanticSearchQuery 语义搜索参数（需 entries:read）。
+// 宿主优先走向量语义检索；未配置 / 不可用时自动回退关键词并标记 Fallback=true。
+type HostSemanticSearchQuery struct {
+	Query       string `json:"query"`
+	Limit       int    `json:"limit,omitempty"`
+	Offset      int    `json:"offset,omitempty"`
+	FeedID      string `json:"feedId,omitempty"`
+	UnreadOnly  bool   `json:"unreadOnly,omitempty"`
+	StarredOnly bool   `json:"starredOnly,omitempty"`
+}
+
+// HostSemanticHit 语义命中：条目摘要 + 相似度（1 - cosine 距离，0–1，越大越像；关键词回退时为 0）。
+type HostSemanticHit struct {
+	Entry      HostEntry `json:"entry"`
+	Similarity float64   `json:"similarity,omitempty"`
+}
+
+// HostSemanticSearchResponse 语义搜索结果。
+type HostSemanticSearchResponse struct {
+	Query          string            `json:"query"`
+	Mode           string            `json:"mode"` // semantic | keyword
+	Fallback       bool              `json:"fallback"`
+	FallbackReason string            `json:"fallbackReason,omitempty"`
+	Total          int               `json:"total"`
+	Hits           []HostSemanticHit `json:"hits"`
+}
+
+// HostSimilarQuery 找相似参数（需 entries:read；目标条目未嵌入时宿主按需现算）。
+type HostSimilarQuery struct {
+	EntryID string `json:"entryId"`
+	Limit   int    `json:"limit,omitempty"`
+}
+
+// HostSimilarResponse 找相似结果；入口条目自身不在 Hits 里。
+type HostSimilarResponse struct {
+	EntryID string            `json:"entryId"`
+	Hits    []HostSemanticHit `json:"hits"`
+}
+
 // HostStats 宿主未读 / 星标统计（entries:read）。
 type HostStats struct {
 	TotalUnread  int            `json:"totalUnread"`

@@ -217,3 +217,49 @@ func (h *Host) HostEntryIDs(ctx context.Context, q plugin.HostEntryIDsQuery) ([]
 	}
 	return out.IDs, nil
 }
+
+// HostSemanticSearch 语义搜索条目（需 entries:read）。
+// 宿主未配置 / 不可用语义索引时自动回退关键词搜索，并通过 Fallback / FallbackReason 告知。
+func (h *Host) HostSemanticSearch(ctx context.Context, q plugin.HostSemanticSearchQuery) (plugin.HostSemanticSearchResponse, error) {
+	query := url.Values{}
+	query.Set("q", q.Query)
+	if q.Limit > 0 {
+		query.Set("limit", strconv.Itoa(q.Limit))
+	}
+	if q.Offset > 0 {
+		query.Set("offset", strconv.Itoa(q.Offset))
+	}
+	if v := strings.TrimSpace(q.FeedID); v != "" {
+		query.Set("feedId", v)
+	}
+	if q.UnreadOnly {
+		query.Set("unreadOnly", "true")
+	}
+	if q.StarredOnly {
+		query.Set("starredOnly", "true")
+	}
+	var out plugin.HostSemanticSearchResponse
+	if err := h.hostDataGET(ctx, "semantic-search", query, &out); err != nil {
+		return plugin.HostSemanticSearchResponse{}, err
+	}
+	if out.Hits == nil {
+		out.Hits = []plugin.HostSemanticHit{}
+	}
+	return out, nil
+}
+
+// HostSimilarEntries 找与某条相似的条目（需 entries:read）。
+func (h *Host) HostSimilarEntries(ctx context.Context, q plugin.HostSimilarQuery) (plugin.HostSimilarResponse, error) {
+	query := url.Values{}
+	if q.Limit > 0 {
+		query.Set("limit", strconv.Itoa(q.Limit))
+	}
+	var out plugin.HostSimilarResponse
+	if err := h.hostDataGET(ctx, "entries/"+url.PathEscape(strings.TrimSpace(q.EntryID))+"/similar", query, &out); err != nil {
+		return plugin.HostSimilarResponse{}, err
+	}
+	if out.Hits == nil {
+		out.Hits = []plugin.HostSemanticHit{}
+	}
+	return out, nil
+}

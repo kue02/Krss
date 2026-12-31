@@ -236,6 +236,112 @@ const docTemplate = `{
                 }
             }
         },
+        "/ai/embedding/backfill": {
+            "post": {
+                "description": "Enqueue missing entries in scope for embedding (optionally retry failed ones)",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Backfill embedding index",
+                "parameters": [
+                    {
+                        "description": "Backfill options",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.embeddingBackfillRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "integer"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.similarErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/embedding/rebuild": {
+            "post": {
+                "description": "Probe embedding dimension, recreate the vector table and re-embed entries in scope (async)",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Rebuild embedding index",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.EmbeddingRebuildResult"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.similarErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/embedding/status": {
+            "get": {
+                "description": "Semantic index status: configuration, model/dim, embedded/failed/pending counts, rebuild flags",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Embedding index status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.EmbeddingStatus"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/ai/judgements/clear": {
             "post": {
                 "description": "Delete all cached AI condition judgements (intent / ai_relevance). Does not touch reading decision cache (entry_ai_decision).",
@@ -5172,6 +5278,59 @@ const docTemplate = `{
                 }
             }
         },
+        "/entries/{id}/similar": {
+            "get": {
+                "description": "Semantic similarity lookup for one entry (cosine KNN over the embedding index)",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Find similar entries",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Max results (default 10, max 50)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.entryListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.similarErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/entries/{id}/starred": {
             "patch": {
                 "description": "Mark an entry as starred or unstarred",
@@ -8528,6 +8687,27 @@ const docTemplate = `{
                 "baseUrl": {
                     "type": "string"
                 },
+                "embeddingBatchSize": {
+                    "type": "integer"
+                },
+                "embeddingDocPrefix": {
+                    "type": "string"
+                },
+                "embeddingMaxEntries": {
+                    "type": "integer"
+                },
+                "embeddingMinSimilarity": {
+                    "type": "number"
+                },
+                "embeddingQueryPrefix": {
+                    "type": "string"
+                },
+                "embeddingScopeDays": {
+                    "type": "integer"
+                },
+                "embeddingTextChars": {
+                    "type": "integer"
+                },
                 "entryBriefEnabled": {
                     "type": "boolean"
                 },
@@ -8559,6 +8739,9 @@ const docTemplate = `{
                     "additionalProperties": {}
                 },
                 "sceneAutomation": {
+                    "type": "string"
+                },
+                "sceneEmbedding": {
                     "type": "string"
                 },
                 "sceneQuality": {
@@ -8622,6 +8805,27 @@ const docTemplate = `{
                 "baseUrl": {
                     "type": "string"
                 },
+                "embeddingBatchSize": {
+                    "type": "integer"
+                },
+                "embeddingDocPrefix": {
+                    "type": "string"
+                },
+                "embeddingMaxEntries": {
+                    "type": "integer"
+                },
+                "embeddingMinSimilarity": {
+                    "type": "number"
+                },
+                "embeddingQueryPrefix": {
+                    "type": "string"
+                },
+                "embeddingScopeDays": {
+                    "type": "integer"
+                },
+                "embeddingTextChars": {
+                    "type": "integer"
+                },
                 "entryBriefEnabled": {
                     "type": "boolean"
                 },
@@ -8653,6 +8857,9 @@ const docTemplate = `{
                     "additionalProperties": {}
                 },
                 "sceneAutomation": {
+                    "type": "string"
+                },
+                "sceneEmbedding": {
                     "type": "string"
                 },
                 "sceneQuality": {
@@ -9165,6 +9372,19 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.embeddingBackfillRequest": {
+            "type": "object",
+            "properties": {
+                "days": {
+                    "description": "Days 回填范围天数；缺省 / 0 = 用设置里的范围（ai.embedding_scope_days）。",
+                    "type": "integer"
+                },
+                "retryFailed": {
+                    "description": "RetryFailed 同时重试此前失败的条目。",
+                    "type": "boolean"
+                }
+            }
+        },
         "internal_handler.entryClearResponse": {
             "type": "object",
             "properties": {
@@ -9202,6 +9422,16 @@ const docTemplate = `{
         "internal_handler.entryListResponse": {
             "type": "object",
             "properties": {
+                "degraded": {
+                    "description": "Degraded 请求语义搜索但不可用、已回退关键词时为 true；DegradedCode / DegradedReason 说明原因。",
+                    "type": "boolean"
+                },
+                "degradedCode": {
+                    "type": "string"
+                },
+                "degradedReason": {
+                    "type": "string"
+                },
                 "entries": {
                     "type": "array",
                     "items": {
@@ -9210,6 +9440,10 @@ const docTemplate = `{
                 },
                 "hasMore": {
                     "type": "boolean"
+                },
+                "mode": {
+                    "description": "Mode 搜索实际生效的模式：semantic（语义）/ keyword（关键词）；仅搜索接口填。",
+                    "type": "string"
                 },
                 "providerHits": {
                     "description": "ProviderHits 插件搜索扩展来源补充命中（search.provider）；仅搜索接口填。",
@@ -9297,6 +9531,10 @@ const docTemplate = `{
                 },
                 "readableContent": {
                     "type": "string"
+                },
+                "similarity": {
+                    "description": "Similarity 仅语义搜索 / 找相似结果出现：余弦相似度（1 - 距离，0–1，越大越像）。",
+                    "type": "number"
                 },
                 "snippet": {
                     "description": "Snippet 仅搜索结果里出现：命中关键词的正文片段（search 接口用）。",
@@ -11523,6 +11761,17 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.similarErrorResponse": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.starredCountResponse": {
             "type": "object",
             "properties": {
@@ -12559,6 +12808,94 @@ const docTemplate = `{
                 },
                 "source": {
                     "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.EmbeddingRebuildResult": {
+            "type": "object",
+            "properties": {
+                "dim": {
+                    "type": "integer"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "queued": {
+                    "type": "integer"
+                }
+            }
+        },
+        "krss_backend_internal_service.EmbeddingStatus": {
+            "type": "object",
+            "properties": {
+                "batchSize": {
+                    "type": "integer"
+                },
+                "configured": {
+                    "type": "boolean"
+                },
+                "dim": {
+                    "type": "integer"
+                },
+                "docPrefix": {
+                    "type": "string"
+                },
+                "embedded": {
+                    "type": "integer"
+                },
+                "failed": {
+                    "type": "integer"
+                },
+                "lastError": {
+                    "type": "string"
+                },
+                "lastErrorAt": {
+                    "type": "string"
+                },
+                "limitReached": {
+                    "type": "boolean"
+                },
+                "maxEntries": {
+                    "type": "integer"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "minSimilarity": {
+                    "type": "number"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "needsRebuild": {
+                    "type": "boolean"
+                },
+                "pending": {
+                    "type": "integer"
+                },
+                "providerName": {
+                    "type": "string"
+                },
+                "queryPrefix": {
+                    "type": "string"
+                },
+                "ready": {
+                    "type": "boolean"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "running": {
+                    "type": "boolean"
+                },
+                "scopeDays": {
+                    "type": "integer"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "textChars": {
+                    "type": "integer"
                 }
             }
         },

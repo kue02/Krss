@@ -187,6 +187,8 @@ type feedService struct {
 	dataCleaner PluginDataEntryCleaner
 	// syncFeeds 同步源托管订阅写网关（可选）；nil = 不启用托管订阅路由，本地 RSS/MCP 行为不变。
 	syncFeeds SyncSourceFeedGateway
+	// embeddingEnqueuer 语义检索（issue #23）：Add / AddMCP 新条目入库后投递向量化队列；nil = 不投递。
+	embeddingEnqueuer EntryEmbeddingEnqueuer
 }
 
 // NewFeedService 建订阅服务。mcpService 是可选依赖（变参，16 批加进来）——
@@ -201,6 +203,11 @@ func NewFeedService(feeds repository.FeedRepository, folders repository.FolderRe
 
 // WithQualityAutoScorer 装上「入库后自动质量打分」器（issue #12 阶段二）。
 // builder 形状：既有调用点零改动，nil = 不自动打分。
+func (s *feedService) WithEmbeddingEnqueuer(enqueuer EntryEmbeddingEnqueuer) FeedService {
+	s.embeddingEnqueuer = enqueuer
+	return s
+}
+
 func (s *feedService) WithQualityAutoScorer(scorer QualityAutoScorer) FeedService {
 	s.qualityScorer = scorer
 	return s
@@ -387,6 +394,11 @@ func (s *feedService) Add(ctx context.Context, feedURL string, folderID *int64, 
 		s.decisionScorer.ScoreNewEntriesAsync(ctx, created, newEntries)
 	}
 
+	// 语义检索（issue #23）：新条目入库后投递向量化队列（异步、失败不影响建源）。
+	if len(newEntries) > 0 && s.embeddingEnqueuer != nil {
+		s.embeddingEnqueuer.EnqueueEntries(ctx, created.ID, entryHashes(newEntries))
+	}
+
 	return created, nil
 }
 
@@ -509,6 +521,11 @@ func (s *feedService) AddMCP(ctx context.Context, input MCPFeedAddInput) (model.
 	// 入库后阅读判定（阅读判定层 v1 §1.3）：异步、不阻塞建源主流程，两条入库路径都要接。
 	if len(newEntries) > 0 && s.decisionScorer != nil {
 		s.decisionScorer.ScoreNewEntriesAsync(ctx, created, newEntries)
+	}
+
+	// 语义检索（issue #23）：新条目入库后投递向量化队列（异步、失败不影响建源）。
+	if len(newEntries) > 0 && s.embeddingEnqueuer != nil {
+		s.embeddingEnqueuer.EnqueueEntries(ctx, created.ID, entryHashes(newEntries))
 	}
 
 	return created, nil

@@ -25,6 +25,8 @@ type EntryHandler struct {
 	recommend          service.RecommendService
 	// profileLearner 自动画像归纳器：进入推荐视图且无画像时后台触发一次；可空。
 	profileLearner service.ProfileLearner
+	// embedding 语义检索服务（issue #23）：语义搜索 / 找相似；未装配时搜索回退关键词、找相似返回 503。
+	embedding service.EmbeddingService
 }
 
 func NewEntryHandler(service service.EntryService, readabilityService service.ReadabilityService, qualityScorer ...service.QualityAutoScorer) *EntryHandler {
@@ -41,6 +43,12 @@ func (h *EntryHandler) WithRecommend(recommend service.RecommendService) *EntryH
 	return h
 }
 
+// WithEmbedding 装配语义检索服务（issue #23：mode=semantic 搜索 + 找相似）。
+func (h *EntryHandler) WithEmbedding(embedding service.EmbeddingService) *EntryHandler {
+	h.embedding = embedding
+	return h
+}
+
 // WithProfileLearner 装配自动画像归纳器（推荐视图无画像但有信号时后台触发一次）。
 func (h *EntryHandler) WithProfileLearner(learner service.ProfileLearner) *EntryHandler {
 	h.profileLearner = learner
@@ -52,6 +60,7 @@ func (h *EntryHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/entries/count", h.Count)
 	// 注意：/entries/search 必须注册在 /entries/:id 之前，否则会被 :id 吃掉
 	g.GET("/entries/search", h.Search)
+	g.GET("/entries/:id/similar", h.Similar)
 	g.GET("/entries/:id", h.GetByID)
 	g.PATCH("/entries/read", h.UpdateManyReadStatus)
 	g.PATCH("/entries/:id/read", h.UpdateReadStatus)
@@ -113,6 +122,8 @@ type entryResponse struct {
 	UpdatedAt     string `json:"updatedAt"`
 	// Snippet 仅搜索结果里出现：命中关键词的正文片段（search 接口用）。
 	Snippet string `json:"snippet,omitempty"`
+	// Similarity 仅语义搜索 / 找相似结果出现：余弦相似度（1 - 距离，0–1，越大越像）。
+	Similarity *float64 `json:"similarity,omitempty"`
 }
 
 type readableContentResponse struct {
@@ -126,6 +137,12 @@ type entryListResponse struct {
 	Total int `json:"total"`
 	// ProviderHits 插件搜索扩展来源补充命中（search.provider）；仅搜索接口填。
 	ProviderHits []plugin.SearchHit `json:"providerHits,omitempty"`
+	// Mode 搜索实际生效的模式：semantic（语义）/ keyword（关键词）；仅搜索接口填。
+	Mode string `json:"mode,omitempty"`
+	// Degraded 请求语义搜索但不可用、已回退关键词时为 true；DegradedCode / DegradedReason 说明原因。
+	Degraded       bool   `json:"degraded,omitempty"`
+	DegradedCode   string `json:"degradedCode,omitempty"`
+	DegradedReason string `json:"degradedReason,omitempty"`
 }
 
 type entryCountResponse struct {
@@ -297,14 +314,56 @@ func (h *EntryHandler) Search(c echo.Context) error {
 			feedID = &parsed
 		}
 	}
+	unreadOnly := parseBoolQuery(c.QueryParam("unreadOnly"))
+	starredOnly := parseBoolQuery(c.QueryParam("starredOnly"))
+
+	// mode=semantic（issue #23）：先走向量语义检索；任何不可用 / 失败都回退关键词并标 degraded，
+	// 让搜索框在未配置或上游抖动时仍然可用。
+	requestedMode := strings.ToLower(strings.TrimSpace(c.QueryParam("mode")))
+	degradedCode, degradedReason := "", ""
+	if requestedMode == "semantic" {
+		if h.embedding == nil {
+			degradedCode, degradedReason = "unavailable", "语义检索服务未启用"
+		} else {
+			semanticResult, semanticErr := h.embedding.Search(c.Request().Context(), service.SemanticSearchParams{
+				Query:       keyword,
+				Limit:       limit,
+				Offset:      offset,
+				FeedID:      feedID,
+				UnreadOnly:  unreadOnly,
+				StarredOnly: starredOnly,
+			})
+			if semanticErr == nil {
+				response := entryListResponse{
+					Entries: make([]entryResponse, len(semanticResult.Hits)),
+					HasMore: offset+len(semanticResult.Hits) < semanticResult.Total,
+					Total:   semanticResult.Total,
+					Mode:    "semantic",
+				}
+				for i, hit := range semanticResult.Hits {
+					entryResp := toEntryResponse(hit.Entry)
+					score := hit.Score
+					entryResp.Similarity = &score
+					response.Entries[i] = entryResp
+				}
+				return c.JSON(http.StatusOK, response)
+			}
+			degradedCode = service.EmbeddingErrorReason(semanticErr)
+			if degradedCode == "" {
+				degradedCode = "search_failed"
+			}
+			degradedReason = semanticErr.Error()
+			logger.Warn("semantic search unavailable, falling back to keyword", "module", "handler", "action", "search", "resource", "entry", "result", "degraded", "reason", degradedReason)
+		}
+	}
 
 	result, err := h.service.SearchEntries(c.Request().Context(), service.EntrySearchParams{
 		Keyword:         keyword,
 		Limit:           limit,
 		Offset:          offset,
 		FeedID:          feedID,
-		UnreadOnly:      parseBoolQuery(c.QueryParam("unreadOnly")),
-		StarredOnly:     parseBoolQuery(c.QueryParam("starredOnly")),
+		UnreadOnly:      unreadOnly,
+		StarredOnly:     starredOnly,
 		PrioritizeTitle: true,
 	})
 	if err != nil {
@@ -318,6 +377,12 @@ func (h *EntryHandler) Search(c echo.Context) error {
 		Total:   result.Total,
 		// ProviderHits 插件搜索扩展来源补充命中（本地条目之外）。
 		ProviderHits: result.ProviderHits,
+		Mode:         "keyword",
+	}
+	if requestedMode == "semantic" {
+		response.Degraded = true
+		response.DegradedCode = degradedCode
+		response.DegradedReason = degradedReason
 	}
 	for i, hit := range result.Hits {
 		entryResp := toEntryResponse(hit.Entry)
@@ -325,6 +390,74 @@ func (h *EntryHandler) Search(c echo.Context) error {
 		response.Entries[i] = entryResp
 	}
 
+	return c.JSON(http.StatusOK, response)
+}
+
+// similarErrorResponse 找相似接口的错误响应（code 为机器可读原因：not_configured / stale / empty / not_found ...）。
+type similarErrorResponse struct {
+	Error string `json:"error"`
+	Code  string `json:"code,omitempty"`
+}
+
+// Similar 找与某条相似的条目（issue #23）。
+//
+// @Summary Find similar entries
+// @Description Semantic similarity lookup for one entry (cosine KNN over the embedding index)
+// @Tags entries
+// @Produce json
+// @Param id path int true "Entry ID"
+// @Param limit query int false "Max results (default 10, max 50)"
+// @Success 200 {object} entryListResponse
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Failure 503 {object} similarErrorResponse
+// @Router /entries/{id}/similar [get]
+func (h *EntryHandler) Similar(c echo.Context) error {
+	entryID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || entryID <= 0 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entry id"})
+	}
+	limit := 10
+	if raw := c.QueryParam("limit"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	if h.embedding == nil {
+		return c.JSON(http.StatusServiceUnavailable, similarErrorResponse{Error: "语义检索不可用：服务未启用", Code: "unavailable"})
+	}
+	result, err := h.embedding.Similar(c.Request().Context(), entryID, limit)
+	if err != nil {
+		code := service.EmbeddingErrorReason(err)
+		status := http.StatusServiceUnavailable
+		switch code {
+		case "not_found":
+			status = http.StatusNotFound
+		case "empty_query", "empty_text":
+			status = http.StatusBadRequest
+		case "stale", "empty", "not_configured":
+			status = http.StatusConflict
+		}
+		if code == "" {
+			code = "search_failed"
+		}
+		return c.JSON(status, similarErrorResponse{Error: err.Error(), Code: code})
+	}
+	response := entryListResponse{
+		Entries: make([]entryResponse, len(result.Hits)),
+		HasMore: len(result.Hits) < result.Total,
+		Total:   result.Total,
+		Mode:    "semantic",
+	}
+	for i, hit := range result.Hits {
+		entryResp := toEntryResponse(hit.Entry)
+		score := hit.Score
+		entryResp.Similarity = &score
+		response.Entries[i] = entryResp
+	}
 	return c.JSON(http.StatusOK, response)
 }
 

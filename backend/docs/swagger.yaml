@@ -45,6 +45,20 @@ definitions:
         type: boolean
       baseUrl:
         type: string
+      embeddingBatchSize:
+        type: integer
+      embeddingDocPrefix:
+        type: string
+      embeddingMaxEntries:
+        type: integer
+      embeddingMinSimilarity:
+        type: number
+      embeddingQueryPrefix:
+        type: string
+      embeddingScopeDays:
+        type: integer
+      embeddingTextChars:
+        type: integer
       entryBriefEnabled:
         type: boolean
       fallbackToModel:
@@ -67,6 +81,8 @@ definitions:
         additionalProperties: {}
         type: object
       sceneAutomation:
+        type: string
+      sceneEmbedding:
         type: string
       sceneQuality:
         description: 'SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。'
@@ -111,6 +127,20 @@ definitions:
         type: boolean
       baseUrl:
         type: string
+      embeddingBatchSize:
+        type: integer
+      embeddingDocPrefix:
+        type: string
+      embeddingMaxEntries:
+        type: integer
+      embeddingMinSimilarity:
+        type: number
+      embeddingQueryPrefix:
+        type: string
+      embeddingScopeDays:
+        type: integer
+      embeddingTextChars:
+        type: integer
       entryBriefEnabled:
         type: boolean
       fallbackToModel:
@@ -133,6 +163,8 @@ definitions:
         additionalProperties: {}
         type: object
       sceneAutomation:
+        type: string
+      sceneEmbedding:
         type: string
       sceneQuality:
         description: 'SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。'
@@ -469,6 +501,15 @@ definitions:
       intervalSeconds:
         type: integer
     type: object
+  internal_handler.embeddingBackfillRequest:
+    properties:
+      days:
+        description: Days 回填范围天数；缺省 / 0 = 用设置里的范围（ai.embedding_scope_days）。
+        type: integer
+      retryFailed:
+        description: RetryFailed 同时重试此前失败的条目。
+        type: boolean
+    type: object
   internal_handler.entryClearResponse:
     properties:
       deleted:
@@ -493,12 +534,23 @@ definitions:
     type: object
   internal_handler.entryListResponse:
     properties:
+      degraded:
+        description: Degraded 请求语义搜索但不可用、已回退关键词时为 true；DegradedCode / DegradedReason
+          说明原因。
+        type: boolean
+      degradedCode:
+        type: string
+      degradedReason:
+        type: string
       entries:
         items:
           $ref: '#/definitions/internal_handler.entryResponse'
         type: array
       hasMore:
         type: boolean
+      mode:
+        description: Mode 搜索实际生效的模式：semantic（语义）/ keyword（关键词）；仅搜索接口填。
+        type: string
       providerHits:
         description: ProviderHits 插件搜索扩展来源补充命中（search.provider）；仅搜索接口填。
         items:
@@ -561,6 +613,9 @@ definitions:
         type: boolean
       readableContent:
         type: string
+      similarity:
+        description: Similarity 仅语义搜索 / 找相似结果出现：余弦相似度（1 - 距离，0–1，越大越像）。
+        type: number
       snippet:
         description: Snippet 仅搜索结果里出现：命中关键词的正文片段（search 接口用）。
         type: string
@@ -2052,6 +2107,13 @@ definitions:
       imported:
         type: integer
     type: object
+  internal_handler.similarErrorResponse:
+    properties:
+      code:
+        type: string
+      error:
+        type: string
+    type: object
   internal_handler.starredCountResponse:
     properties:
       count:
@@ -2744,6 +2806,64 @@ definitions:
         type: string
       source:
         type: string
+    type: object
+  krss_backend_internal_service.EmbeddingRebuildResult:
+    properties:
+      dim:
+        type: integer
+      model:
+        type: string
+      queued:
+        type: integer
+    type: object
+  krss_backend_internal_service.EmbeddingStatus:
+    properties:
+      batchSize:
+        type: integer
+      configured:
+        type: boolean
+      dim:
+        type: integer
+      docPrefix:
+        type: string
+      embedded:
+        type: integer
+      failed:
+        type: integer
+      lastError:
+        type: string
+      lastErrorAt:
+        type: string
+      limitReached:
+        type: boolean
+      maxEntries:
+        type: integer
+      message:
+        type: string
+      minSimilarity:
+        type: number
+      model:
+        type: string
+      needsRebuild:
+        type: boolean
+      pending:
+        type: integer
+      providerName:
+        type: string
+      queryPrefix:
+        type: string
+      ready:
+        type: boolean
+      reason:
+        type: string
+      running:
+        type: boolean
+      scopeDays:
+        type: integer
+      source:
+        type: string
+      textChars:
+        type: integer
     type: object
   krss_backend_internal_service.ExportFile:
     properties:
@@ -5429,6 +5549,78 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Rescore undecided or stale entries
+      tags:
+      - ai
+  /ai/embedding/backfill:
+    post:
+      consumes:
+      - application/json
+      description: Enqueue missing entries in scope for embedding (optionally retry
+        failed ones)
+      parameters:
+      - description: Backfill options
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/internal_handler.embeddingBackfillRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: integer
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/internal_handler.similarErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Backfill embedding index
+      tags:
+      - ai
+  /ai/embedding/rebuild:
+    post:
+      description: Probe embedding dimension, recreate the vector table and re-embed
+        entries in scope (async)
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.EmbeddingRebuildResult'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/internal_handler.similarErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Rebuild embedding index
+      tags:
+      - ai
+  /ai/embedding/status:
+    get:
+      description: 'Semantic index status: configuration, model/dim, embedded/failed/pending
+        counts, rebuild flags'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.EmbeddingStatus'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Embedding index status
       tags:
       - ai
   /ai/judgements/clear:
@@ -8604,6 +8796,42 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Mark entry read completed
+      tags:
+      - entries
+  /entries/{id}/similar:
+    get:
+      description: Semantic similarity lookup for one entry (cosine KNN over the embedding
+        index)
+      parameters:
+      - description: Entry ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Max results (default 10, max 50)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.entryListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.similarErrorResponse'
+      summary: Find similar entries
       tags:
       - entries
   /entries/{id}/starred:

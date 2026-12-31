@@ -164,6 +164,8 @@ type SyncSourceDeps struct {
 	Refresh   RefreshService
 	// Icons 可选：同步源远端图标落盘（统一走 IconService 存储与校验）。
 	Icons IconService
+	// Embedding 语义索引入队器（issue #23）；nil = 不投递。
+	Embedding EntryEmbeddingEnqueuer
 }
 
 // SyncSourceOption 可调参数（主要给测试缩短去抖 / 冷却 / 超时）。
@@ -1077,6 +1079,9 @@ func (s *syncSourceService) ingestEntries(
 			accum.newEntries = append(accum.newEntries, entry)
 		} else if !entryContentEqual(*oldEntry, entry) {
 			accum.updatedCnt++
+		}
+		if s.deps.Embedding != nil && entry.Hash != "" {
+			s.deps.Embedding.EnqueueEntries(ctx, feed.ID, []string{entry.Hash})
 		}
 
 		if idx, ok := stateIndex[targetEntryID]; ok {

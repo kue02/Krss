@@ -43,7 +43,12 @@ type PluginHostDataDeps struct {
 	Feeds     repository.FeedRepository
 	Filters   repository.FilterRepository
 	Recommend RecommendService
+	// Embedding 语义检索（issue #23）：插件宿主数据 API 的语义搜索 / 找相似；nil = 语义搜索回退关键词、找相似返回不可用。
+	Embedding EmbeddingService
 }
+
+// ErrPluginHostDataSemanticUnavailable 插件调宿主找相似时语义检索未配置 / 不可用（503）。
+var ErrPluginHostDataSemanticUnavailable = errors.New("语义检索不可用")
 
 // WithPluginHostData 挂上宿主只读数据 API 的依赖。
 func WithPluginHostData(deps PluginHostDataDeps) PluginServiceOption {
@@ -711,4 +716,181 @@ func plainHostSummary(readable, content *string) string {
 		plain = string(runes[:pluginHostSummaryMaxRunes]) + "…"
 	}
 	return plain
+}
+
+// hostSemanticHits 把语义命中转成插件宿主数据的 HostSemanticHit 列表（含订阅标题，不带全文）。
+func (s *pluginService) hostSemanticHits(ctx context.Context, deps *PluginHostDataDeps, hits []SemanticSearchHit) []plugin.HostSemanticHit {
+	out := make([]plugin.HostSemanticHit, 0, len(hits))
+	if len(hits) == 0 {
+		return out
+	}
+	feedIDs := make([]int64, 0, len(hits))
+	seen := make(map[int64]struct{}, len(hits))
+	for _, hit := range hits {
+		if _, ok := seen[hit.Entry.FeedID]; !ok {
+			seen[hit.Entry.FeedID] = struct{}{}
+			feedIDs = append(feedIDs, hit.Entry.FeedID)
+		}
+	}
+	titles := make(map[int64]string, len(feedIDs))
+	if feeds, err := deps.Feeds.GetByIDs(ctx, feedIDs); err == nil {
+		for _, feed := range feeds {
+			titles[feed.ID] = feed.Title
+		}
+	}
+	for _, hit := range hits {
+		entry := hit.Entry
+		item := plugin.HostEntry{
+			ID:           strconv.FormatInt(entry.ID, 10),
+			FeedID:       strconv.FormatInt(entry.FeedID, 10),
+			FeedTitle:    titles[entry.FeedID],
+			Title:        derefString(entry.Title),
+			URL:          derefString(entry.URL),
+			Author:       derefString(entry.Author),
+			Summary:      plainHostSummary(entry.ReadableContent, entry.Content),
+			Read:         entry.Read,
+			Starred:      entry.Starred,
+			ThumbnailURL: derefString(entry.ThumbnailURL),
+		}
+		if entry.PublishedAt != nil {
+			item.PublishedAt = entry.PublishedAt.UTC().Format(time.RFC3339)
+		}
+		if !entry.CreatedAt.IsZero() {
+			item.CreatedAt = entry.CreatedAt.UTC().Format(time.RFC3339)
+		}
+		if !entry.UpdatedAt.IsZero() {
+			item.UpdatedAt = entry.UpdatedAt.UTC().Format(time.RFC3339)
+		}
+		out = append(out, plugin.HostSemanticHit{Entry: item, Similarity: hit.Score})
+	}
+	return out
+}
+
+// PluginHostSemanticSearch 语义搜索宿主条目（entries:read）。
+// 语义索引未配置 / 不可用时回退关键词（deps.Entries.Search），响应里 Fallback=true + FallbackReason。
+func (s *pluginService) PluginHostSemanticSearch(ctx context.Context, pluginID string, q plugin.HostSemanticSearchQuery) (plugin.HostSemanticSearchResponse, error) {
+	if _, _, err := s.hostPermission(ctx, pluginID, permEntriesRead); err != nil {
+		return plugin.HostSemanticSearchResponse{}, err
+	}
+	deps, err := s.hostDataDeps()
+	if err != nil {
+		return plugin.HostSemanticSearchResponse{}, err
+	}
+	query := strings.TrimSpace(q.Query)
+	if query == "" {
+		return plugin.HostSemanticSearchResponse{}, fmt.Errorf("%w: query 不能为空", ErrInvalid)
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > pluginHostEntriesMaxLimit {
+		limit = pluginHostEntriesMaxLimit
+	}
+	offset := q.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	var feedID *int64
+	if raw := strings.TrimSpace(q.FeedID); raw != "" {
+		parsed, err := parseHostPositiveID(raw, "feedId")
+		if err != nil {
+			return plugin.HostSemanticSearchResponse{}, err
+		}
+		feedID = &parsed
+	}
+
+	fallbackReason := ""
+	if deps.Embedding != nil {
+		result, searchErr := deps.Embedding.Search(ctx, SemanticSearchParams{
+			Query:       query,
+			Limit:       limit,
+			Offset:      offset,
+			FeedID:      feedID,
+			UnreadOnly:  q.UnreadOnly,
+			StarredOnly: q.StarredOnly,
+		})
+		if searchErr == nil {
+			return plugin.HostSemanticSearchResponse{
+				Query:    query,
+				Mode:     "semantic",
+				Fallback: false,
+				Total:    result.Total,
+				Hits:     s.hostSemanticHits(ctx, deps, result.Hits),
+			}, nil
+		}
+		fallbackReason = searchErr.Error()
+	} else {
+		fallbackReason = "语义检索服务未启用"
+	}
+
+	// 回退关键词：用 EntryService.Search（与阅读器搜索同口径），再按 feedId / 已读星标过滤。
+	entries, err := deps.Entries.Search(ctx, query, limit+offset+20)
+	if err != nil {
+		return plugin.HostSemanticSearchResponse{}, err
+	}
+	filtered := make([]SemanticSearchHit, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Muted {
+			continue
+		}
+		if feedID != nil && entry.FeedID != *feedID {
+			continue
+		}
+		if q.UnreadOnly && entry.Read {
+			continue
+		}
+		if q.StarredOnly && !entry.Starred {
+			continue
+		}
+		filtered = append(filtered, SemanticSearchHit{Entry: entry})
+	}
+	total := len(filtered)
+	if offset >= total {
+		filtered = nil
+	} else {
+		end := min(offset+limit, total)
+		filtered = filtered[offset:end]
+	}
+	return plugin.HostSemanticSearchResponse{
+		Query:          query,
+		Mode:           "keyword",
+		Fallback:       true,
+		FallbackReason: fallbackReason,
+		Total:          total,
+		Hits:           s.hostSemanticHits(ctx, deps, filtered),
+	}, nil
+}
+
+// PluginHostSimilar 找与某条相似的条目（entries:read；语义检索不可用返回 ErrPluginHostDataSemanticUnavailable）。
+func (s *pluginService) PluginHostSimilar(ctx context.Context, pluginID string, q plugin.HostSimilarQuery) (plugin.HostSimilarResponse, error) {
+	if _, _, err := s.hostPermission(ctx, pluginID, permEntriesRead); err != nil {
+		return plugin.HostSimilarResponse{}, err
+	}
+	deps, err := s.hostDataDeps()
+	if err != nil {
+		return plugin.HostSimilarResponse{}, err
+	}
+	entryID, err := parseHostPositiveID(q.EntryID, "entryId")
+	if err != nil {
+		return plugin.HostSimilarResponse{}, err
+	}
+	if deps.Embedding == nil {
+		return plugin.HostSimilarResponse{}, fmt.Errorf("%w：语义检索服务未启用", ErrPluginHostDataSemanticUnavailable)
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 10
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	result, err := deps.Embedding.Similar(ctx, entryID, limit)
+	if err != nil {
+		return plugin.HostSimilarResponse{}, fmt.Errorf("%w：%s", ErrPluginHostDataSemanticUnavailable, err.Error())
+	}
+	return plugin.HostSimilarResponse{
+		EntryID: strconv.FormatInt(entryID, 10),
+		Hits:    s.hostSemanticHits(ctx, deps, result.Hits),
+	}, nil
 }

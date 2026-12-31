@@ -1577,6 +1577,24 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 94: 语义检索（issue #23）的普通状态表 entry_embeddings。
+	// 向量本体存在 vec0 虚拟表 vec_entries（列维度是 DDL 的一部分，只能按当前模型维度在运行时建/重建，
+	// 所以不在这里建；见 repository/embedding_repository.go）；本表只记模型 / 维度 / 内容哈希 / 状态。
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS entry_embeddings (
+		entry_id     INTEGER PRIMARY KEY,
+		model        TEXT NOT NULL,
+		dim          INTEGER NOT NULL,
+		content_hash TEXT NOT NULL DEFAULT '',
+		status       TEXT NOT NULL DEFAULT 'ok',
+		error        TEXT NOT NULL DEFAULT '',
+		updated_at   TEXT NOT NULL
+	)`); err != nil {
+		return fmt.Errorf("create entry_embeddings table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_entry_embeddings_status ON entry_embeddings(status)`); err != nil {
+		return fmt.Errorf("create entry_embeddings status index: %w", err)
+	}
+
 	return nil
 }
 

@@ -61,6 +61,15 @@ func (f *fakeHostDataAPI) PluginHostEntryIDs(_ context.Context, pluginID string,
 	return f.ids, f.idsErr
 }
 
+func (f *fakeHostDataAPI) PluginHostSemanticSearch(_ context.Context, pluginID string, _ plugin.HostSemanticSearchQuery) (plugin.HostSemanticSearchResponse, error) {
+	f.gotPluginID = pluginID
+	return plugin.HostSemanticSearchResponse{}, nil
+}
+func (f *fakeHostDataAPI) PluginHostSimilar(_ context.Context, pluginID string, _ plugin.HostSimilarQuery) (plugin.HostSimilarResponse, error) {
+	f.gotPluginID = pluginID
+	return plugin.HostSimilarResponse{}, nil
+}
+
 func newHostDataHTTP(fake *fakeHostDataAPI) *echo.Echo {
 	e := echo.New()
 	handler.NewPluginHandler(fake).RegisterRoutes(e.Group("/api"))

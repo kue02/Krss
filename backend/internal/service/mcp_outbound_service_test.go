@@ -60,9 +60,9 @@ func TestOutbound_StatusDefaultsReadOnly(t *testing.T) {
 	require.False(t, status.TokenSet, "没生成过 token 就不该有 token")
 	require.Equal(t, "/mcp", status.Endpoint)
 
-	// 默认只读：只有 4 个只读工具，没有 mark_read / star_entry
+	// 默认只读：只有 5 个只读工具（含 issue #23 的 search_semantic），没有 mark_read / star_entry
 	names := toolNames(outbound.Tools(context.Background()))
-	require.ElementsMatch(t, []string{"list_feeds", "list_entries", "search_entries", "get_entry"}, names)
+	require.ElementsMatch(t, []string{"list_feeds", "list_entries", "search_entries", "search_semantic", "get_entry"}, names)
 }
 
 func TestOutbound_TokenLifecycle(t *testing.T) {

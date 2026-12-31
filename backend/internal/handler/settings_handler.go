@@ -50,6 +50,15 @@ type aiSettingsResponse struct {
 	SceneRecommendProfile string `json:"sceneRecommendProfile"`
 	// SceneRecommendJudge：推荐 · 阅读判定场景。仅 TypeSafe（jev）；空 = 不判定。
 	SceneRecommendJudge string `json:"sceneRecommendJudge"`
+	SceneEmbedding      string `json:"sceneEmbedding"`
+
+	EmbeddingScopeDays     int     `json:"embeddingScopeDays"`
+	EmbeddingMaxEntries    int     `json:"embeddingMaxEntries"`
+	EmbeddingBatchSize     int     `json:"embeddingBatchSize"`
+	EmbeddingTextChars     int     `json:"embeddingTextChars"`
+	EmbeddingQueryPrefix   string  `json:"embeddingQueryPrefix"`
+	EmbeddingDocPrefix     string  `json:"embeddingDocPrefix"`
+	EmbeddingMinSimilarity float64 `json:"embeddingMinSimilarity"`
 	// QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。
 	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
@@ -87,6 +96,15 @@ type aiSettingsRequest struct {
 	SceneRecommendProfile string `json:"sceneRecommendProfile"`
 	// SceneRecommendJudge：推荐 · 阅读判定场景（仅 TypeSafe）；空 = 不判定。
 	SceneRecommendJudge string `json:"sceneRecommendJudge"`
+	SceneEmbedding      string `json:"sceneEmbedding"`
+
+	EmbeddingScopeDays     int     `json:"embeddingScopeDays"`
+	EmbeddingMaxEntries    int     `json:"embeddingMaxEntries"`
+	EmbeddingBatchSize     int     `json:"embeddingBatchSize"`
+	EmbeddingTextChars     int     `json:"embeddingTextChars"`
+	EmbeddingQueryPrefix   string  `json:"embeddingQueryPrefix"`
+	EmbeddingDocPrefix     string  `json:"embeddingDocPrefix"`
+	EmbeddingMinSimilarity float64 `json:"embeddingMinSimilarity"`
 	// QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。
 	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
@@ -320,6 +338,15 @@ func (h *SettingsHandler) GetAISettings(c echo.Context) error {
 		SceneQuality:          settings.SceneQuality,
 		SceneRecommendProfile: settings.SceneRecommendProfile,
 		SceneRecommendJudge:   settings.SceneRecommendJudge,
+		SceneEmbedding:        settings.SceneEmbedding,
+
+		EmbeddingScopeDays:     settings.EmbeddingScopeDays,
+		EmbeddingMaxEntries:    settings.EmbeddingMaxEntries,
+		EmbeddingBatchSize:     settings.EmbeddingBatchSize,
+		EmbeddingTextChars:     settings.EmbeddingTextChars,
+		EmbeddingQueryPrefix:   settings.EmbeddingQueryPrefix,
+		EmbeddingDocPrefix:     settings.EmbeddingDocPrefix,
+		EmbeddingMinSimilarity: settings.EmbeddingMinSimilarity,
 
 		QualityRescoreOnFullText: settings.QualityRescoreOnFullText,
 	})
@@ -400,6 +427,14 @@ func (h *SettingsHandler) UpdateAISettings(c echo.Context) error {
 		SceneQuality:             req.SceneQuality,
 		SceneRecommendProfile:    req.SceneRecommendProfile,
 		SceneRecommendJudge:      req.SceneRecommendJudge,
+		SceneEmbedding:           req.SceneEmbedding,
+		EmbeddingScopeDays:       req.EmbeddingScopeDays,
+		EmbeddingMaxEntries:      req.EmbeddingMaxEntries,
+		EmbeddingBatchSize:       req.EmbeddingBatchSize,
+		EmbeddingTextChars:       req.EmbeddingTextChars,
+		EmbeddingQueryPrefix:     req.EmbeddingQueryPrefix,
+		EmbeddingDocPrefix:       req.EmbeddingDocPrefix,
+		EmbeddingMinSimilarity:   req.EmbeddingMinSimilarity,
 		QualityRescoreOnFullText: req.QualityRescoreOnFullText,
 		FallbackToModel:          req.FallbackToModel,
 		UseProxy:                 useProxy,
