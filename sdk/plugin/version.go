@@ -38,6 +38,7 @@ package plugin
 //   - 写权限词 entries:write / folders:write / filters:write，feeds:write 扩为通用订阅写；
 //   - comments.provider 权限词 + CommentProvider 契约（CommentPage / CommentItem / CommentError 等），
 //     插件提供评论数据、宿主内置评论区统一渲染。
-//   旧插件 / 旧宿主不声明相应能力则完全不受影响，全部向后兼容新增。
+//     旧插件 / 旧宿主不声明相应能力则完全不受影响，全部向后兼容新增。
+//
 // 上一发布 tag：sdk/v0.1.7。
 const SDKVersion = "0.1.8"
