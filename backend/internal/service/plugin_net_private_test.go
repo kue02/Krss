@@ -248,6 +248,45 @@ func TestPluginNet_RateLimitBranch(t *testing.T) {
 	require.Greater(t, relaxedOK, normalOK)
 }
 
+// 限速分支：授予 translate.text 的翻译插件同样放宽到 600/min、突发 120；
+// 探测命中其它能力词（ui:custom 等）的仍走普通档。只声明 translate.text、没 network 能力的
+// 插件根本进不到代抓（ErrPluginNoNetworkPermission），限速分支自然不影响它。
+func TestPluginNet_RateLimitBranch_TranslateTextRelaxed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	newSvc := func(grantedPerm string) *service.PluginNetService {
+		r := newNetRegistryWithHosts(t, "probe", []string{plugin.PermissionNetwork}, true, []string{"127.0.0.1"})
+		return service.NewPluginNetService(r,
+			service.WithPluginNetAllowPrivate(true),
+			service.WithPluginNetPermissionProbe(func(_ context.Context, _, p string) bool { return p == grantedPerm }))
+	}
+
+	// translate.text 放宽档：25 连发全部成功。
+	relaxed := newSvc(plugin.PermissionTranslateText)
+	relaxedOK := 0
+	for i := 0; i < 25; i++ {
+		if _, err := relaxed.Fetch(context.Background(), "probe", service.PluginNetRequest{URL: srv.URL + "/x"}); err == nil {
+			relaxedOK++
+		}
+	}
+	require.Equal(t, 25, relaxedOK)
+
+	// 未命中放宽词：普通档，突发 20，第 21 次起被限速。
+	normal := newSvc(plugin.PermissionUICustom)
+	normalOK := 0
+	for i := 0; i < 25; i++ {
+		if _, err := normal.Fetch(context.Background(), "probe", service.PluginNetRequest{URL: srv.URL + "/x"}); err == nil {
+			normalOK++
+		}
+	}
+	require.LessOrEqual(t, normalOK, 20)
+	require.Greater(t, relaxedOK, normalOK)
+}
+
 // NormalizePluginNetOrigin 归一化与非法形态拦截。
 func TestNormalizePluginNetOrigin(t *testing.T) {
 	cases := []struct {

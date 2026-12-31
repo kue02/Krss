@@ -8623,7 +8623,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "translateChannels": {
-                    "description": "TranslateChannels：翻译通道轮询列表（内置免 key + 插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型",
+                    "description": "TranslateChannels：翻译通道轮询列表（插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -8717,7 +8717,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "translateChannels": {
-                    "description": "TranslateChannels：翻译通道轮询列表（内置免 key + 插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型",
+                    "description": "TranslateChannels：翻译通道轮询列表（插件通道，顺序即轮询顺序）；为空 = 翻译直接走模型",
                     "type": "array",
                     "items": {
                         "type": "string"

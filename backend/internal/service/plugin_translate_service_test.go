@@ -18,15 +18,25 @@ func TestTranslateChannelParsing(t *testing.T) {
 	require.Equal(t, "deepl", pluginID)
 	require.Equal(t, "deepl", providerID)
 
-	for _, bad := range []string{"", "deepl", "plugin:", "plugin:.deepl", "plugin:deepl.", "plugin:a.b.c"} {
+	for _, bad := range []string{"", "deepl", "plugin:", "plugin:.deepl", "plugin:deepl.", "plugin:a.b.c", "google", "youdao", "microsoft", "bilibili"} {
 		require.False(t, ai.IsPluginTranslateChannel(bad), "bad channel %q", bad)
 	}
-	require.True(t, ai.IsTranslateChannel("google"))
+	require.False(t, ai.IsTranslateChannel("google"), "内置裸名不再是合法通道")
 	require.True(t, ai.IsTranslateChannel("plugin:deepl.deepl"))
 	require.Equal(t,
-		[]string{"google", "plugin:deepl.deepl"},
+		[]string{"plugin:deepl.deepl"},
 		ai.NormalizeTranslateChannels([]string{"google", " plugin:deepl.deepl ", "bogus", "google"}),
 	)
+}
+
+func TestLegacyTranslateChannelMigration(t *testing.T) {
+	require.Equal(t, "plugin:google-translate.google", ai.LegacyTranslateChannelMigration("google"))
+	require.Equal(t, "plugin:youdao-translate.youdao", ai.LegacyTranslateChannelMigration("youdao"))
+	require.Equal(t, "plugin:microsoft-translate.microsoft", ai.LegacyTranslateChannelMigration("microsoft"))
+	require.Equal(t, "plugin:bilibili-translate.bilibili", ai.LegacyTranslateChannelMigration("bilibili"))
+	require.Equal(t, "plugin:deepl.deepl", ai.LegacyTranslateChannelMigration(" plugin:deepl.deepl "))
+	require.Empty(t, ai.LegacyTranslateChannelMigration("bogus"))
+	require.Empty(t, ai.LegacyTranslateChannelMigration(""))
 }
 
 func TestTranslateFreeTextChannelsMixed_PluginOnly(t *testing.T) {
@@ -113,4 +123,80 @@ func TestTranslateViaPluginChannel_RejectsLengthMismatch(t *testing.T) {
 	_, err := translateViaPluginChannel(context.Background(), "deepl", "deepl", []string{"a", "b"}, "zh-CN")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "1 results for 2 inputs", "数量不匹配要报错")
+}
+
+// 条目上下文：EntryID 直接从 ctx 带过去；FeedID 缺失时由 entryFeedLookup 解析补齐。
+func TestTranslateViaPluginChannel_EntryAndFeedContext(t *testing.T) {
+	var got plugin.TranslateRequest
+	SetPluginTextTranslator(func(_ context.Context, _ string, _ string, req plugin.TranslateRequest) (plugin.TranslateResponse, error) {
+		got = req
+		return plugin.TranslateResponse{Texts: []string{"译文"}}, nil
+	})
+	t.Cleanup(func() { SetPluginTextTranslator(nil) })
+
+	SetPluginTranslateEntryFeedLookup(func(_ context.Context, entryID int64) (int64, bool) {
+		require.Equal(t, int64(98), entryID)
+		return 7, true
+	})
+	t.Cleanup(func() { SetPluginTranslateEntryFeedLookup(nil) })
+
+	ctx := WithTranslateEntryContext(context.Background(), 98, 0)
+	_, _, err := translateFreeTextChannelsMixed(ctx, nil, []string{"plugin:deepl.deepl"}, "hi", "zh-CN")
+	require.NoError(t, err)
+	require.Equal(t, int64(98), got.EntryID)
+	require.Equal(t, int64(7), got.FeedID)
+}
+
+// FeedID 已在 ctx 里时不再走 lookup。
+func TestTranslateViaPluginChannel_FeedContextAlreadyPresent(t *testing.T) {
+	var got plugin.TranslateRequest
+	SetPluginTextTranslator(func(_ context.Context, _ string, _ string, req plugin.TranslateRequest) (plugin.TranslateResponse, error) {
+		got = req
+		return plugin.TranslateResponse{Texts: []string{"译文"}}, nil
+	})
+	t.Cleanup(func() { SetPluginTextTranslator(nil) })
+
+	lookupCalled := false
+	SetPluginTranslateEntryFeedLookup(func(_ context.Context, _ int64) (int64, bool) {
+		lookupCalled = true
+		return 1, true
+	})
+	t.Cleanup(func() { SetPluginTranslateEntryFeedLookup(nil) })
+
+	ctx := WithTranslateEntryContext(context.Background(), 98, 55)
+	_, _, err := translateFreeTextChannelsMixed(ctx, nil, []string{"plugin:deepl.deepl"}, "hi", "zh-CN")
+	require.NoError(t, err)
+	require.Equal(t, int64(98), got.EntryID)
+	require.Equal(t, int64(55), got.FeedID)
+	require.False(t, lookupCalled)
+}
+
+// 目录展示名：目录里命中返回 Label；查不到回退原始通道串。
+func TestPluginTranslateChannelLabel_FromCatalogOrRaw(t *testing.T) {
+	SetPluginTranslateCatalog(localTranslateCatalog{
+		providers: []PluginTranslateProvider{
+			{PluginID: "deepl", ProviderID: "deepl", Label: "DeepL", Channel: "plugin:deepl.deepl"},
+		},
+	})
+	t.Cleanup(func() { SetPluginTranslateCatalog(nil) })
+
+	require.Equal(t, "DeepL", pluginTranslateChannelLabel("plugin:deepl.deepl"))
+	require.Equal(t, "plugin:unknown.unknown", pluginTranslateChannelLabel("plugin:unknown.unknown"))
+}
+
+// localTranslateCatalog 包内测试用的翻译通道目录（与 service_test 包里的 fakeTranslateCatalog 互不影响）。
+type localTranslateCatalog struct {
+	providers []PluginTranslateProvider
+}
+
+func (c localTranslateCatalog) PluginTranslateProviders(_ context.Context) []PluginTranslateProvider {
+	return c.providers
+}
+
+// 没装插件翻译执行器时明确报错，不静默返回空译文。
+func TestTranslateViaPluginChannel_NoTranslatorWired(t *testing.T) {
+	SetPluginTextTranslator(nil)
+	_, err := translateViaPluginChannel(context.Background(), "deepl", "deepl", []string{"hi"}, "zh-CN")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no translator wired")
 }
