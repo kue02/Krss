@@ -199,3 +199,45 @@ func TestLoadReviewed_StaleWhileRevalidate(t *testing.T) {
 		return len(list.entries) == 1 && list.entries[0].ID == "demo2"
 	}, time.Second, 5*time.Millisecond)
 }
+
+// 审核清单后台刷新失败时保留旧清单，不能用失败的空清单覆盖仍可用的审核结果。
+func TestLoadReviewed_RefreshFailureKeepsStale(t *testing.T) {
+	var hits int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := atomic.AddInt32(&hits, 1)
+		if n > 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version": 1,
+			"plugins": []any{map[string]any{
+				"repo": "alice/foo", "id": "demo", "versions": []string{"1.0.0"},
+			}},
+		})
+	}))
+	defer ts.Close()
+
+	svc := &pluginService{marketURL: ts.URL + "/registry.json", marketClient: ts.Client()}
+	first := svc.loadReviewed(context.Background())
+	require.False(t, first.failed)
+	require.Len(t, first.entries, 1)
+
+	svc.reviewedMu.Lock()
+	svc.reviewedCache.fetched = time.Now().Add(-2 * time.Hour)
+	svc.reviewedMu.Unlock()
+
+	got := svc.loadReviewed(context.Background())
+	require.Len(t, got.entries, 1, "过期时应立即返回旧清单")
+	require.Eventually(t, func() bool { return atomic.LoadInt32(&hits) == 2 }, time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool {
+		svc.reviewedMu.Lock()
+		defer svc.reviewedMu.Unlock()
+		return !svc.reviewedRefreshing && svc.reviewedCache != nil && svc.reviewedCache.failed
+	}, time.Second, 5*time.Millisecond)
+
+	kept := svc.loadReviewed(context.Background())
+	require.Len(t, kept.entries, 1, "后台刷新失败必须保留旧审核清单")
+	require.Equal(t, "demo", kept.entries[0].ID)
+	require.True(t, kept.failed)
+}

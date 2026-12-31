@@ -241,7 +241,16 @@ func (s *pluginService) loadReviewed(ctx context.Context) reviewedList {
 			go func() {
 				list := s.fetchReviewedList(context.WithoutCancel(ctx))
 				s.reviewedMu.Lock()
-				s.reviewedCache = &list
+				if list.failed && s.reviewedCache != nil {
+					// 后台刷新失败保留旧清单（只把 fetched 推后并标 failed，30 秒后再试），
+					// 不能拿失败的空清单覆盖仍可用的审核结果。
+					prev := *s.reviewedCache
+					prev.fetched = list.fetched
+					prev.failed = true
+					s.reviewedCache = &prev
+				} else {
+					s.reviewedCache = &list
+				}
 				s.reviewedRefreshing = false
 				s.reviewedMu.Unlock()
 			}()
