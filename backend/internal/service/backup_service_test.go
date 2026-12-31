@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strconv"
 	"testing"
 
 	"github.com/kue02/krss/sdk/model"
@@ -76,7 +77,7 @@ func TestBackupService_RoundTrip(t *testing.T) {
 	require.NoError(t, err)
 
 	// ---- 导出 ----
-	exporter := service.NewBackupService(srcFolders, srcFeeds, srcSettings, srcPlugins, srcMCP)
+	exporter := service.NewBackupService(srcFolders, srcFeeds, srcSettings, srcPlugins, srcMCP, repository.NewPluginDataRepository(srcDB))
 	payload, err := exporter.Export(ctx)
 	require.NoError(t, err)
 
@@ -110,7 +111,7 @@ func TestBackupService_RoundTrip(t *testing.T) {
 	dstPlugins := repository.NewPluginRepository(dstDB)
 	dstMCP := repository.NewMCPServerRepository(dstDB)
 
-	importer := service.NewBackupService(dstFolders, dstFeeds, dstSettings, dstPlugins, dstMCP)
+	importer := service.NewBackupService(dstFolders, dstFeeds, dstSettings, dstPlugins, dstMCP, repository.NewPluginDataRepository(dstDB))
 	result, err := importer.Import(ctx, bytes.NewReader(payload))
 	require.NoError(t, err)
 	require.Equal(t, 2, result.FoldersCreated)
@@ -206,6 +207,7 @@ func TestBackupService_Import_InvalidFormat(t *testing.T) {
 		repository.NewSettingsRepository(db),
 		repository.NewPluginRepository(db),
 		repository.NewMCPServerRepository(db),
+		repository.NewPluginDataRepository(db),
 	)
 
 	_, err := svc.Import(ctx, bytes.NewReader([]byte(`{"format":"not-krss","version":1}`)))
@@ -215,9 +217,9 @@ func TestBackupService_Import_InvalidFormat(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrInvalid)
 }
 
-// TestBackupService_Import_LegacyIsR18Ignored 旧备份里携带 isR18 字段时，后端结构体已无该字段，
-// json 反序列化自动忽略，导入照常成功且不报错。
-func TestBackupService_Import_LegacyIsR18Ignored(t *testing.T) {
+// TestBackupService_Import_LegacyIsR18RestoredToPluginData 旧备份里的 isR18 标记要写回
+// r18guard 插件的 feeds/marked 数据，不能因插件化而丢失。
+func TestBackupService_Import_LegacyIsR18RestoredToPluginData(t *testing.T) {
 	ctx := context.Background()
 	db := testutil.NewTestDB(t)
 	svc := service.NewBackupService(
@@ -226,6 +228,7 @@ func TestBackupService_Import_LegacyIsR18Ignored(t *testing.T) {
 		repository.NewSettingsRepository(db),
 		repository.NewPluginRepository(db),
 		repository.NewMCPServerRepository(db),
+		repository.NewPluginDataRepository(db),
 	)
 
 	payload := `{"format":"krss-backup","version":1,"feeds":[{"url":"https://legacy.example.com/rss","title":"Legacy","type":"picture","sourceType":"rss","isR18":true}],"sections":["subscriptions"]}`
@@ -238,6 +241,11 @@ func TestBackupService_Import_LegacyIsR18Ignored(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	require.Equal(t, "https://legacy.example.com/rss", list[0].URL)
+
+	pluginData := repository.NewPluginDataRepository(db)
+	raw, err := pluginData.Get(ctx, "r18guard", "feeds", "marked", 0)
+	require.NoError(t, err)
+	require.JSONEq(t, `["`+strconv.FormatInt(list[0].ID, 10)+`"]`, raw)
 }
 
 // TestBackupService_Export_SensitiveAndNeverKeys 断言默认导出不含敏感凭证与永不出导键，
@@ -272,7 +280,7 @@ func TestBackupService_Export_SensitiveAndNeverKeys(t *testing.T) {
 		require.NoError(t, settings.Set(ctx, kv[0], kv[1]))
 	}
 
-	svc := service.NewBackupService(folders, feeds, settings, plugins, mcp)
+	svc := service.NewBackupService(folders, feeds, settings, plugins, mcp, repository.NewPluginDataRepository(db))
 
 	// ---- 默认导出（不含敏感凭证）----
 	payload, err := svc.Export(ctx)
@@ -318,4 +326,97 @@ func TestBackupService_Export_SensitiveAndNeverKeys(t *testing.T) {
 	_, hasJWT := doc2.Settings["user.jwt_secret"]
 	require.False(t, hasHash, "永不出导键即使勾选凭证也不能导出")
 	require.False(t, hasJWT, "永不出导键即使勾选凭证也不能导出")
+}
+
+// TestBackupService_R18Marked_RoundTrip 插件化后的新备份仍要带走 r18guard 标记：
+// 导出用历史 isR18 字段承载，导入后写回 r18guard 的 plugin_data（ID 换成新库订阅 ID）。
+func TestBackupService_R18Marked_RoundTrip(t *testing.T) {
+	ctx := context.Background()
+	srcDB := testutil.NewTestDB(t)
+	srcFeeds := repository.NewFeedRepository(srcDB)
+	srcPluginData := repository.NewPluginDataRepository(srcDB)
+	srcFolders := repository.NewFolderRepository(srcDB)
+	srcSettings := repository.NewSettingsRepository(srcDB)
+	srcPlugins := repository.NewPluginRepository(srcDB)
+	srcMCP := repository.NewMCPServerRepository(srcDB)
+
+	marked, err := srcFeeds.Create(ctx, model.Feed{Title: "Marked", URL: "https://marked.example.com/rss", Type: "picture", SourceType: model.FeedSourceRSS})
+	require.NoError(t, err)
+	_, err = srcFeeds.Create(ctx, model.Feed{Title: "Normal", URL: "https://normal.example.com/rss", Type: "article", SourceType: model.FeedSourceRSS})
+	require.NoError(t, err)
+	require.NoError(t, srcPluginData.Put(ctx, "r18guard", "feeds", "marked", `["`+strconv.FormatInt(marked.ID, 10)+`"]`, 0))
+
+	exporter := service.NewBackupService(srcFolders, srcFeeds, srcSettings, srcPlugins, srcMCP, srcPluginData)
+	payload, err := exporter.Export(ctx)
+	require.NoError(t, err)
+
+	var doc service.BackupDocument
+	require.NoError(t, json.Unmarshal(payload, &doc))
+	require.Len(t, doc.Feeds, 2)
+	for _, f := range doc.Feeds {
+		if f.Title == "Marked" {
+			require.NotNil(t, f.IsR18)
+			require.True(t, *f.IsR18)
+		} else {
+			require.Nil(t, f.IsR18, "未标记的订阅不写 isR18")
+		}
+	}
+
+	dstDB := testutil.NewTestDB(t)
+	dstFeeds := repository.NewFeedRepository(dstDB)
+	dstPluginData := repository.NewPluginDataRepository(dstDB)
+	importer := service.NewBackupService(
+		repository.NewFolderRepository(dstDB),
+		dstFeeds,
+		repository.NewSettingsRepository(dstDB),
+		repository.NewPluginRepository(dstDB),
+		repository.NewMCPServerRepository(dstDB),
+		dstPluginData,
+	)
+	result, err := importer.Import(ctx, bytes.NewReader(payload))
+	require.NoError(t, err)
+	require.Equal(t, 2, result.FeedsCreated)
+
+	list, err := dstFeeds.List(ctx, nil)
+	require.NoError(t, err)
+	var newMarkedID int64
+	for _, f := range list {
+		if f.URL == "https://marked.example.com/rss" {
+			newMarkedID = f.ID
+		}
+	}
+	require.NotZero(t, newMarkedID)
+	raw, err := dstPluginData.Get(ctx, "r18guard", "feeds", "marked", 0)
+	require.NoError(t, err)
+	require.JSONEq(t, `["`+strconv.FormatInt(newMarkedID, 10)+`"]`, raw)
+}
+
+// TestBackupService_Import_LegacyIsR18MergesExistingMarks 旧备份导入已存在的订阅时也补齐标记，
+// 并与插件已有的标记合并、去重。
+func TestBackupService_Import_LegacyIsR18MergesExistingMarks(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.NewTestDB(t)
+	feeds := repository.NewFeedRepository(db)
+	pluginData := repository.NewPluginDataRepository(db)
+	existing, err := feeds.Create(ctx, model.Feed{Title: "Legacy", URL: "https://legacy.example.com/rss", Type: "picture", SourceType: model.FeedSourceRSS})
+	require.NoError(t, err)
+	require.NoError(t, pluginData.Put(ctx, "r18guard", "feeds", "marked", `["999"]`, 0))
+
+	svc := service.NewBackupService(
+		repository.NewFolderRepository(db),
+		feeds,
+		repository.NewSettingsRepository(db),
+		repository.NewPluginRepository(db),
+		repository.NewMCPServerRepository(db),
+		pluginData,
+	)
+	payload := `{"format":"krss-backup","version":1,"feeds":[{"url":"https://legacy.example.com/rss","title":"Legacy","type":"picture","sourceType":"rss","isR18":true}],"sections":["subscriptions"]}`
+	for i := 0; i < 2; i++ {
+		result, err := svc.Import(ctx, bytes.NewReader([]byte(payload)))
+		require.NoError(t, err)
+		require.Equal(t, 1, result.FeedsSkipped)
+	}
+	raw, err := pluginData.Get(ctx, "r18guard", "feeds", "marked", 0)
+	require.NoError(t, err)
+	require.JSONEq(t, `["999","`+strconv.FormatInt(existing.ID, 10)+`"]`, raw)
 }
