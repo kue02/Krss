@@ -69,18 +69,18 @@ describe("FavoriteStatsRow · 支持平台标签", () => {
         stats={{ platforms: ["macos", "macos", "android", "web", "custom-os"] }}
       />,
     );
-    const labels = Array.from(container.querySelectorAll("span.bg-muted")).map(
+    const labels = Array.from(container.querySelectorAll("[data-platform]")).map(
       (node) => node.textContent,
     );
     expect(labels).toEqual(["macOS", "Android", "Web", "custom-os"]);
-    expect(container.querySelectorAll("span.bg-muted")).toHaveLength(4);
+    expect(container.querySelectorAll("[data-platform]")).toHaveLength(4);
   });
 
   it("platforms 为空/缺省时不占位，仅渲染其他属性", () => {
     const { container, rerender } = render(
       <FavoriteStatsRow stats={{ language: "Go", platforms: [] }} />,
     );
-    expect(container.querySelectorAll("span.bg-muted")).toHaveLength(0);
+    expect(container.querySelectorAll("[data-platform]")).toHaveLength(0);
     rerender(<FavoriteStatsRow stats={{ platforms: ["cli"] }} />);
     expect(screen.getByText("CLI")).toBeTruthy();
   });
