@@ -235,13 +235,6 @@ func (s *recommendService) WithTagRepository(repo repository.TagRepository) Reco
 	return s
 }
 
-// InvalidateOrderCache 显式刷新时清空会话排序快照。
-func (s *recommendService) InvalidateOrderCache() {
-	s.cacheMu.Lock()
-	s.orderCache = nil
-	s.cacheMu.Unlock()
-}
-
 // NewRecommendService 建推荐服务；依赖都用窄接口，便于黑盒单测替身。
 func NewRecommendService(entries recommendEntryRepository, decisions recommendDecisionRepository, profiles recommendProfileSource) RecommendService {
 	return &recommendService{entries: entries, decisions: decisions, profiles: profiles, now: time.Now}

@@ -82,7 +82,14 @@ function RankingSection() {
   const { t } = useTranslation();
   const { data: feeds = [] } = useFeeds();
   const [prefs, setPrefs] = useState<RecommendationPreferences | null>(null);
+  const [dailyDraft, setDailyDraft] = useState("5");
+  const [stableDraft, setStableDraft] = useState("30");
   const savedPrefsRef = useRef<RecommendationPreferences | null>(null);
+  const applyPrefs = (next: RecommendationPreferences) => {
+    setPrefs(next);
+    setDailyDraft(String(next.dailySourceCap));
+    setStableDraft(String(next.sessionStableMinutes));
+  };
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -95,7 +102,7 @@ function RankingSection() {
     try {
       const loaded = await getRecommendPreferences();
       savedPrefsRef.current = loaded;
-      setPrefs(loaded);
+      applyPrefs(loaded);
     } catch (error) {
       setLoadError(true);
       showToast(errorText(error, t("recommend_settings.load_failed")));
@@ -144,25 +151,33 @@ function RankingSection() {
     setNewTopic("");
   };
 
+  const clampNumber = (value: number, min: number, max: number) =>
+    Math.min(max, Math.max(min, Number.isFinite(value) ? value : min));
+
   const save = async () => {
     if (!prefs) return;
+    const normalized: RecommendationPreferences = {
+      ...prefs,
+      dailySourceCap: clampNumber(Number.parseInt(dailyDraft, 10), 1, 50),
+      sessionStableMinutes: clampNumber(Number.parseInt(stableDraft, 10), 1, 240),
+    };
+    setDailyDraft(String(normalized.dailySourceCap));
+    setStableDraft(String(normalized.sessionStableMinutes));
+    setPrefs(normalized);
     setSaving(true);
     try {
-      const saved = await updateRecommendPreferences(prefs);
+      const saved = await updateRecommendPreferences(normalized);
       savedPrefsRef.current = saved;
-      setPrefs(saved);
+      applyPrefs(saved);
       showToast(t("recommend_settings.saved"));
     } catch (error) {
       // 保存失败回滚到最近一次已落库的偏好，避免界面与服务端分叉（审查 P1-6）。
-      setPrefs(savedPrefsRef.current);
+      if (savedPrefsRef.current) applyPrefs(savedPrefsRef.current);
       showToast(errorText(error, t("recommend_settings.save_failed")));
     } finally {
       setSaving(false);
     }
   };
-
-  const clampNumber = (value: number, min: number, max: number) =>
-    Math.min(max, Math.max(min, Number.isFinite(value) ? value : min));
 
   if (loading) {
     return (
@@ -232,16 +247,20 @@ function RankingSection() {
             max={50}
             aria-label={t("recommend_settings.daily_cap")}
             className={inputClass}
-            value={prefs.dailySourceCap}
-            onChange={(event) =>
-              patch({
-                dailySourceCap: clampNumber(
-                  Number.parseInt(event.target.value, 10),
-                  1,
-                  50,
-                ),
-              })
-            }
+            value={dailyDraft}
+            onChange={(event) => {
+              const raw = event.target.value;
+              setDailyDraft(raw);
+              const parsed = Number.parseInt(raw, 10);
+              if (raw.trim() !== "" && Number.isFinite(parsed) && parsed >= 1 && parsed <= 50) {
+                patch({ dailySourceCap: parsed });
+              }
+            }}
+            onBlur={() => {
+              const next = clampNumber(Number.parseInt(dailyDraft, 10), 1, 50);
+              setDailyDraft(String(next));
+              patch({ dailySourceCap: next });
+            }}
           />
         </SettingRow>
         <SettingRow
@@ -254,16 +273,20 @@ function RankingSection() {
             max={240}
             aria-label={t("recommend_settings.session_stable")}
             className={inputClass}
-            value={prefs.sessionStableMinutes}
-            onChange={(event) =>
-              patch({
-                sessionStableMinutes: clampNumber(
-                  Number.parseInt(event.target.value, 10),
-                  1,
-                  240,
-                ),
-              })
-            }
+            value={stableDraft}
+            onChange={(event) => {
+              const raw = event.target.value;
+              setStableDraft(raw);
+              const parsed = Number.parseInt(raw, 10);
+              if (raw.trim() !== "" && Number.isFinite(parsed) && parsed >= 1 && parsed <= 240) {
+                patch({ sessionStableMinutes: parsed });
+              }
+            }}
+            onBlur={() => {
+              const next = clampNumber(Number.parseInt(stableDraft, 10), 1, 240);
+              setStableDraft(String(next));
+              patch({ sessionStableMinutes: next });
+            }}
           />
         </SettingRow>
       </SectionCard>

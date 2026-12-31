@@ -1045,13 +1045,25 @@ func (s *pluginService) PluginHostRecommendPreferences(ctx context.Context, plug
 		SessionStableMinute: recommendSessionStableMinutes,
 	}
 	if deps.Settings != nil {
-		if loaded, loadErr := deps.Settings.GetRecommendPreferences(ctx); loadErr == nil && loaded != nil {
+		loaded, loadErr := deps.Settings.GetRecommendPreferences(ctx)
+		if loadErr != nil {
+			return plugin.HostRecommendPreferences{}, loadErr
+		}
+		if loaded != nil {
 			prefs = loaded
 		}
 	}
+	topicLevels := prefs.TopicLevels
+	if topicLevels == nil {
+		topicLevels = map[string]string{}
+	}
+	feedLevels := prefs.FeedLevels
+	if feedLevels == nil {
+		feedLevels = map[string]string{}
+	}
 	return plugin.HostRecommendPreferences{
-		TopicLevels:         prefs.TopicLevels,
-		FeedLevels:          prefs.FeedLevels,
+		TopicLevels:         topicLevels,
+		FeedLevels:          feedLevels,
 		DailySourceCap:      prefs.DailySourceCap,
 		ExplorationEnabled:  prefs.ExplorationEnabled,
 		NewSourceEnabled:    prefs.NewSourceEnabled,

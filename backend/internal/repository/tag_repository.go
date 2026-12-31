@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -124,29 +126,54 @@ func (r *tagRepository) CreateTag(ctx context.Context, tag Tag) (Tag, error) {
 }
 
 func (r *tagRepository) UpdateTag(ctx context.Context, tag Tag) error {
-	now := formatTime(time.Now())
-	res, err := r.db.ExecContext(ctx,
-		`UPDATE tags SET name = ?, type = ?, aliases = ?, description = ?, preference = ?, status = ?, updated_at = ? WHERE id = ?`,
-		tag.Name, tag.Type, marshalAliases(tag.Aliases), tag.Description, tag.Preference, tag.Status, now, tag.ID,
-	)
+	tx, err := beginTx(ctx, r.db)
 	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var prevStatus string
+	if err := tx.QueryRowContext(ctx, `SELECT status FROM tags WHERE id = ?`, tag.ID).Scan(&prevStatus); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("get tag status: %w", err)
+	}
+	now := formatTime(time.Now())
+	archived := tag.Status == "archived"
+	if archived && prevStatus != "archived" {
+		// 手动归档与合并归档保持同一口径：清掉条目标签关联并把引用计数归零。
+		if _, err := tx.ExecContext(ctx, `DELETE FROM entry_tags WHERE tag_id = ?`, tag.ID); err != nil {
+			return fmt.Errorf("archive tag delete entry tags: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE tags SET name = ?, slug = ?, type = ?, aliases = ?, description = ?, ref_count = CASE WHEN ? THEN 0 ELSE ref_count END, preference = ?, status = ?, updated_at = ? WHERE id = ?`,
+		tag.Name, tag.Slug, tag.Type, marshalAliases(tag.Aliases), tag.Description, archived, tag.Preference, tag.Status, now, tag.ID,
+	); err != nil {
 		return fmt.Errorf("update tag: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return tx.Commit()
 }
 
 func (r *tagRepository) DeleteTag(ctx context.Context, id int64) error {
-	res, err := r.db.ExecContext(ctx, `DELETE FROM tags WHERE id = ?`, id)
+	tx, err := beginTx(ctx, r.db)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := formatTime(time.Now())
+	// 等价于合并来源外键 ON DELETE SET NULL：删目标标签时清掉归档来源的 merged_into，不留悬空引用。
+	if _, err := tx.ExecContext(ctx, `UPDATE tags SET merged_into = NULL, updated_at = ? WHERE merged_into = ?`, now, id); err != nil {
+		return fmt.Errorf("clear merged tag links: %w", err)
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM tags WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("delete tag: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (r *tagRepository) MergeTag(ctx context.Context, sourceID, targetID int64) error {
@@ -192,6 +219,7 @@ func (r *tagRepository) AttachEntryTag(ctx context.Context, entryID, tagID int64
 	if source == "" {
 		source = "jev"
 	}
+	confidence = clampConfidence(confidence)
 	now := formatTime(time.Now())
 	if _, err := r.db.ExecContext(ctx,
 		`INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, source, confidence, created_at)
@@ -353,6 +381,16 @@ func (r *tagRepository) ListEntryIDsByTag(ctx context.Context, tagID int64, limi
 		out = append(out, id)
 	}
 	return out, total, rows.Err()
+}
+
+func clampConfidence(v float64) float64 {
+	if math.IsNaN(v) || v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
 }
 
 func (r *tagRepository) FindTagBySlugOrAlias(ctx context.Context, keys []string) (*Tag, error) {

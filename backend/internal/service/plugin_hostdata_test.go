@@ -30,6 +30,9 @@ type hostDataService interface {
 	PluginHostSemanticSearch(ctx context.Context, pluginID string, q plugin.HostSemanticSearchQuery) (plugin.HostSemanticSearchResponse, error)
 	PluginHostSimilar(ctx context.Context, pluginID string, q plugin.HostSimilarQuery) (plugin.HostSimilarResponse, error)
 	PluginHostEmbeddingStatus(ctx context.Context, pluginID string) (plugin.HostEmbeddingStatus, error)
+	PluginHostTags(ctx context.Context, pluginID string, includeCandidates bool) ([]plugin.HostTag, error)
+	PluginHostEntryTags(ctx context.Context, pluginID, entryID string) ([]plugin.HostEntryTag, error)
+	PluginHostRecommendPreferences(ctx context.Context, pluginID string) (plugin.HostRecommendPreferences, error)
 }
 
 type hostDataFixture struct {
@@ -90,6 +93,12 @@ func TestPluginHostData_PermissionGates(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
 	_, err = f.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{View: "article"})
 	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
+	_, err = f.svc.PluginHostTags(ctx, hostDataPluginID, true)
+	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
+	_, err = f.svc.PluginHostEntryTags(ctx, hostDataPluginID, "1")
+	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
+	_, err = f.svc.PluginHostRecommendPreferences(ctx, hostDataPluginID)
+	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
 
 	// 未知插件。
 	_, err = f.svc.PluginHostFeeds(ctx, "ghost")
@@ -110,6 +119,10 @@ func TestPluginHostData_PermissionGates(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
 	_, err = f.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{View: "article"})
 	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
+	_, err = f.svc.PluginHostTags(ctx, hostDataPluginID, true)
+	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
+	_, err = f.svc.PluginHostRecommendPreferences(ctx, hostDataPluginID)
+	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
 
 	// entries:full 蕴含 entries:read。
 	grantTestPermissions(t, f.grants, hostDataPluginID, plugin.PermissionEntriesFull)
@@ -123,6 +136,16 @@ func TestPluginHostData_PermissionGates(t *testing.T) {
 	resp, err := f.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{View: "article"})
 	require.NoError(t, err)
 	require.Empty(t, resp.Entries)
+	tags, err := f.svc.PluginHostTags(ctx, hostDataPluginID, true)
+	require.NoError(t, err)
+	require.Empty(t, tags)
+	entryTags, err := f.svc.PluginHostEntryTags(ctx, hostDataPluginID, "1")
+	require.NoError(t, err)
+	require.Empty(t, entryTags)
+	prefs, err := f.svc.PluginHostRecommendPreferences(ctx, hostDataPluginID)
+	require.NoError(t, err)
+	require.Equal(t, 5, prefs.DailySourceCap)
+	require.True(t, prefs.ExplorationEnabled)
 	require.NotNil(t, gotParams.ContentType)
 	require.Equal(t, "article", *gotParams.ContentType)
 

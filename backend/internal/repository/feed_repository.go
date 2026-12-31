@@ -690,10 +690,18 @@ func (r *feedRepository) GetStats(ctx context.Context, feedID int64, now time.Ti
 }
 
 func (r *feedRepository) Delete(ctx context.Context, id int64) error {
-	if _, err := r.db.ExecContext(ctx, `DELETE FROM feeds WHERE id = ?`, id); err != nil {
+	tx, err := beginTx(ctx, r.db)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM feeds WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("delete feed: %w", err)
 	}
-	return recountAllTags(ctx, r.db)
+	if err := recountAllTags(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (r *feedRepository) DeleteBatch(ctx context.Context, ids []int64) (int64, error) {
@@ -706,14 +714,26 @@ func (r *feedRepository) DeleteBatch(ctx context.Context, ids []int64) (int64, e
 	for i, id := range ids {
 		args[i] = id
 	}
-	result, err := r.db.ExecContext(ctx, `DELETE FROM feeds WHERE id IN (`+placeholders+`)`, args...)
+	tx, err := beginTx(ctx, r.db)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	result, err := tx.ExecContext(ctx, `DELETE FROM feeds WHERE id IN (`+placeholders+`)`, args...)
 	if err != nil {
 		return 0, fmt.Errorf("delete feeds batch: %w", err)
 	}
-	if err := recountAllTags(ctx, r.db); err != nil {
+	if err := recountAllTags(ctx, tx); err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit delete feeds batch: %w", err)
+	}
+	return affected, nil
 }
 
 func (r *feedRepository) ClearAllIconPaths(ctx context.Context) (int64, error) {

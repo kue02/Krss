@@ -141,9 +141,19 @@ func TestSettingsHandler_RecommendPreferences(t *testing.T) {
 	require.NotNil(t, stub.setCalled)
 	require.Equal(t, 8, stub.setCalled.DailySourceCap)
 	require.False(t, stub.setCalled.ExplorationEnabled)
-	// 未传的开关保留默认 true。
+	// 首次保存：未传的开关保留默认 true。
 	require.True(t, stub.setCalled.NewSourceEnabled)
 	require.True(t, stub.setCalled.RevisitEnabled)
+	require.Equal(t, 45, stub.setCalled.SessionStableMinute)
+
+	// 局部更新：只传 dailySourceCap，已保存的主题/订阅档位和开关、稳定时长都原样保留。
+	c, rec = newJSONContext(e, http.MethodPut, "/api/settings/recommend", `{"dailySourceCap":7}`, nil, nil)
+	require.NoError(t, h.UpdateRecommendPreferences(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, 7, stub.setCalled.DailySourceCap)
+	require.Equal(t, map[string]string{"AI": "more"}, stub.setCalled.TopicLevels)
+	require.Equal(t, map[string]string{"12": "less"}, stub.setCalled.FeedLevels)
+	require.False(t, stub.setCalled.ExplorationEnabled)
 	require.Equal(t, 45, stub.setCalled.SessionStableMinute)
 
 	stub.setErr = fmt.Errorf("%w: preferences", service.ErrInvalid)

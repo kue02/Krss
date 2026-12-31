@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"unicode"
 
@@ -111,8 +112,26 @@ func (s *tagService) UpdateTag(ctx context.Context, id int64, patch TagPatch) (r
 	}
 	if patch.Name != nil {
 		name := strings.TrimSpace(*patch.Name)
-		if name == "" || len([]rune(name)) > 60 || genericTagBlacklist[NormalizeTagKey(name)] {
+		newSlug := NormalizeTagKey(name)
+		if name == "" || len([]rune(name)) > 60 || newSlug == "" || genericTagBlacklist[newSlug] {
 			return repository.Tag{}, errInvalidTag
+		}
+		if tag.Status != tagStatusArchived && newSlug != tag.Slug {
+			existing, findErr := s.repo.FindTagBySlugOrAlias(ctx, []string{newSlug})
+			if findErr != nil {
+				return repository.Tag{}, findErr
+			}
+			if existing != nil && existing.ID != tag.ID {
+				return repository.Tag{}, errInvalidTag
+			}
+			oldSlug := tag.Slug
+			tag.Slug = newSlug
+			if oldSlug != "" && !containsString(tag.Aliases, oldSlug) {
+				tag.Aliases = append(tag.Aliases, oldSlug)
+				if len(tag.Aliases) > 16 {
+					tag.Aliases = tag.Aliases[:16]
+				}
+			}
 		}
 		tag.Name = name
 	}
@@ -212,6 +231,11 @@ func (s *tagService) MergeTags(ctx context.Context, sourceID, targetID int64) er
 func (s *tagService) AssignCandidate(ctx context.Context, entryID int64, name, typ, source string, confidence float64) (*repository.Tag, error) {
 	if entryID <= 0 || source == "" {
 		source = "jev"
+	}
+	if math.IsNaN(confidence) || confidence < 0 {
+		confidence = 0
+	} else if confidence > 1 {
+		confidence = 1
 	}
 	key := NormalizeTagKey(name)
 	if key == "" || genericTagBlacklist[key] {

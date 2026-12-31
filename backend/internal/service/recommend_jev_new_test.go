@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -391,4 +392,62 @@ func TestScoreEntryDetailed_LowQualityFloorHoldsAfterBoosts(t *testing.T) {
 		feedLevel:     recommendFeedLevelMore,
 	})
 	require.LessOrEqual(t, out.score, recommendQualityFloorScore+1e-9)
+}
+
+type fakeErrorRecommendSignals struct{}
+
+func (fakeErrorRecommendSignals) GetEntrySignals(context.Context, []int64) (map[int64]repository.EntrySignal, error) {
+	return nil, errors.New("signals down")
+}
+func (fakeErrorRecommendSignals) DwellSampleStats(context.Context) (int, float64, error) {
+	return 0, 0, errors.New("dwell down")
+}
+func (fakeErrorRecommendSignals) FeedCreatedAts(context.Context, []int64) (map[int64]time.Time, error) {
+	return nil, errors.New("feed created down")
+}
+func (fakeErrorRecommendSignals) TopicActivityStats(context.Context) ([]repository.TopicActivityStat, error) {
+	return nil, errors.New("topic stats down")
+}
+func (fakeErrorRecommendSignals) DislikedQualityCategories(context.Context) (map[string]bool, error) {
+	return nil, errors.New("disliked cats down")
+}
+
+// 三条辅助信号查询失败时必须 fail-open：推荐列表照常返回，不因增强项 500（复核 P2-3）。
+func TestListRecommended_AuxSignalsFailOpen(t *testing.T) {
+	now := time.Now()
+	cand := newScoredEntryTestCandidate(101, 7, "aux-fail-open")
+	cand.Entry.PublishedAt = &now
+	entries := &fakeRecommendEntries{
+		candidates: []repository.RecommendedCandidate{cand},
+		stats:      map[int64]repository.FeedFeedbackStat{},
+	}
+	base := NewRecommendService(entries, &fakeRecommendDecisions{byID: map[int64]model.EntryAIDecision{}}, &fakeProfileSource{profile: &ReadingProfile{}})
+	svc := base.(*recommendService)
+	svc.now = func() time.Time { return now }
+	svc.recSignals = fakeErrorRecommendSignals{}
+
+	result, err := svc.ListRecommended(context.Background(), 10, 0, RecommendQuery{UnreadOnly: true})
+	require.NoError(t, err)
+	require.Len(t, result.Entries, 1)
+	require.Equal(t, int64(101), result.Entries[0].ID)
+}
+
+func TestTagService_RenameRecalculatesSlugAndKeepsOldAlias(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	svc := NewTagService(repository.NewTagRepository(db))
+	ctx := context.Background()
+	tag, err := svc.CreateTag(ctx, "旧名字", "topic", "")
+	require.NoError(t, err)
+	require.Equal(t, "旧名字", tag.Slug)
+
+	newName := "新 名 字"
+	renamed, err := svc.UpdateTag(ctx, tag.ID, TagPatch{Name: &newName})
+	require.NoError(t, err)
+	require.Equal(t, "新名字", renamed.Slug)
+	require.Contains(t, renamed.Aliases, "旧名字")
+
+	other, err := svc.CreateTag(ctx, "别的标签", "topic", "")
+	require.NoError(t, err)
+	_, err = svc.UpdateTag(ctx, other.ID, TagPatch{Name: &newName})
+	require.ErrorIs(t, err, ErrInvalid)
 }

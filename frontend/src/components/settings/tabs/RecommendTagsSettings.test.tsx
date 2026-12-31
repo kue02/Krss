@@ -80,6 +80,22 @@ describe("RecommendTagsSettings", () => {
     await waitFor(() => expect(cap.value).toBe("5"));
   });
 
+  it("清空数字输入时不回弹，失焦后按范围收敛并保存", async () => {
+    render(<RecommendTagsSettings />);
+    await screen.findByText("科技");
+    const cap = screen.getByLabelText("recommend_settings.daily_cap") as HTMLInputElement;
+    fireEvent.change(cap, { target: { value: "" } });
+    expect(cap.value).toBe("");
+    fireEvent.blur(cap);
+    expect(cap.value).toBe("1");
+    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
+    await waitFor(() =>
+      expect(updateRecommendPreferences).toHaveBeenCalledWith(
+        expect.objectContaining({ dailySourceCap: 1 }),
+      ),
+    );
+  });
+
   it("标签列表加载失败显示错误态与重试按钮，而不是空库文案", async () => {
     vi.mocked(listTags).mockRejectedValueOnce(new Error("boom"));
     render(<RecommendTagsSettings />);

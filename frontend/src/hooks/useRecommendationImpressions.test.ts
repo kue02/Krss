@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { act, renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordRecommendationImpressions } from "@/api";
 import {
   resetRecommendationImpressionsForTest,
@@ -28,6 +28,12 @@ describe("useRecommendationImpressions", () => {
     vi.mocked(recordRecommendationImpressions).mockClear();
     observerCallback = null;
     vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
   });
 
   it("露出一半的条目合并成一批上报，且同一会话不重复上报", async () => {
@@ -61,7 +67,6 @@ describe("useRecommendationImpressions", () => {
       await vi.advanceTimersByTimeAsync(400);
     });
     expect(recordRecommendationImpressions).toHaveBeenCalledTimes(1);
-    vi.useRealTimers();
     root.remove();
   });
 
@@ -89,7 +94,6 @@ describe("useRecommendationImpressions", () => {
     });
     expect(recordRecommendationImpressions).toHaveBeenCalledTimes(2);
     expect(recordRecommendationImpressions).toHaveBeenLastCalledWith(["e9"]);
-    vi.useRealTimers();
     root.remove();
   });
 
@@ -115,7 +119,6 @@ describe("useRecommendationImpressions", () => {
       await vi.advanceTimersByTimeAsync(10000);
     });
     expect(recordRecommendationImpressions).toHaveBeenCalledTimes(3);
-    vi.useRealTimers();
     root.remove();
   });
 

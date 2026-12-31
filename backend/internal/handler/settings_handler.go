@@ -1150,20 +1150,44 @@ func (h *SettingsHandler) GetRecommendPreferences(c echo.Context) error {
 	return c.JSON(http.StatusOK, prefs)
 }
 
-// UpdateRecommendPreferences 校验并保存推荐设置；未传的开关保持默认（探索/新源/回访默认开）。
+// UpdateRecommendPreferences 校验并保存推荐设置；未传的字段保留当前已保存值（首次配置时用默认值）。
 func (h *SettingsHandler) UpdateRecommendPreferences(c echo.Context) error {
 	var req recommendPreferencesRequest
 	if err := c.Bind(&req); err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request body"})
 	}
+	current, err := h.service.GetRecommendPreferences(c.Request().Context())
+	if err != nil {
+		logger.Error("recommend preferences get failed", "module", "handler", "action", "update", "resource", "settings", "result", "failed", "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "failed to get recommend preferences"})
+	}
 	prefs := &service.RecommendPreferences{
-		TopicLevels:         req.TopicLevels,
-		FeedLevels:          req.FeedLevels,
+		TopicLevels:         map[string]string{},
+		FeedLevels:          map[string]string{},
 		DailySourceCap:      5,
 		ExplorationEnabled:  true,
 		NewSourceEnabled:    true,
 		RevisitEnabled:      true,
 		SessionStableMinute: 30,
+	}
+	if current != nil {
+		for k, v := range current.TopicLevels {
+			prefs.TopicLevels[k] = v
+		}
+		for k, v := range current.FeedLevels {
+			prefs.FeedLevels[k] = v
+		}
+		prefs.DailySourceCap = current.DailySourceCap
+		prefs.ExplorationEnabled = current.ExplorationEnabled
+		prefs.NewSourceEnabled = current.NewSourceEnabled
+		prefs.RevisitEnabled = current.RevisitEnabled
+		prefs.SessionStableMinute = current.SessionStableMinute
+	}
+	if req.TopicLevels != nil {
+		prefs.TopicLevels = req.TopicLevels
+	}
+	if req.FeedLevels != nil {
+		prefs.FeedLevels = req.FeedLevels
 	}
 	if req.DailySourceCap != nil {
 		prefs.DailySourceCap = *req.DailySourceCap
