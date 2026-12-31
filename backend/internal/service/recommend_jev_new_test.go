@@ -375,3 +375,20 @@ func GenericTagKeyPresent(values []string, key string) bool {
 	}
 	return false
 }
+
+func TestScoreEntryDetailed_LowQualityFloorHoldsAfterBoosts(t *testing.T) {
+	svc := &recommendService{now: time.Now}
+	now := time.Now()
+	entry := model.Entry{ID: 1, FeedID: 2, PublishedAt: &now}
+	d := model.EntryAIDecision{Want: 0.9, SkipProb: 0.1}
+	// 低质条目叠满停留奖励、主题多看、标签关注、订阅多看后仍必须被硬底压在 0.35（审查 P1-1）。
+	out := svc.scoreEntryDetailed(entry, d, true, 0.1, now, false, scoredEntry{
+		qualityScored: true,
+		quality:       model.EntryAIQuality{Quality: 20},
+		dwellBoost:    true,
+		topicLevel:    recommendTopicLevelMore,
+		tagPref:       tagPrefFocus,
+		feedLevel:     recommendFeedLevelMore,
+	})
+	require.LessOrEqual(t, out.score, recommendQualityFloorScore+1e-9)
+}
