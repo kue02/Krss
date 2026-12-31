@@ -91,6 +91,7 @@ import {
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { PluginGrantsPanel } from "@/plugins/PluginGrantsPanel";
 import { PluginDiagnosticsDialog } from "@/plugins/PluginDiagnosticsDialog";
+import { useSettingsModalStore } from "@/stores/settings-modal-store";
 import {
   PluginDependenciesList,
   missingDependenciesSummary,
@@ -1456,6 +1457,17 @@ export function PluginsSettings() {
   const [expandedPlugins, setExpandedPlugins] = useState<Record<string, boolean>>({});
   const togglePluginCollapsed = (id: string) =>
     setExpandedPlugins((prev) => ({ ...prev, [id]: !prev[id] }));
+
+  // 从动作结果引导条直达：展开目标插件卡片并滚动到可视位置；落点指令消费一次后清空。
+  const focusPluginId = useSettingsModalStore((state) => state.focusPluginId);
+  useEffect(() => {
+    if (!focusPluginId) return;
+    setExpandedPlugins((prev) => ({ ...prev, [focusPluginId]: true }));
+    const el = document.querySelector(`[data-testid="plugin-item-${focusPluginId}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "center" });
+    useSettingsModalStore.getState().consumeFocusPlugin();
+  }, [focusPluginId, plugins]);
 
   // 权限词人话说明：优先用后端下发的中英说明，缺省回落 i18n 文案，再回落原始词。
   const describePermission = (
