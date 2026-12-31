@@ -36,6 +36,9 @@ const {
   listAIModels,
   scoreRecentQuality,
   getQualityHistory,
+  getEmbeddingStatus,
+  rebuildEmbeddingIndex,
+  backfillEmbeddingIndex,
 } = vi.hoisted(() => ({
   getReadingProfile: vi.fn(async () => ({
     learned: "想看：\n- 独立游戏\n不想看：\n- 营销广告",
@@ -72,6 +75,26 @@ const {
   listAIModels: vi.fn(async () => []),
   scoreRecentQuality: vi.fn(async () => ({})),
   getQualityHistory: vi.fn(async () => ({ items: [], total: 0 })),
+  getEmbeddingStatus: vi.fn(async () => ({
+    configured: false,
+    ready: false,
+    dim: 0,
+    embedded: 0,
+    failed: 0,
+    pending: 0,
+    limitReached: false,
+    needsRebuild: false,
+    running: false,
+    scopeDays: 90,
+    maxEntries: 20000,
+    batchSize: 10,
+    textChars: 3000,
+    queryPrefix: "",
+    docPrefix: "",
+    minSimilarity: 0.3,
+  })),
+  rebuildEmbeddingIndex: vi.fn(async () => ({ queued: 0, dim: 0, model: "" })),
+  backfillEmbeddingIndex: vi.fn(async () => ({ queued: 0 })),
 }));
 
 vi.mock("@/api", () => ({
@@ -86,6 +109,9 @@ vi.mock("@/api", () => ({
   listAIModels,
   scoreRecentQuality,
   getQualityHistory,
+  getEmbeddingStatus,
+  rebuildEmbeddingIndex,
+  backfillEmbeddingIndex,
 }));
 
 function renderSettings() {

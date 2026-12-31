@@ -19,6 +19,7 @@ export type EntryToolbarItemId =
   | "read"
   | "summary"
   | "quality"
+  | "similar"
   | "translate"
   | "speak"
   | "originalsite"
@@ -49,6 +50,7 @@ export const ENTRY_TOOLBAR_ITEM_IDS: readonly EntryToolbarItemId[] = [
   "read",
   "summary",
   "quality",
+  "similar",
   "translate",
   "speak",
   "originalsite",
@@ -67,6 +69,7 @@ const DEFAULT_PLACEMENTS: Record<EntryToolbarItemId, EntryToolbarPlacement> = {
   read: "toolbar",
   summary: "toolbar",
   quality: "toolbar",
+  similar: "toolbar",
   translate: "toolbar",
   speak: "more",
   originalsite: "toolbar",

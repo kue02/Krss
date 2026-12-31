@@ -50,6 +50,8 @@ import {
 } from "@/lib/offline-cache";
 import { readOfflineCacheSettings } from "@/lib/offline-cache-settings";
 import type {
+  EmbeddingStatus,
+  EmbeddingRebuildResult,
   AISettings,
   AITestRequest,
   AITestResponse,
@@ -961,6 +963,8 @@ export interface SearchEntriesOptions {
   feedId?: string;
   unreadOnly?: boolean;
   starredOnly?: boolean;
+  /** 搜索模式：semantic=语义（不可用时后端自动回退关键词并标 degraded）；缺省 = 关键词 */
+  mode?: "keyword" | "semantic";
 }
 
 export async function searchEntries(
@@ -975,7 +979,40 @@ export async function searchEntries(
   if (options.feedId) params.set("feedId", options.feedId);
   if (options.unreadOnly) params.set("unreadOnly", "true");
   if (options.starredOnly) params.set("starredOnly", "true");
+  if (options.mode === "semantic") params.set("mode", "semantic");
   return request<EntryListResponse>(`/api/entries/search?${params.toString()}`);
+}
+
+/** 找与某条相似的条目（issue #23，语义 KNN）。失败时抛 ApiError，code 为机器可读原因。 */
+export async function getSimilarEntries(
+  entryId: string,
+  limit = 10,
+): Promise<EntryListResponse> {
+  return request<EntryListResponse>(
+    `/api/entries/${encodeURIComponent(entryId)}/similar?limit=${limit}`,
+  );
+}
+
+/** 语义检索索引状态（设置页状态卡轮询）。 */
+export async function getEmbeddingStatus(): Promise<EmbeddingStatus> {
+  return request<EmbeddingStatus>("/api/ai/embedding/status");
+}
+
+/** 重建语义索引（换模型 / 维度变化 / 手工修复；异步，先探测再重建）。 */
+export async function rebuildEmbeddingIndex(): Promise<EmbeddingRebuildResult> {
+  return request<EmbeddingRebuildResult>("/api/ai/embedding/rebuild", {
+    method: "POST",
+  });
+}
+
+/** 补全范围内缺失条目的向量（days 缺省用设置里的范围；retryFailed 同时重试失败项）。 */
+export async function backfillEmbeddingIndex(
+  options: { days?: number; retryFailed?: boolean } = {},
+): Promise<{ queued: number }> {
+  return request<{ queued: number }>("/api/ai/embedding/backfill", {
+    method: "POST",
+    body: JSON.stringify(options),
+  });
 }
 
 export async function previewFeed(url: string): Promise<FeedPreview> {

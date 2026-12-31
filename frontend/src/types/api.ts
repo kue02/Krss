@@ -349,6 +349,8 @@ export interface Entry {
   updatedAt: string;
   /** 搜索命中片段：纯文本上下文（约 140 字符）；标题命中或片段为空时可能没有 */
   snippet?: string;
+  /** 语义检索 / 找相似命中时的余弦相似度（0–1）；关键词搜索为空 */
+  similarity?: number;
   /** 阅读反馈：感兴趣（可撤销；置真同时标已读，正信号参与画像与来源分） */
   interested?: boolean;
   /** 阅读反馈：不感兴趣（可撤销；置真同时标已读，仅从推荐未读候选剔除，普通视图与推荐「全部」仍显示） */
@@ -370,6 +372,12 @@ export interface EntryListResponse {
   total?: number;
   /** 推荐视图元信息（仅 `contentType=recommended` 列表返回） */
   recommendation?: RecommendationMeta;
+  /** 搜索实际生效的模式（仅搜索 / 找相似接口返回）：semantic=语义，keyword=关键词 */
+  mode?: "semantic" | "keyword";
+  /** 请求语义搜索但不可用、已回退关键词时为 true */
+  degraded?: boolean;
+  degradedCode?: string;
+  degradedReason?: string;
 }
 
 export interface EntryCountResponse {
