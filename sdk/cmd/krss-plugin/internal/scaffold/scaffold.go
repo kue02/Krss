@@ -12,6 +12,7 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/kue02/krss/sdk/cmd/krss-plugin/internal/sdkpath"
 	"github.com/kue02/krss/sdk/plugin"
 )
 
@@ -46,6 +47,9 @@ type TemplateData struct {
 	Entrypoint  string
 	Module      string
 	SDKVersion  string
+	// SDKReplace 本机 SDK 目录的绝对路径（slash 形式）；定位不到时为空，
+	// go.mod 模板据此决定是否写本地 replace。路径在脚手架运行时解析注入，不写死在模板文本里。
+	SDKReplace string
 }
 
 // Validate 校验 init 输入参数；返回第一条不合法原因。
@@ -85,6 +89,7 @@ func Generate(dir string, opts Options) error {
 		return fmt.Errorf("目录 %s 已存在且非空（加 --force 覆盖）", dir)
 	}
 
+	sdkDir, sdkFound := sdkpath.Locate()
 	data := TemplateData{
 		ID:          opts.ID,
 		Name:        opts.Name,
@@ -94,9 +99,12 @@ func Generate(dir string, opts Options) error {
 		Module:      opts.ID,
 		SDKVersion:  plugin.SDKVersion,
 	}
+	if sdkFound {
+		data.SDKReplace = filepath.ToSlash(sdkDir)
+	}
 
 	root := filepath.ToSlash(filepath.Join("templates", opts.Kind))
-	return fs.WalkDir(templateFS, root, func(path string, d fs.DirEntry, err error) error {
+	walkErr := fs.WalkDir(templateFS, root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -126,9 +134,25 @@ func Generate(dir string, opts Options) error {
 		if err != nil {
 			return err
 		}
-		defer out.Close()
-		return tpl.Execute(out, data)
+		if err := tpl.Execute(out, data); err != nil {
+			out.Close()
+			return err
+		}
+		_ = out.Close()
+		return nil
 	})
+	if walkErr != nil {
+		return walkErr
+	}
+
+	// 本机联调：复制 SDK 的 go.sum，产物目录离线解析 testify / yaml 等依赖；
+	// SDK 定位不到时跳过（作者自行 `go mod tidy`）。
+	if sdkFound {
+		if sum, err := os.ReadFile(filepath.Join(sdkDir, "go.sum")); err == nil {
+			_ = os.WriteFile(filepath.Join(dir, "go.sum"), sum, 0o644)
+		}
+	}
+	return nil
 }
 
 // Kinds 返回全部可用模板种类，供 --help / 校验使用。

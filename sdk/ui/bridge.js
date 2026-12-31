@@ -21,7 +21,7 @@
  *               plugin:ui.toast                   {message}
  *               plugin:ui.confirm                 {id, title, body}
  *               plugin:ui.close                   {}（请求宿主关闭承载本页的模态框）
- *               plugin:navigate                   {viewId|entryId}
+ *               plugin:navigate                   {viewId|entryId|settings:boolean}
  *               plugin:net.get                    {id, url, method?, headers?, body?}
  *               plugin:credentials.get            {id, site}
  *               plugin:credentials.set            {id, site, values}（只限本插件声明过的站点）

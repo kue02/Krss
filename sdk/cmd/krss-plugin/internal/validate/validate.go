@@ -51,6 +51,7 @@ type manifest struct {
 	Transport      string                       `json:"transport"`
 	Entrypoint     string                       `json:"entrypoint"`
 	Capabilities   []string                     `json:"capabilities"`
+	Provides       []string                     `json:"provides"`
 	Permissions    []string                     `json:"permissions"`
 	Replaces       []string                     `json:"replaces"`
 	Contributions  []plugin.Contribution        `json:"contributions"`
@@ -112,6 +113,7 @@ func Validate(dir string) (*Report, error) {
 	report.checkID(&m, dir)
 	report.checkVersions(&m)
 	report.checkPermissions(&m)
+	report.checkProvides(&m)
 	report.checkEvents(&m)
 	report.checkReplaces(&m)
 	report.checkManifestIcon("icon", m.Icon, dir)
@@ -182,6 +184,34 @@ func (r *Report) checkPermissions(m *manifest) {
 			r.addWarning("permissions", fmt.Sprintf("权限词 %q 重复声明", word))
 		}
 		seen[word] = true
+	}
+}
+
+// checkProvides 校验 manifest.provides 声明的对外能力 key：内置词放行；
+// 自定义 key（<pluginId>.<name>）必须格式合法且归属本插件命名空间。
+// 判定口径与宿主 / conformance 的 checkProvides 同源（sdk/plugin）。
+func (r *Report) checkProvides(m *manifest) {
+	seen := make(map[string]bool, len(m.Provides))
+	for _, raw := range m.Provides {
+		key := strings.TrimSpace(raw)
+		if key == "" {
+			r.addError("provides", "存在空白能力 key")
+			continue
+		}
+		if seen[key] {
+			r.addWarning("provides", fmt.Sprintf("能力 key %q 重复声明", key))
+		}
+		seen[key] = true
+		switch {
+		case plugin.IsBuiltinCapabilityKey(key):
+			// 内置词放行；是否在 permissions 里声明由权限规则那条轨检查。
+		case plugin.IsCustomCapabilityKey(key):
+			if !plugin.CustomCapabilityOwnedBy(m.ID, key) {
+				r.addError("provides", fmt.Sprintf("自定义能力 key %q 不属于本插件命名空间 %q", key, m.ID))
+			}
+		default:
+			r.addError("provides", fmt.Sprintf("能力 key %q 不是宿主内置词，也不是合法的自定义 key（<pluginId>.<name>）", key))
+		}
 	}
 }
 

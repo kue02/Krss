@@ -274,6 +274,47 @@ func TestDependencies(t *testing.T) {
 	}
 }
 
+func TestProvidesRules(t *testing.T) {
+	// 内置词 + 本插件命名空间的自定义 key：合规。
+	report := makePlugin(t, `{
+		"id": "demo-valid", "name": "X", "version": "0.0.1", "entrypoint": "./demo-valid",
+		"provides": ["theme.write", "demo-valid.notify"]
+	}`, nil)
+	if !report.OK() {
+		t.Errorf("内置词 + 本插件命名空间自定义 key 不应报错：%+v", report.Errors)
+	}
+
+	// 别的插件命名空间的自定义 key：报错。
+	report = makePlugin(t, `{
+		"id": "demo-valid", "name": "X", "version": "0.0.1", "entrypoint": "./demo-valid",
+		"provides": ["other.notify"]
+	}`, nil)
+	if !report.hasError("provides", "命名空间") {
+		t.Errorf("跨命名空间自定义 key 应报错：%+v", report.Errors)
+	}
+
+	// 既不是内置词、也不符合自定义 key 格式：报错。
+	report = makePlugin(t, `{
+		"id": "demo-valid", "name": "X", "version": "0.0.1", "entrypoint": "./demo-valid",
+		"provides": ["theme.write!", "bark/notify"]
+	}`, nil)
+	if !report.hasError("provides", "自定义 key") {
+		t.Errorf("非法能力 key 应报错：%+v", report.Errors)
+	}
+
+	// 空白 key 报错；重复声明给警告。
+	report = makePlugin(t, `{
+		"id": "demo-valid", "name": "X", "version": "0.0.1", "entrypoint": "./demo-valid",
+		"provides": ["", "demo-valid.a", "demo-valid.a"]
+	}`, nil)
+	if !report.hasError("provides", "空白") {
+		t.Errorf("空白能力 key 应报错：%+v", report.Errors)
+	}
+	if !report.hasWarning("demo-valid.a") {
+		t.Errorf("重复能力 key 应给警告：%+v", report.Warnings)
+	}
+}
+
 func TestRoutes(t *testing.T) {
 	manifest := `{
 		"id": "demo-valid", "name": "X", "version": "0.0.1", "entrypoint": "./demo-valid",

@@ -50,6 +50,8 @@ krss-plugin validate <dir>
 - **id**：字符集合法，且与目录名一致。
 - **版本**：`version` / `sdkVersion` / `minHostVersion` 为 SemVer（缺省不限）。
 - **权限词**：逐条是 SDK 能力词表（`plugin.IsValidPermission`）；未知词报错，重复声明给警告。
+- **provides**：内置能力词放行；自定义 key（`<pluginId>.<name>`）必须格式合法且归属本插件命名空间
+  （`plugin.IsBuiltinCapabilityKey` / `IsCustomCapabilityKey` / `CustomCapabilityOwnedBy`）；越权 / 非法 key 报错，重复声明给警告。
 - **事件名**：逐条在 SDK 事件名单内（`plugin.ValidEvent`）。
 - **replaces**：逐条是已知替换设施（`plugin.IsValidReplaceTarget`）。
 - **图标**：`https://` 外链放行；包内相对路径校验扩展名（svg/png/jpg/jpeg/webp/gif/ico/avif）、
@@ -72,8 +74,11 @@ krss-plugin test <dir>
 ```
 
 在插件目录执行 `go test ./...`，输出透传，退出码与 `go test` 一致；缺 `go.mod` 时给出
-`go mod init` + `go get github.com/kue02/krss/sdk` 的引导。插件自身的测试应使用
-下面的契约断言 helper。
+`go mod init` + `go get github.com/kue02/krss/sdk` 的引导。
+
+跑测试前会先补齐本地 SDK 解析（见下节「SDK 定位与本地 replace」）：缺 `replace` / `go.sum` 时
+从定位到的 SDK 目录补齐，并执行 `go mod tidy` 对齐间接依赖；`go mod tidy` 失败不阻断测试。
+插件自身的测试应使用下面的契约断言 helper。
 
 ## 契约断言 helper（`sdk/plugin/conformance`）
 
@@ -105,7 +110,8 @@ conformance.AssertActionResult(t, result)     // kind / level / refresh 合法
 ├── plugin.json        # 清单：entries:read 权限 + 条目右键菜单贡献
 ├── main.go            # Plugin / 动作 / Invoke
 ├── main_test.go       # conformance.Run + 断言 helper
-├── go.mod             # require SDK + testify
+├── go.mod             # require SDK + testify；联调时写本地 replace（见下节）
+├── go.sum             # 从本机 SDK 复制
 ├── README.md
 └── .gitignore
 ```
@@ -118,13 +124,26 @@ conformance.AssertActionResult(t, result)     // kind / level / refresh 合法
 ├── main.go            # Plugin / ViewProvider / UIAssets（embed ui）
 ├── main_test.go       # conformance.Run
 ├── go.mod
+├── go.sum             # 从本机 SDK 复制
 ├── README.md
 ├── .gitignore
 └── ui/
     └── index.html    # 沙箱页面：引入 bridge.js，krss.onInit 接收宿主上下文
 ```
 
-## 本地联调（插件如何解析 SDK）
+## SDK 定位与本地 replace
 
-生成的 `go.mod` 只 require SDK 版本号。本机改 SDK 想即时生效时，在插件目录放一份不进版本库的
-`go.work` 把 SDK 指到本机 Krss 仓 `sdk/` 目录；发版后正常 `go get github.com/kue02/krss/sdk@vX.Y.Z` 即可。
+SDK 尚未发布到 Go 代理时，`init` 生成的插件无法通过 `go get` 解析 SDK。脚手架与 `test` 包装会自动定位本机 SDK 目录并写入本地 `replace`：
+
+- 定位优先级：环境变量 `KRSS_SDK_PATH`（一旦设置即严格生效，指向无效目录视为定位失败，不再回退）→ 当前工作目录向上逐级查找 → 可执行文件位置向上逐级查找；
+- `init` 定位到 SDK 后，在产物 `go.mod` 写入 `replace github.com/kue02/krss/sdk => <本机 sdk 绝对路径>`，并把 SDK 的 `go.sum` 复制进产物目录；路径在脚手架运行时解析注入，模板文本里不写死绝对机器路径；
+- `test` 在跑 `go test ./...` 前会检查产物 `go.mod`：缺 replace / go.sum 时按同一规则补齐，再执行 `go mod tidy` 对齐间接依赖；
+- 定位不到 SDK 时不改动产物，交给 `go test` 按已发布版本 / 作者手写配置解析。
+
+### 独立发布插件前
+
+生成的 replace 只服务本机联调。插件对外发版前：
+
+1. 删除 `go.mod` 里的本地 `replace` 行及其上方注释；
+2. 执行 `go mod tidy`（或在已发布 SDK 版本上 `go get github.com/kue02/krss/sdk@vX.Y.Z`）；
+3. 确认 `go test ./...` 干净通过后再打包。

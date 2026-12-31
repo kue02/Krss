@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kue02/krss/sdk/cmd/krss-plugin/internal/sdkpath"
 )
 
 func writeAll(t *testing.T, dir string, opts Options) {
@@ -53,6 +55,7 @@ func TestGenerateBasic(t *testing.T) {
 	if !strings.Contains(string(goMod), "module demo-basic") {
 		t.Errorf("go.mod module 名不正确：%s", goMod)
 	}
+	assertLocalReplace(t, dir)
 
 	mainGo, err := os.ReadFile(filepath.Join(dir, "main.go"))
 	if err != nil {
@@ -89,9 +92,35 @@ func TestGenerateSandboxView(t *testing.T) {
 		t.Errorf("sandbox-view 模板权限不正确：%s", raw)
 	}
 
+	assertLocalReplace(t, dir)
 	index, _ := os.ReadFile(filepath.Join(dir, "ui/index.html"))
 	if !strings.Contains(string(index), "krss.onInit") {
 		t.Errorf("沙箱页面未包含 onInit 示例：%s", index)
+	}
+}
+
+// assertLocalReplace 校验产物 go.mod 写入了本机 SDK replace，且 go.sum 已从 SDK 复制。
+// 本机定位不到 SDK 时跳过（作者环境自行 go mod tidy 的场景）。
+func assertLocalReplace(t *testing.T, dir string) {
+	t.Helper()
+	sdkDir, ok := sdkpath.Locate()
+	if !ok {
+		t.Log("本机 SDK 定位不到，跳过 replace / go.sum 断言")
+		return
+	}
+	goMod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "replace github.com/kue02/krss/sdk => " + filepath.ToSlash(sdkDir)
+	if !strings.Contains(string(goMod), want) {
+		t.Errorf("go.mod 未写入本机 SDK replace：\n%s", goMod)
+	}
+	sumRaw, err := os.ReadFile(filepath.Join(dir, "go.sum"))
+	if err != nil {
+		t.Errorf("产物 go.sum 未从 SDK 复制：%v", err)
+	} else if !strings.Contains(string(sumRaw), "testify v1.12.1") {
+		t.Errorf("go.sum 缺 testify 条目：\n%s", sumRaw)
 	}
 }
 
