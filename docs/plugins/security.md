@@ -133,6 +133,13 @@
 - **数据边界**：收藏条目投影只取标题 / 链接 / 作者 / 摘要 / 配图等展示字段；插件拿不到站点凭证、Cookie 或其它订阅私有字段。主题库只能读 / 删导入条目，内置主题受保护不可删。
 - **评论渲染口径**：评论正文按**纯文本**渲染（换行保留），宿主不解析其中的 HTML / Markdown；头像与主页 URL 仅放行 http/https，`javascript:` / `data:` 等 scheme 一律清空；评论插件所需站点登录态走宿主站点凭证库（`credentials` 门），插件不直接接触 Cookie。
 
+### 2.5.3 诊断数据（issues）隐私红线
+
+`GET /api/plugins/:id/diagnostics` 新增的 `issues` 数组（结构 `{scope, subject?, code, severity, params?}` 与 code 表见 [../design/plugin-system-upgrade/DESIGN.md](../design/plugin-system-upgrade/DESIGN.md) §2 C1）只记录「为什么没显示 / 没生效」的判定线索：未知 / 非统一 area 贡献、归一丢弃原因、缺授权 / 未知权限词 / 缺失 host、未知 replaces、SDK / 宿主版本不兼容、依赖缺失 / 未启用、capabilities 不一致、icon 资产缺失等。
+
+- **不下发敏感值**：issues 与诊断结构化字段一律不含插件设置值、站点凭证、Cookie、Token、代理配置、MCP 配置、同步字段或插件动作私有配置；`subject` 等标识字段只用插件 id、贡献 id、权限词、能力 key 等公开标识。
+- 日志尾部仍是插件原始输出（既有口径），复制 / 下载前需人工检查；issues JSON 随诊断「复制 / 下载 JSON」一并导出，但不携带上面的敏感值。
+
 ### 2.6 包签名与本地上传确认
 
 **签名策略**（设置项 `plugin.signing_policy` / 环境变量 `KRSS_PLUGIN_SIGN_POLICY`）：
@@ -163,6 +170,16 @@
 - **缓存**：成功结果缓存 10 分钟，失败结果短缓存 30 秒（避免刷新即回源打第三方）；插件被卸载 / 停用后对应本机图标直接 404，外部缓存条目随 TTL 自然过期。
 - **响应头**：与包内图标一致——`X-Content-Type-Options: nosniff`、`Cache-Control: no-cache`；SVG 额外挂 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`，防止直接打开 SVG 文档时跑脚本 / 偷登录态。
 - **失败口径**：未配置地址、拉取失败、类型 / 大小不合规一律 404，前端回落统一默认图标，不阻断插件安装或市场展示。
+
+### 2.7.1 包内图标资产路由（`GET /api/plugin-icons/:id/assets/*path`）
+
+界面贡献图标支持插件包内相对路径图片（见 [ui.md](ui.md#图标icon)），宿主经公开只读路由从**已安装插件目录**读图：
+
+- **只读面**：只允许读取该插件安装目录内的文件；拒绝外链 URL、绝对路径、`..` 穿越与 symlink 解析逃逸；路径段按边界校验，不允许 NUL / 反斜杠。
+- **类型与大小**：扩展名白名单 `.svg` `.png` `.jpg` `.jpeg` `.webp` `.gif` `.ico` `.avif`；单文件上限 2MB；超限 / 非图片类型按未提供图标处理。
+- **响应头**：`X-Content-Type-Options: nosniff`；SVG 额外挂 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`，防止直接打开 SVG 文档时跑脚本 / 偷登录态。
+- **不泄漏路径**：文件缺失、读取失败、非法路径统一 404，响应不返回插件目录结构或真实绝对路径；路由不下发任何插件设置值、凭证或插件数据。
+- **生命周期**：插件停用 / 卸载后对应资产直接 404；前端加载失败回退默认图标，不阻塞其余贡献渲染。
 
 ### 2.8 插件包成员 registry 拉取
 

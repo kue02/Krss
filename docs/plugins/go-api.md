@@ -75,7 +75,7 @@ type Invoker interface {
 }
 ```
 
-`InvokeResult` 可带 `Message/Level/Refresh`，以及 `Files []ExportFile`（导出文件，需要 `export` 权限）。
+`InvokeResult` 可带 `Message/Level/Refresh`，以及 `Files []ExportFile`（导出文件，需要 `export` 权限）；可选 `ErrorCode`（`errorCode,omitempty`）取标准码 `not_configured` / `auth_expired` / `rate_limited` / `upstream_error`（SDK `plugin.ErrorCode*` / `ErrorCodes` / `ValidErrorCode`），语义与前端恢复引导见 [protocol.md](protocol.md)。
 
 ## 设置段 SettingsSection
 
@@ -424,6 +424,7 @@ type Invoker      interface { Invoke(ctx context.Context, req InvokeRequest) (In
 | `EventFilterCreated` / `EventFilterUpdated` / `EventFilterDeleted` | 过滤规则新增 / 修改 / 删除 | `EventFilterPayload{Filter}` |
 | `EventRefreshDone` | 一轮刷新结束（带新 / 更新 / 失败摘要） | `EventRefreshDonePayload{Total, New, Updated, Failed, OK}` |
 | `EventFilterMatched` | 过滤规则命中一条条目并记账后 | `EventFilterMatchedPayload{Feed, Entry, FilterID, Actions}` |
+| `entries.bulk_changed` | 批量入库汇总（OPML 导入 / 备份恢复完成后发一次；不逐条发 `entry.created`） | 载荷 `{op, count, source?}`（`op`：`opml_import` / `backup_restore`；`count` 入库条目数；`source?` 可选备注） |
 
 `Event` 结构：`Name`、`PluginID`、`Payload`（JSON）、`OccurredAt`。处理出错由宿主记 warning 跳过，不影响其他插件。新增事件名同时登记在 `plugin.AllEvents`（`ValidEvent` 校验）。
 
