@@ -4,10 +4,12 @@ import { Reorder } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import {
   Check,
+  ChevronDown,
   ChevronRight,
   Gauge,
   GripVertical,
   Layers,
+  Pencil,
   Plus,
   Radar,
   SlidersHorizontal,
@@ -19,9 +21,17 @@ import {
   AlertDialog,
   Button,
   Chip,
+  Input,
   Pagination,
+  Radio,
+  RadioGroup,
   Spinner,
   Table,
+  ToggleButton,
+  ToggleButtonGroup,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from "@heroui/react";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useSettingsDirty } from "@/stores/settings-dirty-store";
@@ -182,6 +192,22 @@ function isLoopbackBaseUrl(raw: string): boolean {
   );
 }
 
+/** 从 Base URL 里取主机名，列表副行里展示；不是合法地址时返回 null（不显示）。 */
+function providerHost(url: string): string | null {
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    return new URL(trimmed).host;
+  } catch {
+    return null;
+  }
+}
+
+/** 提供商头像位里的字母：取展示名首字符，空名回落 A。 */
+function providerGlyph(name: string): string {
+  return Array.from(name.trim())[0]?.toUpperCase() ?? "A";
+}
+
 /** 某份提供商可用的模型库：优先 models，老数据没有就退回默认模型。 */
 function providerModels(entry: AIProviderConfig): string[] {
   if (entry.models && entry.models.length > 0) return entry.models;
@@ -329,10 +355,22 @@ export function AISettings() {
   >([]);
   const [providers, setProviders] = useState<AIProviderConfig[]>([]);
   const [activeProviderId, setActiveProviderId] = useState<string>("");
-  /** 正在编辑的提供商草稿：null = 没有任何表单展开；id=null 表示新建 */
+  /** 正在编辑的提供商草稿：null = 弹窗关闭；id=null 表示新建 */
   const [draft, setDraft] = useState<ProviderDraft | null>(null);
   const [draftBaseline, setDraftBaseline] = useState<string | null>(null);
+  /** 提供商编辑弹窗当前步骤：先填连接信息，再挑模型 */
+  const [providerStep, setProviderStep] = useState<"connection" | "models">(
+    "connection",
+  );
+  /** 请求参数（高级）折叠，默认收起 */
+  const [requestOptionsOpen, setRequestOptionsOpen] = useState(false);
+  /** 待确认删除的提供商 */
+  const [pendingDeleteProvider, setPendingDeleteProvider] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const [probeChoices, setProbeChoices] = useState<string[] | null>(null);
+  const [probeError, setProbeError] = useState<string | null>(null);
   const [newModelInput, setNewModelInput] = useState("");
   const [isProbing, setIsProbing] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -373,6 +411,10 @@ export function AISettings() {
   >("idle");
   const behaviorBaselineRef = useRef<string | null>(null);
   const providerDirtyRef = useRef(false);
+  /** 行内提供商编辑区：打开/切换时滚到可见位置并接管焦点 */
+  const providerEditorRef = useRef<HTMLDivElement | null>(null);
+  /** 行内删除确认条的「取消」按钮：展开后自动聚焦，Esc 可取消 */
+  const deleteCancelRef = useRef<HTMLButtonElement | null>(null);
   /** 分场景模型区块：阅读画像卡片里的「去设置场景」滚动定位用 */
   const sceneSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -696,51 +738,153 @@ export function AISettings() {
     setTranslateChannels(translateChannels.filter((item) => item !== channel));
   };
 
-  // ---------- 提供商编辑 ----------
+  // ---------- 提供商编辑（行内展开，不再用弹窗） ----------
+
+  const isDraftDirty = () =>
+    draft !== null &&
+    draftBaseline !== null &&
+    draftSnapshot(draft) !== draftBaseline;
+
+  const scrollToEditor = () => {
+    if (typeof window === "undefined") return;
+    window.requestAnimationFrame?.(() => {
+      const panel = providerEditorRef.current;
+      panel?.scrollIntoView?.({
+        block: "nearest",
+        behavior: "smooth",
+      });
+      // 行内展开后把焦点交给编辑区（tabIndex=-1），键盘/读屏不会停在原地
+      panel?.focus?.({ preventScroll: true });
+    });
+  };
+
+  // 删除确认条出现时聚焦「取消」；Esc 仅取消确认条，不能穿透把整个设置弹窗关掉
+  useEffect(() => {
+    if (!pendingDeleteProvider) return;
+    deleteCancelRef.current?.focus();
+    const targetId = pendingDeleteProvider.id;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      // 捕获阶段拦下：先于 HeroUI Modal 的全局 Esc 监听，避免连设置一起关闭
+      event.stopImmediatePropagation();
+      setPendingDeleteProvider(null);
+      window.requestAnimationFrame?.(() => {
+        document
+          .querySelector<HTMLButtonElement>(
+            `[data-testid="provider-delete-${targetId}"]`,
+          )
+          ?.focus();
+      });
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [pendingDeleteProvider]);
+
+  /** 正在编辑且草稿有改动时，不允许直接切到别的提供商/新建，避免无提示丢改动 */
+  const ensureDraftReplaceable = () => {
+    if (!isDraftDirty()) return true;
+    setError(t("ai_settings.draft_unsaved_switch_hint"));
+    scrollToEditor();
+    return false;
+  };
 
   const openDraft = (entry: AIProviderConfig) => {
     const next = draftOf(entry);
     setDraft(next);
     setDraftBaseline(draftSnapshot(next));
+    setProviderStep("connection");
+    setRequestOptionsOpen(Boolean(next.requestOptionsText.trim()));
     setProbeChoices(null);
+    setProbeError(null);
     setNewModelInput("");
     setTestResult(null);
     setSuccessMessage(null);
+    setError(null);
+    scrollToEditor();
   };
 
   const handleSelectProvider = (id: string) => {
+    // 再点当前正在编辑的行：没改动就收起，有改动保持展开
     if (draft?.id === id) {
-      setDraft(null);
-      setDraftBaseline(null);
+      if (!isDraftDirty()) handleCancelDraft();
       return;
     }
+    if (!ensureDraftReplaceable()) return;
     const entry = providers.find((item) => item.id === id);
     if (!entry) return;
     openDraft(entry);
   };
 
   const handleStartCreate = () => {
+    if (draft?.id === null) {
+      scrollToEditor();
+      return;
+    }
+    if (!ensureDraftReplaceable()) return;
     const next = emptyDraft(t("ai_settings.new_provider"));
     setDraft(next);
     setDraftBaseline(draftSnapshot(next));
+    setProviderStep("connection");
+    setRequestOptionsOpen(false);
     setProbeChoices(null);
+    setProbeError(null);
     setNewModelInput("");
     setTestResult(null);
     setSuccessMessage(null);
+    setError(null);
+    scrollToEditor();
   };
 
   const handleCancelDraft = () => {
+    const cancelledId = draft?.id;
     setDraft(null);
     setDraftBaseline(null);
+    setProviderStep("connection");
     setProbeChoices(null);
+    setProbeError(null);
     setNewModelInput("");
     setTestResult(null);
+    setError(null);
+    // 收起编辑区后把焦点还给触发行：编辑 → 对应「编辑」按钮；新建 → 顶部「添加」
+    if (typeof window !== "undefined") {
+      window.requestAnimationFrame?.(() => {
+        const selector =
+          cancelledId === null
+            ? '[data-testid="provider-add-button"]'
+            : cancelledId
+              ? `[data-testid="provider-edit-${cancelledId}"]`
+              : null;
+        if (selector) {
+          document.querySelector<HTMLButtonElement>(selector)?.focus();
+        }
+      });
+    }
   };
 
   const patchDraft = (patch: Partial<ProviderDraft>) => {
     setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
     setSuccessMessage(null);
     setTestResult(null);
+    setError(null);
+  };
+
+  /** 切换协议：选 TypeSafe 时预填打分模型与默认地址，省得手敲。 */
+  const handleProviderTypeChange = (value: AIProvider) => {
+    if (!draft || value === draft.provider) return;
+    if (value === "typesafe") {
+      patchDraft({
+        provider: "typesafe",
+        models:
+          draft.models.length > 0 ? draft.models : ["jev-latest", "jev-1.14.0"],
+        model: draft.model || "jev-latest",
+        baseUrl: draft.baseUrl || "https://api.typesafe.ai",
+      });
+    } else {
+      patchDraft({ provider: value });
+    }
+    setProbeChoices(null);
+    setProbeError(null);
   };
 
   const addModel = (model: string) => {
@@ -775,12 +919,14 @@ export function AISettings() {
     if (!newModelInput.trim()) return;
     addModel(newModelInput);
     setNewModelInput("");
+    setProbeError(null);
   };
 
   const handleProbeModels = async () => {
     if (!draft) return;
     setIsProbing(true);
     setProbeChoices(null);
+    setProbeError(null);
     try {
       const result = await listAIModels({
         provider: draft.provider,
@@ -789,11 +935,9 @@ export function AISettings() {
       });
       setProbeChoices(result.models);
     } catch (err) {
-      setTestResult({
-        success: false,
-        error:
-          err instanceof Error ? err.message : t("ai_settings.probe_failed"),
-      });
+      setProbeError(
+        err instanceof Error ? err.message : t("ai_settings.probe_failed"),
+      );
     } finally {
       setIsProbing(false);
     }
@@ -806,6 +950,7 @@ export function AISettings() {
   const persistProviders = async (
     list: AIProviderConfig[],
     activeId: string,
+    options?: { preserveError?: boolean },
   ): Promise<AISettingsType | null> => {
     if (!settings) return null;
     const clean = list.filter((item) => !item.placeholder);
@@ -821,7 +966,8 @@ export function AISettings() {
       activeProviderId: active ? active.id : undefined,
     };
     setIsSaving(true);
-    setError(null);
+    // 关闭设置时草稿校验失败但行为区仍要落库：保留草稿的行内报错，别被这次保存清掉
+    if (!options?.preserveError) setError(null);
     try {
       const saved = await updateAISettings(payload);
       queryClient.setQueryData(["aiSettings"], saved);
@@ -846,16 +992,36 @@ export function AISettings() {
     }
   };
 
-  const handleSaveDraft = async () => {
-    if (!draft) return;
+  /**
+   * 保存当前行内草稿；成功时返回落库后的提供商列表与当前使用 id，
+   * 供 flushPending 在「草稿 + 行为区同时有改动」时接着保存行为区，
+   * 避免用旧闭包里的 realProviders 把刚保存的提供商覆盖掉。
+   */
+  const handleSaveDraft = async (): Promise<{
+    providers: AIProviderConfig[];
+    activeId: string;
+  } | null> => {
+    if (!draft) return null;
     const ro = parseRequestOptions(draft.requestOptionsText);
     if (!ro.ok) {
       setError(t("ai_settings.request_options_invalid"));
-      return;
+      setAiSubTab("models");
+      scrollToEditor();
+      return null;
     }
     const isNew = draft.id === null;
     const id = draft.id ?? `provider-${Date.now()}`;
     const models = normalizeModels(draft.model, draft.models);
+    // 没有模型时不能落库：否则新提供商被设为「当前使用」后 model 为空，
+    // 会被当成不可用并清空当前提供商（外部模型配置全部失效）。
+    if (models.length === 0 || !models[0]?.trim()) {
+      setError(t("ai_settings.model_required"));
+      setProviderStep("models");
+      // 关闭设置点「保存并离开」时若停在行为子标签，切回模型页让行内错误可见
+      setAiSubTab("models");
+      scrollToEditor();
+      return null;
+    }
     const entry: AIProviderConfig = {
       id,
       name: draft.name.trim() || draft.provider,
@@ -878,12 +1044,30 @@ export function AISettings() {
       activeProviderId,
     );
     const saved = await persistProviders(list, nextActive);
-    if (!saved) return;
+    if (!saved) return null;
     setSuccessMessage(t("ai_settings.settings_saved"));
     setDraft(null);
     setDraftBaseline(null);
+    setProviderStep("connection");
     setProbeChoices(null);
+    setProbeError(null);
     setNewModelInput("");
+    return { providers: list, activeId: nextActive };
+  };
+
+  const closeDeleteConfirm = (restoreId: string | null, focusAdd = false) => {
+    setPendingDeleteProvider(null);
+    if (typeof window === "undefined") return;
+    window.requestAnimationFrame?.(() => {
+      const selector = focusAdd
+        ? '[data-testid="provider-add-button"]'
+        : restoreId
+          ? `[data-testid="provider-delete-${restoreId}"]`
+          : null;
+      if (selector) {
+        document.querySelector<HTMLButtonElement>(selector)?.focus();
+      }
+    });
   };
 
   const handleDeleteProvider = async (id: string) => {
@@ -963,22 +1147,38 @@ export function AISettings() {
     behaviorBaselineRef.current !== null &&
     behaviorSnapshot !== null &&
     behaviorSnapshot !== behaviorBaselineRef.current;
-  const flushPending = async () => {
-    if (draft) {
-      await handleSaveDraft();
-      return;
+  const flushPending = async (): Promise<boolean> => {
+    // 只有草稿真的有改动才保存；只是展开了行内编辑区（草稿 pristine，甚至还没模型）
+    // 不应该在关闭设置时被强行保存/报错，更不能吃掉行为区待落库的改动。
+    let providersForFlush = realProviders;
+    let activeForFlush = activeProviderId;
+    if (draft && providerDirty) {
+      const savedDraft = await handleSaveDraft();
+      if (!savedDraft) {
+        // 草稿此刻不合法（如新提供商没模型 / 请求参数 JSON 填错）保存失败时：
+        // 行为区的改动仍然合法，先单独落库；同时返回 false，让设置弹窗留在原地，
+        // 不关闭窗口、不丢弃用户已填写的草稿。
+        if (behaviorDirty) {
+          await persistProviders(realProviders, activeProviderId, {
+            preserveError: true,
+          });
+        }
+        return false;
+      }
+      providersForFlush = savedDraft.providers;
+      activeForFlush = savedDraft.activeId;
     }
     if (behaviorDirty) {
-      await persistProviders(realProviders, activeProviderId);
+      const saved = await persistProviders(providersForFlush, activeForFlush);
+      return saved !== null;
     }
+    return true;
   };
   useSettingsDirty(
     "ai",
     providerDirty || behaviorDirty,
     t("settings.dirty_label_ai"),
-    () => {
-      void flushPending();
-    },
+    () => flushPending(),
   );
 
   useEffect(() => {
@@ -1152,7 +1352,11 @@ export function AISettings() {
   const isBaseURLRequiredDraft =
     draft?.provider === "openai" || draft?.provider === "compatible";
   const canSaveDraft =
-    draft !== null && draftRequestOptions.ok && !isSaving;
+    draft !== null &&
+    draftRequestOptions.ok &&
+    !isSaving &&
+    draft.models.length > 0 &&
+    !!draft.model.trim();
   const canTestDraft =
     draft !== null &&
     !isTesting &&
@@ -1187,345 +1391,607 @@ export function AISettings() {
       ? t("ai_settings.quality_preview_summary", { count: qualityRows.length })
       : t("ai_settings.quality_preview_summary_empty");
 
-  /** 提供商表单：新建与编辑共用同一套字段（所以新建时也能探测模型 —— 需求 2） */
-  const renderProviderForm = (isNew: boolean) => {
+  /** 提供商表单：新建与编辑共用同一套两步行内编辑区（连接信息 → 模型）。 */
+  const renderProviderEditor = () => {
     if (!draft) return null;
+    const isNew = draft.id === null;
+    const step = providerStep;
+    const baseUrlInvalid =
+      (draft.provider === "openai" || draft.provider === "compatible") &&
+      !draft.baseUrl.trim();
+    const canEnterModels = !baseUrlInvalid;
+    const goToModels = () => {
+      if (!canEnterModels) return;
+      setProviderStep("models");
+    };
+    const saveLabel =
+      isNew && canBeActiveProvider(draft.provider)
+        ? t("ai_settings.save_and_activate")
+        : t("ai_settings.save");
+    const apiKeyPlaceholder =
+      draft.provider === "openai"
+        ? "sk-..."
+        : draft.provider === "anthropic"
+          ? "sk-ant-..."
+          : t("ai_settings.enter_api_key");
+    const baseUrlPlaceholder =
+      draft.provider === "compatible"
+        ? "https://openrouter.ai/api/v1"
+        : draft.provider === "openai"
+          ? "https://api.openai.com/v1"
+          : draft.provider === "typesafe"
+            ? "https://api.typesafe.ai"
+            : t("ai_settings.leave_empty_for_default");
+    const labelClass = "text-xs font-medium text-foreground";
+    const editorId = `provider-editor-${draft.id ?? "new"}`;
+    const editorTitleId = `${editorId}-title`;
+
     return (
-      <div className="space-y-2 border-t border-border/60 px-1 pb-3 pt-3">
-        <SettingRow label={t("ai_settings.provider")}>
-          <Select
-            ariaLabel={t("ai_settings.provider")}
-            value={draft.provider}
-            onChange={(value) => {
-              if (value === "typesafe") {
-                // TypeSafe 只有 System One 打分模型 jel/jev，预填默认值省得用户手敲
-                patchDraft({
-                  provider: "typesafe",
-                  models:
-                    draft.models.length > 0
-                      ? draft.models
-                      : ["jev-latest", "jev-1.14.0"],
-                  model: draft.model || "jev-latest",
-                  baseUrl: draft.baseUrl || "https://api.typesafe.ai",
-                });
-              } else {
-                patchDraft({ provider: value as AIProvider });
-              }
-            }}
-            options={PROVIDERS}
-            className="shrink-0 sm:w-56"
-          />
-        </SettingRow>
-
-        <SettingRow label={t("ai_settings.api_key")}>
-          <input
-            type="password"
-            value={draft.apiKey}
-            onChange={(e) => patchDraft({ apiKey: e.target.value })}
-            placeholder={
-              draft.provider === "openai"
-                ? "sk-..."
-                : draft.provider === "anthropic"
-                  ? "sk-ant-..."
-                  : t("ai_settings.enter_api_key")
-            }
-            className={cn(inputClass, "shrink-0 sm:w-56")}
-          />
-        </SettingRow>
-
-        <SettingRow label={t("ai_settings.provider_name")}>
-          <input
-            type="text"
-            value={draft.name}
-            onChange={(e) => patchDraft({ name: e.target.value })}
-            placeholder={t("ai_settings.provider_name_placeholder")}
-            className={cn(inputClass, "shrink-0 sm:w-56")}
-          />
-        </SettingRow>
-
-        <SettingRow
-          label={t("ai_settings.base_url")}
-          hint={
-            isBaseURLRequiredDraft
-              ? t("ai_settings.required")
-              : t("ai_settings.optional")
-          }
-        >
-          <input
-            type="text"
-            value={draft.baseUrl}
-            onChange={(e) => patchDraft({ baseUrl: e.target.value })}
-            placeholder={
-              draft.provider === "compatible"
-                ? "https://openrouter.ai/api/v1"
-                : draft.provider === "openai"
-                  ? "https://api.openai.com/v1"
-                  : draft.provider === "typesafe"
-                    ? "https://api.typesafe.ai"
-                    : t("ai_settings.leave_empty_for_default")
-            }
-            className={cn(inputClass, "shrink-0 sm:w-56")}
-          />
-        </SettingRow>
-        {isLoopbackBaseUrl(draft.baseUrl) && (
-          <p className="px-1 text-xs text-muted-foreground">
-            {t("ai_settings.loopback_hint")}
-          </p>
+      <div
+        ref={providerEditorRef}
+        id={editorId}
+        role="region"
+        aria-labelledby={editorTitleId}
+        tabIndex={-1}
+        data-testid="provider-editor-panel"
+        data-step={step}
+        className={cn(
+          "bg-secondary/25 px-4 py-4 outline-none",
+          isNew ? "border-b border-border/50" : "border-t border-border/50",
         )}
-
-        {/* 模型库：同一提供商下可挂多个模型（翻译/摘要各选其一） */}
-        <div className="space-y-2 rounded-[var(--radius)] bg-secondary/30 px-3 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <span
+              className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-primary/10 text-primary"
+              aria-hidden
+            >
+              {isNew ? (
+                <Plus className="size-4" />
+              ) : (
+                <Pencil className="size-3.5" />
+              )}
+            </span>
             <div className="min-w-0">
-              <span className="text-sm font-medium">
-                {t("ai_settings.models_library")}
-              </span>
-              <p className="text-xs text-muted-foreground">
-                {t("ai_settings.models_library_hint")}
+              <h3
+                id={editorTitleId}
+                className="text-sm font-semibold text-foreground"
+              >
+                {isNew
+                  ? t("ai_settings.add_provider_title")
+                  : t("ai_settings.edit_provider_title")}
+              </h3>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                {t("ai_settings.provider_modal_desc")}
               </p>
             </div>
-            <Button
-              size="sm"
-              variant="outline"
-              isDisabled={
-                isProbing ||
-                (isBaseURLRequiredDraft && !draft.baseUrl.trim())
-              }
-              onPress={() => void handleProbeModels()}
-            >
-              {isProbing ? (
-                <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
-              ) : (
-                <Radar className="size-3.5" />
-              )}
-              {isProbing
-                ? t("ai_settings.probing")
-                : t("ai_settings.probe_models")}
-            </Button>
           </div>
+          <Button
+            isIconOnly
+            size="sm"
+            variant="ghost"
+            aria-label={t("ai_settings.collapse_editor")}
+            className="-mr-1 -mt-1 size-8 min-w-8 shrink-0 text-muted-foreground hover:text-foreground"
+            onPress={handleCancelDraft}
+          >
+            <X className="size-4" aria-hidden />
+          </Button>
+        </div>
 
-          {draft.models.length === 0 ? (
-            <p className="rounded-[var(--radius)] border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
-              {t("ai_settings.models_library_empty")}
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-1.5">
-              {draft.models.map((model) => (
-                <span
-                  key={model}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs",
-                    model === draft.model
-                      ? "border-primary/40 bg-primary/10 text-primary"
-                      : "border-border bg-card text-foreground",
-                  )}
+        <div className="mt-4 space-y-4">
+                {/* 两步指示：连接信息 → 模型；第一步完成后可随时回看修改 */}
+                <ol
+                  className="flex items-center gap-2"
+                  aria-label={t("ai_settings.provider_steps_label")}
                 >
-                  {model}
-                  <Button
-                    isIconOnly
-                    size="sm"
-                    variant="ghost"
-                    aria-label={t("actions.delete")}
-                    onPress={() => removeModel(model)}
-                    className="size-4 min-w-4 text-muted-foreground hover:text-destructive"
-                  >
-                    <X className="size-3" />
-                  </Button>
-                </span>
-              ))}
-            </div>
-          )}
-
-          {/* 手动补充一个探测不到的模型名 */}
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={newModelInput}
-              onChange={(e) => setNewModelInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  addModelFromInput();
-                }
-              }}
-              placeholder={t("ai_settings.model_example", {
-                example: draft.provider === "typesafe" ? "jev-latest" : "deepseek-chat",
-              })}
-              className={cn(inputClass, "flex-1")}
-            />
-            <Button
-              size="sm"
-              variant="outline"
-              isDisabled={!newModelInput.trim()}
-              onPress={addModelFromInput}
-            >
-              <Plus className="size-3.5" />
-              {t("ai_settings.add_model")}
-            </Button>
-          </div>
-
-          {probeChoices && probeChoices.length > 0 && (
-            <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-muted-foreground">
-                  {t("ai_settings.probe_result", {
-                    count: probeChoices.length,
-                  })}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const merged = normalizeModels(draft.model, [
-                      ...draft.models,
-                      ...probeChoices,
-                    ]);
-                    patchDraft({
-                      models: merged,
-                      model: draft.model || merged[0] || "",
-                    });
-                  }}
-                  className="text-xs text-primary transition-colors hover:underline"
-                >
-                  {t("ai_settings.probe_add_all")}
-                </button>
-              </div>
-              <div className="max-h-44 overflow-y-auto rounded-[var(--radius)] border border-border/60 bg-background p-1">
-                {probeChoices.map((model) => {
-                  const picked = draft.models.includes(model);
-                  return (
+                  <li className="shrink-0">
                     <button
-                      key={model}
                       type="button"
-                      onClick={() => toggleProbeModel(model)}
-                      className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs transition-colors hover:bg-item-hover"
+                      onClick={() => setProviderStep("connection")}
+                      aria-current={step === "connection" ? "step" : undefined}
+                      data-testid="provider-step-connection"
+                      className="flex items-center gap-2 rounded-md text-xs outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                     >
                       <span
                         className={cn(
-                          "flex size-4 shrink-0 items-center justify-center rounded border",
-                          picked
-                            ? "border-primary bg-primary text-primary-foreground"
-                            : "border-border",
+                          "flex size-5 items-center justify-center rounded-full text-[11px] font-medium tabular-nums transition-colors",
+                          step === "connection"
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-primary/10 text-primary",
                         )}
                       >
-                        {picked && <Check className="size-3" />}
+                        {step === "models" ? (
+                          <Check className="size-3" aria-hidden />
+                        ) : (
+                          "1"
+                        )}
                       </span>
-                      <span className="min-w-0 truncate">{model}</span>
+                      <span
+                        className={cn(
+                          step === "connection"
+                            ? "font-medium text-foreground"
+                            : "text-muted-foreground",
+                        )}
+                      >
+                        {t("ai_settings.step_connection")}
+                      </span>
                     </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+                  </li>
+                  <li aria-hidden className="h-px w-4 bg-border/70 sm:w-8" />
+                  <li className="shrink-0">
+                    <button
+                      type="button"
+                      disabled={!canEnterModels}
+                      onClick={goToModels}
+                      aria-current={step === "models" ? "step" : undefined}
+                      data-testid="provider-step-models"
+                      className="flex items-center gap-2 rounded-md text-xs outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <span
+                        className={cn(
+                          "flex size-5 items-center justify-center rounded-full text-[11px] font-medium tabular-nums transition-colors",
+                          step === "models"
+                            ? "bg-primary text-primary-foreground"
+                            : "border border-border/70 text-muted-foreground",
+                        )}
+                      >
+                        2
+                      </span>
+                      <span
+                        className={cn(
+                          step === "models"
+                            ? "font-medium text-foreground"
+                            : "text-muted-foreground",
+                        )}
+                      >
+                        {t("ai_settings.step_models")}
+                      </span>
+                    </button>
+                  </li>
+                </ol>
+
+                {error && (
+                  <p
+                    role="alert"
+                    className="rounded-lg bg-destructive/10 px-3 py-2 text-xs leading-relaxed text-destructive"
+                  >
+                    {error}
+                  </p>
+                )}
+
+                {step === "connection" ? (
+                  <div className="space-y-4">
+                    {/* 协议选择：卡片式单选，名称 + 一句用途说明 */}
+                    <div className="space-y-2">
+                      <span className={labelClass}>
+                        {t("ai_settings.protocol")}
+                      </span>
+                      <ToggleButtonGroup
+                        aria-label={t("ai_settings.protocol")}
+                        selectionMode="single"
+                        disallowEmptySelection
+                        isDetached
+                        selectedKeys={new Set([draft.provider])}
+                        onSelectionChange={(keys) => {
+                          const first = [...keys].map(String)[0] as
+                            | AIProvider
+                            | undefined;
+                          if (first) handleProviderTypeChange(first);
+                        }}
+                        className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2"
+                      >
+                        {PROVIDERS.map((item) => (
+                          <ToggleButton
+                            key={item.value}
+                            id={item.value}
+                            variant="ghost"
+                            className="h-auto min-h-[54px] w-full flex-col items-start justify-center gap-0.5 rounded-xl border border-border/60 bg-card px-3 py-2 text-left data-[selected=true]:border-primary/50 data-[selected=true]:bg-primary/5"
+                          >
+                            <span className="text-[13px] font-medium leading-5">
+                              {item.label}
+                            </span>
+                            <span className="text-[11px] font-normal leading-snug whitespace-normal text-muted-foreground">
+                              {t(`ai_settings.provider_${item.value}_desc`)}
+                            </span>
+                          </ToggleButton>
+                        ))}
+                      </ToggleButtonGroup>
+                    </div>
+
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <label htmlFor="provider-name" className={labelClass}>
+                          {t("ai_settings.provider_name")}
+                        </label>
+                        <Input
+                          id="provider-name"
+                          value={draft.name}
+                          onChange={(event) =>
+                            patchDraft({ name: event.target.value })
+                          }
+                          placeholder={t(
+                            "ai_settings.provider_name_placeholder",
+                          )}
+                          className="h-9 w-full"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="provider-api-key"
+                          className={labelClass}
+                        >
+                          {t("ai_settings.api_key")}
+                        </label>
+                        <Input
+                          id="provider-api-key"
+                          type="password"
+                          value={draft.apiKey}
+                          onChange={(event) =>
+                            patchDraft({ apiKey: event.target.value })
+                          }
+                          placeholder={apiKeyPlaceholder}
+                          className="h-9 w-full"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="provider-base-url"
+                        className={cn(labelClass, "flex items-center gap-1")}
+                      >
+                        <span>{t("ai_settings.base_url")}</span>
+                        {baseUrlInvalid && (
+                          <span aria-hidden className="text-destructive">
+                            {t("ai_settings.required")}
+                          </span>
+                        )}
+                        {!baseUrlInvalid && draft.provider === "anthropic" && (
+                          <span className="text-[11px] font-normal text-muted-foreground">
+                            {t("ai_settings.optional")}
+                          </span>
+                        )}
+                      </label>
+                      <Input
+                        id="provider-base-url"
+                        value={draft.baseUrl}
+                        onChange={(event) =>
+                          patchDraft({ baseUrl: event.target.value })
+                        }
+                        placeholder={baseUrlPlaceholder}
+                        className="h-9 w-full font-mono text-xs"
+                      />
+                      {isLoopbackBaseUrl(draft.baseUrl) && (
+                        <p className="text-[11px] leading-relaxed text-muted-foreground">
+                          {t("ai_settings.loopback_hint")}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {/* 模型库 */}
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <h3 className="text-sm font-medium text-foreground">
+                            {t("ai_settings.models_library")}
+                          </h3>
+                          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                            {t("ai_settings.models_library_hint")}
+                          </p>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="shrink-0"
+                          isDisabled={isProbing || baseUrlInvalid}
+                          onPress={() => void handleProbeModels()}
+                        >
+                          {isProbing ? (
+                            <Spinner size="sm" />
+                          ) : (
+                            <Radar className="size-3.5" />
+                          )}
+                          {isProbing
+                            ? t("ai_settings.probing")
+                            : t("ai_settings.probe_models")}
+                        </Button>
+                      </div>
+
+                      {draft.models.length === 0 ? (
+                        <p className="rounded-xl border border-border/60 bg-secondary/20 px-3 py-5 text-center text-xs text-muted-foreground">
+                          {t("ai_settings.models_library_empty")}
+                        </p>
+                      ) : (
+                        <RadioGroup
+                          aria-label={t("ai_settings.default_model")}
+                          value={draft.model}
+                          onChange={(value: string) =>
+                            patchDraft({ model: value })
+                          }
+                          className="overflow-hidden rounded-xl border border-border/60 bg-card"
+                        >
+                          {draft.models.map((model) => (
+                            <div
+                              key={model}
+                              data-testid={`provider-model-${model}`}
+                              className="flex items-center gap-2 border-b border-border/50 px-3 py-1.5 last:border-b-0"
+                            >
+                              <Radio value={model} className="min-w-0 flex-1">
+                                <Radio.Content className="min-w-0 gap-2">
+                                  <Radio.Control>
+                                    <Radio.Indicator />
+                                  </Radio.Control>
+                                  <span className="truncate text-[13px] text-foreground">
+                                    {model}
+                                  </span>
+                                </Radio.Content>
+                              </Radio>
+                              {model === draft.model && (
+                                <span
+                                  data-slot="default-model-badge"
+                                  className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-4 text-primary"
+                                >
+                                  {t("ai_settings.default_model_badge")}
+                                </span>
+                              )}
+                              <Button
+                                isIconOnly
+                                size="sm"
+                                variant="ghost"
+                                aria-label={`${t("ai_settings.remove_model")} ${model}`}
+                                className="size-7 min-w-7 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                onPress={() => removeModel(model)}
+                              >
+                                <X className="size-3.5" aria-hidden />
+                              </Button>
+                            </div>
+                          ))}
+                        </RadioGroup>
+                      )}
+                    </div>
+
+                    {probeError && (
+                      <p
+                        role="alert"
+                        className="rounded-lg bg-destructive/10 px-3 py-2 text-xs leading-relaxed text-destructive"
+                      >
+                        {probeError}
+                      </p>
+                    )}
+
+                    {probeChoices && probeChoices.length > 0 && (
+                      <div className="space-y-1.5 rounded-xl border border-border/60 bg-secondary/20 p-1.5">
+                        <div className="flex items-center justify-between gap-2 px-1.5 pt-0.5">
+                          <span className="text-xs text-muted-foreground">
+                            {t("ai_settings.probe_result", {
+                              count: probeChoices.length,
+                            })}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const merged = normalizeModels(draft.model, [
+                                ...draft.models,
+                                ...probeChoices,
+                              ]);
+                              patchDraft({
+                                models: merged,
+                                model: draft.model || merged[0] || "",
+                              });
+                            }}
+                            className="text-xs font-medium text-primary transition-colors hover:underline"
+                          >
+                            {t("ai_settings.probe_add_all")}
+                          </button>
+                        </div>
+                        <div className="max-h-44 overflow-y-auto rounded-lg bg-background p-1">
+                          {probeChoices.map((model) => {
+                            const picked = draft.models.includes(model);
+                            return (
+                              <button
+                                key={model}
+                                type="button"
+                                onClick={() => toggleProbeModel(model)}
+                                data-testid={`probe-model-${model}`}
+                                aria-pressed={picked}
+                                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-secondary/60"
+                              >
+                                <span
+                                  className={cn(
+                                    "flex size-4 shrink-0 items-center justify-center rounded border transition-colors",
+                                    picked
+                                      ? "border-primary bg-primary text-primary-foreground"
+                                      : "border-border bg-card",
+                                  )}
+                                >
+                                  {picked && (
+                                    <Check className="size-3" aria-hidden />
+                                  )}
+                                </span>
+                                <span className="min-w-0 truncate">{model}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 手动补充一个探测不到的模型名 */}
+                    <div className="flex items-center gap-2">
+                      <Input
+                        value={newModelInput}
+                        onChange={(event) =>
+                          setNewModelInput(event.target.value)
+                        }
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            addModelFromInput();
+                          }
+                        }}
+                        aria-label={t("ai_settings.add_model")}
+                        placeholder={t("ai_settings.model_example", {
+                          example:
+                            draft.provider === "typesafe"
+                              ? "jev-latest"
+                              : "deepseek-chat",
+                        })}
+                        className="h-9 min-w-0 flex-1"
+                      />
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="shrink-0"
+                        isDisabled={!newModelInput.trim()}
+                        onPress={addModelFromInput}
+                      >
+                        <Plus className="size-3.5" />
+                        {t("ai_settings.add_model")}
+                      </Button>
+                    </div>
+
+                    {/* 请求参数：高级选项，默认收起，避免长 JSON 抢焦点 */}
+                    <div className="rounded-xl border border-border/60 bg-secondary/20 px-3 py-2.5">
+                      <button
+                        type="button"
+                        aria-expanded={requestOptionsOpen}
+                        onClick={() =>
+                          setRequestOptionsOpen((open) => !open)
+                        }
+                        className="flex w-full items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-md"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-medium text-foreground">
+                            {t("ai_settings.request_options")}
+                          </span>
+                          <span className="mt-0.5 block text-[11px] leading-relaxed text-muted-foreground">
+                            {t("ai_settings.request_options_hint")}
+                          </span>
+                        </span>
+                        <ChevronDown
+                          className={cn(
+                            "size-4 shrink-0 text-muted-foreground transition-transform",
+                            requestOptionsOpen && "rotate-180",
+                          )}
+                          aria-hidden
+                        />
+                      </button>
+                      {requestOptionsOpen && (
+                        <div className="mt-2.5 space-y-1.5">
+                          <textarea
+                            aria-label={t("ai_settings.request_options")}
+                            value={draft.requestOptionsText}
+                            onChange={(event) =>
+                              patchDraft({
+                                requestOptionsText: event.target.value,
+                              })
+                            }
+                            placeholder={JSON.stringify(
+                              { key: "value" },
+                              null,
+                              2,
+                            )}
+                            className={cn(
+                              "min-h-24 w-full rounded-field border bg-background px-3 py-2 font-mono text-xs focus:border-primary focus:outline-none",
+                              draftRequestOptionsError
+                                ? "border-destructive"
+                                : "border-border",
+                            )}
+                            spellCheck={false}
+                          />
+                          {draftRequestOptionsError && (
+                            <p className="text-xs text-destructive">
+                              {draftRequestOptionsError}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
         </div>
 
-        {/* 默认模型：从模型库里挑一个，供「当前使用」与分场景默认值 */}
-        <SettingRow
-          label={t("ai_settings.default_model")}
-          hint={t("ai_settings.default_model_hint")}
-        >
-          <Select
-            ariaLabel={t("ai_settings.default_model")}
-            value={draft.model}
-            onChange={(value) => patchDraft({ model: value })}
-            options={draft.models.map((model) => ({
-              value: model,
-              label: model,
-            }))}
-            placeholder={t("ai_settings.models_library_empty")}
-            disabled={draft.models.length === 0}
-            className="shrink-0 sm:w-56"
-          />
-        </SettingRow>
-
-        {/* 请求参数 */}
-        <div className="space-y-2 px-1 pt-1">
-          <div className="min-w-0">
-            <span className="text-sm font-medium">
-              {t("ai_settings.request_options")}
-            </span>
-            <p className="text-xs text-muted-foreground">
-              {t("ai_settings.request_options_hint")}
-            </p>
-          </div>
-          <textarea
-            value={draft.requestOptionsText}
-            onChange={(e) => patchDraft({ requestOptionsText: e.target.value })}
-            placeholder={JSON.stringify({ key: "value" }, null, 2)}
-            className={cn(
-              "min-h-20 w-full rounded-field border bg-background px-3 py-2 font-mono text-xs focus:border-primary focus:outline-none",
-              draftRequestOptionsError ? "border-destructive" : "border-border",
-            )}
-            spellCheck={false}
-          />
-          {draftRequestOptionsError && (
-            <p className="text-xs text-destructive">{draftRequestOptionsError}</p>
-          )}
-        </div>
-
-        {/* 保存 / 测试 / 设为当前使用 */}
-        <div className="flex flex-wrap items-center gap-3 px-1 pt-1">
-          <Button
-            size="sm"
-            isDisabled={!canSaveDraft}
-            onPress={() => void handleSaveDraft()}
-          >
-            {isSaving ? (
-              <>
-                <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                {t("ai_settings.saving")}
-              </>
-            ) : (
-              t("ai_settings.save")
-            )}
-          </Button>
-
-          <Button
-            size="sm"
-            variant="outline"
-            isDisabled={!canTestDraft}
-            onPress={() => void handleTestDraft()}
-          >
-            {isTesting ? (
-              <>
-                <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                {t("ai_settings.testing")}
-              </>
-            ) : (
-              t("ai_settings.test")
-            )}
-          </Button>
-
-          {!isNew && canBeActiveProvider(draft.provider) && draft.id !== activeProviderId && (
-            <Button
-              size="sm"
-              variant="ghost"
-              isDisabled={isSaving}
-              onPress={() => void handleSetActiveProvider(draft.id as string)}
-            >
-              {t("ai_settings.set_active")}
-            </Button>
-          )}
-
-          {isNew && (
-            <Button size="sm" variant="ghost" onPress={handleCancelDraft}>
-              {t("actions.cancel")}
-            </Button>
-          )}
-
-          {testResult && (
-            <span
-              className={cn(
-                "text-sm",
-                testResult.success
-                  ? "text-green-600 dark:text-green-400"
-                  : "text-destructive",
-              )}
-            >
-              {testResult.success
-                ? t("ai_settings.test_success") + "!"
-                : testResult.error}
-            </span>
-          )}
+        <div className="mt-4 flex flex-col gap-2 border-t border-border/50 pt-3 sm:flex-row sm:items-center">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                  {step === "models" && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      isDisabled={!canTestDraft}
+                      onPress={() => void handleTestDraft()}
+                    >
+                      {isTesting ? (
+                        <Spinner size="sm" />
+                      ) : (
+                        <Radar className="size-3.5" aria-hidden />
+                      )}
+                      {isTesting
+                        ? t("ai_settings.testing")
+                        : t("ai_settings.test")}
+                    </Button>
+                  )}
+                  {testResult && (
+                    <span
+                      role="status"
+                      className={cn(
+                        "text-xs break-all",
+                        testResult.success
+                          ? "text-green-600 dark:text-green-400"
+                          : "text-destructive",
+                      )}
+                    >
+                      {testResult.success
+                        ? t("ai_settings.test_success")
+                        : testResult.error}
+                    </span>
+                  )}
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                  {step === "models" && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onPress={() => setProviderStep("connection")}
+                    >
+                      {t("ai_settings.provider_modal_back")}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onPress={handleCancelDraft}
+                  >
+                    {t("actions.cancel")}
+                  </Button>
+                  {step === "connection" ? (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      isDisabled={!canEnterModels}
+                      onPress={goToModels}
+                    >
+                      {t("ai_settings.provider_modal_next")}
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      isDisabled={!canSaveDraft}
+                      onPress={() => void handleSaveDraft()}
+                    >
+                      {isSaving ? (
+                        <>
+                          <Spinner size="sm" />
+                          {t("ai_settings.saving")}
+                        </>
+                      ) : (
+                        saveLabel
+                      )}
+                    </Button>
+                  )}
+                </div>
         </div>
       </div>
     );
@@ -1555,100 +2021,267 @@ export function AISettings() {
     >
       {aiSubTab === "models" ? (
         <>
-      {/* 提供商（连接）：一个提供商可挂多个模型 */}
+      {/* 提供商（连接）：一个提供商可挂多个模型；添加/编辑在卡片里行内展开，不弹窗 */}
       <SectionCard
         icon={<Sparkles className="size-4" />}
         title={t("ai_settings.providers")}
         description={currentProviderText}
+        descriptionMode="inline"
         action={
-          <Button size="sm" variant="outline" onPress={handleStartCreate}>
+          <Button
+            size="sm"
+            variant="primary"
+            data-testid="provider-add-button"
+            aria-expanded={draft?.id === null}
+            aria-controls={
+              draft?.id === null ? "provider-editor-new" : undefined
+            }
+            onPress={handleStartCreate}
+          >
             <Plus className="size-3.5" />
             {t("ai_settings.add_provider")}
           </Button>
         }
       >
-        <div className="divide-y divide-border/50">
-          {realProviders.length === 0 && !draft && (
-            <div className="px-1 py-6 text-center text-sm text-muted-foreground">
-              {t("ai_settings.providers_empty")}
-            </div>
-          )}
-
-          {realProviders.map((item) => {
-            const isOpen = draft?.id === item.id;
-            const isActive = item.id === activeProviderId;
-            const models = providerModels(item);
-            // 名字就是协议名（后端合成 / 用户没改名）时用本地化协议名，别显示两遍
-            const providerLabel = t(`ai_settings.provider_${item.provider}`);
-            const displayName =
-              item.name && item.name !== item.provider
-                ? item.name
-                : providerLabel;
-            return (
-              <div key={item.id}>
-                <div className="flex items-center gap-2 px-1 py-2.5">
-                  <button
-                    type="button"
-                    onClick={() => handleSelectProvider(item.id)}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                    title={item.baseUrl || item.name}
+        {realProviders.length === 0 && !draft ? (
+          <div
+            data-testid="providers-empty"
+            className="flex flex-col items-center gap-2 px-4 py-8 text-center"
+          >
+            <span className="flex size-10 items-center justify-center rounded-xl bg-secondary/60 text-muted-foreground">
+              <Sparkles className="size-4" aria-hidden />
+            </span>
+            <p className="text-sm font-medium text-foreground">
+              {t("ai_settings.providers_empty_title")}
+            </p>
+            <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
+              {t("ai_settings.providers_empty_hint")}
+            </p>
+            <Button
+              size="sm"
+              variant="primary"
+              className="mt-1"
+              onPress={handleStartCreate}
+            >
+              <Plus className="size-3.5" />
+              {t("ai_settings.providers_empty_cta")}
+            </Button>
+          </div>
+        ) : (
+          <div
+            className="-mx-3 -my-1.5"
+            data-testid="provider-list"
+          >
+            {draft?.id === null && renderProviderEditor()}
+            {realProviders.map((item) => {
+              const isActive = item.id === activeProviderId;
+              const isEditing = draft?.id === item.id;
+              const models = providerModels(item);
+              const rowEditorId = `provider-editor-${item.id}`;
+              // 名字就是协议名（后端合成 / 用户没改名）时用本地化协议名，别显示两遍
+              const protocolLabel = t(`ai_settings.provider_${item.provider}`);
+              const displayName =
+                item.name && item.name !== item.provider
+                  ? item.name
+                  : protocolLabel;
+              const host = providerHost(item.baseUrl);
+              const subtitleParts = [
+                item.model || t("ai_settings.provider_no_model"),
+                t("ai_settings.model_count", { count: models.length }),
+              ];
+              if (host) subtitleParts.push(host);
+              return (
+                <div
+                  key={item.id}
+                  className="border-b border-border/50 last:border-b-0"
+                >
+                  <div
+                    data-testid={`provider-item-${item.id}`}
+                    data-active={isActive ? "true" : "false"}
+                    data-editing={isEditing ? "true" : "false"}
+                    className={cn(
+                      "flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:gap-3",
+                      isEditing
+                        ? "bg-default/30"
+                        : isActive && "bg-primary/[0.025]",
+                    )}
                   >
-                    <ChevronRight
-                      className={cn(
-                        "size-3.5 shrink-0 text-muted-foreground transition-transform duration-200",
-                        isOpen && "rotate-90",
+                    <button
+                      type="button"
+                      aria-expanded={isEditing}
+                      aria-controls={isEditing ? rowEditorId : undefined}
+                      onClick={() => handleSelectProvider(item.id)}
+                      className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    >
+                      <span
+                        data-slot="provider-avatar"
+                        className={cn(
+                          "flex size-9 shrink-0 items-center justify-center rounded-[10px] text-sm font-semibold",
+                          isActive
+                            ? "bg-primary text-primary-foreground"
+                            : "border border-border/60 bg-secondary/50 text-muted-foreground",
+                        )}
+                        aria-hidden
+                      >
+                        {providerGlyph(displayName)}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="truncate text-sm font-medium text-foreground">
+                            {displayName}
+                          </span>
+                          {displayName !== protocolLabel && (
+                            <span className="shrink-0 rounded-full border border-border px-1.5 py-px text-[10px] leading-4 text-muted-foreground">
+                              {protocolLabel}
+                            </span>
+                          )}
+                          {isActive && (
+                            <span
+                              data-slot="provider-active-badge"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium leading-4 text-primary"
+                            >
+                              <Check className="size-3" aria-hidden />
+                              {t("ai_settings.active_badge")}
+                            </span>
+                          )}
+                        </span>
+                        <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs leading-relaxed text-muted-foreground tabular-nums">
+                          {subtitleParts.map((part, index) => (
+                            <span
+                              key={`${item.id}-sub-${index}`}
+                              className="inline-flex min-w-0 max-w-full items-center gap-1.5"
+                            >
+                              {index > 0 && (
+                                <span
+                                  aria-hidden
+                                  className="text-muted-foreground/40"
+                                >
+                                  ·
+                                </span>
+                              )}
+                              <span
+                                className={cn(
+                                  index === 2 && "truncate",
+                                  index === 0 && "font-medium text-foreground/80",
+                                )}
+                              >
+                                {part}
+                              </span>
+                            </span>
+                          ))}
+                        </span>
+                      </span>
+                    </button>
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5 pl-12 sm:pl-0">
+                      {!isActive && canBeActiveProvider(item.provider) && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="h-8"
+                          onPress={() => void handleSetActiveProvider(item.id)}
+                        >
+                          {t("ai_settings.set_active")}
+                        </Button>
                       )}
-                    />
-                    <span className="max-w-44 truncate text-sm font-medium">
-                      {displayName}
-                    </span>
-                    {displayName !== providerLabel && (
-                      <span className="shrink-0 rounded-full border border-border px-1.5 py-px text-[10px] text-muted-foreground">
-                        {providerLabel}
-                      </span>
-                    )}
-                    <span className="min-w-0 truncate text-xs text-muted-foreground">
-                      {item.model || "-"}
-                    </span>
-                    {models.length > 1 && (
-                      <span className="shrink-0 rounded-full bg-secondary px-1.5 py-px text-[10px] text-muted-foreground">
-                        {t("ai_settings.model_count", { count: models.length })}
-                      </span>
-                    )}
-                  </button>
-                  {isActive && (
-                    <span className="shrink-0 text-[10px] text-primary">
-                      {t("ai_settings.active_badge")}
-                    </span>
-                  )}
-                  <Button
-                    isIconOnly
-                    size="sm"
-                    variant="ghost"
-                    aria-label={t("actions.delete")}
-                    onPress={() => void handleDeleteProvider(item.id)}
-                  >
-                    <Trash2 className="size-3.5 text-muted-foreground" />
-                  </Button>
-                </div>
-                {isOpen && renderProviderForm(false)}
-              </div>
-            );
-          })}
-        </div>
+                      <Button
+                        size="sm"
+                        variant={isEditing ? "secondary" : "ghost"}
+                        data-testid={`provider-edit-${item.id}`}
+                        aria-expanded={isEditing}
+                        aria-controls={isEditing ? rowEditorId : undefined}
+                        className="h-8 gap-1.5 px-2.5"
+                        onPress={() => handleSelectProvider(item.id)}
+                      >
+                        <Pencil className="size-3.5" aria-hidden />
+                        {t("actions.edit")}
+                      </Button>
+                      <Tooltip>
+                        <TooltipTrigger>
+                          <Button
+                            isIconOnly
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t("ai_settings.delete_provider")}
+                            data-testid={`provider-delete-${item.id}`}
+                            className="size-8 min-w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                            onPress={() =>
+                              setPendingDeleteProvider({
+                                id: item.id,
+                                name: displayName,
+                              })
+                            }
+                          >
+                            <Trash2 className="size-3.5" aria-hidden />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          {t("ai_settings.delete_provider")}
+                        </TooltipContent>
+                      </Tooltip>
+                    </div>
+                  </div>
 
-        {/* 内联新建表单：保存成功前不落库 */}
-        {draft && draft.id === null && (
-          <div className="mt-1 rounded-[var(--radius)] border border-primary border-dashed">
-            <div className="flex items-center gap-2 px-3 py-2">
-              <span className="rounded-full border border-primary/40 bg-primary/5 px-1.5 py-px text-[10px] text-primary">
-                {t("ai_settings.creating_badge")}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {t("ai_settings.creating_hint")}
-              </span>
-            </div>
-            {renderProviderForm(true)}
+                  {/* 编辑区：紧贴当前提供商行下方展开 */}
+                  {isEditing && renderProviderEditor()}
+
+                  {/* 删除确认：同样行内展开，不弹 AlertDialog */}
+                  {pendingDeleteProvider?.id === item.id && (
+                    <div
+                      data-testid={`provider-delete-confirm-${item.id}`}
+                      role="group"
+                      aria-labelledby={`provider-delete-title-${item.id}`}
+                      aria-live="polite"
+                      className="border-t border-border/50 bg-destructive/[0.04] px-4 py-3"
+                    >
+                      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                        <div className="min-w-0">
+                          <p
+                            id={`provider-delete-title-${item.id}`}
+                            className="text-xs font-medium text-foreground"
+                          >
+                            {t("ai_settings.delete_provider_title")}
+                          </p>
+                          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                            {t("ai_settings.delete_provider_desc", {
+                              name: displayName,
+                            })}
+                          </p>
+                          {isActive && (
+                            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                              {t("ai_settings.delete_provider_active_hint")}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center justify-end gap-2">
+                          <Button
+                            ref={deleteCancelRef}
+                            size="sm"
+                            variant="ghost"
+                            className="h-8"
+                            onPress={() => closeDeleteConfirm(item.id)}
+                          >
+                            {t("actions.cancel")}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            className="h-8"
+                            isDisabled={isSaving}
+                            onPress={() => {
+                              const target = pendingDeleteProvider;
+                              closeDeleteConfirm(null, true);
+                              if (target) void handleDeleteProvider(target.id);
+                            }}
+                          >
+                            {t("ai_settings.delete_provider")}
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </SectionCard>
