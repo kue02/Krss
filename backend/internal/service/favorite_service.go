@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/kue02/krss/sdk/model"
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/repository"
 	"krss/backend/pkg/network"
 )
@@ -67,20 +68,22 @@ type FavoriteSourceStatus struct {
 	Source string `json:"source"`
 	// PluginID / SourceID 仅插件收藏来源有值：前端据此识别插件来源（来源键是
 	// `<pluginId>.<sourceId>`，pluginId 自身可能含点号，不能靠切字符串猜）。
-	PluginID       string                `json:"pluginId,omitempty"`
-	SourceID       string                `json:"sourceId,omitempty"`
-	Name           string                `json:"name"`
-	Configured     bool                  `json:"configured"`
-	Count          int64                 `json:"count"`
-	LastSyncAt     *time.Time            `json:"lastSyncAt,omitempty"`
-	LastError      string                `json:"lastError,omitempty"`
-	SupportsPublic bool                  `json:"supportsPublic"`
-	CookieCount    int                   `json:"cookieCount"`
-	PublicCount    int                   `json:"publicCount"`
-	CookieHint     string                `json:"cookieHint,omitempty"`
+	PluginID       string     `json:"pluginId,omitempty"`
+	SourceID       string     `json:"sourceId,omitempty"`
+	Name           string     `json:"name"`
+	Configured     bool       `json:"configured"`
+	Count          int64      `json:"count"`
+	LastSyncAt     *time.Time `json:"lastSyncAt,omitempty"`
+	LastError      string     `json:"lastError,omitempty"`
+	SupportsPublic bool       `json:"supportsPublic"`
+	CookieCount    int        `json:"cookieCount"`
+	PublicCount    int        `json:"publicCount"`
+	CookieHint     string     `json:"cookieHint,omitempty"`
 	// CredentialSite / LoginSite 来源描述符声明的站点凭证与登录动作站点（前端据此找扫码登录入口）。
 	CredentialSite string `json:"credentialSite,omitempty"`
 	LoginSite      string `json:"loginSite,omitempty"`
+	// CredentialInputs 描述符声明的通用凭证字段表（按声明顺序透传）；未声明时宿主按旧 Cookie 多行输入兼容。
+	CredentialInputs []plugin.FavoriteCredentialInput `json:"credentialInputs,omitempty"`
 	// CooldownUntil 风控 / 限流后的冷却截止时间。
 	CooldownUntil *time.Time            `json:"cooldownUntil,omitempty"`
 	Accounts      []FavoriteAccountInfo `json:"accounts,omitempty"`
@@ -142,6 +145,8 @@ type FavoriteService interface {
 	SetPrimaryCredentialAccount(ctx context.Context, site, accountID string) error
 	// UpdateSiteCredentialAccountFields 凭证库页替换/清除某账号的字段（空值清除；不发明文）。
 	UpdateSiteCredentialAccountFields(ctx context.Context, site, accountID string, values map[string]string) (FavoriteCookieAccount, error)
+	// SaveCredentialFields 按通用凭证字段表保存/更新一个站点账号；过滤后无有效字段等价退出该站点。
+	SaveCredentialFields(ctx context.Context, site, label, source string, fields map[string]string) (FavoriteCookieAccount, error)
 	// TranslateFavorite 翻译一条收藏（标题/摘要/正文），结果按收藏 + 语言缓存。
 	TranslateFavorite(ctx context.Context, favoriteID int64, force bool) (FavoriteAITranslationResult, error)
 	// SummarizeFavorite 总结一条收藏；优先以已缓存译文作为输入。
@@ -191,11 +196,11 @@ type favoriteService struct {
 	backfillCtx     context.Context
 	backfillWake    chan struct{}
 	backfillWG      sync.WaitGroup
-	priorityMu       sync.Mutex
-	priorityScopeID  int64
+	priorityMu      sync.Mutex
+	priorityScopeID int64
 
 	// AI 译文 / 摘要：复用宿主 AI 服务（配置 / 模型 / 语言），缓存落在收藏 AI 表。
-	ai    favoriteAIClient
+	ai     favoriteAIClient
 	aiRepo repository.FavoriteAIRepository
 }
 
@@ -347,7 +352,6 @@ func (s *favoriteService) saveSyncState(ctx context.Context, source string, stat
 	}
 	_ = s.settings.Set(ctx, s.syncStateKey(source), string(data))
 }
-
 
 func (s *favoriteService) Status(ctx context.Context) ([]FavoriteSourceStatus, error) {
 	counts, err := s.repo.CountBySource(ctx)

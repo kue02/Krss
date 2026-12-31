@@ -436,7 +436,8 @@ func TestFavoritePluginSource_StatusOrderAndFields(t *testing.T) {
 	svc, _, _ := newFavoritePluginService(t)
 	bridge := &fakeFavoriteBridge{
 		entries: []plugin.FavoriteSourceEntry{
-			{PluginID: "ghstars", Desc: plugin.FavoriteSourceDescriptor{ID: "stars", Label: "GitHub", Order: 40, CredentialSite: "gh", LoginSite: "gh"}},
+			{PluginID: "ghstars", Desc: plugin.FavoriteSourceDescriptor{ID: "stars", Label: "GitHub", Order: 40, CredentialSite: "gh", LoginSite: "gh",
+				CredentialInputs: []plugin.FavoriteCredentialInput{{Field: "token", Label: "Token"}, {Field: "note", Label: "备注"}}}},
 			{PluginID: "xfavorites", Desc: plugin.FavoriteSourceDescriptor{ID: "x", Label: "X", Order: 30, CredentialSite: "x", LoginSite: "x"}},
 		},
 	}
@@ -451,6 +452,11 @@ func TestFavoritePluginSource_StatusOrderAndFields(t *testing.T) {
 			keys = append(keys, st.Source)
 			require.NotEmpty(t, st.CredentialSite)
 			require.NotEmpty(t, st.LoginSite)
+		}
+		if st.Source == "ghstars.stars" {
+			require.Len(t, st.CredentialInputs, 2)
+			require.Equal(t, "token", st.CredentialInputs[0].Field)
+			require.Equal(t, "note", st.CredentialInputs[1].Field)
 		}
 	}
 	require.Equal(t, []string{"xfavorites.x", "ghstars.stars"}, keys)

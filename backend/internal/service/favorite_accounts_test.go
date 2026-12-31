@@ -237,6 +237,51 @@ func TestFavoriteAccounts_UnknownSiteEmptyFields(t *testing.T) {
 	require.Empty(t, view.Accounts)
 }
 
+// TestFavoriteAccounts_SaveTokenFields 非 cookie 凭证（token/apiKey）走通用字段表保存：
+// 保存后 configured=true、账号存在、无 cookie 字段也不产生空 cookie 异常；账号可删除/退出。
+func TestFavoriteAccounts_SaveTokenFields(t *testing.T) {
+	ctx := context.Background()
+	fav, _, _ := newFavoriteAccountService(t)
+
+	account, err := fav.SaveCredentialFields(ctx, "githubstars", "GitHub 账号", "plugin:githubstars", map[string]string{
+		"token": "ghp_secret",
+	})
+	require.NoError(t, err)
+	require.True(t, account.Primary)
+	require.Empty(t, account.Cookie)
+	require.Equal(t, "ghp_secret", account.Fields["token"])
+
+	view, err := fav.GetCredentialView(ctx, "githubstars")
+	require.NoError(t, err)
+	require.True(t, view.Configured)
+	require.Empty(t, view.Cookie)
+	require.Len(t, view.Accounts, 1)
+	require.Equal(t, account.ID, view.Accounts[0].ID)
+	require.Empty(t, view.Accounts[0].Cookie)
+	require.Equal(t, "ghp_secret", view.Accounts[0].Fields["token"])
+
+	// 删除该账号后视图清空、configured=false。
+	require.NoError(t, fav.DeleteSiteCookieAccount(ctx, "githubstars", account.ID))
+	view, err = fav.GetCredentialView(ctx, "githubstars")
+	require.NoError(t, err)
+	require.False(t, view.Configured)
+	require.Empty(t, view.Accounts)
+}
+
+// TestFavoriteAccounts_SaveBlankFieldsLogsOut 字段表全部为空白时等价退出该站点账号（清空账号与共享字段）。
+func TestFavoriteAccounts_SaveBlankFieldsLogsOut(t *testing.T) {
+	ctx := context.Background()
+	fav, _, _ := newFavoriteAccountService(t)
+
+	_, err := fav.SaveCredentialFields(ctx, "githubstars", "", "", map[string]string{"token": "   "})
+	require.NoError(t, err)
+
+	view, err := fav.GetCredentialView(ctx, "githubstars")
+	require.NoError(t, err)
+	require.False(t, view.Configured)
+	require.Empty(t, view.Accounts)
+}
+
 // TestFavoriteAccounts_ProfileEnrichment 昵称/头像补全结果落在收藏模型记录上。
 func TestFavoriteAccounts_ProfileEnrichment(t *testing.T) {
 	ctx := context.Background()

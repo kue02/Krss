@@ -228,7 +228,7 @@ replace github.com/kue02/krss/sdk v0.1.7 => ../krss/sdk
 
 ### 兼容声明
 
-`plugin.json`（与代码里的 `Meta`）可选 `sdkVersion`（构建所用 SDK 版本）与 `minHostVersion`（要求的最低宿主版本）。缺省 = 声明字段之前的旧插件，宿主不据此拦截；显式声明后，安装/更新时宿主校验：SDK major 必须一致（0.x 阶段 minor 也视为破坏性变更），宿主版本低于 `minHostVersion` 会被拒绝并提示升级宿主。细节见 [manifest.md](manifest.md#兼容声明)。
+`plugin.json`（与代码里的 `Meta`）可选 `sdkVersion`（构建所用 SDK 版本）与 `minHostVersion`（要求的最低宿主版本）。缺省 = 声明字段之前的旧插件，宿主不据此拦截；显式声明后，安装/更新时宿主校验：SDK major 必须一致、要求版本不高于宿主；0.x 阶段允许 `[SDKMinCompatibleVersion, 宿主 SDK]` 向后兼容窗口，低于基线才拒绝；宿主版本低于 `minHostVersion` 会被拒绝并提示升级宿主。细节见 [manifest.md](manifest.md#兼容声明)。
 
 ## 插件能扩展什么
 
