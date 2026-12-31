@@ -5,6 +5,7 @@ import {
   invalidateEntryCardDecorations,
   resetEntryCardDecorations,
   useEntryCardDecoration,
+  useEntryCardDecorations,
 } from "./entry-card-decorations";
 
 const requestMock = vi.hoisted(() => vi.fn());
@@ -20,6 +21,15 @@ function Probe({ id }: { id: string }) {
 
 function renderProbe(id: string) {
   return render(<Probe id={id} />);
+}
+
+function ListProbe({ ids }: { ids: string[] }) {
+  const states = useEntryCardDecorations(ids);
+  return (
+    <div data-testid="list-states">
+      {ids.map((id) => `${id}:${states.get(id) ?? "missing"}`).join(",")}
+    </div>
+  );
 }
 
 beforeEach(() => {
@@ -95,6 +105,37 @@ describe("entry-card-decorations 批量管理器", () => {
       invalidateEntryCardDecorations();
     });
 
+    await waitFor(() =>
+      expect(requestMock).toHaveBeenCalledTimes(beforeCalls + 1),
+    );
+    expect(getEntryCardDecorationState("k")).toBe("blur");
+  });
+
+  it("批量订阅 hook 为整批 id 取回状态并在返回后重渲染", async () => {
+    requestMock.mockResolvedValue({
+      decorations: { a: { kind: "blur" }, b: {} },
+    });
+
+    const { getByTestId } = render(<ListProbe ids={["a", "b"]} />);
+
+    expect(getByTestId("list-states").textContent).toBe("a:unknown,b:unknown");
+    await waitFor(() =>
+      expect(getByTestId("list-states").textContent).toBe("a:blur,b:clear"),
+    );
+    expect(idsOfCall(requestMock.mock.calls[0]!)).toEqual(["a", "b"]);
+  });
+
+  it("卡片与批量订阅共用同一个 id 时引用计数，单方卸载不会取消订阅", async () => {
+    requestMock.mockResolvedValue({ decorations: { k: { kind: "blur" } } });
+    const single = render(<Probe id="k" />);
+    render(<ListProbe ids={["k"]} />);
+    await waitFor(() => expect(getEntryCardDecorationState("k")).toBe("blur"));
+
+    single.unmount();
+    const beforeCalls = requestMock.mock.calls.length;
+    act(() => {
+      invalidateEntryCardDecorations();
+    });
     await waitFor(() =>
       expect(requestMock).toHaveBeenCalledTimes(beforeCalls + 1),
     );

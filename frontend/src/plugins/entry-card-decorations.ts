@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { request } from "@/api";
 
 /**
@@ -32,15 +32,18 @@ interface CardDecorationsResponse {
 }
 
 const stateByEntryId = new Map<string, EntryCardDecorationState>();
-/** 当前仍挂载订阅的 entryId 集合 */
-const subscriptions = new Set<string>();
+/** 当前仍挂载的 entryId 订阅计数（卡片自身与批量订阅可能同时订阅同一个 id） */
+const subscriptionCounts = new Map<string, number>();
 /** 等待下一批 flush 的 entryId */
 const pending = new Set<string>();
 const listeners = new Set<() => void>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let inflight = 0;
+/** 状态版本号：每次装饰状态变化（批量返回 / invalidate）自增，供批量订阅 hook 触发重算 */
+let revision = 0;
 
 function emit(): void {
+  revision += 1;
   for (const listener of listeners) listener();
 }
 
@@ -122,12 +125,17 @@ async function flush(): Promise<void> {
   }
 }
 
-/** 订阅一个条目；返回取消订阅函数。 */
+/** 订阅一个条目（引用计数）；返回取消订阅函数。 */
 function subscribeEntry(entryId: string): () => void {
-  subscriptions.add(entryId);
+  subscriptionCounts.set(entryId, (subscriptionCounts.get(entryId) ?? 0) + 1);
   markPending(entryId);
+  let released = false;
   return () => {
-    subscriptions.delete(entryId);
+    if (released) return;
+    released = true;
+    const next = (subscriptionCounts.get(entryId) ?? 1) - 1;
+    if (next <= 0) subscriptionCounts.delete(entryId);
+    else subscriptionCounts.set(entryId, next);
   };
 }
 
@@ -139,7 +147,7 @@ function subscribeEntry(entryId: string): () => void {
 export function invalidateEntryCardDecorations(): void {
   stateByEntryId.clear();
   pending.clear();
-  for (const entryId of subscriptions) pending.add(entryId);
+  for (const entryId of subscriptionCounts.keys()) pending.add(entryId);
   emit();
   scheduleFlush();
 }
@@ -147,7 +155,7 @@ export function invalidateEntryCardDecorations(): void {
 /** 测试用：把仓清回「还没拉过」的初始状态。 */
 export function resetEntryCardDecorations(): void {
   stateByEntryId.clear();
-  subscriptions.clear();
+  subscriptionCounts.clear();
   pending.clear();
   listeners.clear();
   if (flushTimer !== null) {
@@ -155,6 +163,7 @@ export function resetEntryCardDecorations(): void {
     flushTimer = null;
   }
   inflight = 0;
+  revision = 0;
 }
 
 /** React 订阅：某个条目当前的装饰状态。entryId 缺省（如订阅预览）视为无装饰。 */
@@ -170,4 +179,42 @@ export function useEntryCardDecoration(
     () => getEntryCardDecorationState(entryId),
     () => getEntryCardDecorationState(entryId),
   );
+}
+
+
+/**
+ * 批量订阅多个条目的装饰状态，返回「entryId → 当前状态」映射。
+ *
+ * 适用于需要按装饰状态整批过滤/占位的列表（如图片视图的 hover 大图档：不做模糊，
+ * 只渲染 `clear` 条目，其余整条剔除，避免 R18 原图与标题提前露出）。
+ * 同一 id 已被卡片自身订阅时采用引用计数，不会互相取消；状态变化时返回新的 Map 触发重算。
+ */
+export function useEntryCardDecorations(
+  entryIds: readonly string[],
+): ReadonlyMap<string, EntryCardDecorationState> {
+  const idsKey = entryIds.join("\u001f");
+
+  useEffect(() => {
+    if (!idsKey) return;
+    const ids = idsKey.split("\u001f").filter(Boolean);
+    const unsubscribers = ids.map((id) => subscribeEntry(id));
+    return () => {
+      for (const unsubscribe of unsubscribers) unsubscribe();
+    };
+  }, [idsKey]);
+
+  const currentRevision = useSyncExternalStore(
+    subscribe,
+    () => revision,
+    () => revision,
+  );
+
+  return useMemo(() => {
+    const map = new Map<string, EntryCardDecorationState>();
+    if (!idsKey) return map;
+    for (const id of idsKey.split("\u001f")) {
+      if (id) map.set(id, getEntryCardDecorationState(id));
+    }
+    return map;
+  }, [idsKey, currentRevision]);
 }
