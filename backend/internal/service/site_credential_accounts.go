@@ -702,22 +702,6 @@ func (s *siteCredentialService) mirrorPrimaryAccount(ctx context.Context, site s
 	return nil
 }
 
-// setCanonicalCookieMirror 只改规范字段表里的 cookie 字段并镜像旧插件（不碰账号列表，避免递归）。
-func (s *siteCredentialService) setCanonicalCookieMirror(ctx context.Context, site, cookie string) error {
-	fields := s.loadCanonicalFields(ctx, site)
-	cookie = normalizeCookie(cookie)
-	if cookie == "" {
-		delete(fields, "cookie")
-	} else {
-		fields["cookie"] = cookie
-	}
-	if err := s.writeCanonicalFields(ctx, site, fields); err != nil {
-		return err
-	}
-	s.mirrorCookieToPlugin(ctx, site, cookie)
-	return nil
-}
-
 // enrichAccountProfile 用账号自己的 Cookie 补全昵称/头像；失败只记已查过，不阻塞凭证读写。
 func (s *siteCredentialService) enrichAccountProfile(ctx context.Context, site string, account *FavoriteCookieAccount) {
 	if account == nil || account.ProfileChecked || s.profileResolver == nil {
