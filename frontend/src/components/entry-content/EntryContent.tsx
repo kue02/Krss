@@ -17,6 +17,7 @@ import {
   useEntryOpenFeedback,
   useEntryReadCompleteFeedback,
 } from "@/hooks/useEntryFeedback";
+import { useEntryDwellFeedback } from "@/hooks/useEntryDwellFeedback";
 import { useScrollToTop } from "@/hooks/useScrollToTop";
 import { useReadability } from "@/hooks/useReadability";
 import { useAISummary } from "@/hooks/useAISummary";
@@ -265,6 +266,7 @@ export function EntryContent({
   // 阅读反馈埋点：打开一次；正文滚动 ≥90% 上报一次（播客进度走播放器 store）。
   // 邻页（pageActive=false）不触发，等它成为当前激活页才算真的「打开」。
   useEntryOpenFeedback(pageActive ? entryId : null);
+  useEntryDwellFeedback(pageActive ? entryId : null);
   useEntryReadCompleteFeedback(
     pageActive ? entryId : null,
     auxScrollNode,

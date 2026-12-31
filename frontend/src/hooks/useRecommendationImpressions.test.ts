@@ -1,0 +1,76 @@
+import { useRef } from "react";
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { recordRecommendationImpressions } from "@/api";
+import {
+  resetRecommendationImpressionsForTest,
+  useRecommendationImpressions,
+} from "./useRecommendationImpressions";
+
+vi.mock("@/api", () => ({
+  recordRecommendationImpressions: vi.fn().mockResolvedValue({ recorded: 1 }),
+}));
+
+type ObserverCallback = (entries: Array<{ target: Element; isIntersecting: boolean }>) => void;
+let observerCallback: ObserverCallback | null = null;
+
+class FakeIntersectionObserver {
+  constructor(callback: ObserverCallback) {
+    observerCallback = callback;
+  }
+  observe() {}
+  disconnect() {}
+}
+
+describe("useRecommendationImpressions", () => {
+  beforeEach(() => {
+    resetRecommendationImpressionsForTest();
+    vi.mocked(recordRecommendationImpressions).mockClear();
+    observerCallback = null;
+    vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+  });
+
+  it("露出一半的条目合并成一批上报，且同一会话不重复上报", async () => {
+    vi.useFakeTimers();
+    const root = document.createElement("div");
+    root.innerHTML = '<div data-entry-id="e1"></div><div data-entry-id="e2"></div>';
+    document.body.appendChild(root);
+
+    renderHook(() => {
+      const ref = useRef<HTMLDivElement | null>(root);
+      useRecommendationImpressions(ref, true);
+    });
+    const nodes = root.querySelectorAll("[data-entry-id]");
+    expect(observerCallback).not.toBeNull();
+
+    act(() => {
+      observerCallback?.([
+        { target: nodes[0]!, isIntersecting: true },
+        { target: nodes[1]!, isIntersecting: true },
+      ]);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    expect(recordRecommendationImpressions).toHaveBeenCalledWith(["e1", "e2"]);
+
+    act(() => {
+      observerCallback?.([{ target: nodes[0]!, isIntersecting: true }]);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    expect(recordRecommendationImpressions).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+    root.remove();
+  });
+
+  it("未启用时不观察也不上报", () => {
+    const root = document.createElement("div");
+    renderHook(() => {
+      const ref = useRef<HTMLDivElement | null>(root);
+      useRecommendationImpressions(ref, false);
+    });
+    expect(observerCallback).toBeNull();
+  });
+});

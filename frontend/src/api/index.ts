@@ -31,6 +31,9 @@ ProxyDomainMemoryItem,
   SyncSourceAddPolicy,
   FeedArticleMode,
   FeedIconBadgeOverrides,
+  RecommendationPreferences,
+  Tag,
+  EntryTag,
 } from "@/types/api";
 import {
   LS_KEYS,
@@ -1056,6 +1059,9 @@ export async function listEntries(
   if (params.foldedOnly) {
     searchParams.set("foldedOnly", "true");
   }
+  if (params.refresh) {
+    searchParams.set("refresh", "true");
+  }
   if (params.limit !== undefined) {
     searchParams.set("limit", String(params.limit));
   }
@@ -1476,6 +1482,116 @@ export async function openEntry(
   return request<{ entryId: string; openCount: number; openedAt: string }>(
     `/api/entries/${id}/open`,
     { method: "POST" },
+  );
+}
+
+/**
+ * 推荐列表曝光上报（迁移 95）：一屏一次批量上报，后端累加 shown_count / last_shown_at。
+ * 失败静默；调用方按会话对同一屏去重，避免重复累加触发「展示衰减」。
+ */
+export async function recordRecommendationImpressions(
+  entryIds: string[],
+): Promise<{ recorded: number }> {
+  return request<{ recorded: number }>("/api/entries/impressions", {
+    method: "POST",
+    body: JSON.stringify({ entryIds }),
+  });
+}
+
+/** 详情停留时长上报（毫秒）：页面可见且 30s 内有过操作才累计，单次上限由后端限制 10 分钟。 */
+export async function recordEntryDwell(
+  entryId: string,
+  dwellMs: number,
+): Promise<{ recorded: boolean }> {
+  return request<{ recorded: boolean }>(
+    `/api/entries/${encodeURIComponent(entryId)}/dwell`,
+    {
+      method: "POST",
+      body: JSON.stringify({ dwellMs }),
+      keepalive: true,
+    },
+  );
+}
+
+/** 读推荐设置（主题/订阅档位、探索槽、新源试用、回访槽、高产源上限、排序稳定）。 */
+export async function getRecommendPreferences(): Promise<RecommendationPreferences> {
+  return request<RecommendationPreferences>("/api/settings/recommend");
+}
+
+export async function updateRecommendPreferences(
+  prefs: RecommendationPreferences,
+): Promise<RecommendationPreferences> {
+  return request<RecommendationPreferences>("/api/settings/recommend", {
+    method: "PUT",
+    body: JSON.stringify(prefs),
+  });
+}
+
+/** Jev 受控标签库：默认只返回 active 标签，includeCandidates=true 连候选一起。 */
+export async function listTags(
+  includeCandidates = false,
+): Promise<{ tags: Tag[] }> {
+  const query = includeCandidates ? "?includeCandidates=true" : "";
+  return request<{ tags: Tag[] }>(`/api/tags${query}`);
+}
+
+export async function createTag(input: {
+  name: string;
+  type?: string;
+  description?: string;
+}): Promise<Tag> {
+  return request<Tag>("/api/tags", { method: "POST", body: JSON.stringify(input) });
+}
+
+export async function updateTag(
+  id: string,
+  patch: Partial<Pick<Tag, "name" | "type" | "description" | "preference" | "status">> & {
+    aliases?: string[];
+  },
+): Promise<Tag> {
+  return request<Tag>(`/api/tags/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteTag(id: string): Promise<void> {
+  await request<void>(`/api/tags/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function mergeTags(sourceId: string, targetId: string): Promise<void> {
+  await request<{ merged: boolean }>(
+    `/api/tags/${encodeURIComponent(sourceId)}/merge`,
+    { method: "POST", body: JSON.stringify({ targetId }) },
+  );
+}
+
+export async function getTagEntries(
+  tagId: string,
+  params: { limit?: number; offset?: number } = {},
+): Promise<EntryListResponse> {
+  const query = new URLSearchParams();
+  if (params.limit !== undefined) query.set("limit", String(params.limit));
+  if (params.offset !== undefined) query.set("offset", String(params.offset));
+  const qs = query.toString();
+  return request<EntryListResponse>(
+    `/api/tags/${encodeURIComponent(tagId)}/entries${qs ? `?${qs}` : ""}`,
+  );
+}
+
+export async function getEntryTags(entryId: string): Promise<{ tags: EntryTag[] }> {
+  return request<{ tags: EntryTag[] }>(
+    `/api/entries/${encodeURIComponent(entryId)}/tags`,
+  );
+}
+
+export async function setEntryTags(
+  entryId: string,
+  tagIds: string[],
+): Promise<{ tags: EntryTag[] }> {
+  return request<{ tags: EntryTag[] }>(
+    `/api/entries/${encodeURIComponent(entryId)}/tags`,
+    { method: "PUT", body: JSON.stringify({ tagIds }) },
   );
 }
 

@@ -401,8 +401,44 @@ export interface EntryListParams {
   mutedOnly?: boolean;
   /** 只看被规则折叠的条目（列表底部「查看折叠」） */
   foldedOnly?: boolean;
+  /** 推荐视图显式刷新：跳过 30 分钟会话排序快照，按当前信号立即重排 */
+  refresh?: boolean;
   limit?: number;
   offset?: number;
+}
+
+/** 推荐设置（GET/PUT /api/settings/recommend）：档位、槽位与排序稳定。 */
+export interface RecommendationPreferences {
+  topicLevels: Record<string, string>;
+  feedLevels: Record<string, string>;
+  dailySourceCap: number;
+  explorationEnabled: boolean;
+  newSourceEnabled: boolean;
+  revisitEnabled: boolean;
+  sessionStableMinutes: number;
+}
+
+/** Jev 受控标签库标签（candidate 满 3 条自动 active）。 */
+export interface Tag {
+  id: string;
+  name: string;
+  slug: string;
+  type: "topic" | "entity" | "format" | string;
+  aliases: string[];
+  description: string;
+  refCount: number;
+  status: "candidate" | "active" | "archived" | string;
+  mergedInto?: string;
+  preference: "" | "focus" | "less" | "more" | "ignore" | string;
+  firstSeenAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EntryTag {
+  tag: Tag;
+  source: string;
+  confidence: number;
 }
 
 /** 订阅条目统计（GET /api/feeds/:id/stats，编辑订阅弹窗顶部统计条）。 */
