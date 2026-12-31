@@ -350,6 +350,52 @@ describe("设置 → 插件（55-8）", () => {
     expect(screen.queryByText("订阅源健康检查")).toBeNull();
   });
 
+  it("已安装页不被市场请求阻塞：市场清单还没回来时，本机插件列表先渲染", async () => {
+    // 市场请求一直挂着：旧实现下已安装页会因为 market === null 一直停在「加载中」。
+    mocks.fetchPluginMarket.mockImplementation(() => new Promise(() => {}));
+    render(<PluginsSettings />);
+
+    expect(await screen.findByText("Demo 插件")).toBeTruthy();
+    expect(screen.queryByText("common.loading")).toBeNull();
+  });
+
+  it("本机插件为空且市场清单还没回来时，已安装页保持加载态而不误判空态", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockImplementation(() => new Promise(() => {}));
+    render(<PluginsSettings />);
+
+    expect(await screen.findByText("common.loading")).toBeTruthy();
+    expect(screen.queryByText("plugins.installed_empty_title")).toBeNull();
+  });
+
+  it("市场请求失败且本机插件为空时，已安装页显示空态而不是卡在加载中", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockRejectedValue(new Error("network down"));
+    render(<PluginsSettings />);
+
+    expect(await screen.findByText("plugins.installed_empty_title")).toBeTruthy();
+    expect(screen.queryByText("common.loading")).toBeNull();
+  });
+
+  it("市场清单稍后返回时，已安装页的已安装插件包区随后出现", async () => {
+    let resolveMarket: ((items: MarketPlugin[]) => void) | undefined;
+    mocks.fetchPluginMarket.mockImplementation(
+      () =>
+        new Promise<MarketPlugin[]>((resolve) => {
+          resolveMarket = resolve;
+        }),
+    );
+    render(<PluginsSettings />);
+
+    // 本机插件先渲染，此时市场还没回来，包区不出现。
+    expect(await screen.findByText("Demo 插件")).toBeTruthy();
+    expect(screen.queryByTestId("plugin-bundle-item-starter")).toBeNull();
+
+    resolveMarket?.([marketBundle({ bundleInstalled: true })]);
+    expect(await screen.findByTestId("plugin-bundle-item-starter")).toBeTruthy();
+    expect(screen.queryByText("common.loading")).toBeNull();
+  });
+
   it("列出插件：名称 + 已停用 + 开关未勾；默认折叠，折叠箭头紧邻图标右侧", async () => {
     render(<PluginsSettings />);
 

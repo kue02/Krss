@@ -123,6 +123,10 @@ type pluginService struct {
 	// reviewed 审核清单实例级缓存（按实例隔离；互斥锁保证并发安全，见 plugin_review.go）。
 	reviewedMu    sync.Mutex
 	reviewedCache *reviewedList
+	// reviewedRefreshing 表示过期后的后台刷新正在进行（避免每个请求都起一个刷新）。
+	reviewedRefreshing bool
+	// reviewedInflight 非 nil 表示冷启动拉取正在进行：并发请求等它，不重复出网。
+	reviewedInflight chan struct{}
 	// topicURL GitHub topic 发现（社区插件仓）。空=默认接口；"off"=关闭。
 	topicURL string
 	// marketRawBase 社区 topic 仓原始文件根地址（显式配置；缺省再回退环境变量 KRSS_PLUGIN_RAW_BASE，
@@ -140,6 +144,8 @@ type pluginService struct {
 	// memberRegistryMu 保护 memberRegistryCache：成员链接指向的来源 registry 解析缓存。
 	memberRegistryMu    sync.Mutex
 	memberRegistryCache map[string]memberRegistryCacheEntry
+	// memberRegistryGen 成员来源缓存成功写入的代次（受 memberRegistryMu 保护）。
+	memberRegistryGen uint64
 	// sites 站点共享凭证：显式 credentialSites 优先，否则从 network.hosts / credentialSiteFrom 推导。
 	// nil = 没装（该部署不返回站点凭证）。
 	sites SiteCredentialService

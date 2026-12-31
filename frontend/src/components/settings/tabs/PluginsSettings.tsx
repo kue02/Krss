@@ -2419,7 +2419,10 @@ export function PluginsSettings() {
                 </p>
               )}
 
-              {!plugins || market === null ? (
+              {/* 已安装页只被本机插件清单阻塞：市场清单（只用来展示插件包区）还没回来时，
+                  有本机插件就先渲染，别让整个列表停在「加载中」；只有本机插件也为空、
+                  市场也还没回来时才等市场，避免把「还有已安装包可显示」误判成空态。 */}
+              {plugins === null || (plugins.length === 0 && market === null) ? (
                 <p className="px-1.5 py-4 text-xs text-muted-foreground">
                   {t("common.loading")}
                 </p>
