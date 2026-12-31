@@ -686,3 +686,121 @@ describe("插件来源卡片（credentialSite / loginSite / supportsPublic）", 
     expect(within(card).getByText("favorites.plugin_source_badge")).toBeTruthy();
   });
 });
+
+describe("通用凭证输入（credentialInputs：Token / API Key）", () => {
+  const tokenStatus: FavoriteSourceStatus = {
+    source: "githubstars.stars",
+    pluginId: "githubstars",
+    sourceId: "stars",
+    name: "GitHub 星标",
+    configured: true,
+    count: 7,
+    supportsPublic: false,
+    cookieCount: 1,
+    publicCount: 0,
+    credentialSite: "github.com",
+    credentialInputs: [
+      {
+        field: "token",
+        label: "GitHub Personal Access Token（PAT）",
+        placeholder: "ghp_... / github_pat_...",
+        help: "仅读取公开仓库星标",
+        secret: true,
+        multiline: false,
+      },
+    ],
+  };
+
+  it("token PAT 声明渲染单行密码输入，界面无 Cookie 字样，保存按 fields 提交", async () => {
+    mockState.statusSources = [tokenStatus];
+    mockState.accounts = [
+      { id: "tok_1", name: "kue", cookie: "", primary: true },
+    ];
+
+    render(<FavoritesSourcesDialog open onOpenChange={() => {}} />);
+
+    const card = screen.getByTestId("favorite-source-githubstars.stars");
+    const input = within(card).getByLabelText(
+      "GitHub Personal Access Token（PAT）",
+    ) as HTMLInputElement;
+    expect(input.type).toBe("password");
+    // 通用字段上下文不回退旧 Cookie 输入：无 Cookie 文本域、无旧 Cookie 输入框与保存按钮
+    expect(within(card).queryByLabelText("favorites.cookie_input_label")).toBeNull();
+    expect(within(card).queryByText("favorites.save_cookie")).toBeNull();
+    expect(input.tagName).toBe("INPUT");
+    expect(card.querySelector("textarea")).toBeNull();
+    expect(card.textContent).toContain("favorites.credential_configured");
+
+    fireEvent.change(input, { target: { value: "ghp_123" } });
+    fireEvent.click(within(card).getByText("favorites.save_credential"));
+
+    await waitFor(() =>
+      expect(mockState.saveCredential).toHaveBeenCalledWith({
+        site: "github.com",
+        fields: { token: "ghp_123" },
+      }),
+    );
+  });
+
+  it("token 已保存账号（cookie 为空）不显示空尾与复制按钮，显示已保存文案，可删除", async () => {
+    mockState.statusSources = [tokenStatus];
+    mockState.accounts = [
+      { id: "tok_1", cookie: "", primary: true },
+    ];
+
+    render(<FavoritesSourcesDialog open onOpenChange={() => {}} />);
+
+    const row = screen.getByTestId("cookie-account-tok_1");
+    expect(row.textContent).toContain("favorites.credential_saved_label");
+    // 无 cookie 可复制：不出现复制按钮
+    expect(within(row).queryByLabelText("favorites.copy_account")).toBeNull();
+
+    fireEvent.click(within(row).getByLabelText("favorites.delete_account"));
+    await waitFor(() =>
+      expect(mockState.deleteAccount).toHaveBeenCalledWith({
+        site: "github.com",
+        accountId: "tok_1",
+      }),
+    );
+  });
+
+  it("退出登录仍清空该站点凭证账号", async () => {
+    mockState.statusSources = [tokenStatus];
+    mockState.accounts = [
+      { id: "tok_1", name: "kue", cookie: "", primary: true },
+    ];
+
+    render(<FavoritesSourcesDialog open onOpenChange={() => {}} />);
+
+    const card = screen.getByTestId("favorite-source-githubstars.stars");
+    fireEvent.click(within(card).getByText("favorites.logout_all"));
+    await waitFor(() =>
+      expect(mockState.saveCredential).toHaveBeenCalledWith({
+        site: "github.com",
+        cookie: "",
+      }),
+    );
+  });
+
+  it("未声明 credentialInputs 的旧来源仍渲染多行 Cookie 文本域", () => {
+    mockState.statusSources = [
+      {
+        source: "bilibili",
+        name: "B站",
+        configured: false,
+        count: 3,
+        supportsPublic: true,
+        cookieCount: 0,
+        publicCount: 0,
+      },
+    ];
+    mockState.accounts = [];
+
+    render(<FavoritesSourcesDialog open onOpenChange={() => {}} />);
+
+    const card = screen.getByTestId("favorite-source-bilibili");
+    const legacyInput = within(card).getByLabelText("favorites.cookie_input_label");
+    expect(legacyInput.tagName).toBe("TEXTAREA");
+    expect(within(card).getByText("favorites.save_cookie")).toBeTruthy();
+  });
+});

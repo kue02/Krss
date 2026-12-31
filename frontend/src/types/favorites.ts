@@ -115,6 +115,24 @@ export interface FavoriteAccountInfo {
   count: number;
 }
 
+/** 收藏来源声明的一项凭证输入（通用：Cookie / Token / API Key 等）；未声明时前端按旧 Cookie 多行输入兼容渲染。 */
+export interface FavoriteCredentialInput {
+  /** 凭证库字段名（cookie / token / apiKey …）。 */
+  field: string;
+  /** 输入框标签（插件下发的界面文案，宿主不硬编码站点文案）。 */
+  label: string;
+  /** 占位提示（可选）。 */
+  placeholder?: string;
+  /** 输入框下方说明文字（可选）。 */
+  help?: string;
+  /** 是否按密码输入（掩码显示）。 */
+  secret?: boolean;
+  /** 是否多行输入（Cookie 等长串用 true）。 */
+  multiline?: boolean;
+  /** 保存时是否必填。 */
+  required?: boolean;
+}
+
 export interface FavoriteSourceStatus {
   source: FavoriteSource;
   /** 插件收藏来源才有：宿主下发的插件 id / 来源 id（不靠拆 source 猜）。 */
@@ -129,12 +147,14 @@ export interface FavoriteSourceStatus {
   cookieCount: number;
   publicCount: number;
   cookieHint?: string;
-  /** 插件来源声明的凭证站点：非空时来源卡片复用凭证库账号 / Cookie 输入 / 登录动作。 */
+  /** 插件来源声明的凭证站点：非空时来源卡片复用凭证库账号 / 凭证输入 / 登录动作。 */
   credentialSite?: string;
   /** 插件登录动作所属站点（扫码登录）；为空回退 credentialSite。 */
   loginSite?: string;
   /** 风控冷却截止时间（RFC3339，可选）。 */
   cooldownUntil?: string;
+  /** 凭证输入声明（通用 Cookie / Token / API Key）；缺省（空）按旧 Cookie 多行输入兼容。 */
+  credentialInputs?: FavoriteCredentialInput[];
   accounts?: FavoriteAccountInfo[];
 }
 

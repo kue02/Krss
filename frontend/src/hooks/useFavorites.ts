@@ -20,6 +20,7 @@ import {
   loadMoreFavoriteScope,
   removeFavorite,
   saveSiteCredential,
+  saveSiteCredentialFields,
   summarizeFavorite,
   syncFavoriteAccount,
   syncFavorites,
@@ -230,19 +231,27 @@ export function useSiteCredential(site: FavoriteSource, enabled = true) {
   });
 }
 
-/** 保存 / 清空站点 Cookie（B站 / 知乎 / X 共用，评论插件和播放器也会跟着生效）。 */
+/**
+ * 保存 / 清空站点凭证：旧 Cookie 路径传 cookie，通用字段路径传 fields（token / apiKey …）；
+ * B站 / 知乎 / X 共用，评论插件和播放器也会跟着生效。
+ */
 export function useSaveSiteCredential() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({
       site,
       cookie,
+      fields,
       label,
     }: {
       site: FavoriteSource;
-      cookie: string;
+      cookie?: string;
+      fields?: Record<string, string>;
       label?: string;
-    }) => saveSiteCredential(site, cookie, label),
+    }) =>
+      fields !== undefined
+        ? saveSiteCredentialFields(site, fields, label)
+        : saveSiteCredential(site, cookie ?? "", label),
     onSuccess: (cred) => {
       void queryClient.invalidateQueries({
         queryKey: ["site-credentials", cred.site],

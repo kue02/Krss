@@ -3136,7 +3136,15 @@
     "summarize": "Summarize",
     "summarize_failed": "Summarization failed",
     "stats_updated": "Updated {{time}}",
-    "cookie_input_generic_placeholder": "Paste Cookie or Token"
+    "cookie_input_generic_placeholder": "Paste Cookie or Token",
+    "save_credential": "Save",
+    "credential_accounts_label": "Accounts",
+    "credential_input_generic_placeholder": "Enter a credential value",
+    "credential_replace_placeholder": "Saved; enter a new value to replace it",
+    "credential_saved": "{{label}} saved",
+    "credential_save_failed": "Failed to save credential",
+    "credential_configured": "{{label}} saved",
+    "credential_saved_label": "{{label}} saved"
   },
   "appearance_tabs": {
     "theme": "Theme",

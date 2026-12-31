@@ -41,6 +41,7 @@ import {
   pluginFavoriteSourceId,
 } from "./favorites-meta";
 import type {
+  FavoriteCredentialInput,
   FavoritePublicAccount,
   FavoriteSource,
   FavoriteSourceStatus,
@@ -83,8 +84,8 @@ export function FavoritesSourcesDialog({
     return map;
   }, [loginActions]);
 
-  // 每个来源的 Cookie 草稿（不预填已保存的值，避免把敏感串铺在界面上）；
-  // 插件来源按 credentialSite 存草稿，内置来源按 source 存。
+  // 每个来源的凭证草稿（不预填已保存的值，避免把敏感串铺在界面上）；
+  // 草稿按 `站点:字段` 存，多字段来源互不串值。
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [publicDrafts, setPublicDrafts] = useState<Record<string, string>>({});
   const [syncingSource, setSyncingSource] = useState<FavoriteSource | null>(null);
@@ -106,23 +107,61 @@ export function FavoritesSourcesDialog({
     }
   }, [open]);
 
-  const handleSaveCookie = async (site: FavoriteSource, label?: string) => {
-    const draft = (drafts[site] ?? "").trim();
-    if (!draft) return;
+  const draftKey = (site: string, field: string) => `${site}:${field}`;
+
+  const handleSave = async (status: FavoriteSourceStatus) => {
+    const site = status.credentialSite ?? status.source;
+    const inputs = status.credentialInputs ?? [];
+    const isLegacyCookie = inputs.length === 0;
+
+    if (isLegacyCookie) {
+      const cookie = (drafts[draftKey(site, "cookie")] ?? "").trim();
+      if (!cookie) return;
+      try {
+        await saveMutation.mutateAsync({ site, cookie });
+        setDrafts((prev) => ({ ...prev, [draftKey(site, "cookie")]: "" }));
+        showToast(
+          t("favorites.cookie_saved", { source: getFavoriteSourceMeta(site).label }),
+        );
+      } catch (error) {
+        showToast(
+          error instanceof Error ? error.message : t("favorites.cookie_save_failed"),
+        );
+      }
+      return;
+    }
+
+    const fields: Record<string, string> = {};
+    for (const input of inputs) {
+      const value = (drafts[draftKey(site, input.field)] ?? "").trim();
+      if (value) fields[input.field] = value;
+    }
+    if (Object.keys(fields).length === 0) return;
     try {
-      await saveMutation.mutateAsync({ site, cookie: draft, label });
-      setDrafts((prev) => ({ ...prev, [site]: "" }));
+      await saveMutation.mutateAsync({ site, fields });
+      setDrafts((prev) => {
+        const next = { ...prev };
+        for (const input of inputs) next[draftKey(site, input.field)] = "";
+        return next;
+      });
+      const first = inputs[0];
       showToast(
-        t("favorites.cookie_saved", { source: getFavoriteSourceMeta(site).label }),
+        t("favorites.credential_saved", {
+          label: first?.label?.trim() || first?.field || "",
+        }),
       );
     } catch (error) {
       showToast(
-        error instanceof Error ? error.message : t("favorites.cookie_save_failed"),
+        error instanceof Error
+          ? error.message
+          : t("favorites.credential_save_failed"),
       );
     }
   };
 
-  const handleLogout = async (site: FavoriteSource) => {
+  const handleLogout = async (status: FavoriteSourceStatus) => {
+    const site = status.credentialSite ?? status.source;
+    const isLegacyCookie = (status.credentialInputs ?? []).length === 0;
     try {
       await saveMutation.mutateAsync({ site, cookie: "" });
       showToast(
@@ -130,7 +169,11 @@ export function FavoritesSourcesDialog({
       );
     } catch (error) {
       showToast(
-        error instanceof Error ? error.message : t("favorites.cookie_save_failed"),
+        error instanceof Error
+          ? error.message
+          : isLegacyCookie
+            ? t("favorites.cookie_save_failed")
+            : t("favorites.credential_save_failed"),
       );
     }
   };
@@ -269,26 +312,29 @@ export function FavoritesSourcesDialog({
                   </div>
                 )}
                 {(statusData?.sources ?? []).map((status) => {
-                  const pluginSource = isPluginFavoriteSource(
-                    status.source,
-                    status.pluginId,
-                  );
-                  const credentialSite =
-                    status.credentialSite ?? (pluginSource ? undefined : status.source);
-                  const loginSite = status.loginSite ?? credentialSite;
-                  const site = credentialSite ?? status.source;
+                  const loginSite =
+                    status.loginSite ?? status.credentialSite ?? status.source;
+                  const site = status.credentialSite ?? status.source;
+                  const inputs = status.credentialInputs ?? [];
+                  const isLegacyCookie = inputs.length === 0;
                   return (
                     <SourceCard
                       key={status.source}
                       status={status}
                       active={open}
-                      loginAction={loginActionBySite.get(loginSite ?? status.source)}
-                      draft={drafts[site] ?? ""}
-                      onDraftChange={(value) =>
-                        setDrafts((prev) => ({ ...prev, [site]: value }))
+                      site={site}
+                      inputs={inputs}
+                      isLegacyCookie={isLegacyCookie}
+                      loginAction={loginActionBySite.get(loginSite)}
+                      draftFor={(field) => drafts[draftKey(site, field)] ?? ""}
+                      onDraftField={(field, value) =>
+                        setDrafts((prev) => ({
+                          ...prev,
+                          [draftKey(site, field)]: value,
+                        }))
                       }
-                      onSaveCookie={() => void handleSaveCookie(site)}
-                      onLogout={() => void handleLogout(site)}
+                      onSave={() => void handleSave(status)}
+                      onLogout={() => void handleLogout(status)}
                       onSync={() => void handleSync(status.source)}
                       onRefreshAccount={(accountId, displayName) =>
                         void handleRefreshAccount(
@@ -359,10 +405,15 @@ function siteCredentialCookie(cred: SiteCredential | undefined): string {
 interface SourceCardProps {
   status: FavoriteSourceStatus;
   active: boolean;
+  /** 凭证库站点（credentialSite，缺省回退来源 source）。 */
+  site: string;
+  /** 凭证输入声明；空数组表示走旧 Cookie 多行输入兼容。 */
+  inputs: FavoriteCredentialInput[];
+  isLegacyCookie: boolean;
   loginAction?: PluginLoginAction;
-  draft: string;
-  onDraftChange: (value: string) => void;
-  onSaveCookie: () => void;
+  draftFor: (field: string) => string;
+  onDraftField: (field: string, value: string) => void;
+  onSave: () => void;
   onLogout: () => void;
   onSync: () => void;
   onRefreshAccount: (accountId: string, displayName: string) => void;
@@ -383,10 +434,13 @@ interface SourceCardProps {
 function SourceCard({
   status,
   active,
+  site,
+  inputs,
+  isLegacyCookie,
   loginAction,
-  draft,
-  onDraftChange,
-  onSaveCookie,
+  draftFor,
+  onDraftField,
+  onSave,
   onLogout,
   onSync,
   onRefreshAccount,
@@ -406,18 +460,29 @@ function SourceCard({
   const { t } = useTranslation();
   const meta = getFavoriteSourceMeta(status.source, status.name);
   const pluginSource = isPluginFavoriteSource(status.source, status.pluginId);
-  const credentialSite =
-    status.credentialSite ?? (pluginSource ? undefined : status.source);
-  const simplifiedPlugin = pluginSource && !credentialSite;
+  const simplifiedPlugin = pluginSource && !status.credentialSite;
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [avatarFailed, setAvatarFailed] = useState<Record<string, boolean>>({});
 
   const { data: credential, isLoading: accountsLoading } = useSiteCredential(
-    credentialSite ?? status.source,
-    active && Boolean(credentialSite),
+    site,
+    active && Boolean(status.credentialSite),
   );
   const deleteAccountMutation = useDeleteSiteCredentialAccount();
   const queryClient = useQueryClient();
+
+  // 未声明输入时回退旧 Cookie 多行输入；声明后的首字段用于账号行 / 徽章兜底文案。
+  const renderInputs: FavoriteCredentialInput[] = isLegacyCookie
+    ? [
+        {
+          field: "cookie",
+          label: t("favorites.cookie_input_label", { source: status.name }),
+          multiline: true,
+        },
+      ]
+    : inputs;
+  const firstInput = renderInputs[0];
+  const credentialLabel = firstInput?.label?.trim() || firstInput?.field || "";
 
   // 插件扫码登录：首动作拉起二维码 → 通用弹窗轮询 → 成功落站点凭证后刷新本来源相关缓存。
   const [qrModal, setQrModal] = useState<{
@@ -532,8 +597,8 @@ function SourceCard({
 
   const handleQrSuccess = () => {
     setQrModal(null);
-    // 与保存 Cookie 同一套缓存口径：站点凭证、收藏状态、插件设置（评论/播放器共用 Cookie）。
-    void queryClient.invalidateQueries({ queryKey: ["site-credentials", credentialSite ?? status.source] });
+    // 与保存凭证同一套缓存口径：站点凭证、收藏状态、插件设置（评论/播放器共用凭证）。
+    void queryClient.invalidateQueries({ queryKey: ["site-credentials", site] });
     void queryClient.invalidateQueries({ queryKey: ["favorites", "status"] });
     void queryClient.invalidateQueries({ queryKey: ["pluginSettings"] });
     showToast(t("favorites.login_success", { source: status.name }));
@@ -563,13 +628,15 @@ function SourceCard({
   };
 
   const handleCopyDraft = async () => {
-    let value = draft.trim();
+    // 通用字段（Token / API Key）不展示复制草稿按钮，避免把敏感串铺到剪贴板。
+    if (!isLegacyCookie) return;
+    let value = draftFor("cookie").trim();
     if (!value && status.configured) {
       const primary = accounts.find((account) => account.primary) ?? accounts[0];
       value = primary?.cookie ?? "";
       if (!value) {
         try {
-          const cred = await getSiteCredential(credentialSite ?? status.source);
+          const cred = await getSiteCredential(site);
           value = siteCredentialCookie(cred);
         } catch {
           value = "";
@@ -580,14 +647,15 @@ function SourceCard({
   };
 
   const handleCopyAccount = async (account: SiteCookieAccount) => {
+    if (!account.cookie) return;
     await copyText(account.cookie, account.id);
-    if (account.cookie) showToast(t("favorites.copy_account_success"));
+    showToast(t("favorites.copy_account_success"));
   };
 
   const handleDeleteAccount = async (account: SiteCookieAccount) => {
     try {
       await deleteAccountMutation.mutateAsync({
-        site: credentialSite ?? status.source,
+        site,
         accountId: account.id,
       });
       const filters = useFavoriteFilterStore.getState();
@@ -604,16 +672,37 @@ function SourceCard({
     }
   };
 
-  const statusLabel =
-    status.cookieCount > 0
+  const statusLabel = isLegacyCookie
+    ? status.cookieCount > 0
       ? t("favorites.status_cookie_accounts", { count: status.cookieCount })
+      : status.publicCount > 0
+        ? t("favorites.status_public_accounts", { count: status.publicCount })
+        : t("favorites.status_unconfigured")
+    : status.configured
+      ? t("favorites.credential_configured", { label: credentialLabel })
       : status.publicCount > 0
         ? t("favorites.status_public_accounts", { count: status.publicCount })
         : t("favorites.status_unconfigured");
 
-  const placeholderText = status.configured
-    ? t("favorites.cookie_replace_placeholder")
-    : status.cookieHint ?? t("favorites.cookie_input_generic_placeholder");
+  const inputPlaceholder = (input: FavoriteCredentialInput): string => {
+    if (status.configured) {
+      return isLegacyCookie
+        ? t("favorites.cookie_replace_placeholder")
+        : t("favorites.credential_replace_placeholder");
+    }
+    if (isLegacyCookie) {
+      return status.cookieHint ?? t("favorites.cookie_input_generic_placeholder");
+    }
+    return input.placeholder ?? t("favorites.credential_input_generic_placeholder");
+  };
+
+  const draftsFilled = renderInputs.some(
+    (input) => draftFor(input.field).trim().length > 0,
+  );
+  const requiredMissing = renderInputs.some(
+    (input) => input.required && !draftFor(input.field).trim(),
+  );
+  const canSave = draftsFilled && !requiredMissing;
 
   return (
     <div
@@ -677,7 +766,11 @@ function SourceCard({
       {(accountsLoading || accounts.length > 0) && (
         <div className="mt-2.5 space-y-1">
           <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-            <span>{t("favorites.cookie_accounts_label")}</span>
+            <span>
+              {isLegacyCookie
+                ? t("favorites.cookie_accounts_label")
+                : t("favorites.credential_accounts_label")}
+            </span>
             {!accountsLoading && (
               <span className="tabular-nums">· {accounts.length}</span>
             )}
@@ -686,13 +779,18 @@ function SourceCard({
             <Skeleton className="h-8 w-full rounded-lg" />
           ) : (
             accounts.map((account) => {
+              const hasCookie = Boolean(account.cookie.trim());
               const displayName =
                 account.name?.trim() ||
                 account.label?.trim() ||
-                t("favorites.cookie_account_unnamed", {
-                  source: status.name,
-                  tail: cookieTail(account.cookie),
-                });
+                (hasCookie
+                  ? t("favorites.cookie_account_unnamed", {
+                      source: status.name,
+                      tail: cookieTail(account.cookie),
+                    })
+                  : t("favorites.credential_saved_label", {
+                      label: credentialLabel,
+                    }));
               const showAvatar =
                 Boolean(account.avatar) && !avatarFailed[account.id];
               return (
@@ -741,21 +839,23 @@ function SourceCard({
                       </span>
                     )}
                   </div>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    isIconOnly
-                    aria-label={t("favorites.copy_account")}
-                    isDisabled={busy}
-                    onPress={() => void handleCopyAccount(account)}
-                    className="size-7 min-w-7 text-muted-foreground hover:text-foreground"
-                  >
-                    {copiedKey === account.id ? (
-                      <Check className="size-3.5" />
-                    ) : (
-                      <Copy className="size-3.5" />
-                    )}
-                  </Button>
+                  {hasCookie && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      isIconOnly
+                      aria-label={t("favorites.copy_account")}
+                      isDisabled={busy}
+                      onPress={() => void handleCopyAccount(account)}
+                      className="size-7 min-w-7 text-muted-foreground hover:text-foreground"
+                    >
+                      {copiedKey === account.id ? (
+                        <Check className="size-3.5" />
+                      ) : (
+                        <Copy className="size-3.5" />
+                      )}
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="ghost"
@@ -791,30 +891,65 @@ function SourceCard({
         </div>
       )}
 
-      <div className="mt-2 flex items-start gap-1.5">
-        <TextArea
-          aria-label={t("favorites.cookie_input_label", { source: status.name })}
-          value={draft}
-          onChange={(event) => onDraftChange(event.target.value)}
-          rows={2}
-          className="w-full flex-1 font-mono text-xs"
-          placeholder={placeholderText}
-        />
-        <Button
-          size="sm"
-          variant="secondary"
-          isIconOnly
-          aria-label={t("actions.copy")}
-          isDisabled={busy || (!draft.trim() && !status.configured)}
-          onPress={() => void handleCopyDraft()}
-          className="mt-0.5 shrink-0"
-        >
-          {copiedKey === "draft" ? (
-            <Check className="size-3.5" />
+      <div className="mt-2 space-y-2">
+        {renderInputs.map((input) => {
+          const value = draftFor(input.field);
+          const control = input.multiline ? (
+            <TextArea
+              aria-label={input.label}
+              value={value}
+              onChange={(event) => onDraftField(input.field, event.target.value)}
+              rows={2}
+              className="w-full flex-1 font-mono text-xs"
+              placeholder={inputPlaceholder(input)}
+            />
           ) : (
-            <Copy className="size-3.5" />
-          )}
-        </Button>
+            <Input
+              aria-label={input.label}
+              type={input.secret ? "password" : "text"}
+              value={value}
+              onChange={(event) => onDraftField(input.field, event.target.value)}
+              className="h-8 w-full text-xs"
+              placeholder={inputPlaceholder(input)}
+            />
+          );
+          return (
+            <div key={input.field}>
+              {!isLegacyCookie && Boolean(input.label) && (
+                <div className="mb-1 text-[11px] font-medium text-muted-foreground">
+                  {input.label}
+                </div>
+              )}
+              {isLegacyCookie ? (
+                <div className="flex items-start gap-1.5">
+                  {control}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    isIconOnly
+                    aria-label={t("actions.copy")}
+                    isDisabled={busy || (!value.trim() && !status.configured)}
+                    onPress={() => void handleCopyDraft()}
+                    className="mt-0.5 shrink-0"
+                  >
+                    {copiedKey === "draft" ? (
+                      <Check className="size-3.5" />
+                    ) : (
+                      <Copy className="size-3.5" />
+                    )}
+                  </Button>
+                </div>
+              ) : (
+                control
+              )}
+              {input.help && (
+                <div className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                  {input.help}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -834,11 +969,13 @@ function SourceCard({
         <Button
           size="sm"
           variant="primary"
-          isDisabled={busy || !draft.trim()}
-          onPress={onSaveCookie}
+          isDisabled={busy || !canSave}
+          onPress={onSave}
           className="h-8"
         >
-          {t("favorites.save_cookie")}
+          {isLegacyCookie
+            ? t("favorites.save_cookie")
+            : t("favorites.save_credential")}
         </Button>
         <Button
           size="sm"
