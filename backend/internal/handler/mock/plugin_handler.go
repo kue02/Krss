@@ -97,6 +97,45 @@ func (mr *MockpluginBadgeIconFileProviderMockRecorder) PluginBadgeIconFile(id, b
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PluginBadgeIconFile", reflect.TypeOf((*MockpluginBadgeIconFileProvider)(nil).PluginBadgeIconFile), id, badgeID)
 }
 
+// MockpluginIconAssetFileProvider is a mock of pluginIconAssetFileProvider interface.
+type MockpluginIconAssetFileProvider struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginIconAssetFileProviderMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginIconAssetFileProviderMockRecorder is the mock recorder for MockpluginIconAssetFileProvider.
+type MockpluginIconAssetFileProviderMockRecorder struct {
+	mock *MockpluginIconAssetFileProvider
+}
+
+// NewMockpluginIconAssetFileProvider creates a new mock instance.
+func NewMockpluginIconAssetFileProvider(ctrl *gomock.Controller) *MockpluginIconAssetFileProvider {
+	mock := &MockpluginIconAssetFileProvider{ctrl: ctrl}
+	mock.recorder = &MockpluginIconAssetFileProviderMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginIconAssetFileProvider) EXPECT() *MockpluginIconAssetFileProviderMockRecorder {
+	return m.recorder
+}
+
+// PluginIconAssetFile mocks base method.
+func (m *MockpluginIconAssetFileProvider) PluginIconAssetFile(id, relPath string) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PluginIconAssetFile", id, relPath)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PluginIconAssetFile indicates an expected call of PluginIconAssetFile.
+func (mr *MockpluginIconAssetFileProviderMockRecorder) PluginIconAssetFile(id, relPath any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PluginIconAssetFile", reflect.TypeOf((*MockpluginIconAssetFileProvider)(nil).PluginIconAssetFile), id, relPath)
+}
+
 // MockpluginMarketIconProvider is a mock of pluginMarketIconProvider interface.
 type MockpluginMarketIconProvider struct {
 	ctrl     *gomock.Controller

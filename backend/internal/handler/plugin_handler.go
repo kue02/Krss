@@ -215,6 +215,7 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 func (h *PluginHandler) RegisterPublicRoutes(g *echo.Group) {
 	g.GET("/plugin-icons/:id", h.GetPluginIcon)
 	g.GET("/plugin-icons/:id/badges/:badge", h.GetPluginBadgeIcon)
+	g.GET("/plugin-icons/:id/assets/*path", h.GetPluginIconAsset)
 }
 
 type pluginIconAssetProvider interface {
@@ -236,6 +237,10 @@ type pluginBadgeIconFileProvider interface {
 	PluginBadgeIconFile(id, badgeID string) (string, error)
 }
 
+type pluginIconAssetFileProvider interface {
+	PluginIconAssetFile(id, relPath string) (string, error)
+}
+
 var pluginIconTypes = map[string]string{
 	".svg":  "image/svg+xml",
 	".png":  "image/png",
@@ -255,6 +260,23 @@ func (h *PluginHandler) GetPluginBadgeIcon(c echo.Context) error {
 	}
 	return servePluginIconFile(c, func() (string, error) {
 		return provider.PluginBadgeIconFile(c.Param("id"), c.Param("badge"))
+	})
+}
+
+// GetPluginIconAsset 插件包内图标资产（贡献引用的相对路径图片）的公开只读资源。
+// 路径穿越 / symlink / 坏扩展名 / 缺失 / 超限统一 404，响应体不泄漏文件系统路径。
+func (h *PluginHandler) GetPluginIconAsset(c echo.Context) error {
+	provider, ok := h.service.(pluginIconAssetFileProvider)
+	if !ok {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	// Echo 通配段经 Param("*") 取出且不解码；先解码，解码失败按非法路径 404。
+	rel, err := url.PathUnescape(strings.TrimPrefix(c.Param("*"), "/"))
+	if err != nil {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	return servePluginIconFile(c, func() (string, error) {
+		return provider.PluginIconAssetFile(c.Param("id"), rel)
 	})
 }
 
