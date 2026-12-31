@@ -399,6 +399,9 @@ func NormalizeAreaContributions(pluginID string, items []AreaContribution, permi
 		if normalized.Modal != nil {
 			modal := *normalized.Modal
 			modal.Container = normalizeEnum(modal.Container, modalContainers)
+			// 组件树清洗降级：未知组件 / 非法 props 节点跳过、超限截断，不让整条贡献消失。
+			modal.Body = CleanComponentTree(modal.Body)
+			modal.Footer = CleanComponentTree(modal.Footer)
 			normalized.Modal = &modal
 		}
 		normalized.Query = normalizeDataSource(item.Query)
@@ -454,12 +457,8 @@ func validateAreaContribution(item AreaContribution) string {
 		if len(item.Modal.Body) == 0 && !hasQuery {
 			return "modal without body"
 		}
-		if err := ValidateComponentTree(item.Modal.Body); err != nil {
-			return "modal body: " + err.Error()
-		}
-		if err := ValidateComponentTree(item.Modal.Footer); err != nil {
-			return "modal footer: " + err.Error()
-		}
+		// 组件树违规不在丢弃口径内：归一化路径走 CleanComponentTree 清洗降级（见下），
+		// 严格校验只在契约测试（conformance）里报错。
 	}
 	if item.Query != nil {
 		query := item.Query

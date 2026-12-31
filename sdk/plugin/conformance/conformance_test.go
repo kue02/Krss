@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/kue02/krss/sdk/plugin"
@@ -538,4 +540,51 @@ func TestRun_带空白的network声明按裁后词判(t *testing.T) {
 	p.meta.Network = &plugin.NetworkConfig{Hosts: []string{"example.com"}}
 	report = conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
 	require.True(t, report.OK(), "%s", report.Error())
+}
+
+// TestRun_图标写法不合法要报 外链 / 穿越路径图标直接判不合规。
+func TestRun_图标写法不合法要报(t *testing.T) {
+	areas := goodAreas()
+	areas[0].Icon = "https://x/y.svg"
+	report := conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: areas, I18n: goodI18n()})
+	require.False(t, report.OK())
+	require.Contains(t, report.Error(), "图标")
+
+	areas[0].Icon = "../a.svg"
+	report = conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: areas, I18n: goodI18n()})
+	require.False(t, report.OK())
+	require.Contains(t, report.Error(), "图标")
+}
+
+// TestRun_refresh未知目标要报 refresh 名单外的取值契约测试直接报错。
+func TestRun_refresh未知目标要报(t *testing.T) {
+	areas := goodAreas()
+	areas[0].Refresh = []string{"comments"}
+	report := conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: areas, I18n: goodI18n()})
+	require.False(t, report.OK())
+	require.Contains(t, report.Error(), "refresh")
+}
+
+// TestRun_包内图标资产文件存在性 给了 PluginDir 时校验文件存在；缺失 / 越界要报。
+func TestRun_包内图标资产文件存在性(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "icons"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "icons/logo.svg"), []byte("<svg xmlns=\"http://www.w3.org/2000/svg\"/>"), 0o644))
+
+	areas := goodAreas()
+	areas[0].Icon = "icons/logo.svg"
+	report := conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: areas, I18n: goodI18n(), PluginDir: dir})
+	require.True(t, report.OK(), "%s", report.Error())
+
+	// 声明了包内资产但文件缺失：报缺失。
+	areas[0].Icon = "icons/missing.svg"
+	report = conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: areas, I18n: goodI18n(), PluginDir: dir})
+	require.False(t, report.OK())
+	require.Contains(t, report.Error(), "缺失")
+
+	// 穿越路径即使给了 PluginDir 也报写法不合法。
+	areas[0].Icon = "icons/../../etc/passwd.svg"
+	report = conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: areas, I18n: goodI18n(), PluginDir: dir})
+	require.False(t, report.OK())
+	require.Contains(t, report.Error(), "图标")
 }
