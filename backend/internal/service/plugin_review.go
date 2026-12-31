@@ -51,10 +51,10 @@ type reviewedBundleEntry struct {
 
 // reviewedList 解析后的审核清单（进程内缓存形态）。
 type reviewedList struct {
-	entries      []reviewedEntry
+	entries       []reviewedEntry
 	bundleEntries []reviewedBundleEntry
-	fetched      time.Time
-	failed       bool
+	fetched       time.Time
+	failed        bool
 }
 
 // reviewedFileNames 仓库根目录里可能被当成「清单文件」的名字（repo 推导时识别路径用）。
@@ -222,51 +222,66 @@ func normalizeRepo(owner, repo string) string {
 // 不让审核清单拉取阻塞打开插件页。缓存按 pluginService 实例隔离，互斥锁保证并发安全。
 // 任何失败都返回空清单，调用方据此把社区插件标为未审核，不报错。
 func (s *pluginService) loadReviewed(ctx context.Context) reviewedList {
-	s.reviewedMu.Lock()
-	if l := s.reviewedCache; l != nil {
-		ttl := reviewedCacheTTL
-		if l.failed {
-			ttl = reviewedFailCacheTTL
-		}
-		if time.Since(l.fetched) < ttl {
-			cp := *l
-			s.reviewedMu.Unlock()
-			return cp
-		}
-		// 过期但有旧清单：立即返回旧值，后台刷新一次。
-		cp := *l
-		if !s.reviewedRefreshing {
-			s.reviewedRefreshing = true
-			s.reviewedMu.Unlock()
-			go func() {
-				list := s.fetchReviewedList(context.WithoutCancel(ctx))
-				s.reviewedMu.Lock()
-				if list.failed && s.reviewedCache != nil {
-					// 后台刷新失败保留旧清单（只把 fetched 推后并标 failed，30 秒后再试），
-					// 不能拿失败的空清单覆盖仍可用的审核结果。
-					prev := *s.reviewedCache
-					prev.fetched = list.fetched
-					prev.failed = true
-					s.reviewedCache = &prev
-				} else {
-					s.reviewedCache = &list
-				}
-				s.reviewedRefreshing = false
+	for {
+		s.reviewedMu.Lock()
+		if l := s.reviewedCache; l != nil {
+			ttl := reviewedCacheTTL
+			if l.failed {
+				ttl = reviewedFailCacheTTL
+			}
+			if time.Since(l.fetched) < ttl {
+				cp := *l
 				s.reviewedMu.Unlock()
-			}()
+				return cp
+			}
+			// 过期但有旧清单：立即返回旧值，后台刷新一次。
+			cp := *l
+			if !s.reviewedRefreshing {
+				s.reviewedRefreshing = true
+				s.reviewedMu.Unlock()
+				go func() {
+					list := s.fetchReviewedList(context.WithoutCancel(ctx))
+					s.reviewedMu.Lock()
+					if list.failed && s.reviewedCache != nil {
+						// 后台刷新失败保留旧清单（只把 fetched 推后并标 failed，30 秒后再试），
+						// 不能拿失败的空清单覆盖仍可用的审核结果。
+						prev := *s.reviewedCache
+						prev.fetched = list.fetched
+						prev.failed = true
+						s.reviewedCache = &prev
+					} else {
+						s.reviewedCache = &list
+					}
+					s.reviewedRefreshing = false
+					s.reviewedMu.Unlock()
+				}()
+				return cp
+			}
+			s.reviewedMu.Unlock()
 			return cp
+		}
+		// 冷启动（没有缓存）：singleflight，别的请求正在拉就等它，不重复出网。
+		if s.reviewedInflight != nil {
+			wait := s.reviewedInflight
+			s.reviewedMu.Unlock()
+			<-wait
+			continue
+		}
+		done := make(chan struct{})
+		s.reviewedInflight = done
+		s.reviewedMu.Unlock()
+
+		list := s.fetchReviewedList(ctx)
+
+		s.reviewedMu.Lock()
+		s.reviewedCache = &list
+		if s.reviewedInflight == done {
+			s.reviewedInflight = nil
 		}
 		s.reviewedMu.Unlock()
-		return cp
+		close(done)
+		return list
 	}
-	s.reviewedMu.Unlock()
-
-	list := s.fetchReviewedList(ctx)
-
-	s.reviewedMu.Lock()
-	s.reviewedCache = &list
-	s.reviewedMu.Unlock()
-	return list
 }
 
 // reviewedListURL 审核清单地址：KRSS_PLUGIN_REVIEWED_URL 显式覆盖（自建审核清单 / 本地预览）

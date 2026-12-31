@@ -26,14 +26,14 @@ const (
 
 // installedBundleRecord 一条本地插件包安装记录：展示快照 + 来源 + 成员清单快照。
 type installedBundleRecord struct {
-	ID          string         `json:"id"`
-	Name        string         `json:"name"`
-	Description string         `json:"description,omitempty"`
-	Author      string         `json:"author,omitempty"`
-	Icon        string         `json:"icon,omitempty"`
-	Homepage    string         `json:"homepage,omitempty"`
-	Tier        string         `json:"tier,omitempty"`
-	Source      string         `json:"source,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Author      string `json:"author,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+	Homepage    string `json:"homepage,omitempty"`
+	Tier        string `json:"tier,omitempty"`
+	Source      string `json:"source,omitempty"`
 	// BundleID 清单自报的原始包 id（命名空间化前），审核匹配与记录回溯用。
 	BundleID    string         `json:"bundleId,omitempty"`
 	Members     []BundleMember `json:"members"`

@@ -38,6 +38,10 @@ const marketPlatformMaxBytes = 64 << 20
 // marketCacheTTL registry.json 的内存缓存时长，避免每次打开插件页都打 GitHub。
 const marketCacheTTL = 5 * time.Minute
 
+// marketRefreshFailCooldown 市场清单后台刷新失败后的重试冷却：失败后不是再等一个完整的 5 分钟 TTL，
+// 而是 30 秒后允许再试一次（与审核清单失败短 TTL 同口径；成员 registry 失败刷新用 memberRegistryFailTTL）。
+const marketRefreshFailCooldown = 30 * time.Second
+
 // DefaultPluginTopicAPI 用 GitHub topic 发现社区插件仓。命中仓库后读取其默认分支根目录的
 // registry.json（格式同官方仓），合并进市场清单，来源标 tier=community，可像官方插件一样安装/更新。
 const DefaultPluginTopicAPI = "https://api.github.com/search/repositories?q=topic:krss-plugin&per_page=50"
@@ -379,8 +383,12 @@ type memberRegistryCacheEntry struct {
 	err     error
 	fetched time.Time
 	fail    bool
-	// refreshing 表示过期后的后台刷新正在进行，避免多个请求各起一个。
-	refreshing bool
+	// refreshing 表示过期后的后台刷新正在进行，避免多个请求各起一个；refreshDone 在刷新结束时关闭，供等待者使用。
+	refreshing  bool
+	refreshDone chan struct{}
+	// refreshFailed/refreshFailedAt 记录后台刷新失败（旧成功值保留），冷却 memberRegistryFailTTL 后再试。
+	refreshFailed   bool
+	refreshFailedAt time.Time
 }
 
 // fetchMemberRegistry 拉取成员链接指向的 registry（复用 GitHub 镜像 / SSRF 守卫 / 4MB 上限 /
@@ -402,13 +410,17 @@ func (s *pluginService) fetchMemberRegistry(ctx context.Context, baseURL string)
 		}
 		if !e.fail {
 			// 过期但有旧成功结果：立即返回旧值，后台刷新一次。
+			// 后台刷新刚失败过则冷却 memberRegistryFailTTL，期间只返回旧值、不反复打网络。
 			items := e.items
 			err := e.err
-			if !e.refreshing {
+			cooling := e.refreshFailed && time.Since(e.refreshFailedAt) < memberRegistryFailTTL
+			if !e.refreshing && !cooling {
 				e.refreshing = true
+				e.refreshDone = make(chan struct{})
+				done := e.refreshDone
 				s.memberRegistryCache[baseURL] = e
 				s.memberRegistryMu.Unlock()
-				go s.refreshMemberRegistry(context.WithoutCancel(ctx), baseURL)
+				go s.refreshMemberRegistry(context.WithoutCancel(ctx), baseURL, done)
 				return items, err
 			}
 			s.memberRegistryMu.Unlock()
@@ -426,22 +438,54 @@ func (s *pluginService) fetchMemberRegistry(ctx context.Context, baseURL string)
 	return items, nil
 }
 
-// refreshMemberRegistry 后台刷新过期的成员 registry 缓存：成功替换；失败保留旧成功值，
-// 只把 fetched 推到现在，避免每个请求都重复触发失败的后台刷新。
-func (s *pluginService) refreshMemberRegistry(ctx context.Context, baseURL string) {
+// refreshMemberRegistry 后台刷新过期的成员 registry 缓存：成功替换；失败保留旧成功值并记录失败时间，
+// 冷却 memberRegistryFailTTL 后允许再次后台重试（fetched 保持上次成功时间，不被失败重置）。
+func (s *pluginService) refreshMemberRegistry(ctx context.Context, baseURL string, done chan struct{}) {
+	defer close(done)
 	items, err := s.fetchMemberRegistryRemote(ctx, baseURL)
 	if err != nil {
 		slog.Warn("plugin market: 后台刷新成员来源失败，继续使用旧缓存", "url", baseURL, "err", err)
 		s.memberRegistryMu.Lock()
-		if e, ok := s.memberRegistryCache[baseURL]; ok {
-			e.fetched = time.Now()
+		if e, ok := s.memberRegistryCache[baseURL]; ok && e.refreshDone == done {
 			e.refreshing = false
+			e.refreshDone = nil
+			e.refreshFailed = true
+			e.refreshFailedAt = time.Now()
 			s.memberRegistryCache[baseURL] = e
 		}
 		s.memberRegistryMu.Unlock()
 		return
 	}
 	s.cacheMemberRegistry(baseURL, items, nil, false)
+}
+
+// memberRegistryRefreshing 报告某成员来源是否正在后台刷新（过期 stale 返回后的刷新）。
+func (s *pluginService) memberRegistryRefreshing(baseURL string) bool {
+	s.memberRegistryMu.Lock()
+	defer s.memberRegistryMu.Unlock()
+	e, ok := s.memberRegistryCache[baseURL]
+	return ok && e.refreshing && e.refreshDone != nil
+}
+
+// waitMemberRegistryRefresh 等某成员来源的后台刷新结束（或被 ctx 取消）；没有刷新时立即返回。
+func (s *pluginService) waitMemberRegistryRefresh(ctx context.Context, baseURL string) {
+	for {
+		s.memberRegistryMu.Lock()
+		e, ok := s.memberRegistryCache[baseURL]
+		var wait chan struct{}
+		if ok {
+			wait = e.refreshDone
+		}
+		s.memberRegistryMu.Unlock()
+		if wait == nil {
+			return
+		}
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // fetchMemberRegistryRemote 实际出网拉取成员来源 registry（不含缓存写入）。
@@ -1016,6 +1060,12 @@ type marketCache struct {
 	items   []MarketItem
 	loaded  bool
 	fetched time.Time
+	// refreshFailed 表示最近一次后台刷新失败（旧 items 保留）；refreshFailedAt 是最近一次失败尝试的时间，
+	// 失败后的重试冷却见 marketRefreshFailCooldown。fetched 只在成功时更新，不会被失败重置成「刚刷新过」。
+	refreshFailed   bool
+	refreshFailedAt time.Time
+	// gen 每次成功加载 / 刷新清单自增，便于调用方判断调用 Market 期间缓存是否已被刷新过。
+	gen uint64
 	// inflight 非 nil 表示已有人在拉：并发的冷启动请求等它，不各拉一遍；
 	// 过期后的后台刷新也复用它做去重。
 	inflight chan struct{}
@@ -1033,8 +1083,10 @@ func (c *marketCache) get(ctx context.Context, fetch func(context.Context) ([]Ma
 		}
 		if c.loaded {
 			// 过期但有旧清单：立即返回旧值（打开插件页不再等 GitHub），后台刷新。
+			// 后台刷新刚失败过则冷却 marketRefreshFailCooldown，期间只返回旧值、不反复打网络。
 			items := c.items
-			if c.inflight == nil {
+			cooling := c.refreshFailed && time.Since(c.refreshFailedAt) < marketRefreshFailCooldown
+			if c.inflight == nil && !cooling {
 				done := make(chan struct{})
 				c.inflight = done
 				c.mu.Unlock()
@@ -1071,12 +1123,15 @@ func (c *marketCache) get(ctx context.Context, fetch func(context.Context) ([]Ma
 	c.items = items
 	c.loaded = true
 	c.fetched = time.Now()
+	c.refreshFailed = false
+	c.gen++
 	c.mu.Unlock()
 	return items, nil
 }
 
-// refresh 后台刷新过期缓存：成功替换清单；失败保留旧值并把 fetched 推到当前，
-// 避免每个请求都反复触发失败的后台拉取。
+// refresh 后台刷新过期缓存：成功替换清单；失败保留旧值并记下失败时间，
+// 冷却 marketRefreshFailCooldown 后允许再次后台重试（不设最大陈旧上限：旧清单叠加本机安装状态仍可用，
+// 比打开插件页变成错误页更有用；失败会记 Warn 日志作为信号）。
 func (c *marketCache) refresh(ctx context.Context, fetch func(context.Context) ([]MarketItem, error), done chan struct{}) {
 	defer func() {
 		c.mu.Lock()
@@ -1087,15 +1142,49 @@ func (c *marketCache) refresh(ctx context.Context, fetch func(context.Context) (
 	items, err := fetch(ctx)
 	c.mu.Lock()
 	if err != nil {
-		c.fetched = time.Now()
+		c.refreshFailed = true
+		c.refreshFailedAt = time.Now()
 	} else {
 		c.items = items
 		c.loaded = true
 		c.fetched = time.Now()
+		c.refreshFailed = false
+		c.gen++
 	}
 	c.mu.Unlock()
 	if err != nil {
 		slog.Warn("plugin market: 后台刷新市场清单失败，继续使用旧缓存", "err", err)
+	}
+}
+
+// version 返回当前成功加载代次；调用前后对比可判断期间是否完成了刷新。
+func (c *marketCache) version() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gen
+}
+
+// isRefreshing 报告是否有刷新（冷启动拉取或后台刷新）在跑。
+func (c *marketCache) isRefreshing() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.inflight != nil
+}
+
+// waitRefresh 等当前正在进行的刷新结束（或被 ctx 取消）；没有刷新时立即返回。
+func (c *marketCache) waitRefresh(ctx context.Context) {
+	for {
+		c.mu.Lock()
+		wait := c.inflight
+		c.mu.Unlock()
+		if wait == nil {
+			return
+		}
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 
@@ -1491,8 +1580,7 @@ func (s *pluginService) githubToken(ctx context.Context) string {
 
 // fetchTopicMarketItems 拉取 GitHub topic 社区插件仓（含各仓 registry.json / bundle.json 探测）。
 // topic 发现是尽力而为：关闭时返回 nil，失败只记日志并返回 nil。
-func (s *pluginService) fetchTopicMarketItems(ctx context.Context, client *http.Client) []MarketItem {
-	topicURL := s.topicAPIURL(ctx)
+func (s *pluginService) fetchTopicMarketItems(ctx context.Context, client *http.Client, topicURL string) []MarketItem {
 	if topicURL == "" {
 		return nil
 	}
@@ -1531,6 +1619,17 @@ func mergeTopicMarketItems(base, community []MarketItem) []MarketItem {
 // fetchMarketRegistryAndTopic 并行拉官方 / 配置 registry 源与 GitHub topic 社区仓。
 // 官方源失败时直接返回错误（与原来一致）；topic 失败只是忽略，不影响官方清单。
 func (s *pluginService) fetchMarketRegistryAndTopic(ctx context.Context, client *http.Client, urls []string) ([]MarketItem, error) {
+	hasSource := false
+	for _, u := range urls {
+		if strings.TrimSpace(u) != "" {
+			hasSource = true
+			break
+		}
+	}
+	if !hasSource {
+		// 没有市场源就别先把 topic goroutine 起跑白耗 GitHub 请求与额度。
+		return nil, fmt.Errorf("%w: 没有配置任何市场源", ErrPluginMarketUnavailable)
+	}
 	type registryResult struct {
 		items []MarketItem
 		err   error
@@ -1542,9 +1641,9 @@ func (s *pluginService) fetchMarketRegistryAndTopic(ctx context.Context, client 
 	}()
 
 	var topicCh chan []MarketItem
-	if s.topicAPIURL(ctx) != "" {
+	if topicURL := s.topicAPIURL(ctx); topicURL != "" {
 		topicCh = make(chan []MarketItem, 1)
-		go func() { topicCh <- s.fetchTopicMarketItems(ctx, client) }()
+		go func() { topicCh <- s.fetchTopicMarketItems(ctx, client, topicURL) }()
 	}
 
 	reg := <-registryCh
@@ -1790,6 +1889,26 @@ func (s *pluginService) InstallFromMarketSource(ctx context.Context, id, version
 	return s.installMarketTarget(ctx, target)
 }
 
+// marketHasTarget 判断市场清单里是否有 id（且 version 为空或与清单版本一致）。
+func marketHasTarget(items []MarketItem, id, version string) bool {
+	for i := range items {
+		if items[i].ID == id {
+			return version == "" || version == items[i].Version
+		}
+	}
+	return false
+}
+
+// memberRegistryHasTarget 判断成员来源清单里是否有非插件包的目标插件（版本口径同 marketHasTarget）。
+func memberRegistryHasTarget(items []MarketItem, id, version string) bool {
+	for i := range items {
+		if items[i].Kind == "" && items[i].ID == id && (version == "" || version == items[i].Version) {
+			return true
+		}
+	}
+	return false
+}
+
 // locateMarketTarget 定位待安装的市场条目：source 为空从市场清单按 id 找；source 非空只拉该来源 registry。
 func (s *pluginService) locateMarketTarget(ctx context.Context, id, version, source string) (*MarketItem, error) {
 	id = strings.TrimSpace(id)
@@ -1798,9 +1917,26 @@ func (s *pluginService) locateMarketTarget(ctx context.Context, id, version, sou
 		return nil, ErrPluginMarketNotFound
 	}
 	if source == "" {
+		marketGen := s.market.version()
 		items, err := s.Market(ctx)
 		if err != nil {
 			return nil, err
+		}
+		// stale-while-revalidate 窗口：Market 可能刚返回过期旧清单（后台刷新进行中，或处理期间已完成）。
+		// 找不到目标 / 版本不匹配时等一次刷新并重查，避免把刚发布的新版本误报成「源里没有该版本」。
+		if !marketHasTarget(items, id, version) {
+			retried := false
+			if s.market.isRefreshing() {
+				s.market.waitRefresh(ctx)
+				retried = true
+			} else if s.market.version() != marketGen {
+				retried = true
+			}
+			if retried {
+				if fresh, ferr := s.Market(ctx); ferr == nil {
+					items = fresh
+				}
+			}
 		}
 		for i := range items {
 			if items[i].ID == id {
@@ -1816,6 +1952,13 @@ func (s *pluginService) locateMarketTarget(ctx context.Context, id, version, sou
 	items, err := s.fetchMemberRegistry(ctx, source)
 	if err != nil {
 		return nil, err
+	}
+	// 成员来源过期后返回的也是旧快照（后台刷新进行中）：找不到目标时等刷新结束重查一次。
+	if !memberRegistryHasTarget(items, id, version) && s.memberRegistryRefreshing(source) {
+		s.waitMemberRegistryRefresh(ctx, source)
+		if fresh, ferr := s.fetchMemberRegistry(ctx, source); ferr == nil {
+			items = fresh
+		}
 	}
 	var target *MarketItem
 	for i := range items {

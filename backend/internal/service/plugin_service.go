@@ -125,6 +125,8 @@ type pluginService struct {
 	reviewedCache *reviewedList
 	// reviewedRefreshing 表示过期后的后台刷新正在进行（避免每个请求都起一个刷新）。
 	reviewedRefreshing bool
+	// reviewedInflight 非 nil 表示冷启动拉取正在进行：并发请求等它，不重复出网。
+	reviewedInflight chan struct{}
 	// topicURL GitHub topic 发现（社区插件仓）。空=默认接口；"off"=关闭。
 	topicURL string
 	// marketRawBase 社区 topic 仓原始文件根地址（显式配置；缺省再回退环境变量 KRSS_PLUGIN_RAW_BASE，

@@ -65,7 +65,7 @@ func TestMarketCache_StaleWhileRevalidate(t *testing.T) {
 	}, time.Second, 5*time.Millisecond)
 }
 
-// 后台刷新失败时保留旧清单，并把 fetched 推到当前，避免每个请求都重复触发失败刷新。
+// 后台刷新失败时保留旧清单，失败冷却内不重复触发；冷却过后允许再次后台刷新。
 func TestMarketCache_RefreshFailureKeepsStale(t *testing.T) {
 	var calls int32
 	var failing atomic.Bool
@@ -98,7 +98,21 @@ func TestMarketCache_RefreshFailureKeepsStale(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "v1", got[0].ID)
 	time.Sleep(30 * time.Millisecond)
-	require.Equal(t, int32(2), atomic.LoadInt32(&calls), "失败刷新后 TTL 内不应再重复打网络")
+	require.Equal(t, int32(2), atomic.LoadInt32(&calls), "失败冷却期内不应再重复打网络")
+
+	// 冷却过后（30 秒）允许再次后台刷新，并恢复为新清单。
+	c.mu.Lock()
+	c.refreshFailedAt = time.Now().Add(-marketRefreshFailCooldown)
+	c.mu.Unlock()
+	failing.Store(false)
+	got, err = c.get(context.Background(), fetch, time.Hour)
+	require.NoError(t, err)
+	require.Equal(t, "v1", got[0].ID, "冷却过后仍先返回旧值")
+	require.Eventually(t, func() bool {
+		got, err := c.get(context.Background(), fetch, time.Hour)
+		return err == nil && len(got) == 1 && got[0].ID == "v3"
+	}, time.Second, 5*time.Millisecond)
+	require.Equal(t, int32(3), atomic.LoadInt32(&calls))
 }
 
 // 成员来源 registry 过期后立即返回旧解析结果，后台刷新一次。
