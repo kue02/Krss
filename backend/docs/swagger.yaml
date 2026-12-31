@@ -1264,6 +1264,12 @@ definitions:
         type: integer
       positive:
         type: integer
+      shortTerm:
+        type: string
+      shortTermAt:
+        type: string
+      trigger:
+        type: string
     type: object
   internal_handler.loginRequest:
     properties:
@@ -2047,9 +2053,17 @@ definitions:
     type: object
   internal_handler.readingProfileResponse:
     properties:
+      customPrompt:
+        type: string
       learned:
         type: string
       learnedAt:
+        type: string
+      report:
+        $ref: '#/definitions/krss_backend_internal_service.ReadingProfileReport'
+      shortTerm:
+        type: string
+      shortTermAt:
         type: string
     type: object
   internal_handler.refreshStatusResponse:
@@ -3758,6 +3772,24 @@ definitions:
       name:
         type: string
     type: object
+  krss_backend_internal_service.ProfileSampleCounts:
+    properties:
+      explicitNegative:
+        type: integer
+      explicitPositive:
+        type: integer
+      implicitNegative:
+        type: integer
+      implicitPositive:
+        type: integer
+    type: object
+  krss_backend_internal_service.ProfileTagCount:
+    properties:
+      count:
+        type: integer
+      name:
+        type: string
+    type: object
   krss_backend_internal_service.ProxyEffective:
     properties:
       missing:
@@ -3841,6 +3873,29 @@ definitions:
         type: array
       global:
         $ref: '#/definitions/krss_backend_internal_service.NetworkSettings'
+    type: object
+  krss_backend_internal_service.ReadingProfileReport:
+    properties:
+      customPromptApplied:
+        type: boolean
+      generatedAt:
+        type: string
+      recentSampleCounts:
+        $ref: '#/definitions/krss_backend_internal_service.ProfileSampleCounts'
+      recentWindowDays:
+        type: integer
+      sampleCounts:
+        $ref: '#/definitions/krss_backend_internal_service.ProfileSampleCounts'
+      shortTerm:
+        type: string
+      topTags:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.ProfileTagCount'
+        type: array
+      trigger:
+        type: string
+      windowDays:
+        type: integer
     type: object
   krss_backend_internal_service.RefreshFeedResult:
     properties:

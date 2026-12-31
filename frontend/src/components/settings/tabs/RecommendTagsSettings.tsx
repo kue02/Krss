@@ -10,9 +10,11 @@ import {
   Flame,
   Plus,
   RefreshCw,
+  Pencil,
   Sparkles,
   Tag as TagIcon,
   Trash2,
+  Users,
 } from "lucide-react";
 import {
   ApiError,
@@ -39,8 +41,9 @@ import {
   SettingsSubTabsLayout,
 } from "@/components/settings/settings-primitives";
 import { showToast } from "@/stores/toast-store";
+import { RecommendInsightsSettings } from "./RecommendInsightsSettings";
 
-type Segment = "ranking" | "tags";
+type Segment = "ranking" | "tags" | "insights";
 type Level = "normal" | "less" | "more";
 type TagPreference = "" | "focus" | "less" | "more" | "ignore";
 
@@ -69,11 +72,18 @@ export function RecommendTagsSettings() {
           options={[
             { value: "ranking", label: t("recommend_settings.tab_ranking") },
             { value: "tags", label: t("recommend_settings.tab_tags") },
+            { value: "insights", label: t("recommend_settings.tab_insights") },
           ]}
         />
       }
     >
-      {segment === "ranking" ? <RankingSection /> : <TagsSection />}
+      {segment === "ranking" ? (
+        <RankingSection />
+      ) : segment === "tags" ? (
+        <TagsSection />
+      ) : (
+        <RecommendInsightsSettings />
+      )}
     </SettingsSubTabsLayout>
   );
 }
@@ -95,6 +105,8 @@ function RankingSection() {
   const [loadError, setLoadError] = useState(false);
   const [newTopic, setNewTopic] = useState("");
   const [newTopicLevel, setNewTopicLevel] = useState<Level>("more");
+  const [newAuthor, setNewAuthor] = useState("");
+  const [newAuthorLevel, setNewAuthorLevel] = useState<Level>("more");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -119,6 +131,10 @@ function RankingSection() {
     () => Object.entries(prefs?.topicLevels ?? {}),
     [prefs?.topicLevels],
   );
+  const authorEntries = useMemo(
+    () => Object.entries(prefs?.authorLevels ?? {}),
+    [prefs?.authorLevels],
+  );
 
   const patch = (next: Partial<RecommendationPreferences>) => {
     setPrefs((prev) => (prev ? { ...prev, ...next } : prev));
@@ -138,6 +154,25 @@ function RankingSection() {
     if (level === "normal") delete next[topic];
     else next[topic] = level;
     patch({ topicLevels: next });
+  };
+
+  const setAuthorLevel = (author: string, level: Level) => {
+    if (!prefs) return;
+    const next = { ...(prefs.authorLevels ?? {}) };
+    if (level === "normal") delete next[author];
+    else next[author] = level;
+    patch({ authorLevels: next });
+  };
+
+  const addAuthor = () => {
+    const key = newAuthor.trim().toLowerCase();
+    if (!key || !prefs) return;
+    if (!(key in (prefs.authorLevels ?? {})) && authorEntries.length >= 200) {
+      showToast(t("recommend_settings.author_limit"));
+      return;
+    }
+    patch({ authorLevels: { ...(prefs.authorLevels ?? {}), [key]: newAuthorLevel } });
+    setNewAuthor("");
   };
 
   const addTopic = () => {
@@ -354,6 +389,68 @@ function RankingSection() {
       </SectionCard>
 
       <SectionCard
+        icon={<Users className="size-4" />}
+        title={t("recommend_settings.author_levels")}
+        description={t("recommend_settings.author_levels_desc")}
+        descriptionMode="inline"
+      >
+        {authorEntries.length === 0 ? (
+          <p className="px-1 py-3 text-xs text-muted-foreground">
+            {t("recommend_settings.author_empty")}
+          </p>
+        ) : (
+          authorEntries.map(([author, level]) => (
+            <SettingRow key={author} label={author}>
+              <div className="flex items-center gap-1.5">
+                <SegmentedControl
+                  value={levelOf(level)}
+                  onValueChange={(value) => setAuthorLevel(author, value)}
+                  options={[
+                    { value: "less", label: t("recommend_settings.level_less") },
+                    { value: "normal", label: t("recommend_settings.level_normal") },
+                    { value: "more", label: t("recommend_settings.level_more") },
+                  ]}
+                />
+                <button
+                  type="button"
+                  aria-label={t("recommend_settings.remove_author", { author })}
+                  onClick={() => setAuthorLevel(author, "normal")}
+                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-default-100 hover:text-foreground"
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              </div>
+            </SettingRow>
+          ))
+        )}
+        <div className="flex flex-wrap items-center gap-2 px-1 py-3">
+          <input
+            type="text"
+            value={newAuthor}
+            maxLength={80}
+            placeholder={t("recommend_settings.author_placeholder")}
+            onChange={(event) => setNewAuthor(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") addAuthor();
+            }}
+            className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 text-sm focus:border-primary focus:outline-none"
+          />
+          <SegmentedControl
+            value={newAuthorLevel}
+            onValueChange={setNewAuthorLevel}
+            options={[
+              { value: "less", label: t("recommend_settings.level_less") },
+              { value: "more", label: t("recommend_settings.level_more") },
+            ]}
+          />
+          <Button size="sm" variant="ghost" onPress={addAuthor} isDisabled={!newAuthor.trim()}>
+            <Plus className="size-3.5" />
+            {t("recommend_settings.add_author")}
+          </Button>
+        </div>
+      </SectionCard>
+
+      <SectionCard
         icon={<TagIcon className="size-4" />}
         title={t("recommend_settings.feed_levels")}
         description={t("recommend_settings.feed_levels_desc")}
@@ -412,6 +509,8 @@ function TagsSection() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [entries, setEntries] = useState<Record<string, EntryListResponse>>({});
   const [entryBusyId, setEntryBusyId] = useState<string | null>(null);
+  const [editingDescId, setEditingDescId] = useState<string | null>(null);
+  const [descDraft, setDescDraft] = useState("");
 
   const refresh = useCallback(async () => {
     setTagsLoadError(false);
@@ -464,6 +563,20 @@ function TagsSection() {
     setBusyId(tag.id);
     try {
       await updateTag(tag.id, { preference });
+      await refresh();
+    } catch (error) {
+      showToast(errorText(error, t("recommend_settings.tag_update_failed")));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const saveDescription = async (tag: Tag) => {
+    setBusyId(tag.id);
+    try {
+      await updateTag(tag.id, { description: descDraft.trim() });
+      setEditingDescId(null);
+      showToast(t("recommend_settings.tag_description_saved"));
       await refresh();
     } catch (error) {
       showToast(errorText(error, t("recommend_settings.tag_update_failed")));
@@ -645,11 +758,52 @@ function TagsSection() {
                         })}
                       </span>
                     </div>
-                    {tag.description ? (
-                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                        {tag.description}
-                      </p>
-                    ) : null}
+                    {editingDescId === tag.id ? (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={descDraft}
+                          maxLength={240}
+                          placeholder={t("recommend_settings.tag_description_placeholder")}
+                          onChange={(event) => setDescDraft(event.target.value)}
+                          className="h-7 min-w-[12rem] flex-1 rounded-md border border-border bg-background px-2 text-xs focus:border-primary focus:outline-none"
+                        />
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          isDisabled={busyId === tag.id}
+                          onPress={() => void saveDescription(tag)}
+                        >
+                          {t("actions.save")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onPress={() => setEditingDescId(null)}
+                        >
+                          {t("actions.cancel")}
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        {tag.description ? (
+                          <p className="text-xs leading-relaxed text-muted-foreground">
+                            {tag.description}
+                          </p>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[11px] text-primary transition-colors hover:bg-primary/10"
+                          onClick={() => {
+                            setDescDraft(tag.description ?? "");
+                            setEditingDescId(tag.id);
+                          }}
+                        >
+                          <Pencil className="size-3" />
+                          {t("recommend_settings.tag_edit_description")}
+                        </button>
+                      </div>
+                    )}
                   </div>
                   <SegmentedControl
                     value={(tag.preference || "default") as string}

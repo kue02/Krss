@@ -10518,6 +10518,15 @@ const docTemplate = `{
                 },
                 "positive": {
                     "type": "integer"
+                },
+                "shortTerm": {
+                    "type": "string"
+                },
+                "shortTermAt": {
+                    "type": "string"
+                },
+                "trigger": {
+                    "type": "string"
                 }
             }
         },
@@ -11679,10 +11688,22 @@ const docTemplate = `{
         "internal_handler.readingProfileResponse": {
             "type": "object",
             "properties": {
+                "customPrompt": {
+                    "type": "string"
+                },
                 "learned": {
                     "type": "string"
                 },
                 "learnedAt": {
+                    "type": "string"
+                },
+                "report": {
+                    "$ref": "#/definitions/krss_backend_internal_service.ReadingProfileReport"
+                },
+                "shortTerm": {
+                    "type": "string"
+                },
+                "shortTermAt": {
                     "type": "string"
                 }
             }
@@ -14204,6 +14225,34 @@ const docTemplate = `{
                 }
             }
         },
+        "krss_backend_internal_service.ProfileSampleCounts": {
+            "type": "object",
+            "properties": {
+                "explicitNegative": {
+                    "type": "integer"
+                },
+                "explicitPositive": {
+                    "type": "integer"
+                },
+                "implicitNegative": {
+                    "type": "integer"
+                },
+                "implicitPositive": {
+                    "type": "integer"
+                }
+            }
+        },
+        "krss_backend_internal_service.ProfileTagCount": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "krss_backend_internal_service.ProxyEffective": {
             "type": "object",
             "properties": {
@@ -14328,6 +14377,41 @@ const docTemplate = `{
                 },
                 "global": {
                     "$ref": "#/definitions/krss_backend_internal_service.NetworkSettings"
+                }
+            }
+        },
+        "krss_backend_internal_service.ReadingProfileReport": {
+            "type": "object",
+            "properties": {
+                "customPromptApplied": {
+                    "type": "boolean"
+                },
+                "generatedAt": {
+                    "type": "string"
+                },
+                "recentSampleCounts": {
+                    "$ref": "#/definitions/krss_backend_internal_service.ProfileSampleCounts"
+                },
+                "recentWindowDays": {
+                    "type": "integer"
+                },
+                "sampleCounts": {
+                    "$ref": "#/definitions/krss_backend_internal_service.ProfileSampleCounts"
+                },
+                "shortTerm": {
+                    "type": "string"
+                },
+                "topTags": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.ProfileTagCount"
+                    }
+                },
+                "trigger": {
+                    "type": "string"
+                },
+                "windowDays": {
+                    "type": "integer"
                 }
             }
         },

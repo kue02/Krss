@@ -35,10 +35,15 @@ import {
   getReadingProfile,
   learnReadingProfile,
   clearReadingProfileLearned,
+  backfillReadingProfile,
+  updateReadingProfileSettings,
+  getReadingProfileHistory,
+  rollbackReadingProfile,
   rescoreDecisions,
   ApiError,
   type ReadingProfile,
 } from "@/api";
+import type { ReadingProfileHistoryItem } from "@/types/api";
 import { cn } from "@/lib/utils";
 import { AreaMount } from "@/plugins/AreaHost";
 import { formatDateTime } from "@/lib/table-utils";
@@ -401,6 +406,14 @@ export function AISettings() {
   const [learnPending, setLearnPending] = useState(false);
   const [clearLearnedOpen, setClearLearnedOpen] = useState(false);
   const [clearPending, setClearPending] = useState(false);
+  const [customPromptDraft, setCustomPromptDraft] = useState("");
+  const [promptSaving, setPromptSaving] = useState(false);
+  const [backfillPending, setBackfillPending] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyItems, setHistoryItems] = useState<ReadingProfileHistoryItem[]>([]);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [rollbackPendingId, setRollbackPendingId] = useState<number | null>(null);
 
   // AI 设置子标签（模型 / 行为）：切换不卸载本组件，提供商草稿与未保存的行为改动都保留
   const [aiSubTab, setAiSubTab] = useState<"models" | "behavior">("models");
@@ -543,7 +556,10 @@ export function AISettings() {
       setProfileLoading(true);
       try {
         const data = await getReadingProfile();
-        if (!cancelled) setProfile(data);
+        if (!cancelled) {
+          setProfile(data);
+          setCustomPromptDraft(data.customPrompt ?? "");
+        }
       } catch (err) {
         if (!cancelled) {
           setProfileError(
@@ -621,8 +637,19 @@ export function AISettings() {
       const learned = await learnReadingProfile();
       setProfile((prev) =>
         prev
-          ? { ...prev, learned: learned.learned, learnedAt: learned.learnedAt }
-          : { learned: learned.learned, learnedAt: learned.learnedAt },
+          ? {
+              ...prev,
+              learned: learned.learned,
+              learnedAt: learned.learnedAt,
+              shortTerm: learned.shortTerm ?? "",
+              shortTermAt: learned.shortTermAt ?? "",
+            }
+          : {
+              learned: learned.learned,
+              learnedAt: learned.learnedAt,
+              shortTerm: learned.shortTerm,
+              shortTermAt: learned.shortTermAt,
+            },
       );
       if (learned.learned) {
         // 画像 hash 变了：排队重判，推荐列表随后拉取新判定。
@@ -645,6 +672,104 @@ export function AISettings() {
     }
   };
 
+  /** 按当前画像重载并重置草稿（回填 / 回滚后用）。 */
+  const reloadProfileFromServer = async () => {
+    try {
+      const data = await getReadingProfile();
+      setProfile(data);
+      setCustomPromptDraft(data.customPrompt ?? "");
+    } catch {
+      // 重载失败保留当前展示，不额外打断用户。
+    }
+  };
+
+  const loadProfileHistory = async () => {
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const data = await getReadingProfileHistory(20);
+      setHistoryItems(data.items ?? []);
+    } catch (err) {
+      setHistoryError(
+        err instanceof ApiError ? err.message : t("ai_settings.profile_history_load_failed"),
+      );
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  const toggleProfileHistory = () => {
+    const next = !historyOpen;
+    setHistoryOpen(next);
+    if (next) void loadProfileHistory();
+  };
+
+  const handleSavePrompt = async () => {
+    setPromptSaving(true);
+    setProfileError(null);
+    try {
+      const next = await updateReadingProfileSettings(customPromptDraft.trim());
+      setProfile(next);
+      setCustomPromptDraft(next.customPrompt ?? "");
+      showToast(t("ai_settings.profile_prompt_saved"));
+    } catch (err) {
+      setProfileError(
+        err instanceof ApiError ? err.message : t("ai_settings.profile_prompt_save_failed"),
+      );
+    } finally {
+      setPromptSaving(false);
+    }
+  };
+
+  const handleBackfillProfile = async () => {
+    setBackfillPending(true);
+    setProfileError(null);
+    try {
+      const result = await backfillReadingProfile();
+      await reloadProfileFromServer();
+      if (result.learned) await rescoreDecisions(200).catch(() => undefined);
+      if (historyOpen) void loadProfileHistory();
+      invalidateRecommendedQueries();
+      showToast(t("ai_settings.profile_backfill_success"));
+    } catch (err) {
+      setProfileError(
+        err instanceof ApiError ? err.message : t("ai_settings.profile_learn_failed"),
+      );
+    } finally {
+      setBackfillPending(false);
+    }
+  };
+
+  const handleRollbackProfile = async (runId: number) => {
+    setRollbackPendingId(runId);
+    setHistoryError(null);
+    try {
+      const result = await rollbackReadingProfile(runId);
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              learned: result.learned,
+              learnedAt: result.learnedAt,
+              shortTerm: result.shortTerm ?? "",
+              shortTermAt: result.shortTermAt ?? "",
+            }
+          : { learned: result.learned, learnedAt: result.learnedAt },
+      );
+      await reloadProfileFromServer();
+      if (result.learned) await rescoreDecisions(200).catch(() => undefined);
+      if (historyOpen) void loadProfileHistory();
+      invalidateRecommendedQueries();
+      showToast(t("ai_settings.profile_rollback_success"));
+    } catch (err) {
+      setHistoryError(
+        err instanceof ApiError ? err.message : t("ai_settings.profile_rollback_failed"),
+      );
+    } finally {
+      setRollbackPendingId(null);
+    }
+  };
+
   /** 清空自动画像（二次确认）：回到冷启动（无画像 = 基础排序 + 自动重新学习）。 */
   const handleClearLearned = async () => {
     setClearPending(true);
@@ -652,7 +777,9 @@ export function AISettings() {
     try {
       await clearReadingProfileLearned();
       setProfile((prev) =>
-        prev ? { ...prev, learned: "", learnedAt: "" } : { learned: "" },
+        prev
+          ? { ...prev, learned: "", learnedAt: "", shortTerm: "", shortTermAt: "", report: undefined }
+          : { learned: "" },
       );
       setClearLearnedOpen(false);
       invalidateRecommendedQueries();
@@ -2216,6 +2343,65 @@ export function AISettings() {
                   {t("ai_settings.profile_learned_empty")}
                 </p>
               )}
+              {profile?.shortTerm ? (
+                <div className="mt-2 rounded-field border border-border/60 bg-secondary/20 px-3 py-2">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                    <span className="text-xs font-medium text-foreground">
+                      {t("ai_settings.profile_short_term_label")}
+                    </span>
+                    {profile.shortTermAt && (
+                      <span className="text-[11px] text-muted-foreground">
+                        {formatDateTime(profile.shortTermAt)}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground/85">
+                    {profile.shortTerm}
+                  </p>
+                </div>
+              ) : null}
+              {profile?.report ? (
+                <div
+                  data-testid="reading-profile-report"
+                  className="mt-2 rounded-field border border-border/60 bg-secondary/20 px-3 py-2 text-xs text-muted-foreground"
+                >
+                  <div className="flex flex-wrap gap-x-3 gap-y-1">
+                    <span>
+                      {t("ai_settings.profile_report_explicit_positive", {
+                        count: profile.report.sampleCounts?.explicitPositive ?? 0,
+                      })}
+                    </span>
+                    <span>
+                      {t("ai_settings.profile_report_implicit_positive", {
+                        count: profile.report.sampleCounts?.implicitPositive ?? 0,
+                      })}
+                    </span>
+                    <span>
+                      {t("ai_settings.profile_report_explicit_negative", {
+                        count: profile.report.sampleCounts?.explicitNegative ?? 0,
+                      })}
+                    </span>
+                    <span>
+                      {t("ai_settings.profile_report_implicit_negative", {
+                        count: profile.report.sampleCounts?.implicitNegative ?? 0,
+                      })}
+                    </span>
+                  </div>
+                  {profile.report.topTags && profile.report.topTags.length > 0 ? (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                      <span>{t("ai_settings.profile_report_top_tags")}</span>
+                      {profile.report.topTags.slice(0, 6).map((tag) => (
+                        <span
+                          key={tag.name}
+                          className="rounded-full bg-default-100 px-1.5 py-0.5 text-[11px] text-foreground/80"
+                        >
+                          {tag.name} · {tag.count}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               <p className="mt-2 text-xs text-muted-foreground">
                 {t("ai_settings.profile_empty_hint")}
               </p>
@@ -2226,6 +2412,50 @@ export function AISettings() {
               {profileError}
             </p>
           )}
+          <div className="rounded-field border border-border/60 bg-background/40 px-3 py-2.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+              <label
+                htmlFor="reading-profile-custom-prompt"
+                className="text-xs font-medium text-foreground"
+              >
+                {t("ai_settings.profile_prompt_label")}
+              </label>
+              <span className="text-[11px] tabular-nums text-muted-foreground">
+                {customPromptDraft.length}/500
+              </span>
+            </div>
+            <textarea
+              id="reading-profile-custom-prompt"
+              data-testid="reading-profile-custom-prompt"
+              value={customPromptDraft}
+              maxLength={500}
+              rows={2}
+              placeholder={t("ai_settings.profile_prompt_placeholder")}
+              onChange={(event) => setCustomPromptDraft(event.target.value)}
+              className="mt-1.5 w-full resize-y rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm leading-relaxed text-foreground focus:border-primary focus:outline-none"
+            />
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] leading-relaxed text-muted-foreground">
+                {t("ai_settings.profile_prompt_hint")}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="reading-profile-prompt-save"
+                isDisabled={
+                  promptSaving ||
+                  profileLoading ||
+                  customPromptDraft.trim() === (profile?.customPrompt ?? "").trim()
+                }
+                onPress={() => void handleSavePrompt()}
+              >
+                {promptSaving ? <Spinner size="sm" /> : null}
+                {promptSaving
+                  ? t("ai_settings.profile_prompt_saving")
+                  : t("ai_settings.profile_prompt_save")}
+              </Button>
+            </div>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
@@ -2245,12 +2475,88 @@ export function AISettings() {
             <Button
               size="sm"
               variant="outline"
+              data-testid="reading-profile-backfill"
+              isDisabled={backfillPending || learnPending || profileLoading}
+              onPress={() => void handleBackfillProfile()}
+            >
+              {backfillPending ? <Spinner size="sm" /> : null}
+              {backfillPending
+                ? t("ai_settings.profile_backfilling")
+                : t("ai_settings.profile_backfill")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="reading-profile-history-toggle"
+              onPress={toggleProfileHistory}
+            >
+              {historyOpen
+                ? t("ai_settings.profile_history_hide")
+                : t("ai_settings.profile_history_show")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
               isDisabled={!profile?.learned || clearPending || profileLoading}
               onPress={() => setClearLearnedOpen(true)}
             >
               {t("ai_settings.profile_clear_learned")}
             </Button>
           </div>
+          {historyOpen ? (
+            <div
+              data-testid="reading-profile-history"
+              className="rounded-field border border-border/60 bg-background/40 px-3 py-2.5"
+            >
+              {historyLoading ? (
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Spinner size="sm" />
+                  {t("ai_settings.profile_history_loading")}
+                </div>
+              ) : historyError ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+                  <span>{historyError}</span>
+                  <Button size="sm" variant="ghost" onPress={() => void loadProfileHistory()}>
+                    {t("actions.retry")}
+                  </Button>
+                </div>
+              ) : historyItems.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {t("ai_settings.profile_history_empty")}
+                </p>
+              ) : (
+                <ul className="divide-y divide-border/50">
+                  {historyItems.map((item) => (
+                    <li key={item.id} className="flex items-start justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <span>{formatDateTime(item.ranAt)}</span>
+                          <span>·</span>
+                          <span>
+                            {t(`ai_settings.profile_trigger_${item.trigger}`, {
+                              defaultValue: item.trigger,
+                            })}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground/85">
+                          {item.learned || t("ai_settings.profile_learned_empty")}
+                        </p>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        isDisabled={rollbackPendingId !== null}
+                        onPress={() => void handleRollbackProfile(item.id)}
+                      >
+                        {rollbackPendingId === item.id ? <Spinner size="sm" /> : null}
+                        {t("ai_settings.profile_rollback")}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : null}
         </div>
       </SettingsCollapsible>
 

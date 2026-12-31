@@ -32,6 +32,12 @@ ProxyDomainMemoryItem,
   FeedArticleMode,
   FeedIconBadgeOverrides,
   RecommendationPreferences,
+  ReadingProfileHistoryItem,
+  ReadingProfileReport,
+  RecommendBriefing,
+  RecommendDiagnosis,
+  RecommendRuleSuggestion,
+  RecommendShadowRule,
   Tag,
   EntryTag,
 } from "@/types/api";
@@ -1455,6 +1461,13 @@ export interface ReadingProfile {
   learned?: string;
   /** 学习画像最近更新时间（RFC3339）；空 = 尚未学习 */
   learnedAt?: string;
+  /** 近期 7 天窗口的短期变化（≤100 字），不写进稳定画像 */
+  shortTerm?: string;
+  shortTermAt?: string;
+  /** 用户自定义关注 / 避开提示（≤500 字），仅作画像归纳线索 */
+  customPrompt?: string;
+  /** 最近一次学习报告（样本组成 / top 标签 / 漂移） */
+  report?: ReadingProfileReport;
 }
 
 /** 单条条目的阅读判定结果（只读；未判定的条目不出现在返回里）。 */
@@ -1525,6 +1538,75 @@ export async function updateRecommendPreferences(
     method: "PUT",
     body: JSON.stringify(prefs),
   });
+}
+
+/** 条目推荐诊断：为什么进 / 没进推荐 + 打分拆解 trace。 */
+export async function diagnoseRecommendEntry(entryId: string): Promise<RecommendDiagnosis> {
+  return request<RecommendDiagnosis>(
+    `/api/recommend/diagnose?entryId=${encodeURIComponent(entryId)}`,
+  );
+}
+
+/** 规则建议（近 30 天显式反馈归纳，只建议不自动生效）。 */
+export async function listRecommendRuleSuggestions(): Promise<{ items: RecommendRuleSuggestion[] }> {
+  return request<{ items: RecommendRuleSuggestion[] }>("/api/recommend/suggestions");
+}
+
+/** 采纳一条规则建议（写入唯一 live 推荐设置 / 标签偏好）。 */
+export async function applyRecommendRuleSuggestion(input: {
+  dimension: string;
+  value: string;
+  effect: string;
+}): Promise<{ applied: boolean }> {
+  return request<{ applied: boolean }>("/api/recommend/suggestions/apply", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+/** 影子规则列表及命中 / 一致率进度。 */
+export async function listRecommendShadowRules(): Promise<{ items: RecommendShadowRule[] }> {
+  return request<{ items: RecommendShadowRule[] }>("/api/recommend/shadow-rules");
+}
+
+/** 新建影子规则（先只观察，不参与打分）。 */
+export async function createRecommendShadowRule(input: {
+  name?: string;
+  dimension: string;
+  value: string;
+  effect: string;
+}): Promise<RecommendShadowRule> {
+  return request<RecommendShadowRule>("/api/recommend/shadow-rules", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+/** 启用已达门槛的影子规则（写入正式推荐设置 / 标签偏好）。 */
+export async function enableRecommendShadowRule(id: number): Promise<RecommendShadowRule> {
+  return request<RecommendShadowRule>(`/api/recommend/shadow-rules/${id}/enable`, {
+    method: "POST",
+  });
+}
+
+/** 删除影子规则。 */
+export async function deleteRecommendShadowRule(id: number): Promise<{ deleted: boolean }> {
+  return request<{ deleted: boolean }>(`/api/recommend/shadow-rules/${id}`, {
+    method: "DELETE",
+  });
+}
+
+/** 读取最近一次生成的推荐简报缓存。 */
+export async function getRecommendBriefing(): Promise<RecommendBriefing> {
+  return request<RecommendBriefing>("/api/recommend/briefing");
+}
+
+/** 生成轻量推荐简报（force=true 忽略 6 小时缓存）。 */
+export async function generateRecommendBriefing(force = false): Promise<RecommendBriefing> {
+  return request<RecommendBriefing>(
+    `/api/recommend/briefing${force ? "?force=1" : ""}`,
+    { method: "POST" },
+  );
 }
 
 /** Jev 受控标签库：默认只返回 active 标签，includeCandidates=true 连候选一起。 */
@@ -1631,15 +1713,65 @@ export async function setEntryInterested(
 export async function learnReadingProfile(): Promise<{
   learned: string;
   learnedAt: string;
+  shortTerm?: string;
+  shortTermAt?: string;
   positive: number;
   negative: number;
+  trigger?: string;
 }> {
   return request<{
     learned: string;
     learnedAt: string;
+    shortTerm?: string;
+    shortTermAt?: string;
     positive: number;
     negative: number;
+    trigger?: string;
   }>("/api/ai/reading-profile/learn", { method: "POST" });
+}
+
+/** 回填重建画像：近 90 天窗口、每侧最多 50 条样本。 */
+export async function backfillReadingProfile(): Promise<{
+  learned: string;
+  learnedAt: string;
+  shortTerm?: string;
+  shortTermAt?: string;
+  positive: number;
+  negative: number;
+  trigger?: string;
+}> {
+  return request("/api/ai/reading-profile/backfill", { method: "POST" });
+}
+
+/** 保存阅读画像自定义关注 / 避开提示（≤500 字，空串清除）。 */
+export async function updateReadingProfileSettings(customPrompt: string): Promise<ReadingProfile> {
+  return request<ReadingProfile>("/api/ai/reading-profile/settings", {
+    method: "PUT",
+    body: JSON.stringify({ customPrompt }),
+  });
+}
+
+/** 读取画像学习历史快照（最近 N 条，最多 100）。 */
+export async function getReadingProfileHistory(limit = 20): Promise<{ items: ReadingProfileHistoryItem[] }> {
+  return request<{ items: ReadingProfileHistoryItem[] }>(
+    `/api/ai/reading-profile/history?limit=${encodeURIComponent(String(limit))}`,
+  );
+}
+
+/** 回滚画像到指定历史快照。 */
+export async function rollbackReadingProfile(runId: number): Promise<{
+  learned: string;
+  learnedAt: string;
+  shortTerm?: string;
+  shortTermAt?: string;
+  positive: number;
+  negative: number;
+  trigger?: string;
+}> {
+  return request("/api/ai/reading-profile/rollback", {
+    method: "POST",
+    body: JSON.stringify({ runId }),
+  });
 }
 
 /** 清空自动画像（回到冷启动：learned 为空 = 无画像）。 */

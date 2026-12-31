@@ -249,8 +249,12 @@ const (
 	// 条目页「一句话摘要」开关（默认开）。
 	keyAIEntryBriefEnabled = "ai.entry_brief_enabled"
 	// 自动生成的阅读画像（推荐视图 v1 · P）：从阅读记录归纳的「想看 / 不想看」文本与时间，唯一画像来源。
-	readingProfileLearnedKey   = "ai.reading_profile_learned"
-	readingProfileLearnedAtKey = "ai.reading_profile_learned_at"
+	readingProfileLearnedKey       = "ai.reading_profile_learned"
+	readingProfileLearnedAtKey     = "ai.reading_profile_learned_at"
+	readingProfileShortTermKey     = "ai.reading_profile_short_term"
+	readingProfileShortTermAtKey   = "ai.reading_profile_short_term_at"
+	readingProfileCustomPromptKey  = "ai.reading_profile_custom_prompt"
+	readingProfileReportKey        = "ai.reading_profile_report"
 
 	keyFallbackUserAgent = "general.fallback_user_agent"
 	keyExportDir         = "general.export_dir"
@@ -1856,19 +1860,44 @@ func (s *settingsService) ImportSettings(ctx context.Context, payload *SettingsE
 	return nil
 }
 
-// GetReadingProfile 读自动生成的阅读画像：唯一来源是 ai.reading_profile_learned 与时间戳；
-// 旧手写键 ai.reading_profile 已废弃、不再读取；未配置时 learned / learnedAt 返回空串，不报错。
+// GetReadingProfile 读自动生成的阅读画像：稳定画像来源是 ai.reading_profile_learned 与时间戳；
+// 短期变化 / 自定义提示 / 学习报告分别读独立键，旧数据缺键时为空，不报错。
 func (s *settingsService) GetReadingProfile(ctx context.Context) (*ReadingProfile, error) {
 	profile := &ReadingProfile{}
-	if st, err := s.repo.Get(ctx, readingProfileLearnedKey); err != nil {
-		return nil, err
-	} else if st != nil {
-		profile.Learned = strings.TrimSpace(st.Value)
+	readString := func(key string, dst *string) error {
+		st, err := s.repo.Get(ctx, key)
+		if err != nil {
+			return err
+		}
+		if st != nil {
+			*dst = strings.TrimSpace(st.Value)
+		}
+		return nil
 	}
-	if st, err := s.repo.Get(ctx, readingProfileLearnedAtKey); err != nil {
+	if err := readString(readingProfileLearnedKey, &profile.Learned); err != nil {
 		return nil, err
-	} else if st != nil {
-		profile.LearnedAt = strings.TrimSpace(st.Value)
+	}
+	if err := readString(readingProfileLearnedAtKey, &profile.LearnedAt); err != nil {
+		return nil, err
+	}
+	if err := readString(readingProfileShortTermKey, &profile.ShortTerm); err != nil {
+		return nil, err
+	}
+	if err := readString(readingProfileShortTermAtKey, &profile.ShortTermAt); err != nil {
+		return nil, err
+	}
+	if err := readString(readingProfileCustomPromptKey, &profile.CustomPrompt); err != nil {
+		return nil, err
+	}
+	var reportRaw string
+	if err := readString(readingProfileReportKey, &reportRaw); err != nil {
+		return nil, err
+	}
+	if reportRaw != "" {
+		var report ReadingProfileReport
+		if err := json.Unmarshal([]byte(reportRaw), &report); err == nil {
+			profile.Report = &report
+		}
 	}
 	return profile, nil
 }
@@ -1882,12 +1911,41 @@ func (s *settingsService) SetReadingProfileLearned(ctx context.Context, learned,
 	})
 }
 
+// SetReadingProfileDetails 一次原子写入稳定画像、短期变化与学习报告（画像 v2）。
+func (s *settingsService) SetReadingProfileDetails(ctx context.Context, learned, learnedAt, shortTerm, shortTermAt, reportJSON string) error {
+	return s.repo.SetMany(ctx, map[string]string{
+		readingProfileLearnedKey:     strings.TrimSpace(learned),
+		readingProfileLearnedAtKey:   strings.TrimSpace(learnedAt),
+		readingProfileShortTermKey:   strings.TrimSpace(shortTerm),
+		readingProfileShortTermAtKey: strings.TrimSpace(shortTermAt),
+		readingProfileReportKey:      strings.TrimSpace(reportJSON),
+	})
+}
+
+// SetReadingProfileCustomPrompt 保存/清空用户自定义关注避开提示（≤500 字）。
+func (s *settingsService) SetReadingProfileCustomPrompt(ctx context.Context, prompt string) error {
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return s.repo.Delete(ctx, readingProfileCustomPromptKey)
+	}
+	if len([]rune(prompt)) > 500 {
+		return fmt.Errorf("%w: profile custom prompt too long", ErrInvalid)
+	}
+	return s.repo.Set(ctx, readingProfileCustomPromptKey, prompt)
+}
+
 // ClearReadingProfileLearned 清空行为学到的偏好与时间戳。
 func (s *settingsService) ClearReadingProfileLearned(ctx context.Context) error {
-	if err := s.repo.Delete(ctx, readingProfileLearnedKey); err != nil {
-		return err
+	for _, key := range []string{
+		readingProfileLearnedKey, readingProfileLearnedAtKey,
+		readingProfileShortTermKey, readingProfileShortTermAtKey,
+		readingProfileReportKey,
+	} {
+		if err := s.repo.Delete(ctx, key); err != nil {
+			return err
+		}
 	}
-	return s.repo.Delete(ctx, readingProfileLearnedAtKey)
+	return nil
 }
 
 // importableSettingKeys 可导出/可导入的键白名单。
@@ -1928,6 +1986,10 @@ func importableSettingKeys() []string {
 		readingProfileSettingKey,
 		readingProfileLearnedKey,
 		readingProfileLearnedAtKey,
+		readingProfileShortTermKey,
+		readingProfileShortTermAtKey,
+		readingProfileCustomPromptKey,
+		readingProfileReportKey,
 		// 通用与拉取
 		keyFallbackUserAgent,
 		keyAutoReadability,

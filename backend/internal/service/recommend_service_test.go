@@ -128,7 +128,8 @@ func TestSourceScore(t *testing.T) {
 
 	// 精确数值锁定：tanh(raw/20)*0.18*clamp(clear/10,0,1)。
 	require.InDelta(t, math.Tanh(26.0/20.0)*0.18*0.5, sourceScore(positive), 1e-12)
-	require.InDelta(t, math.Tanh(-20.5/20.0)*0.18*0.5, sourceScore(negative), 1e-12)
+	// 显式「不感兴趣」不再进入来源分（由强负覆盖统一处理），剩余静音/折叠：raw -3.5*2-1.5=-8.5、clear 3。
+	require.InDelta(t, math.Tanh(-8.5/20.0)*0.18*0.3, sourceScore(negative), 1e-12)
 	// clear_signals 封顶 10：10 个星标与 20 个星标同样按 1.0 系数。
 	require.InDelta(t, math.Tanh(60.0/20.0)*0.18, sourceScore(repository.FeedFeedbackStat{Starred: 10}), 1e-12)
 	require.InDelta(t, math.Tanh(120.0/20.0)*0.18, sourceScore(repository.FeedFeedbackStat{Starred: 20}), 1e-12)

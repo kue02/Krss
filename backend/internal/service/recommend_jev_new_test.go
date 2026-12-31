@@ -186,11 +186,14 @@ func TestApplyRecommendSlots_DailyCapAndExploration(t *testing.T) {
 		}
 		items = append(items, scoredEntry{
 			cand: newScoredEntryTestCandidate(int64(i), feedID, "e"), score: 1.0 - float64(i)*0.01,
+			interestBucket: interestBucketFamiliar,
 		})
 		quality[int64(i)] = model.EntryAIQuality{Quality: 80, Category: "主流"}
 	}
-	// 第 25 条来自第三订阅，分类小众且排最后。
-	items = append(items, scoredEntry{cand: newScoredEntryTestCandidate(25, 3, "e"), score: 0.01})
+	// 第 25 条来自第三订阅，分类小众且排最后（兴趣桶=陌生）。
+	items = append(items, scoredEntry{
+		cand: newScoredEntryTestCandidate(25, 3, "e"), score: 0.01, interestBucket: interestBucketUnfamiliar,
+	})
 	quality[25] = model.EntryAIQuality{Quality: 80, Category: "小众"}
 
 	capped := applyRecommendSlots(items, prefs, quality, nil, nil, nil, now)
@@ -199,13 +202,13 @@ func TestApplyRecommendSlots_DailyCapAndExploration(t *testing.T) {
 	require.Equal(t, 10, feedCountByID(capped, 1, 0, len(capped)))
 	require.Equal(t, 10, feedCountByID(capped, 2, 0, len(capped)))
 
-	// 打开探索槽：小众分类占比 1/21 < 均分 1/2 的一半 → 插在第 10 条之后。
+	// 打开兴趣配比：每 10 条 6 熟悉 / 2 相邻 / 1 挑战 / 1 陌生；第 9 位（下标 8）给陌生桶条目。
 	prefs.ExplorationEnabled = true
 	explored := applyRecommendSlots(items, prefs, quality, nil, nil, nil, now)
-	// 探索槽是把低占比条目提前（移动而非复制），总条数不变。
+	// 兴趣配比是移动而非复制，总条数不变。
 	require.Len(t, explored, 21)
-	require.Equal(t, int64(25), explored[10].cand.Entry.ID)
-	require.Equal(t, "exploration", explored[10].slot)
+	require.Equal(t, int64(25), explored[8].cand.Entry.ID)
+	require.Equal(t, "exploration", explored[8].slot)
 
 	prefs.ExplorationEnabled = false
 	noExplore := applyRecommendSlots(items, prefs, quality, nil, nil, nil, now)
