@@ -39,6 +39,22 @@ describe("FavoriteStatsRow · 紧凑属性行", () => {
     );
   });
 
+  it("协议与平台标签都有图标且同在最下面一排，其他元数据在上面一排", () => {
+    const { container } = render(<FavoriteStatsRow stats={stats} />);
+    const language = screen.getByText("TypeScript").closest("span.inline-flex")!;
+    const license = container.querySelector('[data-license="MIT"]')!;
+    const platforms = Array.from(container.querySelectorAll("[data-platform]"));
+    expect(license.querySelector("svg")).toBeTruthy();
+    expect(platforms.length).toBeGreaterThan(0);
+    for (const platform of platforms) {
+      expect(platform.querySelector("svg")).toBeTruthy();
+    }
+    const bottomRow = license.parentElement!;
+    expect(platforms.every((el) => el.parentElement === bottomRow)).toBe(true);
+    expect(language.parentElement).not.toBe(bottomRow);
+    expect(language.parentElement?.contains(license)).toBe(false);
+  });
+
   it("stats 为空或全空时不渲染", () => {
     const { container: empty } = render(<FavoriteStatsRow stats={undefined} />);
     expect(empty.firstChild).toBeNull();

@@ -1,27 +1,44 @@
 import { useTranslation } from "react-i18next";
-import type { ReactNode } from "react";
-import { Star } from "lucide-react";
+import type { ComponentType, ReactNode } from "react";
+import {
+  Apple,
+  Bot,
+  Container,
+  Globe,
+  Grid2x2,
+  Monitor,
+  Scale,
+  Smartphone,
+  SquareTerminal,
+  Star,
+  Terminal,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatRelativeTime } from "@/lib/date-utils";
 import type { FavoriteStats } from "@/types/favorites";
 
-/** 平台标识 → 展示名（与宿主/插件约定的确定性标识对齐）。 */
-const PLATFORM_LABELS: Record<string, string> = {
-  macos: "macOS",
-  mac: "macOS",
-  windows: "Windows",
-  win: "Windows",
-  linux: "Linux",
-  ios: "iOS",
-  android: "Android",
-  docker: "Docker",
-  web: "Web",
-  cli: "CLI",
+interface PlatformMeta {
+  label: string;
+  icon: ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
+}
+
+/** 平台标识 → 展示名与图标（与宿主/插件约定的确定性标识对齐）。 */
+const PLATFORM_META: Record<string, PlatformMeta> = {
+  macos: { label: "macOS", icon: Apple },
+  mac: { label: "macOS", icon: Apple },
+  windows: { label: "Windows", icon: Grid2x2 },
+  win: { label: "Windows", icon: Grid2x2 },
+  linux: { label: "Linux", icon: Terminal },
+  ios: { label: "iOS", icon: Smartphone },
+  android: { label: "Android", icon: Bot },
+  docker: { label: "Docker", icon: Container },
+  web: { label: "Web", icon: Globe },
+  cli: { label: "CLI", icon: SquareTerminal },
 };
 
-function platformLabel(platform: string): string {
-  const key = platform.trim().toLowerCase();
-  return PLATFORM_LABELS[key] ?? platform.trim();
+function platformMeta(platform: string): PlatformMeta {
+  const trimmed = platform.trim();
+  return PLATFORM_META[trimmed.toLowerCase()] ?? { label: trimmed, icon: Monitor };
 }
 
 /** 星标数缩写（1.2k / 3.4k）。 */
@@ -37,21 +54,22 @@ interface FavoriteStatsRowProps {
 
 /**
  * 收藏条目紧凑属性行。
- * 有平台信息时分两行：第一行语言 / 星标 / 协议 / 最新版本，第二行支持平台 / 更新时间，
- * 避免平台标签把主属性挤到零散换行；无平台信息时保持单行。
- * 各项缺失即不占位；最新版本是外链，点击阻止冒泡，避免触发卡片打开。
+ * 上排单行：语言 / 星标 / 更新时间 / 最新版本；
+ * 下排标签：协议（带天平图标与浅底）+ 支持平台（带平台图标与浅底），
+ * 标签多时只在第二排内部换行，不会把上排主属性挤散。
+ * 没有协议与平台信息时保持单行；最新版本是外链，点击阻止冒泡。
  */
 export function FavoriteStatsRow({ stats, className }: FavoriteStatsRowProps) {
   const { t } = useTranslation();
 
   if (!stats) return null;
 
-  const primary: ReactNode[] = [];
-  const secondary: ReactNode[] = [];
+  const topItems: ReactNode[] = [];
+  const bottomItems: ReactNode[] = [];
 
   if (stats.language?.trim()) {
-    primary.push(
-      <span key="language" className="inline-flex items-center gap-1">
+    topItems.push(
+      <span key="language" className="inline-flex min-w-0 items-center gap-1">
         <span
           className="size-1.5 shrink-0 rounded-full"
           style={{
@@ -67,18 +85,24 @@ export function FavoriteStatsRow({ stats, className }: FavoriteStatsRowProps) {
   }
 
   if (stats.hasStars) {
-    primary.push(
-      <span key="stars" className="inline-flex items-center gap-1 tabular-nums">
+    topItems.push(
+      <span key="stars" className="inline-flex shrink-0 items-center gap-1 tabular-nums">
         <Star className="size-3 shrink-0 fill-current" aria-hidden />
         {compactNumber.format(stats.stars ?? 0)}
       </span>,
     );
   }
 
-  if (stats.license?.trim()) {
-    primary.push(
-      <span key="license" className="truncate">
-        {stats.license}
+  if (stats.updatedAt) {
+    topItems.push(
+      <span
+        key="updated"
+        className="inline-flex shrink-0 items-center gap-1"
+        title={new Date(stats.updatedAt).toLocaleString()}
+      >
+        {t("favorites.stats_updated", {
+          time: formatRelativeTime(stats.updatedAt, t),
+        })}
       </span>,
     );
   }
@@ -89,8 +113,8 @@ export function FavoriteStatsRow({ stats, className }: FavoriteStatsRowProps) {
         {stats.latestRelease}
       </span>
     );
-    primary.push(
-      <span key="release" className="shrink-0">
+    topItems.push(
+      <span key="release" className="min-w-0 shrink truncate">
         {stats.latestReleaseUrl ? (
           <a
             href={stats.latestReleaseUrl}
@@ -108,69 +132,59 @@ export function FavoriteStatsRow({ stats, className }: FavoriteStatsRowProps) {
     );
   }
 
-  const platforms = Array.from(
-    new Set(
-      (stats.platforms ?? [])
-        .map((platform) => platformLabel(platform))
-        .filter(Boolean),
-    ),
-  );
-  if (platforms.length > 0) {
-    secondary.push(
+  if (stats.license?.trim()) {
+    bottomItems.push(
       <span
-        key="platforms"
-        className="inline-flex flex-wrap items-center gap-1"
-        aria-label={t("favorites.stats_platforms")}
+        key="license"
+        data-license={stats.license.trim()}
+        className="inline-flex items-center gap-1 rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] font-medium leading-[1.4] text-foreground/75"
       >
-        {platforms.map((label) => (
-          <span
-            key={label}
-            data-platform={label}
-            className="inline-flex items-center rounded bg-foreground/[0.055] px-1.5 py-px text-[10px] leading-[1.4] text-muted-foreground"
-          >
-            {label}
-          </span>
-        ))}
+        <Scale className="size-2.5 shrink-0" aria-hidden />
+        {stats.license.trim()}
       </span>,
     );
   }
 
-  const updatedNode = stats.updatedAt ? (
-    <span
-      key="updated"
-      className="inline-flex shrink-0 items-center gap-1"
-      title={new Date(stats.updatedAt).toLocaleString()}
-    >
-      {t("favorites.stats_updated", {
-        time: formatRelativeTime(stats.updatedAt, t),
-      })}
-    </span>
-  ) : null;
+  const platforms = Array.from(
+    new Set(
+      (stats.platforms ?? [])
+        .map((platform) => platformMeta(platform))
+        .filter((meta) => meta.label),
+    ),
+  );
+  for (const meta of platforms) {
+    const Icon = meta.icon;
+    bottomItems.push(
+      <span
+        key={`platform:${meta.label}`}
+        data-platform={meta.label}
+        className="inline-flex items-center gap-1 rounded bg-foreground/[0.055] px-1.5 py-px text-[10px] leading-[1.4] text-muted-foreground"
+      >
+        <Icon className="size-2.5 shrink-0" aria-hidden />
+        {meta.label}
+      </span>,
+    );
+  }
 
-  if (secondary.length > 0) {
-    if (updatedNode) secondary.push(updatedNode);
+  if (bottomItems.length > 0) {
     return (
       <div
         className={cn(
-          "space-y-0.5 text-[11px] leading-[1.45] text-muted-foreground",
+          "space-y-1 text-[11px] leading-[1.45] text-muted-foreground",
           className,
         )}
       >
-        {primary.length > 0 && (
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-            {primary}
+        {topItems.length > 0 && (
+          <div className="flex items-center gap-x-2.5 overflow-hidden whitespace-nowrap">
+            {topItems}
           </div>
         )}
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          {secondary}
-        </div>
+        <div className="flex flex-wrap items-center gap-1.5">{bottomItems}</div>
       </div>
     );
   }
 
-  // 无平台信息（B站/知乎/X 等）：保持原单行排版，不额外占一行。
-  if (updatedNode) primary.push(updatedNode);
-  if (primary.length === 0) return null;
+  if (topItems.length === 0) return null;
   return (
     <div
       className={cn(
@@ -178,7 +192,7 @@ export function FavoriteStatsRow({ stats, className }: FavoriteStatsRowProps) {
         className,
       )}
     >
-      {primary}
+      {topItems}
     </div>
   );
 }
