@@ -273,6 +273,11 @@ describe("AI 子标签结构", () => {
     await waitFor(() =>
       expect(screen.getByText("ai_settings.models_library")).toBeTruthy(),
     );
+    const saveButton = screen.getByRole("button", {
+      name: "ai_settings.save_and_activate",
+    }) as HTMLButtonElement;
+    // 模型库为空时不能保存，避免把空的当前提供商落库
+    expect(saveButton.disabled).toBe(true);
     fireEvent.change(
       screen.getByRole("textbox", { name: "ai_settings.add_model" }),
       { target: { value: "gpt-4o" } },
@@ -281,11 +286,10 @@ describe("AI 子标签结构", () => {
       screen.getByRole("button", { name: "ai_settings.add_model" }),
     );
     expect(screen.getByTestId("provider-model-gpt-4o")).toBeTruthy();
+    expect(saveButton.disabled).toBe(false);
 
     updateAISettings.mockResolvedValueOnce(await getAISettings());
-    fireEvent.click(
-      screen.getByRole("button", { name: "ai_settings.save_and_activate" }),
-    );
+    fireEvent.click(saveButton);
     await waitFor(() => expect(updateAISettings).toHaveBeenCalled());
     const payload = updateAISettings.mock.calls.at(-1)?.[0] as Record<
       string,
@@ -349,6 +353,78 @@ describe("AI 子标签结构", () => {
         ) as HTMLInputElement
       ).value,
     ).toBe("主力");
+  });
+  it("删除提供商先弹二次确认，确认后移除并把当前使用切到剩余可用提供商", async () => {
+    getAISettings.mockResolvedValueOnce({
+      provider: "openai",
+      apiKey: "sk-a",
+      baseUrl: "https://api.openai.com/v1",
+      model: "gpt-4o-mini",
+      requestOptions: {},
+      summaryLanguage: "zh-CN",
+      translateChannel: "google",
+      translateChannels: ["google"],
+      fallbackToModel: true,
+      useProxy: false,
+      autoTranslate: false,
+      autoSummary: false,
+      qualityRescoreOnFullText: true,
+      rateLimit: 0,
+      activeProviderId: "p1",
+      providers: [
+        {
+          id: "p1",
+          provider: "openai",
+          name: "主力",
+          apiKey: "sk-a",
+          baseUrl: "https://api.openai.com/v1",
+          model: "gpt-4o-mini",
+          models: ["gpt-4o-mini"],
+        },
+        {
+          id: "p2",
+          provider: "compatible",
+          name: "备用",
+          apiKey: "sk-b",
+          baseUrl: "https://openrouter.ai/api/v1",
+          model: "deepseek-chat",
+          models: ["deepseek-chat"],
+        },
+      ],
+    } as never);
+    renderSettings();
+    await waitFor(() => expect(screen.getByTestId("provider-item-p1")).toBeTruthy());
+
+    // 点垃圾桶只打开确认弹窗；取消不落库
+    fireEvent.click(screen.getByTestId("provider-delete-p1"));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("ai_settings.delete_provider_title")).toBeTruthy();
+    expect(
+      within(dialog).getByText("ai_settings.delete_provider_active_hint"),
+    ).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "actions.cancel" }));
+    expect(updateAISettings).not.toHaveBeenCalled();
+    expect(screen.getByTestId("provider-item-p1")).toBeTruthy();
+
+    // 确认删除：p1 被移除，当前使用切到 p2
+    fireEvent.click(screen.getByTestId("provider-delete-p1"));
+    const confirmDialog = await screen.findByRole("alertdialog");
+    updateAISettings.mockResolvedValueOnce(await getAISettings());
+    fireEvent.click(
+      within(confirmDialog).getByRole("button", {
+        name: "ai_settings.delete_provider",
+      }),
+    );
+    await waitFor(() => expect(updateAISettings).toHaveBeenCalled());
+    const payload = updateAISettings.mock.calls.at(-1)?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect((payload.providers as Array<Record<string, unknown>>).map((p) => p.id)).toEqual([
+      "p2",
+    ]);
+    expect(payload.activeProviderId).toBe("p2");
+    expect(payload.model).toBe("deepseek-chat");
   });
 });
 

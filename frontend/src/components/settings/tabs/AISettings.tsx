@@ -940,6 +940,13 @@ export function AISettings() {
     const isNew = draft.id === null;
     const id = draft.id ?? `provider-${Date.now()}`;
     const models = normalizeModels(draft.model, draft.models);
+    // 没有模型时不能落库：否则新提供商被设为「当前使用」后 model 为空，
+    // 会被当成不可用并清空当前提供商（外部模型配置全部失效）。
+    if (models.length === 0 || !models[0]?.trim()) {
+      setError(t("ai_settings.model_required"));
+      setProviderStep("models");
+      return;
+    }
     const entry: AIProviderConfig = {
       id,
       name: draft.name.trim() || draft.provider,
@@ -1238,7 +1245,11 @@ export function AISettings() {
   const isBaseURLRequiredDraft =
     draft?.provider === "openai" || draft?.provider === "compatible";
   const canSaveDraft =
-    draft !== null && draftRequestOptions.ok && !isSaving;
+    draft !== null &&
+    draftRequestOptions.ok &&
+    !isSaving &&
+    draft.models.length > 0 &&
+    !!draft.model.trim();
   const canTestDraft =
     draft !== null &&
     !isTesting &&
@@ -1310,6 +1321,8 @@ export function AISettings() {
       <Modal>
         <Modal.Backdrop
           isOpen
+          isDismissable={!providerDirty}
+          isKeyboardDismissDisabled={providerDirty}
           onOpenChange={(open) => {
             if (!open) handleCancelDraft();
           }}

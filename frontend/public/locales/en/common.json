@@ -717,6 +717,7 @@
     "models_library": "Model library",
     "models_library_hint": "A provider can hold several models; the default model is used for \"current use\", and scenes can pick other models from this library.",
     "models_library_empty": "No models yet — probe models or add one manually",
+    "model_required": "Add at least one model before saving.",
     "add_model": "Add model",
     "probe_result": "{{count}} models found",
     "probe_add_all": "Add all",
