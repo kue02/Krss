@@ -114,7 +114,7 @@
 ### 插件系统
 
 - 官方插件仓库：<https://github.com/kue02/krss-plugins>；「设置 → 插件 → 发现」直接读它的 `registry.json`，一键安装 / 更新
-- 插件包（bundle）：官方「开箱即用」starter 把评论、RSSHub、GitHub 头像等常用插件一次装好；社区作者可用 GitHub topic `krss-plugin` 发布独立插件仓
+- 插件包（bundle）：官方 `starter`「开箱即用」（评论 + RSSHub + GitHub 头像）与 `yyds`「YYDS！必装」（再加纸感屏幕）把常用插件组合一次装好；社区作者可用 GitHub topic `krss-plugin` 发布独立插件仓
 - 插件能力：菜单 / 工具栏 / 独立视图、评论区数据、原文抽取与渲染、同步源（`sync.source`）、后台任务与生命周期钩子、AI Provider、处理流水线、自动化动作、整页显示效果层
 - 启用前逐项展示并授权权限；声明替换宿主核心能力（如公众号正文抽取、原文渲染）时给出冲突提示；索引与安装包带 Ed25519 签名 + sha256 校验
 - 停用插件保留设置与数据；同步源托管订阅在停用后转为只读，重新启用即恢复；可把托管订阅一键转为本地 RSS
