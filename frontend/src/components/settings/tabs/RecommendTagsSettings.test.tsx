@@ -69,6 +69,27 @@ describe("RecommendTagsSettings", () => {
     );
   });
 
+  it("保存失败时回滚未落库的本地修改", async () => {
+    vi.mocked(updateRecommendPreferences).mockRejectedValueOnce(new Error("boom"));
+    render(<RecommendTagsSettings />);
+    await screen.findByText("科技");
+    const cap = screen.getByLabelText("recommend_settings.daily_cap") as HTMLInputElement;
+    fireEvent.change(cap, { target: { value: "9" } });
+    expect(cap.value).toBe("9");
+    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
+    await waitFor(() => expect(cap.value).toBe("5"));
+  });
+
+  it("标签列表加载失败显示错误态与重试按钮，而不是空库文案", async () => {
+    vi.mocked(listTags).mockRejectedValueOnce(new Error("boom"));
+    render(<RecommendTagsSettings />);
+    await screen.findByText("科技");
+    fireEvent.click(screen.getByRole("tab", { name: "recommend_settings.tab_tags" }));
+    expect(await screen.findByText("recommend_settings.tags_load_failed")).toBeTruthy();
+    expect(screen.queryByText("recommend_settings.tags_empty")).toBeNull();
+    expect(screen.getByRole("button", { name: "actions.retry" })).toBeTruthy();
+  });
+
   it("切换到主题标签可查看标签并更新偏好", async () => {
     render(<RecommendTagsSettings />);
     await screen.findByText("科技");

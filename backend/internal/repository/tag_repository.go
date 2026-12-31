@@ -176,7 +176,7 @@ func (r *tagRepository) MergeTag(ctx context.Context, sourceID, targetID int64) 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM entry_tags WHERE tag_id = ?`, sourceID); err != nil {
 		return fmt.Errorf("merge tag delete source links: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE tags SET status = 'archived', merged_into = ?, updated_at = ? WHERE id = ?`, targetID, now, sourceID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE tags SET status = 'archived', merged_into = ?, slug = slug || '#archived-' || id, updated_at = ? WHERE id = ?`, targetID, now, sourceID); err != nil {
 		return fmt.Errorf("merge tag archive source: %w", err)
 	}
 	if err := recountTagTx(ctx, tx, targetID); err != nil {
@@ -451,6 +451,25 @@ func recountTagQuery(ctx context.Context, db dbtx, tagID int64) error {
 	)
 	if err != nil {
 		return fmt.Errorf("recount tag: %w", err)
+	}
+	return nil
+}
+
+// recountAllTags 在条目/订阅级联删除后同步标签计数与候选转正状态（审查 P1-3）。
+// 所有删除入口都在同包内复用这一条集合更新，避免只有 en/解绑路径维护 ref_count。
+func recountAllTags(ctx context.Context, db dbtx) error {
+	now := formatTime(time.Now())
+	_, err := db.ExecContext(ctx,
+		`UPDATE tags SET
+		   ref_count = (SELECT COUNT(DISTINCT entry_id) FROM entry_tags WHERE tag_id = tags.id),
+		   status = CASE WHEN status = 'candidate' AND (SELECT COUNT(DISTINCT entry_id) FROM entry_tags WHERE tag_id = tags.id) >= ? THEN 'active' ELSE status END,
+		   updated_at = ?
+		 WHERE ref_count <> (SELECT COUNT(DISTINCT entry_id) FROM entry_tags WHERE tag_id = tags.id)
+		    OR (status = 'candidate' AND (SELECT COUNT(DISTINCT entry_id) FROM entry_tags WHERE tag_id = tags.id) >= ?)`,
+		tagAutoActivateRefCount, now, tagAutoActivateRefCount,
+	)
+	if err != nil {
+		return fmt.Errorf("recount all tags: %w", err)
 	}
 	return nil
 }

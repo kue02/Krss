@@ -1968,6 +1968,9 @@ func deleteReadUnstarred(ctx context.Context, db dbtx, entryBefore *time.Time, t
 	if err != nil {
 		return 0, fmt.Errorf("delete read unstarred entries: %w", err)
 	}
+	if err := recountAllTags(ctx, db); err != nil {
+		return 0, err
+	}
 	return result.RowsAffected()
 }
 
@@ -2000,6 +2003,9 @@ func (r *entryRepository) MoveFeedEntries(ctx context.Context, fromFeedID, toFee
 		return 0, 0, fmt.Errorf("delete duplicate entries: %w", err)
 	}
 	deduped, _ := del.RowsAffected()
+	if err := recountAllTags(ctx, r.db); err != nil {
+		return 0, 0, err
+	}
 
 	upd, err := r.db.ExecContext(ctx,
 		`UPDATE entries SET feed_id = ?, updated_at = ? WHERE feed_id = ?`,

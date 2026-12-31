@@ -187,3 +187,37 @@ func TestTagRepository_CandidateActivationMergeAndRecount(t *testing.T) {
 	require.NotNil(t, found)
 	require.Equal(t, other.ID, found.ID)
 }
+
+func TestTagRepository_DeleteRecountAndArchivedSlugRelease(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := repository.NewTagRepository(db)
+	entryRepo := repository.NewEntryRepository(db)
+	feedRepo := repository.NewFeedRepository(db)
+	ctx := context.Background()
+	feed, err := feedRepo.Create(ctx, model.Feed{Title: "F", URL: "https://example.com/delete"})
+	require.NoError(t, err)
+	tag, err := repo.CreateTag(ctx, repository.Tag{Name: "AI 编程", Slug: "ai编程", Type: "topic", Status: "candidate"})
+	require.NoError(t, err)
+	for i := 0; i < 3; i++ {
+		e := newFeedbackEntry(t, entryRepo, feed.ID, fmt.Sprintf("d%d", i), fmt.Sprintf("https://example.com/d%d", i))
+		_, err = repo.AttachEntryTag(ctx, e.ID, tag.ID, "jev", 0.9)
+		require.NoError(t, err)
+	}
+	// 删除订阅级联删除条目与 entry_tags 后，ref_count 必须归零（审查 P1-3）。
+	require.NoError(t, feedRepo.Delete(ctx, feed.ID))
+	reloaded, err := repo.GetTag(ctx, tag.ID)
+	require.NoError(t, err)
+	require.Zero(t, reloaded.RefCount)
+
+	// 合并归档后释放 slug，同名重建不再撞 UNIQUE（审查 P1-4）。
+	target, err := repo.CreateTag(ctx, repository.Tag{Name: "技术", Slug: "tech", Type: "topic", Status: "active"})
+	require.NoError(t, err)
+	require.NoError(t, repo.MergeTag(ctx, tag.ID, target.ID))
+	archived, err := repo.GetTag(ctx, tag.ID)
+	require.NoError(t, err)
+	require.Equal(t, "archived", archived.Status)
+	require.NotEqual(t, "ai编程", archived.Slug)
+	recreated, err := repo.CreateTag(ctx, repository.Tag{Name: "AI 编程", Slug: "ai编程", Type: "topic", Status: "candidate"})
+	require.NoError(t, err)
+	require.NotEqual(t, tag.ID, recreated.ID)
+}

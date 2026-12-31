@@ -65,6 +65,34 @@ describe("useRecommendationImpressions", () => {
     root.remove();
   });
 
+  it("上报失败后会重新入队并在退避后重试", async () => {
+    vi.useFakeTimers();
+    vi.mocked(recordRecommendationImpressions)
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce({ recorded: 1 });
+    const root = document.createElement("div");
+    root.innerHTML = '<div data-entry-id="e9"></div>';
+    document.body.appendChild(root);
+    renderHook(() => {
+      const ref = useRef<HTMLDivElement | null>(root);
+      useRecommendationImpressions(ref, true);
+    });
+    act(() => {
+      observerCallback?.([{ target: root.querySelector("[data-entry-id]")!, isIntersecting: true }]);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    expect(recordRecommendationImpressions).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2400);
+    });
+    expect(recordRecommendationImpressions).toHaveBeenCalledTimes(2);
+    expect(recordRecommendationImpressions).toHaveBeenLastCalledWith(["e9"]);
+    vi.useRealTimers();
+    root.remove();
+  });
+
   it("未启用时不观察也不上报", () => {
     const root = document.createElement("div");
     renderHook(() => {

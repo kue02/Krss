@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertDialog,
@@ -82,6 +82,7 @@ function RankingSection() {
   const { t } = useTranslation();
   const { data: feeds = [] } = useFeeds();
   const [prefs, setPrefs] = useState<RecommendationPreferences | null>(null);
+  const savedPrefsRef = useRef<RecommendationPreferences | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -92,7 +93,9 @@ function RankingSection() {
     setLoading(true);
     setLoadError(false);
     try {
-      setPrefs(await getRecommendPreferences());
+      const loaded = await getRecommendPreferences();
+      savedPrefsRef.current = loaded;
+      setPrefs(loaded);
     } catch (error) {
       setLoadError(true);
       showToast(errorText(error, t("recommend_settings.load_failed")));
@@ -146,9 +149,12 @@ function RankingSection() {
     setSaving(true);
     try {
       const saved = await updateRecommendPreferences(prefs);
+      savedPrefsRef.current = saved;
       setPrefs(saved);
       showToast(t("recommend_settings.saved"));
     } catch (error) {
+      // 保存失败回滚到最近一次已落库的偏好，避免界面与服务端分叉（审查 P1-6）。
+      setPrefs(savedPrefsRef.current);
       showToast(errorText(error, t("recommend_settings.save_failed")));
     } finally {
       setSaving(false);
@@ -370,6 +376,7 @@ function TagsSection() {
   const { t } = useTranslation();
   const [tags, setTags] = useState<Tag[]>([]);
   const [loading, setLoading] = useState(true);
+  const [tagsLoadError, setTagsLoadError] = useState(false);
   const [query, setQuery] = useState("");
   const [onlyActive, setOnlyActive] = useState(false);
   const [name, setName] = useState("");
@@ -384,10 +391,12 @@ function TagsSection() {
   const [entryBusyId, setEntryBusyId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
+    setTagsLoadError(false);
     try {
       const response = await listTags(true);
       setTags(response.tags ?? []);
     } catch (error) {
+      setTagsLoadError(true);
       showToast(errorText(error, t("recommend_settings.tags_load_failed")));
     } finally {
       setLoading(false);
@@ -563,6 +572,14 @@ function TagsSection() {
       {loading ? (
         <div className="flex items-center justify-center py-10">
           <Spinner size="sm" />
+        </div>
+      ) : tagsLoadError ? (
+        <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-border/60 px-4 py-8 text-center text-sm text-muted-foreground">
+          <span>{t("recommend_settings.tags_load_failed")}</span>
+          <Button size="sm" variant="ghost" onPress={() => void refresh()}>
+            <RefreshCw className="size-3.5" />
+            {t("actions.retry")}
+          </Button>
         </div>
       ) : filtered.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border/60 px-4 py-8 text-center text-sm text-muted-foreground">

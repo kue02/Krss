@@ -27,7 +27,8 @@ const (
 	recommendListMaxLimit      = 100
 	// 会话内排序稳定默认 30 分钟（NewsNest：列表进入时排一次，阅读期间不重排）。
 	recommendSessionStableMinutes = 30
-	recommendSessionStableDefault = 30 * time.Minute
+
+// removed = 30 * time.Minute
 )
 
 // 打分权重（设计稿 §2.2）：集中一处，前后端不要另造数字。
@@ -361,14 +362,15 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 		for _, cand := range listed {
 			feedIDs = append(feedIDs, cand.Entry.FeedID)
 		}
-		if feedCreated, err = s.recSignals.FeedCreatedAts(ctx, feedIDs); err != nil {
-			return nil, err
+		// 辅助信号是增强项：任一查询失败都按空信号继续，不能因瞬时 DB 抖动让整个推荐视图 500。
+		if loaded, loadErr := s.recSignals.FeedCreatedAts(ctx, feedIDs); loadErr == nil {
+			feedCreated = loaded
 		}
-		if topicStats, err = s.recSignals.TopicActivityStats(ctx); err != nil {
-			return nil, err
+		if loaded, loadErr := s.recSignals.TopicActivityStats(ctx); loadErr == nil {
+			topicStats = loaded
 		}
-		if dislikedCats, err = s.recSignals.DislikedQualityCategories(ctx); err != nil {
-			return nil, err
+		if loaded, loadErr := s.recSignals.DislikedQualityCategories(ctx); loadErr == nil {
+			dislikedCats = loaded
 		}
 	}
 
@@ -443,7 +445,11 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 		if scored[i].score != scored[j].score {
 			return scored[i].score > scored[j].score
 		}
-		return publishedAt(scored[i].cand.Entry).After(publishedAt(scored[j].cand.Entry))
+		fi, fj := publishedAt(scored[i].cand.Entry), publishedAt(scored[j].cand.Entry)
+		if !fi.Equal(fj) {
+			return fi.After(fj)
+		}
+		return scored[i].cand.Entry.ID > scored[j].cand.Entry.ID
 	})
 
 	scored = diversifyRecommend(scored)
@@ -719,6 +725,14 @@ func (s *recommendService) scoreEntryDetailed(entry model.Entry, d model.EntryAI
 	}
 	if final > recommendFeedWeightMax {
 		final = recommendFeedWeightMax
+	}
+	// 低质硬底必须在所有加分/乘数之后再次收敛，否则停留奖励、主题档位或订阅多看看会把
+	// 质量分 <40 或低质广告的条目重新抬回高分（审查 P1-1）。
+	if out.qualityScored {
+		q := out.quality
+		if q.Quality < recommendQualityFloor || (q.IsAd && q.Quality < recommendLowQualityAdFloor) {
+			final = math.Min(final, recommendQualityFloorScore)
+		}
 	}
 	out.score = final
 	return out

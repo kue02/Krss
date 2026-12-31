@@ -36,6 +36,13 @@ export function useRecommendationImpressions(
       void recordRecommendationImpressions(batch)
         .catch(() => {
           batch.forEach((id) => reportedEntryIds.delete(id));
+          // 失败后 2 秒把整批重新放回队列重试（节点仍在视口内 IO 不会再触发，审查 P1-5）。
+          window.setTimeout(() => {
+            batch.forEach((id) => {
+              if (!reportedEntryIds.has(id)) pending.add(id);
+            });
+            if (pending.size > 0) scheduleFlush();
+          }, 2000);
         })
         .finally(() => {
           if (pending.size > 0) scheduleFlush();

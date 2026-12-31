@@ -129,3 +129,67 @@ func TestHostHostData_ErrorMappingAndUnavailable(t *testing.T) {
 	_, err = host.HostEntries(context.Background(), plugin.HostEntriesQuery{View: "article"})
 	require.Error(t, err)
 }
+
+func TestHostRecommendationAndTagsHostData(t *testing.T) {
+	var got []string
+	var lastBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.RequestURI())
+		require.Equal(t, "tok", r.Header.Get("X-Krss-Plugin-Token"))
+		if r.Method == http.MethodPost {
+			lastBody = map[string]any{}
+			_ = json.NewDecoder(r.Body).Decode(&lastBody)
+		}
+		switch r.URL.Path {
+		case "/api/plugins/demo/host/tags":
+			_ = json.NewEncoder(w).Encode(map[string]any{"tags": []plugin.HostTag{{ID: "7", Name: "科技", Slug: "tech", Type: "topic", RefCount: 3, Status: "active", Preference: "focus"}}})
+		case "/api/plugins/demo/host/entries/42/tags":
+			_ = json.NewEncoder(w).Encode(map[string]any{"tags": []plugin.HostEntryTag{{Tag: plugin.HostTag{ID: "7", Name: "科技"}, Source: "jev", Confidence: 0.8}}})
+		case "/api/plugins/demo/host/recommend-preferences":
+			_ = json.NewEncoder(w).Encode(plugin.HostRecommendPreferences{DailySourceCap: 5, ExplorationEnabled: true, SessionStableMinute: 30, TopicLevels: map[string]string{"科技": "more"}})
+		case "/api/plugins/demo/host/entries/impressions":
+			_ = json.NewEncoder(w).Encode(map[string]any{"recorded": 2})
+		case "/api/plugins/demo/host/entries/42/dwell":
+			_ = json.NewEncoder(w).Encode(map[string]any{"recorded": true})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("KRSS_PLUGIN_API", server.URL)
+	t.Setenv("KRSS_PLUGIN_TOKEN", "tok")
+	t.Setenv("KRSS_PLUGIN_ID", "demo")
+	host := sdk.NewHost()
+	ctx := context.Background()
+
+	tags, err := host.HostTags(ctx, true)
+	require.NoError(t, err)
+	require.Equal(t, "科技", tags[0].Name)
+	require.Equal(t, "focus", tags[0].Preference)
+
+	entryTags, err := host.HostEntryTags(ctx, "42")
+	require.NoError(t, err)
+	require.Equal(t, "jev", entryTags[0].Source)
+	require.InDelta(t, 0.8, entryTags[0].Confidence, 1e-9)
+
+	prefs, err := host.HostRecommendPreferences(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 30, prefs.SessionStableMinute)
+	require.Equal(t, "more", prefs.TopicLevels["科技"])
+
+	recorded, err := host.HostRecordImpressions(ctx, []string{"42", "43"})
+	require.NoError(t, err)
+	require.Equal(t, 2, recorded)
+	require.Equal(t, []any{"42", "43"}, lastBody["entryIds"])
+
+	require.NoError(t, host.HostRecordDwell(ctx, "42", 5000))
+	require.Equal(t, float64(5000), lastBody["dwellMs"])
+
+	require.Equal(t, []string{
+		"GET /api/plugins/demo/host/tags?includeCandidates=true",
+		"GET /api/plugins/demo/host/entries/42/tags",
+		"GET /api/plugins/demo/host/recommend-preferences",
+		"POST /api/plugins/demo/host/entries/impressions",
+		"POST /api/plugins/demo/host/entries/42/dwell",
+	}, got)
+}
