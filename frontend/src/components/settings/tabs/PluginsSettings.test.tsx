@@ -1757,6 +1757,67 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       expect(within(row).queryByText("plugins.tier_reviewed")).toBeNull();
     });
 
+    it("包内成员复用市场单插件的行结构与同一套列栅格，只缩小一号", async () => {
+      mocks.fetchPlugins.mockResolvedValue([]);
+      mocks.fetchPluginMarket.mockResolvedValue([
+        marketBundle({
+          plugins: [
+            bundleMember("bili", { name: "哔哩哔哩", version: "0.0.3" }),
+          ],
+        }),
+        {
+          id: "bark",
+          name: "Bark 推送",
+          description: "推送到手机",
+          version: "0.0.2",
+          tier: "official",
+          platforms: {
+            "darwin-arm64": { url: "https://x", sha256: "a", size: 1 },
+          },
+          installed: false,
+          updateAvailable: false,
+        },
+      ]);
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      await screen.findByTestId("plugin-market-item-bark");
+      fireEvent.click(await screen.findByTestId("plugin-bundle-item-starter"));
+      const member = await screen.findByTestId("bundle-member-bili");
+      const single = screen.getByTestId("plugin-market-item-bark");
+
+      // 两处共用 PluginListRow：同一组列槽位 + 同一份桌面列栅格类名
+      for (const slot of [
+        "plugin-row-meta",
+        "plugin-row-name",
+        "plugin-row-kind",
+        "plugin-row-tier",
+        "plugin-row-version",
+        "plugin-row-icon",
+      ]) {
+        expect(member.querySelector(`[data-slot="${slot}"]`)).toBeTruthy();
+        expect(single.querySelector(`[data-slot="${slot}"]`)).toBeTruthy();
+      }
+      const memberMeta = member.querySelector('[data-slot="plugin-row-meta"]')!;
+      const singleMeta = single.querySelector('[data-slot="plugin-row-meta"]')!;
+      expect(memberMeta.className).toContain(
+        "lg:grid-cols-[minmax(0,1fr)_64px_112px_60px]",
+      );
+      expect(singleMeta.className).toBe(memberMeta.className);
+
+      // 包内成员 compact：图标盒与名称字号比外面的单插件小一号
+      const memberName = member.querySelector('[data-slot="plugin-row-name"]')!;
+      const singleName = single.querySelector('[data-slot="plugin-row-name"]')!;
+      expect(memberName.className).toContain("text-[13px]");
+      expect(singleName.className).toContain("text-sm");
+      expect(
+        member.querySelector('[data-slot="plugin-row-icon"]')!.className,
+      ).toContain("size-7");
+      expect(
+        single.querySelector('[data-slot="plugin-row-icon"]')!.className,
+      ).toContain("size-8");
+    });
+
     it("搜索命中的包按社区审核徽章展示，与发现列表口径一致", async () => {
       mocks.fetchPlugins.mockResolvedValue([]);
       mocks.fetchPluginMarket.mockResolvedValue([]);
