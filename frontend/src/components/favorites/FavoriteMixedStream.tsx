@@ -132,12 +132,28 @@ function FavoriteMixedCard({
     </div>
   );
 
+  const repoAvatar = item.stats && item.coverUrl?.trim() ? item.coverUrl.trim() : "";
   const titleNode = (
     <div
-      className="line-clamp-2 text-[15px] font-semibold leading-snug text-foreground"
+      className="flex items-start gap-2"
       title={translatedTitle ? item.title : undefined}
     >
-      {title}
+      {repoAvatar && (
+        <img
+          src={repoAvatar}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          data-repo-icon
+          className="mt-0.5 size-5 shrink-0 rounded-[5px] object-cover"
+          onError={(event) => {
+            event.currentTarget.style.display = "none";
+          }}
+        />
+      )}
+      <div className="line-clamp-2 min-w-0 text-[15px] font-semibold leading-snug text-foreground">
+        {title}
+      </div>
     </div>
   );
 
@@ -323,11 +339,7 @@ function FavoriteMixedCard({
       )}
     >
       {metaRow}
-      <FavoriteStatsMeta
-        stats={item.stats}
-        iconUrl={item.coverUrl}
-        className="mt-1"
-      />
+      <FavoriteStatsMeta stats={item.stats} className="mt-1" />
       {body}
       <FavoriteStatsTags stats={item.stats} className="mt-2.5" />
     </button>

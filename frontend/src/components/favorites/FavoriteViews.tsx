@@ -153,14 +153,29 @@ function FavoriteHeading({
 }) {
   const translatedTitle = showTranslation ? ai?.translatedTitle?.trim() : undefined;
   const title = translatedTitle || item.title || item.url;
+  const repoAvatar = item.stats && item.coverUrl?.trim() ? item.coverUrl.trim() : "";
   return (
     <header>
-      <h1
-        title={translatedTitle ? item.title : undefined}
-        className="text-[24px] font-semibold leading-[1.22] tracking-[-0.02em] text-foreground wrap-anywhere sm:text-[28px] sm:leading-[1.2]"
-      >
-        {title}
-      </h1>
+      <div className="flex items-start gap-2.5">
+        {repoAvatar && (
+          <img
+            src={repoAvatar}
+            alt=""
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            className="mt-1 size-7 shrink-0 rounded-md object-cover"
+            onError={(event) => {
+              event.currentTarget.style.display = "none";
+            }}
+          />
+        )}
+        <h1
+          title={translatedTitle ? item.title : undefined}
+          className="min-w-0 text-[24px] font-semibold leading-[1.22] tracking-[-0.02em] text-foreground wrap-anywhere sm:text-[28px] sm:leading-[1.2]"
+        >
+          {title}
+        </h1>
+      </div>
       <FavoriteByline item={item} />
       <div aria-hidden="true" className="relative mt-5 h-px w-full bg-border/50">
         <span className="absolute left-0 top-1/2 h-[2px] w-10 -translate-y-1/2 rounded-full bg-primary" />

@@ -101,9 +101,16 @@ describe("FavoriteMixedStream · 混合布局", () => {
     expect(
       updated.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(link.querySelector("[data-repo-icon]")?.getAttribute("src")).toBe(
+    const title = screen.getByText("repo/demo");
+    const icon = container.querySelector("[data-repo-icon]");
+    expect(icon?.tagName).toBe("IMG");
+    expect(icon?.getAttribute("src")).toBe(
       "https://avatars.githubusercontent.com/u/42?v=4",
     );
+    expect(
+      icon!.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(link.querySelector("[data-repo-icon]")).toBeNull();
   });
 
   it("选中项带 data-selected 标记", () => {

@@ -899,11 +899,7 @@ function FavoriteCard({
           {item.author && savedLabel && <span aria-hidden>·</span>}
           {savedLabel && <span className="shrink-0">{savedLabel}</span>}
         </div>
-        <FavoriteStatsMeta
-          stats={item.stats}
-          iconUrl={item.coverUrl}
-          className="mt-1"
-        />
+        <FavoriteStatsMeta stats={item.stats} className="mt-1" />
         <FavoriteStatsTags stats={item.stats} className="mt-1.5" />
       </div>
     </button>

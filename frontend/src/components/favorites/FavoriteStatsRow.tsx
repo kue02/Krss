@@ -4,7 +4,6 @@ import {
   Apple,
   Bot,
   Container,
-  FolderGit2,
   Globe,
   Grid2x2,
   Monitor,
@@ -50,20 +49,14 @@ const compactNumber = new Intl.NumberFormat("zh-CN", {
 
 interface FavoriteStatsProps {
   stats?: FavoriteStats;
-  /** GitHub 项目图标（取仓库 owner 的 avatar_url，插件已带入 coverUrl）。 */
-  iconUrl?: string;
   className?: string;
 }
 
 /**
- * 上排主属性单行：语言 / 星标 / 更新时间 / 最新版本（版本左侧带项目图标）。
+ * 上排主属性单行：语言 / 星标 / 更新时间 / 最新版本。
  * 没有上排字段时不渲染。
  */
-export function FavoriteStatsMeta({
-  stats,
-  iconUrl,
-  className,
-}: FavoriteStatsProps) {
+export function FavoriteStatsMeta({ stats, className }: FavoriteStatsProps) {
   const { t } = useTranslation();
   if (!stats) return null;
 
@@ -110,25 +103,8 @@ export function FavoriteStatsMeta({
   }
 
   if (stats.latestRelease?.trim()) {
-    const releaseContent = (
-      <>
-        {iconUrl?.trim() ? (
-          <img
-            src={iconUrl.trim()}
-            alt=""
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            data-repo-icon
-            className="size-3.5 shrink-0 rounded-[3px] object-cover"
-            onError={(event) => {
-              event.currentTarget.style.display = "none";
-            }}
-          />
-        ) : (
-          <FolderGit2 data-repo-icon className="size-3.5 shrink-0" aria-hidden />
-        )}
-        <span className="truncate">{stats.latestRelease}</span>
-      </>
+    const releaseNode = (
+      <span className="truncate">{stats.latestRelease}</span>
     );
     items.push(
       <span key="release" className="min-w-0 shrink">
@@ -140,12 +116,10 @@ export function FavoriteStatsMeta({
             onClick={(event) => event.stopPropagation()}
             className="inline-flex min-w-0 items-center gap-1 underline-offset-2 hover:underline"
           >
-            {releaseContent}
+            {releaseNode}
           </a>
         ) : (
-          <span className="inline-flex min-w-0 items-center gap-1">
-            {releaseContent}
-          </span>
+          releaseNode
         )}
       </span>,
     );
@@ -223,11 +197,7 @@ export function FavoriteStatsTags({ stats, className }: FavoriteStatsProps) {
 /**
  * 组合形态（详情页使用）：上排主属性 + 下排协议/平台标签。
  */
-export function FavoriteStatsRow({
-  stats,
-  iconUrl,
-  className,
-}: FavoriteStatsProps) {
+export function FavoriteStatsRow({ stats, className }: FavoriteStatsProps) {
   if (!stats) return null;
   const hasMeta = Boolean(
     stats.language?.trim() ||
@@ -241,7 +211,7 @@ export function FavoriteStatsRow({
   if (!hasMeta && !hasTags) return null;
   return (
     <div className={cn("space-y-1", className)}>
-      <FavoriteStatsMeta stats={stats} iconUrl={iconUrl} />
+      <FavoriteStatsMeta stats={stats} />
       <FavoriteStatsTags stats={stats} />
     </div>
   );
