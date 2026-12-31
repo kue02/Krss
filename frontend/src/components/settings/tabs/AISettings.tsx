@@ -859,6 +859,7 @@ export function AISettings() {
     if (!newModelInput.trim()) return;
     addModel(newModelInput);
     setNewModelInput("");
+    setProbeError(null);
   };
 
   const handleProbeModels = async () => {
@@ -1602,9 +1603,6 @@ export function AISettings() {
                           ))}
                         </RadioGroup>
                       )}
-                      <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        {t("ai_settings.default_model_hint")}
-                      </p>
                     </div>
 
                     {probeError && (

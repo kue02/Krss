@@ -721,7 +721,6 @@
     "probe_result": "探测到 {{count}} 个模型",
     "probe_add_all": "全部加入",
     "default_model": "默认模型",
-    "default_model_hint": "当前使用该提供商时用它；分场景留「跟随当前使用」也用它。",
     "providers_empty": "还没有提供商，点右上角「添加」新建一个",
     "model_count": "{{count}} 个模型",
     "scene_default_model": "默认模型",
