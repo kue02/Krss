@@ -293,23 +293,46 @@ func (s *aiService) sceneSettingValue(ctx context.Context, key string) string {
 	return strings.TrimSpace(st.Value)
 }
 
-// resolveFullSourceContent 用 entryID 回库取完整源正文，避免前端列表预览截断后的
-// 正文（如 2000 字符）被直接送进摘要 / 翻译（issue #32）。
-//
-// 规则：
-//   - entryRepo 未配置、entryID 非法或查询失败 → 原样返回 reqContent；
-//   - 阅读模式且 readable_content 非空 → 用 readable_content；否则用 entry.content；
-//     库源都为空 → 原样返回 reqContent；
-//   - reqContent 为空 → 用库里的源正文；
-//   - reqContent 是库源的前缀（含全等，覆盖列表截断预览）→ 用库源全文；
-//   - 否则原样返回 reqContent（自动翻译流程传入的是译文 HTML，不是原文前缀，必须保留）。
-func (s *aiService) resolveFullSourceContent(ctx context.Context, entryID int64, isReadability bool, reqContent string) string {
+// loadEntryForFullContent 回库取条目，供「回库补全正文」与后续元信息（feedID / 摘要提示词）
+// 复用同一次查询，避免一次摘要 / 翻译里重复 GetByID（P3-1）。
+// entryRepo 未配置、entryID 非法或查询失败返回 nil（调用方按旧行为回退）。
+func (s *aiService) loadEntryForFullContent(ctx context.Context, entryID int64) *model.Entry {
 	if s.entryRepo == nil || entryID <= 0 {
-		return reqContent
+		return nil
 	}
 	entry, err := s.entryRepo.GetByID(ctx, entryID)
 	if err != nil {
 		logger.Warn("ai resolve full content failed, fallback to request content", "module", "service", "action", "fetch", "resource", "ai", "result", "degraded", "entry_id", entryID, "error", err)
+		return nil
+	}
+	return &entry
+}
+
+// feedIDFromEntry 取已加载条目的订阅 id；条目没取到（entryRepo 缺失 / 查询失败）返回 0。
+func feedIDFromEntry(entry *model.Entry) int64 {
+	if entry == nil {
+		return 0
+	}
+	return entry.FeedID
+}
+
+// resolveFullSourceContent 用已回库的条目补全请求正文，避免前端列表预览截断后的
+// 正文（如 2000 字符）被直接送进摘要 / 翻译（issue #32）。
+//
+// 规则：
+//   - entry == nil（entryRepo 未配置 / entryID 非法 / 查询失败）→ 原样返回 reqContent；
+//   - 阅读模式且 readable_content 非空 → 用 readable_content；否则用 entry.content；
+//     库源都为空 → 原样返回 reqContent；
+//   - reqContent 为空 → 用库里的源正文；
+//   - reqContent 是库源前缀 → 用库源全文；
+//   - 否则原样返回 reqContent（自动翻译流程传入的是译文 HTML，不是原文前缀，必须保留）。
+//
+// 前提（P3-2）：任何非空的「库源前缀」都视为列表截断预览（含极短前缀，如 "<"），
+// 没有最小长度或截断标记校验 —— 当前调用方只会传列表预览、手动全文或译文，
+// 不存在「只想摘要开头一段」的诉求；若未来有此类调用方需改走独立入口。
+// 另外若列表快照之后 DB 正文被刷新覆盖，旧前缀不再匹配时会回退 reqContent（即旧行为）。
+func resolveFullSourceContent(entry *model.Entry, isReadability bool, reqContent string) string {
+	if entry == nil {
 		return reqContent
 	}
 	dbSrc := ""
@@ -324,7 +347,8 @@ func (s *aiService) resolveFullSourceContent(ctx context.Context, entryID int64,
 	if reqContent == "" {
 		return dbSrc
 	}
-	if dbSrc == reqContent || strings.HasPrefix(dbSrc, reqContent) {
+	// 全等已被 HasPrefix 包含，无需单独判断（P3-4）。
+	if strings.HasPrefix(dbSrc, reqContent) {
 		return dbSrc
 	}
 	return reqContent
@@ -332,7 +356,8 @@ func (s *aiService) resolveFullSourceContent(ctx context.Context, entryID int64,
 
 func (s *aiService) Summarize(ctx context.Context, entryID int64, content, title string, isReadability bool) (<-chan string, <-chan error, error) {
 	language := s.GetSummaryLanguage(ctx)
-	content = s.resolveFullSourceContent(ctx, entryID, isReadability, content)
+	entry := s.loadEntryForFullContent(ctx, entryID)
+	content = resolveFullSourceContent(entry, isReadability, content)
 	// 摘要场景选了「只用免费」或「只用本地规则」时不走模型调用；返回错误让 handler
 	// 按既有兜底路径调用 SummarizeLocal（它会按模式决定要不要先走免费翻译）。
 	if mode := s.summarySceneMode(ctx); mode != "" {
@@ -345,8 +370,8 @@ func (s *aiService) Summarize(ctx context.Context, entryID int64, content, title
 		return nil, nil, err
 	}
 
-	// Create provider
-	provider, err := s.newAIProvider(ctx, entryID, cfg)
+	// Create provider（复用这次已回库的 entry 取 feedID，不再重复 GetByID）
+	provider, err := s.newAIProviderForFeed(ctx, feedIDFromEntry(entry), cfg)
 	if err != nil {
 		logger.Warn("ai provider create failed", "module", "service", "action", "fetch", "resource", "ai", "result", "failed", "provider", cfg.Provider, "model", cfg.Model, "error", err)
 		_ = s.summaryRepo.UpsertStatus(ctx, entryID, isReadability, language, "failed", err.Error(), providerDisplayName(cfg), cfg.Model)
@@ -366,8 +391,8 @@ func (s *aiService) Summarize(ctx context.Context, entryID int64, content, title
 	}
 
 	// Get language setting
-	// Build system prompt
-	systemPrompt := s.buildSummarizeSystemPrompt(ctx, entryID, title)
+	// Build system prompt（复用已回库的 entry，避免 getSummaryPromptReminder 再查一次）
+	systemPrompt := s.buildSummarizeSystemPromptForEntry(ctx, entry, title)
 
 	// Convert HTML to plain text to save tokens
 	plainText := ai.HTMLToText(content)
@@ -511,7 +536,8 @@ func (s *aiService) summarizeViaProvider(ctx context.Context, entryID int64, tit
 
 func (s *aiService) SummarizeLocal(ctx context.Context, entryID int64, content, title string, isReadability bool) (string, error) {
 	language := s.GetSummaryLanguage(ctx)
-	content = s.resolveFullSourceContent(ctx, entryID, isReadability, content)
+	entry := s.loadEntryForFullContent(ctx, entryID)
+	content = resolveFullSourceContent(entry, isReadability, content)
 	// 选中 summary Provider 时先走插件生成；未选中 / 失败回落本地规则摘要（零回归）。
 	if summary, ok := s.summarizeViaProvider(ctx, entryID, title, content, language); ok {
 		if err := s.SaveSummary(ctx, entryID, isReadability, summary); err != nil {
@@ -544,7 +570,7 @@ func (s *aiService) SummarizeLocal(ctx context.Context, entryID int64, content, 
 		if !translatedBody {
 			bodyToTranslate = plain
 		}
-		newTitle, newBody, changed := s.translateSummaryFreeFields(ctx, entryID, summaryTitle, bodyToTranslate, language)
+		newTitle, newBody, changed := s.translateSummaryFreeFields(ctx, entryID, feedIDFromEntry(entry), summaryTitle, bodyToTranslate, language)
 		summaryTitle = newTitle
 		if changed {
 			plain = newBody
@@ -567,7 +593,7 @@ func (s *aiService) SummarizeLocal(ctx context.Context, entryID int64, content, 
 // translateSummaryFreeFields 用免费翻译通道翻译摘要输入（标题 + 正文纯文本），不调用任何 AI 模型。
 // 已是目标语言/空文本会跳过；正文最多翻译前 summaryFreeTranslateMaxRunes 字；没有免费通道、
 // 超时或翻译失败时返回原文，让本地规则继续兜底。返回值 changed 只表示正文是否被替换为译文。
-func (s *aiService) translateSummaryFreeFields(ctx context.Context, entryID int64, title, body, targetLang string) (string, string, bool) {
+func (s *aiService) translateSummaryFreeFields(ctx context.Context, entryID, feedID int64, title, body, targetLang string) (string, string, bool) {
 	newTitle := title
 	newBody := body
 	changed := false
@@ -577,7 +603,7 @@ func (s *aiService) translateSummaryFreeFields(ctx context.Context, entryID int6
 	}
 	ctx, cancel := context.WithTimeout(ctx, summaryFreeTranslateTimeout)
 	defer cancel()
-	client := s.httpClientForTranslate(ctx, entryID)
+	client := s.httpClientForTranslateFeed(ctx, feedID)
 	if trimmedTitle := strings.TrimSpace(title); trimmedTitle != "" && !subtitleAlreadyInTargetLanguage(trimmedTitle, targetLang) {
 		if translated, err := translatePlainTextFree(ctx, client, channels, trimmedTitle, targetLang); err == nil && strings.TrimSpace(translated) != "" {
 			newTitle = strings.TrimSpace(translated)
@@ -688,23 +714,37 @@ func splitFreeTranslateChunks(text string, maxRunes int) []string {
 }
 
 func (s *aiService) buildSummarizeSystemPrompt(ctx context.Context, entryID int64, title string) string {
-	return ai.GetSummarizePrompt(title, s.GetSummaryLanguage(ctx), s.getSummaryPromptReminder(ctx, entryID))
+	return s.buildSummarizeSystemPromptForEntry(ctx, s.loadSummaryPromptEntry(ctx, entryID), title)
 }
 
-func (s *aiService) getSummaryPromptReminder(ctx context.Context, entryID int64) string {
-	if s.entryRepo == nil || s.feedRepo == nil {
-		return ""
-	}
+// buildSummarizeSystemPromptForEntry 用已加载的条目拼摘要系统提示词（不重复查库）。
+func (s *aiService) buildSummarizeSystemPromptForEntry(ctx context.Context, entry *model.Entry, title string) string {
+	return ai.GetSummarizePrompt(title, s.GetSummaryLanguage(ctx), s.getSummaryPromptReminderForEntry(ctx, entry))
+}
 
+// loadSummaryPromptEntry 供 buildSummarizeSystemPrompt 单独使用时取条目；
+// entryRepo 或 feedRepo 未装配时直接返回 nil（与旧逻辑一致：没有订阅提醒可读）。
+func (s *aiService) loadSummaryPromptEntry(ctx context.Context, entryID int64) *model.Entry {
+	if s.entryRepo == nil || s.feedRepo == nil {
+		return nil
+	}
 	entry, err := s.entryRepo.GetByID(ctx, entryID)
 	if err != nil {
 		logger.Warn("ai summarize load entry failed", "module", "service", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", err)
+		return nil
+	}
+	return &entry
+}
+
+// getSummaryPromptReminderForEntry 读条目所属订阅配置的「摘要提示词补充」。
+func (s *aiService) getSummaryPromptReminderForEntry(ctx context.Context, entry *model.Entry) string {
+	if entry == nil || s.feedRepo == nil {
 		return ""
 	}
 
 	feed, err := s.feedRepo.GetByID(ctx, entry.FeedID)
 	if err != nil {
-		logger.Warn("ai summarize load feed failed", "module", "service", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "feed_id", entry.FeedID, "error", err)
+		logger.Warn("ai summarize load feed failed", "module", "service", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entry.ID, "feed_id", entry.FeedID, "error", err)
 		return ""
 	}
 
@@ -1036,7 +1076,7 @@ func (s *aiService) startEntryBrief(ctx context.Context, entryID int64, language
 		briefSource := briefRaw
 		// 摘要场景「只用免费」：一句话摘要也先走免费翻译再交给本地规则。
 		if mode == "free" {
-			newTitle, newPlain, changed := s.translateSummaryFreeFields(runCtx, entryID, briefTitle, briefPlain, language)
+			newTitle, newPlain, changed := s.translateSummaryFreeFields(runCtx, entryID, entry.FeedID, briefTitle, briefPlain, language)
 			briefTitle = newTitle
 			if changed {
 				briefPlain = truncateBriefInput(newPlain, entryBriefMaxInputRunes)
@@ -1054,7 +1094,7 @@ func (s *aiService) startEntryBrief(ctx context.Context, entryID int64, language
 			// 先尝试配置好的模型；任何一步失败都留给后面本地规则兜底。
 			cfg, cfgErr := s.getAIConfigForScene(runCtx, SceneSummary)
 			if cfgErr == nil {
-				provider, provErr := s.newAIProvider(runCtx, entryID, cfg)
+				provider, provErr := s.newAIProviderForFeed(runCtx, entry.FeedID, cfg)
 				if provErr != nil {
 					logger.Warn("entry brief provider create failed, fallback to local", "module", "service", "action", "brief", "resource", "ai", "result", "degraded", "entry_id", entryID, "error", provErr)
 				} else {
@@ -1141,7 +1181,12 @@ const freeTranslateTimeout = 20 * time.Second
 func (s *aiService) httpClientForTranslate(ctx context.Context, entryID int64) *http.Client {
 	// 免费翻译目标主机不固定（多通道），交给 aiHTTPClientFor 在「目标未知」分支用
 	// 按域路由的 transport 逐请求解析：域名代理规则始终生效。
-	client, _ := s.aiHTTPClientFor(ctx, nil, s.feedIDForEntry(ctx, entryID), freeTranslateTimeout)
+	return s.httpClientForTranslateFeed(ctx, s.feedIDForEntry(ctx, entryID))
+}
+
+// httpClientForTranslateFeed 同 httpClientForTranslate，但直接用已知 feedID（调用方已回库取过条目时复用）。
+func (s *aiService) httpClientForTranslateFeed(ctx context.Context, feedID int64) *http.Client {
+	client, _ := s.aiHTTPClientFor(ctx, nil, feedID, freeTranslateTimeout)
 	return client
 }
 
@@ -1269,7 +1314,12 @@ func aiTargetURL(cfg ai.Config) *url.URL {
 // newAIProvider 构造模型提供商：按目标域选 HTTP 客户端（域名规则始终生效；
 // timeout=0 不设客户端超时，靠 ctx 控制；含 smart: 智能代理）。
 func (s *aiService) newAIProvider(ctx context.Context, entryID int64, cfg ai.Config) (ai.Provider, error) {
-	client, _ := s.aiHTTPClientFor(ctx, aiTargetURL(cfg), s.feedIDForEntry(ctx, entryID), 0)
+	return s.newAIProviderForFeed(ctx, s.feedIDForEntry(ctx, entryID), cfg)
+}
+
+// newAIProviderForFeed 同 newAIProvider，但直接用已知 feedID（调用方已回库取过条目时复用，避免重复 GetByID）。
+func (s *aiService) newAIProviderForFeed(ctx context.Context, feedID int64, cfg ai.Config) (ai.Provider, error) {
+	client, _ := s.aiHTTPClientFor(ctx, aiTargetURL(cfg), feedID, 0)
 	cfg.HTTPClient = client
 	return ai.NewProvider(cfg)
 }
@@ -2352,7 +2402,9 @@ func (s *aiService) SaveTranslation(ctx context.Context, entryID int64, isReadab
 // TranslateBlocks parses HTML into blocks and translates them in parallel.
 // Returns block info, a channel of results, an error channel, and any initial error.
 func (s *aiService) TranslateBlocks(ctx context.Context, entryID int64, content, title string, isReadability bool) ([]TranslateBlockInfo, <-chan TranslateBlockResult, <-chan error, error) {
-	content = s.resolveFullSourceContent(ctx, entryID, isReadability, content)
+	entry := s.loadEntryForFullContent(ctx, entryID)
+	content = resolveFullSourceContent(entry, isReadability, content)
+	feedID := feedIDFromEntry(entry)
 	// Parse HTML into blocks
 	blocks, err := ai.ParseHTMLBlocks(content)
 	if err != nil {
@@ -2413,7 +2465,7 @@ func (s *aiService) TranslateBlocks(ctx context.Context, entryID int64, content,
 	resultCh := make(chan TranslateBlockResult)
 	errCh := make(chan error, len(blocks))
 	// 免 key 通道的客户端在这里建一次（按这条条目所属订阅取代理；一次翻译一个客户端，不是一次一块）
-	freeClient := s.httpClientForTranslate(ctx, entryID)
+	freeClient := s.httpClientForTranslateFeed(ctx, feedID)
 
 	// Start parallel translation
 	go func() {
@@ -2559,7 +2611,7 @@ func (s *aiService) TranslateBlocks(ctx context.Context, entryID int64, content,
 					return
 				}
 				// Create provider for this goroutine
-				provider, err := s.newAIProvider(ctx, entryID, cfg)
+				provider, err := s.newAIProviderForFeed(ctx, feedID, cfg)
 				if err != nil {
 					select {
 					case errCh <- fmt.Errorf("create provider: %w", err):
