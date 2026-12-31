@@ -27,18 +27,14 @@ var ActionResultLevels = map[string]bool{
 	"info":    true,
 }
 
-// RefreshTargets 动作结果可失效的宿主缓存语义名。
-//
-// 注意：并行批次正在把这份名单收敛进 sdk/plugin（RefreshTargets / ValidRefreshTarget 同源常量）；
-// 落地后本 map 应改成调用同源函数，避免两处名单漂移。名单目前与前端 REFRESH_QUERY_KEYS 对齐：
-// entries / feeds / filters / views / decorations。
-var RefreshTargets = map[string]bool{
-	"entries":     true,
-	"feeds":       true,
-	"filters":     true,
-	"views":       true,
-	"decorations": true,
-}
+// RefreshTargets 动作结果可失效的宿主缓存语义名（与 plugin.RefreshTargets 同源派生）。
+var RefreshTargets = func() map[string]bool {
+	out := make(map[string]bool, len(plugin.RefreshTargets))
+	for _, name := range plugin.RefreshTargets {
+		out[name] = true
+	}
+	return out
+}()
 
 // AssertAction 校验动作身份契约：ID、Label 非空。
 func AssertAction(t assertionTB, action plugin.Action) {
@@ -67,10 +63,7 @@ func AssertInvoker(t assertionTB, action plugin.Action) {
 	}
 }
 
-// AssertActionResult 校验一次 Invoke 返回结果的契约：kind / level / refresh 合法。
-//
-// 说明：结构化错误码 errorCode 随独立批次落地后，在这里补一条「已知错误码集合」断言；
-// 本基线 InvokeResult 还没有 errorCode 字段，不提前造。
+// AssertActionResult 校验一次 Invoke 返回结果的契约：kind / level / refresh / errorCode 合法。
 func AssertActionResult(t assertionTB, result plugin.InvokeResult) {
 	t.Helper()
 	if result.Kind != "" && !plugin.IsResultKind(result.Kind) {
@@ -80,8 +73,11 @@ func AssertActionResult(t assertionTB, result plugin.InvokeResult) {
 		t.Errorf("InvokeResult.Level %q 不合法（只允许 success / error / info）", result.Level)
 	}
 	for _, name := range result.Refresh {
-		if !RefreshTargets[name] {
-			t.Errorf("InvokeResult.Refresh 里的 %q 不是已知缓存语义名（entries / feeds / filters / views / decorations）", name)
+		if !plugin.ValidRefreshTarget(name) {
+			t.Errorf("InvokeResult.Refresh 里的 %q 不是已知缓存语义名（%s）", name, strings.Join(plugin.RefreshTargets, " / "))
 		}
+	}
+	if result.ErrorCode != "" && !plugin.ValidErrorCode(result.ErrorCode) {
+		t.Errorf("InvokeResult.ErrorCode %q 不是已知错误码（%s）", result.ErrorCode, strings.Join(plugin.ErrorCodes, " / "))
 	}
 }

@@ -1,8 +1,7 @@
 // Package validate 实现 `krss-plugin validate`：读取插件目录下的 plugin.json 做静态校验。
 //
 // 设计说明：本包不依赖插件进程 / 宿主运行时，只看磁盘清单。能复用 SDK 同源判定的（权限词、
-// 事件名、替换设施、结果种类、areas 归一化）一律直接调 sdk/plugin；图标资产路径、refresh 名单
-// 等并行批次正在收敛进 SDK 的判定函数，这里先保留一份独立实现，合并后可切到同源函数（见各注释）。
+// 事件名、替换设施、结果种类、areas 归一化、图标写法、refresh 名单、cli-json 清单）一律直接调 sdk/plugin。
 package validate
 
 import (
@@ -65,6 +64,7 @@ type manifest struct {
 	Dependencies   []plugin.PluginDependency    `json:"dependencies"`
 	PublicRoutes   []plugin.PublicRoute         `json:"publicRoutes"`
 	APIRoutes      []plugin.APIRoute            `json:"apiRoutes"`
+	CLI            *plugin.CliJSONSpec          `json:"cli"`
 }
 
 // 插件 id 字符集（与宿主 / conformance 同一口径）。
@@ -72,19 +72,6 @@ var pluginIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // semverPattern 宽松 SemVer 2.0.0：MAJOR.MINOR.PATCH[-pre][+build]，不带 v 前缀。
 var semverPattern = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$`)
-
-// iconAssetExts 包内图标资产允许的扩展名（与宿主 pluginIconContentTypes 对齐）。
-var iconAssetExts = map[string]bool{
-	".svg": true, ".png": true, ".jpg": true, ".jpeg": true,
-	".webp": true, ".gif": true, ".ico": true, ".avif": true,
-}
-
-// refreshTargets 动作结果可失效的宿主缓存语义名。
-// TODO(B1)：并行批次把这份名单收敛进 sdk/plugin（RefreshTargets / ValidRefreshTarget）后，
-// 这里改为调用同源函数，避免两处名单漂移。
-var refreshTargets = map[string]bool{
-	"entries": true, "feeds": true, "filters": true, "views": true, "decorations": true,
-}
 
 // panelSurfaces 可承载沙箱页（page）或声明式面板（panel）的挂点。
 var panelSurfaces = map[string]bool{
@@ -127,12 +114,12 @@ func Validate(dir string) (*Report, error) {
 	report.checkPermissions(&m)
 	report.checkEvents(&m)
 	report.checkReplaces(&m)
-	report.checkIcon("icon", m.Icon, dir)
+	report.checkManifestIcon("icon", m.Icon, dir)
 	report.checkEntrypoint(&m, dir)
 	report.checkTransport(&m)
 	report.checkContributions(&m, dir)
 	report.checkViews(&m, dir)
-	report.checkAreas(&m)
+	report.checkAreas(&m, dir)
 	report.checkI18n(&m)
 	report.checkNetwork(&m)
 	report.checkDependencies(&m)
@@ -225,8 +212,8 @@ func (r *Report) checkReplaces(m *manifest) {
 	}
 }
 
-// checkIcon 校验图标写法；asset 为包内相对路径时核对资产文件存在性。
-func (r *Report) checkIcon(field, value, dir string) {
+// checkManifestIcon 校验 manifest.icon：允许 https:// 网址或包内相对路径资产（规则同源 SDK）。
+func (r *Report) checkManifestIcon(field, value, dir string) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return
@@ -242,15 +229,30 @@ func (r *Report) checkIcon(field, value, dir string) {
 		r.addError(field, fmt.Sprintf("图标 %q 只接受 https:// 网址或包内相对路径", value))
 		return
 	}
-	if filepath.IsAbs(value) || strings.HasPrefix(value, "../") || strings.Contains(value, "/../") {
-		r.addError(field, fmt.Sprintf("包内图标 %q 不能是绝对路径或含 .. 穿越", value))
+	if !plugin.IsIconAssetPath(value) {
+		r.addError(field, fmt.Sprintf("图标 %q 不是合法的包内相对路径（扩展名限 %s，拒绝绝对路径与 .. 穿越）", value, strings.Join(plugin.IconAssetExtensions, "/")))
 		return
 	}
-	ext := strings.ToLower(filepath.Ext(value))
-	if !iconAssetExts[ext] {
-		r.addError(field, fmt.Sprintf("图标扩展名 %s 不在允许名单内（svg/png/jpg/jpeg/webp/gif/ico/avif）", ext))
+	r.checkIconAssetFile(field, value, dir)
+}
+
+// checkContribIcon 校验贡献图标：内置图标名（宿主 lucide 白名单语法）或包内相对路径资产（同源 SDK）。
+func (r *Report) checkContribIcon(field, value, dir string) {
+	value = strings.TrimSpace(value)
+	if value == "" {
 		return
 	}
+	if plugin.IsBuiltinIconNameSyntax(value) {
+		return
+	}
+	if plugin.IsIconAssetPath(value) {
+		r.checkIconAssetFile(field, value, dir)
+		return
+	}
+	r.addError(field, fmt.Sprintf("图标 %q 既不是内置图标名语法，也不是合法的包内相对路径资产", value))
+}
+
+func (r *Report) checkIconAssetFile(field, value, dir string) {
 	resolved, ok := safeJoin(dir, value)
 	if !ok {
 		r.addError(field, fmt.Sprintf("图标 %q 越出插件目录", value))
@@ -288,8 +290,16 @@ func (r *Report) checkEntrypoint(m *manifest, dir string) {
 func (r *Report) checkTransport(m *manifest) {
 	switch m.Transport {
 	case "", "http", "builtin":
+	case plugin.TransportCLIJSON:
+		if m.CLI == nil {
+			r.addError("cli", "transport=cli-json 必须声明 cli 段")
+			return
+		}
+		if _, err := plugin.NormalizeCliJSONSpec(m.CLI); err != nil {
+			r.addError("cli", err.Error())
+		}
 	default:
-		r.addError("transport", fmt.Sprintf("transport %q 不合法（只允许 http / builtin）", m.Transport))
+		r.addError("transport", fmt.Sprintf("transport %q 不合法（只允许 http / builtin / cli-json）", m.Transport))
 	}
 }
 
@@ -309,12 +319,12 @@ func (r *Report) checkContributions(m *manifest, dir string) {
 			r.addError(field+".surface", fmt.Sprintf("挂点 %q 不是已知界面位置", c.Surface))
 		}
 		for _, name := range c.Refresh {
-			if !refreshTargets[name] {
-				r.addError(field+".refresh", fmt.Sprintf("refresh 名 %q 不是已知缓存语义名", name))
+			if !plugin.ValidRefreshTarget(name) {
+				r.addError(field+".refresh", fmt.Sprintf("refresh 名 %q 不是已知缓存语义名（已知：%s）", name, strings.Join(plugin.RefreshTargets, " / ")))
 			}
 		}
 		if c.Icon != "" {
-			r.checkIcon(field+".icon", c.Icon, dir)
+			r.checkContribIcon(field+".icon", c.Icon, dir)
 		}
 		if c.Page != "" {
 			if !panelSurfaces[string(c.Surface)] {
@@ -359,7 +369,7 @@ func (r *Report) checkViews(m *manifest, dir string) {
 	}
 }
 
-func (r *Report) checkAreas(m *manifest) {
+func (r *Report) checkAreas(m *manifest, dir string) {
 	if len(m.Areas) == 0 {
 		return
 	}
@@ -374,9 +384,12 @@ func (r *Report) checkAreas(m *manifest) {
 			r.addError(field, "该贡献会被宿主丢弃："+plugin.AreaContributionProblem(item))
 		}
 		for _, name := range item.Refresh {
-			if !refreshTargets[name] {
-				r.addError(field+".refresh", fmt.Sprintf("refresh 名 %q 不是已知缓存语义名", name))
+			if !plugin.ValidRefreshTarget(name) {
+				r.addError(field+".refresh", fmt.Sprintf("refresh 名 %q 不是已知缓存语义名（已知：%s）", name, strings.Join(plugin.RefreshTargets, " / ")))
 			}
+		}
+		if item.Icon != "" {
+			r.checkContribIcon(field+".icon", item.Icon, dir)
 		}
 	}
 }
