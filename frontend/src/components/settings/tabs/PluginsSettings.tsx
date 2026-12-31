@@ -492,9 +492,9 @@ function marketEntryIcon(
 }
 
 /**
- * 插件包卡片左侧图标：与包内成员行的图标位一致（28px 图标盒），成员图标按 2×2 拼在盒内
- * （最多 4 个），比外面的单插件（32px 盒）小一号，体现「被包起来」的层级；成员为空时回落 FolderOpen。
- * 每枚 10px（单成员 14px），2 列簇宽 22px，在 28px 图标位里保留 3px 内边距；3 个成员时末行自动居中。
+ * 插件包卡片左侧图标：用完整 32px 图标盒（与外面的单插件图标位等大，不能缩小成包内成员的 28px），
+ * 成员图标按 2×2 拼在盒内（最多 4 个）；成员为空时回落 FolderOpen。
+ * 每枚 12px（单成员 14px），2 列簇宽 26px，在 32px 图标位里保留 3px 内边距；3 个成员时末行自动居中。
  */
 function BundleMemberStack({
   resolutions,
@@ -506,19 +506,19 @@ function BundleMemberStack({
     return (
       <span
         data-slot="plugin-row-icon"
-        className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-primary/10 text-primary"
+        className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
       >
-        <FolderOpen className="size-3.5" aria-hidden />
+        <FolderOpen className="size-4" aria-hidden />
       </span>
     );
   }
   return (
     <span
       data-slot="plugin-row-icon"
-      className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-primary/10 text-primary"
+      className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
       aria-hidden
     >
-      <span className="flex w-[22px] flex-wrap items-center justify-center gap-0.5">
+      <span className="flex w-[26px] flex-wrap items-center justify-center gap-0.5">
         {icons.map((res) => (
           <PluginLogo
             key={bundleMemberKey(res)}
@@ -526,7 +526,7 @@ function BundleMemberStack({
             className={
               icons.length === 1
                 ? "size-3.5 object-contain"
-                : "size-2.5 object-contain"
+                : "size-3 object-contain"
             }
           />
         ))}
@@ -538,8 +538,9 @@ function BundleMemberStack({
 /**
  * 市场插件行 —— 发现页单插件、插件包包头与包内成员共用同一套行结构：
  * 图标位（32px 列）→ 主内容（名称 / 类型 / 来源徽章 / 版本 四列栅格 + 规格 + 描述）→ 行尾操作。
- * 桌面端（lg+）名称、类型、徽章、版本按固定列对齐，插件包包头与成员、以及外面的单插件行都在同一条竖线上；
- * 中窄屏（<lg）退回自然换行，避免固定列在平板宽度挤压文件名。compact 只缩小图标盒、字号、辅文与上下留白，不改列宽，保证包内成员仍与包头对齐。
+ * 桌面端（lg+）名称、类型、徽章、版本用紧凑的定宽列对齐（168/52/56/44 + 8px 列距），
+ * 插件包包头与成员、以及外面的单插件行都在同一条竖线上，又不会像 1fr 那样把徽章和版本拉散开；
+ * 中窄屏（<lg）退回自然换行，避免固定列在平板宽度挤压文件名。compact 只缩小图标盒、字号、辅文与上下留白。
  */
 function PluginListRow({
   testId,
@@ -607,11 +608,11 @@ function PluginListRow({
       <span className="block min-w-0 flex-1">
         <span
           data-slot="plugin-row-meta"
-          className="flex flex-wrap items-center gap-x-2 gap-y-1 lg:grid lg:grid-cols-[minmax(0,1fr)_64px_112px_60px] lg:items-center lg:gap-x-2"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 lg:grid lg:grid-cols-[minmax(0,168px)_52px_56px_44px] lg:items-center lg:gap-x-2"
         >
           <span
             data-slot="plugin-row-name"
-            title={nameTitle}
+            title={nameTitle ?? name}
             className={cn(
               "min-w-0 truncate text-foreground lg:block",
               compact
@@ -2174,7 +2175,6 @@ export function PluginsSettings() {
         {/* 包头与成员、外面的单插件行共用同一套列栅格：插件包 / 官方 / 版本号全部垂直对齐 */}
         <PluginListRow
           testId={`plugin-bundle-header-${item.id}`}
-          compact
           rowRole="button"
           rowTabIndex={0}
           rowExpanded={expanded}

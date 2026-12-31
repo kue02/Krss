@@ -1800,10 +1800,13 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       }
       const memberMeta = member.querySelector('[data-slot="plugin-row-meta"]')!;
       const singleMeta = single.querySelector('[data-slot="plugin-row-meta"]')!;
+      const header = screen.getByTestId("plugin-bundle-header-starter");
+      const headerMeta = header.querySelector('[data-slot="plugin-row-meta"]')!;
       expect(memberMeta.className).toContain(
-        "lg:grid-cols-[minmax(0,1fr)_64px_112px_60px]",
+        "lg:grid-cols-[minmax(0,168px)_52px_56px_44px]",
       );
       expect(singleMeta.className).toBe(memberMeta.className);
+      expect(headerMeta.className).toBe(memberMeta.className);
 
       // 包内成员 compact：图标盒与名称字号比外面的单插件小一号
       const memberName = member.querySelector('[data-slot="plugin-row-name"]')!;
@@ -1816,6 +1819,13 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       expect(
         single.querySelector('[data-slot="plugin-row-icon"]')!.className,
       ).toContain("size-8");
+      // 插件包包头不能被包内成员同化：图标盒恢复 32px，文字用普通行字号
+      expect(
+        header.querySelector('[data-slot="plugin-row-icon"]')!.className,
+      ).toContain("size-8");
+      expect(header.querySelector('[data-slot="plugin-row-name"]')!.className).toContain(
+        "text-sm",
+      );
     });
 
     it("搜索命中的包按社区审核徽章展示，与发现列表口径一致", async () => {
