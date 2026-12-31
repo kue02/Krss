@@ -47,7 +47,7 @@ describe("normalizeEntryToolbar", () => {
 
   it("缺失项补回、脏值回落 toolbar", () => {
     const out = normalizeEntryToolbar([{ id: "star", placement: "bogus" }]);
-    expect(out).toHaveLength(11);
+    expect(out).toHaveLength(12);
     expect(out[0]).toEqual({ id: "star", placement: "toolbar" });
   });
 });
@@ -60,6 +60,7 @@ describe("groupEntryToolbar / moveEntryToolbarItem", () => {
       "read",
       "summary",
       "quality",
+      "similar",
       "translate",
       "originalsite",
       "readable",
@@ -93,7 +94,7 @@ describe("groupEntryToolbar / moveEntryToolbarItem", () => {
       "speak",
       "appearance",
     ]);
-    expect(next).toHaveLength(11);
-    expect(new Set(next.map((item) => item.id)).size).toBe(11);
+    expect(next).toHaveLength(12);
+    expect(new Set(next.map((item) => item.id)).size).toBe(12);
   });
 });

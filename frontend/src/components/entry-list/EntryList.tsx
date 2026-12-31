@@ -65,6 +65,8 @@ import {
   EntryRowErrorFallback,
 } from "@/components/error-boundary";
 import { EntryListHeader } from "./EntryListHeader";
+import { SimilarEntriesPane } from "./SimilarEntriesPane";
+import { useSimilarViewStore } from "@/stores/similar-view-store";
 import { useRecommendationAuto } from "./useRecommendationAuto";
 import { needsListTranslation as needsListTranslationAsync } from "@/lib/language-detect-async";
 import {
@@ -212,7 +214,24 @@ interface EntryListProps {
   ) => ReactNode;
 }
 
-export function EntryList({
+export function EntryList(props: EntryListProps) {
+  const similarActive = useSimilarViewStore((state) => state.active);
+  if (similarActive) {
+    return (
+      <SimilarEntriesPane
+        selection={props.selection}
+        selectedEntryId={props.selectedEntryId}
+        onSelectEntry={props.onSelectEntry}
+        contentType={props.contentType}
+        isMobile={props.isMobile}
+        unreadOnly={props.unreadOnly}
+      />
+    );
+  }
+  return <EntryListInner {...props} />;
+}
+
+function EntryListInner({
   selection,
   selectedEntryId,
   onSelectEntry,

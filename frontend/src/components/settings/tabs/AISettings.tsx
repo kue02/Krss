@@ -58,6 +58,7 @@ import {
   SettingsSubTabsLayout,
 } from "@/components/settings/settings-primitives";
 import { MCPServersSection } from "@/components/settings/tabs/MCPServersSection";
+import { EmbeddingSettingsSection } from "@/components/settings/tabs/EmbeddingSettingsSection";
 import { SpeechSettings } from "@/components/settings/tabs/SpeechSettings";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { listVoices } from "@/lib/speech/browser-speech-engine";
@@ -299,6 +300,14 @@ function behaviorSnapshotOf(settings: AISettingsType): string {
     settings.sceneQuality ?? "",
     settings.sceneRecommendProfile ?? "",
     settings.sceneRecommendJudge ?? "",
+    settings.sceneEmbedding ?? "",
+    settings.embeddingScopeDays ?? 90,
+    settings.embeddingMaxEntries ?? 20000,
+    settings.embeddingBatchSize ?? 10,
+    settings.embeddingTextChars ?? 3000,
+    settings.embeddingQueryPrefix ?? "",
+    settings.embeddingDocPrefix ?? "",
+    settings.embeddingMinSimilarity ?? 0.3,
   ]);
 }
 
@@ -1101,6 +1110,19 @@ export function AISettings() {
     onlyTypeSafe: true,
     emptyLabel: t("ai_settings.scene_judge_unset"),
   });
+  // 语义检索 · 向量化：只接受 openai / compatible（走 /v1/embeddings）；留空 = 不启用。
+  const embeddingSceneOptions: SelectOption[] = [
+    { value: "", label: t("ai_settings.scene_embedding_unset") },
+    ...realProviders
+      .filter((item) => item.provider === "openai" || item.provider === "compatible")
+      .flatMap((item) => {
+        const models = providerModels(item);
+        return models.map((model) => ({
+          value: `provider:${item.id}#${model}`,
+          label: `${item.name || item.provider} · ${model}`,
+        }));
+      }),
+  ];
   /** 某场景当前实际生效的提供商 · 模型（给行内文本提示用） */
   const sceneEffectiveText = (scene: AISceneKey): string =>
     t("ai_settings.scene_effective", {
@@ -1117,6 +1139,13 @@ export function AISettings() {
       return describeEffectiveAIScene(effective, t);
     }
     return t(unsetKey);
+  };
+  const embeddingEffectiveText = (): string => {
+    const effective = resolveEffectiveAIScene(settings, "embedding");
+    if (effective.ready || effective.reason !== "unconfigured") {
+      return describeEffectiveAIScene(effective, t);
+    }
+    return t("ai_settings.scene_embedding_unset_hint");
   };
   const profileEffectiveText = (): string =>
     profileOrJudgeEffectiveText(
@@ -1786,8 +1815,27 @@ export function AISettings() {
                 className="w-64 shrink-0"
               />
             </SettingRow>
+            <SettingRow
+              label={t("ai_settings.scene_embedding")}
+              hint={embeddingEffectiveText()}
+              hintMode="inline"
+              info={t("ai_settings.scene_embedding_hint")}
+            >
+              <Select
+                ariaLabel={t("ai_settings.scene_embedding")}
+                value={settings.sceneEmbedding ?? ""}
+                placeholder={t("ai_settings.scene_embedding_unset")}
+                onChange={(value) => handleChange("sceneEmbedding", value)}
+                options={sceneValueOptions(
+                  settings.sceneEmbedding,
+                  embeddingSceneOptions,
+                )}
+                className="w-64 shrink-0"
+              />
+            </SettingRow>
           </div>
         </SectionCard>
+        <EmbeddingSettingsSection settings={settings} onChange={handleChange} />
       </div>
 
       {/* 消息 */}
