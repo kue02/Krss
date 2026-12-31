@@ -264,6 +264,8 @@ describe("ContentTypeSwitcher 经典样式（分段胶囊，2026-12-24）", () =
       expect(radio.className).not.toContain("transition-all");
       // 盖掉 HeroUI 默认 px-4：44px 瓦片的内容区不能被挤成 12px（三位计数会截断）
       expect(radio.className).toContain("p-0");
+      // 盖掉 HeroUI .toggle-button svg 的 my-0.5/sm:my-1，避免计数被往下挤 4px
+      expect(radio.querySelector("svg")?.getAttribute("class")).toContain("m-0");
       // 选中态 shadow-nf 会抢掉 HeroUI 的 ring box-shadow，焦点环改走 outline
       expect(radio.className).toContain("focus-visible:outline-solid");
       expect(radio.className).toContain("focus-visible:outline-2");

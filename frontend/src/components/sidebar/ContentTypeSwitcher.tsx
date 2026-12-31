@@ -496,7 +496,9 @@ export function ContentTypeSwitcher({
                 >
                   <item.Icon
                     className={cn(
-                      "size-[1.125rem] shrink-0",
+                      // HeroUI .toggle-button svg 自带 my-0.5 sm:my-1，会把计数往下挤 4px；
+                      // 统一清零，保持图标与计数在原 44px 瓦片内垂直居中。
+                      "m-0 size-[1.125rem] shrink-0",
                       item.active && "text-primary",
                     )}
                   />
