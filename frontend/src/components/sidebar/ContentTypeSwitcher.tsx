@@ -160,8 +160,12 @@ export function ContentTypeSwitcher({
   const pluginActive = activePlugin !== undefined;
 
   // 收藏未接入（没有回调）时不占位；推荐随分类视图配置一起显隐与排序。
-  const visibleItems = visibleViewTypes.filter(
-    (type) => type !== "favorites" || onSelectFavorites !== undefined,
+  const visibleItems = useMemo(
+    () =>
+      visibleViewTypes.filter(
+        (type) => type !== "favorites" || onSelectFavorites !== undefined,
+      ),
+    [visibleViewTypes, onSelectFavorites],
   );
   const visibleCount = visibleItems.length;
   const favoriteLabel = t("favorites.title");
@@ -385,9 +389,31 @@ export function ContentTypeSwitcher({
     type,
     item: resolveViewItem(type),
   }));
-  const classicSelectedKeys = classicItems
-    .filter(({ item }) => item.active)
-    .map(({ type }) => type);
+  // 受控 selectedKeys 只在当前激活项变化时换新数组，避免每次渲染都让
+  // HeroUI ToggleButtonGroup 重建内部 Set。
+  const classicSelectedKeys = useMemo<AppearanceViewType[]>(() => {
+    const keys: AppearanceViewType[] = [];
+    for (const type of visibleItems) {
+      const active =
+        type === "recommended"
+          ? !pluginActive && !favoritesActive && recommendedActive
+          : type === "favorites"
+            ? !pluginActive && favoritesActive
+            : type === "allview"
+              ? !pluginActive && allviewActive
+              : contentActive && contentType === type;
+      if (active) keys.push(type);
+    }
+    return keys;
+  }, [
+    visibleItems,
+    pluginActive,
+    favoritesActive,
+    recommendedActive,
+    allviewActive,
+    contentActive,
+    contentType,
+  ]);
 
   return (
     <div className="relative mb-1 mt-2 px-1">
@@ -397,8 +423,12 @@ export function ContentTypeSwitcher({
             {/* 捕获阶段处理：HeroUI ToggleButton（React Aria usePress）在
                 pointerdown 的合成事件里会 stopPropagation，冒泡阶段收不到，
                 必须用 Capture 变体，否则轨道拖动横滑会失效。 */}
-            <div
+            <ToggleButtonGroup
               ref={classicScrollerRef}
+              aria-label={t("content_type.switch_view")}
+              selectionMode="single"
+              disallowEmptySelection
+              selectedKeys={classicSelectedKeys}
               data-testid="view-switcher-classic"
               data-layout={
                 classicWrap
@@ -425,7 +455,7 @@ export function ContentTypeSwitcher({
                 classicScrollable ? handleScrollerClickCapture : undefined
               }
               className={cn(
-                "flex gap-1 rounded-xl bg-secondary/50 p-1",
+                "flex w-full justify-start gap-1 rounded-xl bg-secondary/50 p-1",
                 classicWrap
                   ? "flex-wrap"
                   : classicSqueeze
@@ -438,46 +468,44 @@ export function ContentTypeSwitcher({
                       ),
               )}
             >
-              <ToggleButtonGroup
-                aria-label={t("content_type.switch_view")}
-                selectionMode="single"
-                selectedKeys={classicSelectedKeys}
-                className="contents"
-              >
-                {classicItems.map(({ type, item }) => (
-                  <ToggleButton
-                    key={type}
-                    id={type}
-                    variant="ghost"
-                    data-testid={item.testId}
-                    data-type={type}
-                    data-active={item.dataActive}
-                    aria-label={`${item.label} ${item.count}`}
-                    onPress={item.onPick}
+              {classicItems.map(({ type, item }) => (
+                <ToggleButton
+                  key={type}
+                  id={type}
+                  variant="ghost"
+                  // ToggleButtonRootProps 未声明 title，且 React Aria 的
+                  // filterDOMProps 不会透传它；用 ref 写回 DOM 保留旧版悬停提示。
+                  ref={(node) => {
+                    if (node) node.title = item.label;
+                  }}
+                  data-testid={item.testId}
+                  data-type={type}
+                  data-active={item.dataActive}
+                  aria-label={`${item.label} ${item.count}`}
+                  onPress={item.onPick}
+                  className={cn(
+                    "relative flex flex-col items-center justify-center gap-0.5 rounded-lg p-0 text-muted-foreground outline-none hover:text-foreground focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[selected=true]:bg-card data-[selected=true]:text-foreground data-[selected=true]:shadow-nf",
+                    classicWrap
+                      ? "h-11 w-11 shrink-0"
+                      : classicSqueeze
+                        ? "h-full min-w-0 flex-1 basis-0"
+                        : classicRail
+                          ? "h-full w-11 shrink-0"
+                          : "h-full min-w-0 shrink-0 grow",
+                  )}
+                >
+                  <item.Icon
                     className={cn(
-                      "relative flex flex-col items-center justify-center gap-0.5 rounded-lg p-0 text-muted-foreground outline-none hover:text-foreground focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[selected=true]:bg-card data-[selected=true]:text-foreground data-[selected=true]:shadow-nf",
-                      classicWrap
-                        ? "h-11 w-11 shrink-0"
-                        : classicSqueeze
-                          ? "h-full min-w-0 flex-1 basis-0"
-                          : classicRail
-                            ? "h-full w-11 shrink-0"
-                            : "h-full min-w-0 shrink-0 grow",
+                      "size-[1.125rem] shrink-0",
+                      item.active && "text-primary",
                     )}
-                  >
-                    <item.Icon
-                      className={cn(
-                        "size-[1.125rem] shrink-0",
-                        item.active && "text-primary",
-                      )}
-                    />
-                    <div className="max-w-full truncate text-[0.625rem] font-medium leading-none tabular-nums">
-                      {item.count}
-                    </div>
-                  </ToggleButton>
-                ))}
-              </ToggleButtonGroup>
-            </div>
+                  />
+                  <div className="max-w-full truncate text-[0.625rem] font-medium leading-none tabular-nums">
+                    {item.count}
+                  </div>
+                </ToggleButton>
+              ))}
+            </ToggleButtonGroup>
             {classicScrollable && classicScroll.left ? (
               <span
                 aria-hidden="true"
