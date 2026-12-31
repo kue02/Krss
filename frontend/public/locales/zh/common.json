@@ -2748,7 +2748,9 @@
     "query": {
       "placeholder": "输入关键词搜索",
       "search": "搜索",
-      "total": "共 {{total}} 条，显示前 {{shown}} 条"
+      "total": "共 {{total}} 条，显示前 {{shown}} 条",
+      "sort": "排序",
+      "load_more": "加载更多"
     },
     "state": {
       "idle": {

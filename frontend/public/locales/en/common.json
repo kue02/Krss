@@ -2748,7 +2748,9 @@
     "query": {
       "placeholder": "Search",
       "search": "Search",
-      "total": "{{total}} results, showing the first {{shown}}"
+      "total": "{{total}} results, showing the first {{shown}}",
+      "sort": "Sort",
+      "load_more": "Load more"
     },
     "state": {
       "idle": {

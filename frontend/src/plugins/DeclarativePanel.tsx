@@ -309,9 +309,10 @@ function PanelRowCard({
                   size="sm"
                   variant={actionButtonVariant(action.style)}
                   className="h-9 shrink-0 gap-1.5 px-3 text-xs"
-                  isDisabled={pendingKey !== null}
+                  isDisabled={pendingKey !== null || action.disabled === true}
                   isPending={busy}
                   onPress={() => {
+                    if (action.disabled === true) return;
                     setRowError(null);
                     if (action.confirm !== undefined) setConfirmKey(key);
                     else void runAction(action);

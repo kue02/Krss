@@ -265,6 +265,26 @@ describe("声明式 UI 规格解析", () => {
     expect(spec?.refresh?.action).toBe("settingsPanel");
   });
 
+  it("panel：行内动作 disabled 原样解析（不可点时不调插件）", () => {
+    const spec = parsePanelSpec({
+      sections: [
+        {
+          type: "linkList",
+          rows: [
+            {
+              key: "abc",
+              title: "技术",
+              actions: [{ id: "off", action: "revokeLink", label: "撤销", disabled: true }],
+            },
+          ],
+        },
+      ],
+    });
+    const list = spec?.sections[0];
+    if (list?.type !== "linkList") throw new Error("段类型解析失败");
+    expect(list.rows[0]?.actions[0]?.disabled).toBe(true);
+  });
+
   it("panel：未知段类型 / 重复 row key / 重复动作 id / 非法 badge tone 整份拒绝", () => {
     const list = (row: Record<string, unknown>, rows?: Record<string, unknown>[]) => ({
       sections: [
