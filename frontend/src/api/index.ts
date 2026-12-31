@@ -100,6 +100,7 @@ import type {
   MCPToolsResponse,
 } from "@/types/mcp";
 import type {
+  FavoriteAIState,
   FavoriteContent,
   FavoriteCountResponse,
   FavoriteItem,
@@ -2753,6 +2754,33 @@ export async function getFavoriteContent(
 ): Promise<FavoriteContent> {
   return request<FavoriteContent>(
     `/api/favorites/${encodeURIComponent(id)}/content`,
+  );
+}
+
+/** 读取收藏已有的 AI 翻译 / 总结缓存（不触发生成）。 */
+export async function getFavoriteAI(id: string): Promise<FavoriteAIState> {
+  return request<FavoriteAIState>(`/api/favorites/${encodeURIComponent(id)}/ai`);
+}
+
+/** 翻译收藏：force=true 跳过缓存重新生成；返回译文标题 / 摘要 / 正文。 */
+export async function translateFavorite(
+  id: string,
+  force = false,
+): Promise<FavoriteAIState> {
+  return request<FavoriteAIState>(
+    `/api/favorites/${encodeURIComponent(id)}/translate`,
+    { method: "POST", body: JSON.stringify({ force }) },
+  );
+}
+
+/** 总结收藏：force=true 跳过缓存重新生成；返回摘要文本。 */
+export async function summarizeFavorite(
+  id: string,
+  force = false,
+): Promise<{ summary: string }> {
+  return request<{ summary: string }>(
+    `/api/favorites/${encodeURIComponent(id)}/summarize`,
+    { method: "POST", body: JSON.stringify({ force }) },
   );
 }
 

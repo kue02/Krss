@@ -3127,7 +3127,16 @@
     "scope_error_generic": "Failed to load more. Please try again later.",
     "plugin_source_badge": "Plugin · {{id}}",
     "plugin_source_connected": "Connected",
-    "plugin_source_hint": "This source is provided by plugin {{id}}. Its login state shares the same site credential library; manage the account and sign-in in the plugin settings."
+    "plugin_source_hint": "This source is provided by plugin {{id}}. Its login state shares the same site credential library; manage the account and sign-in in the plugin settings.",
+    "translate": "Translate",
+    "translating": "Translating…",
+    "translate_failed": "Translation failed",
+    "show_translation": "Show translation",
+    "view_original": "View original",
+    "summarize": "Summarize",
+    "summarize_failed": "Summarization failed",
+    "stats_updated": "Updated {{time}}",
+    "cookie_input_generic_placeholder": "Paste Cookie or Token"
   },
   "appearance_tabs": {
     "theme": "Theme",

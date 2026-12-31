@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Play } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useFavoriteItemAI } from "@/hooks/useFavorites";
 import type { FavoriteItem, FavoriteKind } from "@/types/favorites";
 import {
   favoriteKindBadgeClass,
@@ -10,11 +11,14 @@ import {
   formatFavoriteDate,
   getFavoriteSourceMeta,
 } from "./favorites-meta";
+import { FavoriteStatsRow } from "./FavoriteStatsRow";
 
 interface FavoriteMixedStreamProps {
   items: FavoriteItem[];
   selectedFavoriteId: string | null;
   onSelectFavorite: (id: string) => void;
+  /** 全局自动翻译开关：开启后卡片优先显示缓存译文标题 / 摘要，无译文静默回退原文。 */
+  autoTranslate?: boolean;
 }
 
 /**
@@ -35,6 +39,7 @@ export function FavoriteMixedStream({
   items,
   selectedFavoriteId,
   onSelectFavorite,
+  autoTranslate = false,
 }: FavoriteMixedStreamProps) {
   return (
     <div
@@ -47,6 +52,7 @@ export function FavoriteMixedStream({
           item={item}
           selected={selectedFavoriteId === item.id}
           onSelect={() => onSelectFavorite(item.id)}
+          autoTranslate={autoTranslate}
         />
       ))}
     </div>
@@ -82,18 +88,24 @@ function FavoriteMixedCard({
   item,
   selected,
   onSelect,
+  autoTranslate = false,
 }: {
   item: FavoriteItem;
   selected: boolean;
   onSelect: () => void;
+  autoTranslate?: boolean;
 }) {
   const { t } = useTranslation();
+  const ai = useFavoriteItemAI(item.id, autoTranslate);
   const meta = getFavoriteSourceMeta(item.source);
   const savedLabel = formatFavoriteDate(item.savedAt);
   const kind = item.kind ?? "other";
   const kindLabel = t(`favorites.kind_${kind}`);
   const KindIcon = favoriteKindIcons[kind] ?? favoriteKindIcons.other;
-  const title = item.title || item.url;
+  const translatedTitle = ai?.translatedTitle?.trim();
+  const translatedSummary = ai?.translatedSummary?.trim();
+  const title = translatedTitle || item.title || item.url;
+  const summary = translatedSummary || item.summary;
 
   const metaRow = (
     <div className="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
@@ -119,7 +131,10 @@ function FavoriteMixedCard({
   );
 
   const titleNode = (
-    <div className="line-clamp-2 text-[15px] font-semibold leading-snug text-foreground">
+    <div
+      className="line-clamp-2 text-[15px] font-semibold leading-snug text-foreground"
+      title={translatedTitle ? item.title : undefined}
+    >
       {title}
     </div>
   );
@@ -220,12 +235,12 @@ function FavoriteMixedCard({
     case "social":
       body = (
         <div className="mt-2 space-y-1">
-          {item.summary && (
+          {summary && (
             <p className="line-clamp-4 whitespace-pre-line break-words text-[13px] leading-relaxed text-foreground/90">
-              {item.summary}
+              {summary}
             </p>
           )}
-          {item.summary !== title && (
+          {summary !== title && (
             <div className="line-clamp-2 text-[15px] font-semibold leading-snug text-foreground">
               {title}
             </div>
@@ -243,9 +258,9 @@ function FavoriteMixedCard({
         <div className="mt-2 flex gap-3">
           <div className="min-w-0 flex-1 space-y-1">
             {titleNode}
-            {item.summary && (
+            {summary && (
               <p className="line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">
-                {item.summary}
+                {summary}
               </p>
             )}
             {item.author && (
@@ -274,9 +289,9 @@ function FavoriteMixedCard({
       body = (
         <div className="mt-2 space-y-1">
           {titleNode}
-          {item.summary && (
+          {summary && (
             <p className="line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">
-              {item.summary}
+              {summary}
             </p>
           )}
           {item.author && (
@@ -306,6 +321,7 @@ function FavoriteMixedCard({
       )}
     >
       {metaRow}
+      <FavoriteStatsRow stats={item.stats} className="mt-1" />
       {body}
     </button>
   );

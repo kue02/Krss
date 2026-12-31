@@ -1,12 +1,18 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { FavoriteItem, FavoriteKind } from "@/types/favorites";
 import { FavoriteMixedStream } from "./FavoriteMixedStream";
+
+const aiState = vi.hoisted(() => ({ data: undefined as unknown }));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string) => key,
   }),
+}));
+
+vi.mock("@/hooks/useFavorites", () => ({
+  useFavoriteItemAI: () => aiState.data,
 }));
 
 function makeItem(id: string, kind: FavoriteKind, extra?: Partial<FavoriteItem>): FavoriteItem {
@@ -72,5 +78,41 @@ describe("FavoriteMixedStream · 混合布局", () => {
     const cards = screen.getAllByTestId("favorite-mixed-card");
     expect(cards[0]!.getAttribute("data-selected")).toBeNull();
     expect(cards[1]!.getAttribute("data-selected")).toBe("true");
+  });
+});
+
+describe("FavoriteMixedStream · 列表自动翻译", () => {
+  beforeEach(() => {
+    aiState.data = undefined;
+  });
+
+  it("autoTranslate 开启且缓存有译文时，卡片显示译文标题与摘要", () => {
+    aiState.data = { translatedTitle: "译文标题", translatedSummary: "译文摘要" };
+    const items = [makeItem("1", "article", { summary: "原文摘要" })];
+    render(
+      <FavoriteMixedStream
+        items={items}
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        autoTranslate
+      />,
+    );
+    expect(screen.getByText("译文标题")).toBeTruthy();
+    expect(screen.getByText("译文摘要")).toBeTruthy();
+    expect(screen.queryByText("原文摘要")).toBeNull();
+  });
+
+  it("无译文缓存时静默回退原文标题与摘要", () => {
+    const items = [makeItem("1", "article", { summary: "原文摘要" })];
+    render(
+      <FavoriteMixedStream
+        items={items}
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        autoTranslate
+      />,
+    );
+    expect(screen.getByText("title-1")).toBeTruthy();
+    expect(screen.getByText("原文摘要")).toBeTruthy();
   });
 });
