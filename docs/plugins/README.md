@@ -205,13 +205,13 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 
 ## SDK 怎么引用
 
-SDK 随 Krss 仓 `sdk/` 以 Go 子目录 module 发布，tag 形如 `sdk/vX.Y.Z`（SemVer 2.0.0，三段）。第三方插件不看宿主源码，`go get` 即可（最新已发布 tag 是 `sdk/v0.1.6`，`git tag --list 'sdk/v*'` 可查；`sdk/` 工作副本当前的 `SDKVersion` 是 `0.1.7`，官方插件已按 0.1.7 构建）：
+SDK 随 Krss 仓 `sdk/` 以 Go 子目录 module 发布，tag 形如 `sdk/vX.Y.Z`（SemVer 2.0.0，三段）。第三方插件不看宿主源码，`go get` 即可（最新已发布 tag 是 `sdk/v0.1.7`，`git tag --list 'sdk/v*'` 可查）：
 
 ```bash
-go get github.com/kue02/krss/sdk@v0.1.6
+go get github.com/kue02/krss/sdk@v0.1.7
 ```
 
-`go.mod` 里写 `require github.com/kue02/krss/sdk v0.1.6`，不需要 `replace`。
+`go.mod` 里写 `require github.com/kue02/krss/sdk v0.1.7`，不需要 `replace`。
 
 **本地联调**（改 SDK 想即时生效，或 SDK 还没发对应 tag）：在插件目录旁放一份 `go.work`，把 SDK 指到本机 Krss 仓的 `sdk/` 目录。`go.work` 不进版本库，模板见官方插件仓 `go.work.example`：
 
@@ -221,7 +221,7 @@ go 1.25.5
 use ./plugins/my-plugin
 use ../krss/sdk
 
-replace github.com/kue02/krss/sdk v0.1.6 => ../krss/sdk
+replace github.com/kue02/krss/sdk v0.1.7 => ../krss/sdk
 ```
 
 `use` 与 `replace` 写一条即可解析：`use` 让 `../krss/sdk` 成为工作区模块，`replace` 把版本号指到本机目录。注意 `go.work` 只在 workspace 模式生效（`GOWORK=off` 或不带 workspace 构建读不到它）；Krss 主仓内的示例在 `backend/` 模块下，`backend/go.mod` 已经用 `replace => ../sdk` 接好，直接编译即可。
