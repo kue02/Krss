@@ -10,9 +10,14 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Popover, type ButtonProps } from "@heroui/react";
+import {
+  Button,
+  Popover,
+  ToggleButton,
+  ToggleButtonGroup,
+  type ButtonProps,
+} from "@heroui/react";
 import { ChevronLeft, ChevronRight, ChevronsUpDown } from "lucide-react";
-import { Ripple } from "m3-ripple";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { cn } from "@/lib/utils";
 import {
@@ -82,6 +87,8 @@ interface ContentTypeSwitcherProps {
  * - wrap    = 自动换行多行，全部可见（默认）；
  * - scroll  = 单行横滑，>6 项走固定宽轨道 + 两侧非交互箭头提示；桌面端可按住鼠标左右拖；
  * - squeeze = 挤压（原经典样式）：不滑动、不换行，全部视图挤在同一行等宽排布。
+ * 2026-12-31：经典样式改用 HeroUI ToggleButtonGroup + ToggleButton（variant="ghost"），
+ * 选中态用 token 接回白卡 + shadow-nf；不再手写 button + m3-ripple + transition-all。
  * 面板是当前视图条 + 视图面板；移动端底栏不读这一项，始终横向滑动。
  */
 
@@ -374,11 +381,22 @@ export function ContentTypeSwitcher({
     };
   };
 
+  const classicItems = visibleItems.map((type) => ({
+    type,
+    item: resolveViewItem(type),
+  }));
+  const classicSelectedKeys = classicItems
+    .filter(({ item }) => item.active)
+    .map(({ type }) => type);
+
   return (
     <div className="relative mb-1 mt-2 px-1">
       <div data-testid="view-switcher-builtin">
         {isClassic ? (
           <div className="relative">
+            {/* 捕获阶段处理：HeroUI ToggleButton（React Aria usePress）在
+                pointerdown 的合成事件里会 stopPropagation，冒泡阶段收不到，
+                必须用 Capture 变体，否则轨道拖动横滑会失效。 */}
             <div
               ref={classicScrollerRef}
               data-testid="view-switcher-classic"
@@ -391,14 +409,16 @@ export function ContentTypeSwitcher({
                       ? "rail"
                       : "fit"
               }
-              onPointerDown={
+              onPointerDownCapture={
                 classicScrollable ? handleScrollerPointerDown : undefined
               }
-              onPointerMove={
+              onPointerMoveCapture={
                 classicScrollable ? handleScrollerPointerMove : undefined
               }
-              onPointerUp={classicScrollable ? finishScrollerDrag : undefined}
-              onPointerCancel={
+              onPointerUpCapture={
+                classicScrollable ? finishScrollerDrag : undefined
+              }
+              onPointerCancelCapture={
                 classicScrollable ? finishScrollerDrag : undefined
               }
               onClickCapture={
@@ -418,21 +438,24 @@ export function ContentTypeSwitcher({
                       ),
               )}
             >
-              {visibleItems.map((type) => {
-                const item = resolveViewItem(type);
-                return (
-                  <button
+              <ToggleButtonGroup
+                aria-label={t("content_type.switch_view")}
+                selectionMode="single"
+                selectedKeys={classicSelectedKeys}
+                className="contents"
+              >
+                {classicItems.map(({ type, item }) => (
+                  <ToggleButton
                     key={type}
-                    type="button"
+                    id={type}
+                    variant="ghost"
                     data-testid={item.testId}
                     data-type={type}
                     data-active={item.dataActive}
                     aria-label={`${item.label} ${item.count}`}
-                    aria-pressed={item.active}
-                    title={item.label}
-                    onClick={item.onPick}
+                    onPress={item.onPick}
                     className={cn(
-                      "relative flex flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg outline-none transition-all duration-200 focus-visible:ring-2 focus-visible:ring-ring",
+                      "relative flex flex-col items-center justify-center gap-0.5 rounded-lg p-0 text-muted-foreground outline-none hover:text-foreground focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[selected=true]:bg-card data-[selected=true]:text-foreground data-[selected=true]:shadow-nf",
                       classicWrap
                         ? "h-11 w-11 shrink-0"
                         : classicSqueeze
@@ -440,12 +463,8 @@ export function ContentTypeSwitcher({
                           : classicRail
                             ? "h-full w-11 shrink-0"
                             : "h-full min-w-0 shrink-0 grow",
-                      item.active
-                        ? "bg-card text-foreground shadow-nf"
-                        : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    <Ripple hoverOpacity={0} pressedOpacity={0.05} duration={100} />
                     <item.Icon
                       className={cn(
                         "size-[1.125rem] shrink-0",
@@ -455,9 +474,9 @@ export function ContentTypeSwitcher({
                     <div className="max-w-full truncate text-[0.625rem] font-medium leading-none tabular-nums">
                       {item.count}
                     </div>
-                  </button>
-                );
-              })}
+                  </ToggleButton>
+                ))}
+              </ToggleButtonGroup>
             </div>
             {classicScrollable && classicScroll.left ? (
               <span
