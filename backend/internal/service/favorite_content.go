@@ -67,6 +67,18 @@ func (s *favoriteService) resolveContent(ctx context.Context, favoriteID int64) 
 		return FavoriteContent{}, err
 	}
 	result := FavoriteContent{Kind: item.Kind}
+	// 插件来源：优先走插件正文 / 音频解析能力；插件未实现该能力时回退内置链路。
+	if bridge := pluginExtBridge(); bridge != nil && isPluginFavoriteSource(item.Source) {
+		if content, err := bridge.FavoriteContent(ctx, item.Source, "", item.SourceItemID, item.URL); err == nil {
+			result.Content = content.Content
+			result.AudioURL = content.AudioURL
+			result.DurationSeconds = content.DurationSeconds
+			result.AudioReferer = content.AudioReferer
+			return result, nil
+		} else if !errors.Is(err, ErrPluginCapabilityUnknown) {
+			return FavoriteContent{}, err
+		}
+	}
 	switch item.Kind {
 	case model.FavoriteKindArticle:
 		content, err := s.fetchFavoriteArticle(ctx, item)

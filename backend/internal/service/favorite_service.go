@@ -553,7 +553,7 @@ func (s *favoriteService) Status(ctx context.Context) ([]FavoriteSourceStatus, e
 		})
 	}
 	// 插件来源（favorites.sync / favorites.write）：与内置来源并列追加，未装配 / 无授权时为空。
-	result = append(result, s.pluginExtStatus(ctx, counts)...)
+	result = append(result, s.pluginExtStatus(ctx, counts, accountCounts)...)
 	return result, nil
 }
 
@@ -650,6 +650,10 @@ func (s *favoriteService) failSync(ctx context.Context, source string, cause err
 func (s *favoriteService) SyncAccount(ctx context.Context, source, accountID string) (FavoriteSyncResult, error) {
 	source = strings.TrimSpace(source)
 	accountID = strings.TrimSpace(accountID)
+	// 插件来源：走桥接单账号刷新。
+	if bridge := pluginExtBridge(); bridge != nil && isPluginFavoriteSource(source) {
+		return s.syncPluginAccount(ctx, source, accountID), nil
+	}
 	if _, ok := s.adapters[source]; !ok {
 		return FavoriteSyncResult{}, ErrFavoriteSourceUnknown
 	}

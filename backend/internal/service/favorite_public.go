@@ -20,6 +20,7 @@ import (
 	"github.com/mmcdole/gofeed"
 
 	"github.com/kue02/krss/sdk/model"
+	"github.com/kue02/krss/sdk/plugin"
 )
 
 const favoritePublicAccountsKey = "favorites.public_accounts"
@@ -232,6 +233,44 @@ func (s *favoriteService) ListPublicAccounts(ctx context.Context) ([]FavoritePub
 }
 
 func (s *favoriteService) AddPublicAccount(ctx context.Context, source, input, label string) (FavoritePublicAccount, error) {
+	// 插件公开主页账号：经插件解析输入得到账号规格（favorites.write 门禁在桥接内完成）。
+	if bridge := pluginExtBridge(); bridge != nil && isPluginFavoriteSource(source) {
+		spec, err := bridge.ParsePublicAccount(ctx, source, input, label)
+		if err != nil {
+			return FavoritePublicAccount{}, err
+		}
+		account := FavoritePublicAccount{
+			ID:     spec.ID,
+			Source: spec.Source,
+			Input:  spec.Input,
+			Label:  spec.Label,
+			Name:   spec.Name,
+			Avatar: spec.Avatar,
+			UID:    spec.UID,
+			Routes: spec.Routes,
+		}
+		s.publicMu.Lock()
+		defer s.publicMu.Unlock()
+		accounts, err := s.loadPublicAccounts(ctx)
+		if err != nil {
+			return FavoritePublicAccount{}, err
+		}
+		for i := range accounts {
+			if accounts[i].ID == account.ID {
+				accounts[i].Name = account.Name
+				accounts[i].Avatar = account.Avatar
+				accounts[i].Routes = account.Routes
+				_ = s.savePublicAccounts(ctx, accounts)
+				return accounts[i], nil
+			}
+		}
+		account.CreatedAt = s.now()
+		accounts = append(accounts, account)
+		if err := s.savePublicAccounts(ctx, accounts); err != nil {
+			return FavoritePublicAccount{}, err
+		}
+		return account, nil
+	}
 	account, err := parseFavoritePublicAccount(source, input, label)
 	if err != nil {
 		return FavoritePublicAccount{}, err
@@ -299,6 +338,35 @@ func backfillPublicProfile(existing *FavoritePublicAccount, fresh FavoritePublic
 
 // refreshPublicAccountProfile 刷新某个公开主页账号的昵称/头像并落盘，返回更新后的账号。
 func (s *favoriteService) refreshPublicAccountProfile(ctx context.Context, account FavoritePublicAccount) FavoritePublicAccount {
+	// 插件来源：走插件公开主页 provider 刷新资料。
+	if bridge := pluginExtBridge(); bridge != nil && isPluginFavoriteSource(account.Source) {
+		spec := plugin.FavoritePublicAccountSpec{
+			ID: account.ID, Source: account.Source, Input: account.Input, Label: account.Label,
+			Name: account.Name, Avatar: account.Avatar, UID: account.UID, Routes: account.Routes,
+		}
+		refreshed, err := bridge.RefreshPublicAccount(ctx, account.Source, spec)
+		if err != nil {
+			return account
+		}
+		account.Name = refreshed.Name
+		account.Avatar = refreshed.Avatar
+		account.UID = refreshed.UID
+		account.Routes = refreshed.Routes
+		s.publicMu.Lock()
+		defer s.publicMu.Unlock()
+		accounts, err := s.loadPublicAccounts(ctx)
+		if err != nil {
+			return account
+		}
+		for i := range accounts {
+			if accounts[i].ID == account.ID && accounts[i].Source == account.Source {
+				accounts[i] = account
+				_ = s.savePublicAccounts(ctx, accounts)
+				break
+			}
+		}
+		return account
+	}
 	profile, ok := s.fetchPublicProfile(ctx, account)
 	if !ok {
 		return account
