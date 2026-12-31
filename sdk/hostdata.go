@@ -366,7 +366,7 @@ func (h *Host) HostRecommendPreferences(ctx context.Context) (plugin.HostRecomme
 	return out, nil
 }
 
-// HostRecordImpressions 上报推荐列表曝光（需 entries:write）；返回实际记录的条数。
+// HostRecordImpressions 上报推荐列表曝光（需 entries:write；单次最多 200 条，超出截断）；返回实际记录的条数。
 func (h *Host) HostRecordImpressions(ctx context.Context, entryIDs []string) (int, error) {
 	var out struct {
 		Recorded int `json:"recorded"`

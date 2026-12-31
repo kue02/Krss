@@ -582,6 +582,23 @@ func (h *Host) HostDeleteTheme(ctx, themeID string) error              // 删除
 - 只读（列 / 读）需 `theme:read`；删除需 `theme.write`。内置主题（light / stone / leaf / dark / nord-dark）不可删；删除不存在的条目返回 404。
 - 类型见 SDK `sdk/plugin/theme_host.go`。
 
+## 宿主推荐与 Jev 标签 Host 方法
+
+插件凭自身 token 经 SDK `Host` 读取推荐设置与受控标签库，也能为自绘推荐界面补报曝光/停留信号：
+
+```go
+func (h *Host) HostTags(ctx, includeCandidates bool) ([]plugin.HostTag, error)                 // entries:read
+func (h *Host) HostEntryTags(ctx, entryID string) ([]plugin.HostEntryTag, error)              // entries:read
+func (h *Host) HostRecommendPreferences(ctx) (plugin.HostRecommendPreferences, error)         // entries:read（只读）
+func (h *Host) HostRecordImpressions(ctx, entryIDs []string) (int, error)                     // entries:write，单次最多 200 条
+func (h *Host) HostRecordDwell(ctx, entryID string, dwellMs int64) error                      // entries:write，上限 10 分钟
+```
+
+- HTTP 端点：`GET /api/plugins/:id/host/tags?includeCandidates=true`、`GET /api/plugins/:id/host/entries/:entryId/tags`、`GET /api/plugins/:id/host/recommend-preferences`、`POST /api/plugins/:id/host/entries/impressions`（`{entryIds}`）、`POST /api/plugins/:id/host/entries/:entryId/dwell`（`{dwellMs}`）。
+- 读接口需要 `entries:read`：可读取全局受控标签库（含候选标签、偏好）与只读推荐偏好快照；写接口需要 `entries:write`。
+- 曝光/停留写入与宿主前端埋点共用同一份推荐信号（`entry_signals`），超过 200 条的曝光会截断，dwellMs 非法或超上限返回 400。
+- 类型见 SDK `sdk/plugin/hostdata.go`（`HostTag`、`HostEntryTag`、`HostRecommendPreferences`）。
+
 ## 错误约定
 
 - 联系不上插件（进程没起 / socket 连不上 / 超时 / 报文坏）→ 宿主回 502。
