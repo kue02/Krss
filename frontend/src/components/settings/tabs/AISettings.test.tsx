@@ -245,23 +245,110 @@ describe("AI 子标签结构", () => {
     expect(toggleBack.getAttribute("data-state")).toBe("checked");
   });
 
-  it("往返切换子标签保留未保存的提供商草稿", async () => {
+  it("添加提供商走两步弹窗：先填连接信息，再挑模型并保存", async () => {
     renderSettings();
     await waitFor(() => screen.getByText("ai_settings.providers"));
 
-    // 打开内联新建提供商表单
     fireEvent.click(
       screen.getByRole("button", { name: "ai_settings.add_provider" }),
     );
     await waitFor(() =>
-      expect(screen.getByText("ai_settings.creating_badge")).toBeTruthy(),
+      expect(screen.getByTestId("provider-editor-dialog")).toBeTruthy(),
     );
 
-    await gotoBehavior();
-    await gotoModels();
+    // 第一步：Base URL 未填时不能进入下一步
+    const nextButton = screen.getByRole("button", {
+      name: "ai_settings.provider_modal_next",
+    }) as HTMLButtonElement;
+    expect(nextButton.disabled).toBe(true);
 
-    // 草稿表单仍在，未因子标签切换被卸载重置
-    expect(screen.getByText("ai_settings.creating_badge")).toBeTruthy();
+    fireEvent.change(
+      screen.getByPlaceholderText("https://openrouter.ai/api/v1"),
+      { target: { value: "https://api.example.com/v1" } },
+    );
+    expect(nextButton.disabled).toBe(false);
+    fireEvent.click(nextButton);
+
+    // 第二步：手动补一个模型，成为默认模型后保存并设为当前
+    await waitFor(() =>
+      expect(screen.getByText("ai_settings.models_library")).toBeTruthy(),
+    );
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "ai_settings.add_model" }),
+      { target: { value: "gpt-4o" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "ai_settings.add_model" }),
+    );
+    expect(screen.getByTestId("provider-model-gpt-4o")).toBeTruthy();
+
+    updateAISettings.mockResolvedValueOnce(await getAISettings());
+    fireEvent.click(
+      screen.getByRole("button", { name: "ai_settings.save_and_activate" }),
+    );
+    await waitFor(() => expect(updateAISettings).toHaveBeenCalled());
+    const payload = updateAISettings.mock.calls.at(-1)?.[0] as Record<
+      string,
+      unknown
+    >;
+    const savedProviders = payload.providers as Array<
+      Record<string, unknown>
+    >;
+    expect(savedProviders[0]?.model).toBe("gpt-4o");
+    expect((payload.providers as unknown[]).length).toBe(1);
+    await waitFor(() =>
+      expect(screen.queryByTestId("provider-editor-dialog")).toBeNull(),
+    );
+  });
+
+  it("提供商列表展示名称、协议、模型与当前标记，点编辑打开弹窗", async () => {
+    getAISettings.mockResolvedValueOnce({
+      provider: "openai",
+      apiKey: "sk-test",
+      baseUrl: "https://api.openai.com/v1",
+      model: "gpt-4o-mini",
+      requestOptions: {},
+      summaryLanguage: "zh-CN",
+      translateChannel: "google",
+      translateChannels: ["google"],
+      fallbackToModel: true,
+      useProxy: false,
+      autoTranslate: false,
+      autoSummary: false,
+      qualityRescoreOnFullText: true,
+      rateLimit: 0,
+      activeProviderId: "p1",
+      providers: [
+        {
+          id: "p1",
+          provider: "openai",
+          name: "主力",
+          apiKey: "sk-test",
+          baseUrl: "https://api.openai.com/v1",
+          model: "gpt-4o-mini",
+          models: ["gpt-4o-mini", "gpt-4o"],
+        },
+      ],
+    } as never);
+    renderSettings();
+    await waitFor(() => expect(screen.getByTestId("provider-item-p1")).toBeTruthy());
+    const row = screen.getByTestId("provider-item-p1");
+    expect(within(row).getByText("主力")).toBeTruthy();
+    expect(within(row).getByText("ai_settings.active_badge")).toBeTruthy();
+    expect(within(row).getByText("api.openai.com")).toBeTruthy();
+    expect(within(row).getByText("ai_settings.provider_openai")).toBeTruthy();
+
+    fireEvent.click(within(row).getByRole("button", { name: "actions.edit" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-editor-dialog")).toBeTruthy(),
+    );
+    expect(
+      (
+        screen.getByPlaceholderText(
+          "ai_settings.provider_name_placeholder",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("主力");
   });
 });
 
