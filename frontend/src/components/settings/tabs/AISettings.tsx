@@ -1110,7 +1110,14 @@ export function AISettings() {
     let activeForFlush = activeProviderId;
     if (draft && providerDirty) {
       const savedDraft = await handleSaveDraft();
-      if (!savedDraft) return;
+      if (!savedDraft) {
+        // 草稿此刻不合法（如新提供商没模型 / 请求参数 JSON 填错）保存失败时，
+        // 行为区的改动仍然是合法的，不能因为草稿失败被一起吞掉。
+        if (behaviorDirty) {
+          await persistProviders(realProviders, activeProviderId);
+        }
+        return;
+      }
       providersForFlush = savedDraft.providers;
       activeForFlush = savedDraft.activeId;
     }

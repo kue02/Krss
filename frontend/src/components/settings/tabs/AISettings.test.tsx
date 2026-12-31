@@ -1320,6 +1320,60 @@ describe("AISettings 推荐场景与生效提供商提示", () => {
     expect(screen.queryByText("ai_settings.model_required")).toBeNull();
   });
 
+  it("关闭设置时：草稿不合法保存失败，行为区改动仍单独落库", async () => {
+    const initial = {
+      provider: "openai",
+      apiKey: "",
+      baseUrl: "",
+      model: "gpt-4o-mini",
+      requestOptions: {},
+      summaryLanguage: "zh-CN",
+      translateChannel: "google",
+      translateChannels: ["google"],
+      fallbackToModel: true,
+      useProxy: false,
+      autoTranslate: false,
+      autoSummary: false,
+      qualityRescoreOnFullText: true,
+      rateLimit: 0,
+      providers: [],
+      activeProviderId: "",
+    };
+    getAISettings.mockResolvedValueOnce(initial as never);
+    updateAISettings.mockImplementation(
+      async (p) => ({ ...initial, ...p }) as never,
+    );
+    renderSettings();
+    await waitFor(() => screen.getByText("ai_settings.providers"));
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "ai_settings.add_provider" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-editor-panel")).toBeTruthy(),
+    );
+    // 只填 Base URL、没有模型：草稿已脏但暂时不合法
+    fireEvent.change(
+      screen.getByPlaceholderText("https://openrouter.ai/api/v1"),
+      { target: { value: "https://api.example.com/v1" } },
+    );
+    await gotoBehavior();
+    const toggle = rowWithLabel("ai_settings.auto_translate").querySelector(
+      '[role="switch"]',
+    )!;
+    fireEvent.click(toggle);
+
+    const entry = getDirtySettings().find(
+      (e) => e.label === "settings.dirty_label_ai",
+    );
+    await entry!.save!();
+
+    await waitFor(() => expect(updateAISettings).toHaveBeenCalled());
+    const payload = updateAISettings.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(payload.autoTranslate).toBe(true);
+    expect(payload.providers).toEqual([]);
+  });
+
   it("关闭设置时：行内编辑草稿与行为改动同时落库，不互相覆盖", async () => {
     const initial = {
       provider: "openai",
