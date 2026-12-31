@@ -779,14 +779,14 @@ function SourceCard({
             <Skeleton className="h-8 w-full rounded-lg" />
           ) : (
             accounts.map((account) => {
-              const hasCookie = Boolean(account.cookie.trim());
+              const hasCookie = Boolean(account.cookie?.trim());
               const displayName =
                 account.name?.trim() ||
                 account.label?.trim() ||
                 (hasCookie
                   ? t("favorites.cookie_account_unnamed", {
                       source: status.name,
-                      tail: cookieTail(account.cookie),
+                      tail: cookieTail(account.cookie ?? ""),
                     })
                   : t("favorites.credential_saved_label", {
                       label: credentialLabel,

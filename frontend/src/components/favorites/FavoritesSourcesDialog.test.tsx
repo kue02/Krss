@@ -714,7 +714,7 @@ describe("通用凭证输入（credentialInputs：Token / API Key）", () => {
   it("token PAT 声明渲染单行密码输入，界面无 Cookie 字样，保存按 fields 提交", async () => {
     mockState.statusSources = [tokenStatus];
     mockState.accounts = [
-      { id: "tok_1", name: "kue", cookie: "", primary: true },
+      { id: "tok_1", name: "kue", primary: true },
     ];
 
     render(<FavoritesSourcesDialog open onOpenChange={() => {}} />);
@@ -745,7 +745,8 @@ describe("通用凭证输入（credentialInputs：Token / API Key）", () => {
   it("token 已保存账号（cookie 为空）不显示空尾与复制按钮，显示已保存文案，可删除", async () => {
     mockState.statusSources = [tokenStatus];
     mockState.accounts = [
-      { id: "tok_1", cookie: "", primary: true },
+      // 后端对无 cookie 的字段型账号会省略 cookie 字段，不能假设它一定是字符串
+      { id: "tok_1", primary: true },
     ];
 
     render(<FavoritesSourcesDialog open onOpenChange={() => {}} />);
@@ -767,7 +768,7 @@ describe("通用凭证输入（credentialInputs：Token / API Key）", () => {
   it("退出登录仍清空该站点凭证账号", async () => {
     mockState.statusSources = [tokenStatus];
     mockState.accounts = [
-      { id: "tok_1", name: "kue", cookie: "", primary: true },
+      { id: "tok_1", name: "kue", primary: true },
     ];
 
     render(<FavoritesSourcesDialog open onOpenChange={() => {}} />);

@@ -200,7 +200,8 @@ export interface SiteCookieAccount {
   name?: string;
   /** 平台头像地址 */
   avatar?: string;
-  cookie: string;
+  /** Cookie 账号才有；PAT 等字段型凭证账号后端省略该字段。 */
+  cookie?: string;
   primary: boolean;
   source?: string;
 }
