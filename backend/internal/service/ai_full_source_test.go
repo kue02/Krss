@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kue02/krss/sdk/model"
 	"github.com/kue02/krss/sdk/plugin"
@@ -113,7 +114,7 @@ func TestAIService_Summarize_UsesFullContentFromDBWhenRequestIsTruncatedPrefix(t
 	entryRepo := repositorymock.NewMockEntryRepository(ctrl)
 	entryRepo.EXPECT().GetByID(gomock.Any(), int64(11)).Return(model.Entry{
 		ID: 11, Title: &title, Content: &full,
-	}, nil).AnyTimes()
+	}, nil).Times(1)
 
 	var mu sync.Mutex
 	var bodies []string
@@ -152,7 +153,7 @@ func TestAIService_TranslateBlocks_UsesFullContentFromDBWhenRequestIsTruncatedPr
 	entryRepo := repositorymock.NewMockEntryRepository(ctrl)
 	entryRepo.EXPECT().GetByID(gomock.Any(), int64(12)).Return(model.Entry{
 		ID: 12, Title: &title, Content: &full,
-	}, nil).AnyTimes()
+	}, nil).Times(1)
 
 	var mu sync.Mutex
 	var payloads []string
@@ -309,4 +310,235 @@ func TestAIService_ResolveFullContent_ReadabilitySourceSelection(t *testing.T) {
 		require.NoError(t, err)
 		require.Contains(t, inv.captured(), "CONTENT_TAIL_MARKER", "readable_content 为空时应回退 entry.content 全文")
 	})
+}
+
+// capturingTranslationRepo 在 translationRepoStub 上补一个 Save 捕获：
+// 用来断言后台翻译落缓存的到底是全文译文还是截断译文。
+type capturingTranslationRepo struct {
+	*translationRepoStub
+	mu      sync.Mutex
+	saved   string
+	savedCh chan string
+}
+
+func (r *capturingTranslationRepo) Save(_ context.Context, _ int64, _ bool, _ string, content string) error {
+	r.mu.Lock()
+	r.saved = content
+	r.mu.Unlock()
+	select {
+	case r.savedCh <- content:
+	default:
+	}
+	return nil
+}
+
+// P3-3(a)：WarmTranslation 传截断正文 → 后台翻译落缓存的必须是全文译文。
+func TestAIService_WarmTranslation_TruncatedRequestSavesFullTranslation(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	full, truncated := newLongSQLContent(t)
+	title := "测试标题"
+	entryRepo := repositorymock.NewMockEntryRepository(ctrl)
+	entryRepo.EXPECT().GetByID(gomock.Any(), int64(18)).Return(model.Entry{
+		ID: 18, Title: &title, Content: &full,
+	}, nil).Times(1)
+
+	var mu sync.Mutex
+	var payloads []string
+	restore := service.SetFreeTranslateTextFuncForTest(func(_ context.Context, _ *http.Client, _ []string, text, _ string) (string, string, error) {
+		mu.Lock()
+		payloads = append(payloads, text)
+		mu.Unlock()
+		if strings.Contains(text, "UNIQUE_TAIL_MARKER") {
+			return "TAIL_BLOCK_TRANSLATED", "google", nil
+		}
+		return "普通译文", "google", nil
+	})
+	t.Cleanup(restore)
+
+	settings := newSettingsRepoStub()
+	settings.data["ai.scene_translate"] = "free"
+	settings.data["ai.translate_channels"] = `["google"]`
+	settings.data["ai.summary_language"] = "zh-CN"
+	transRepo := &capturingTranslationRepo{
+		translationRepoStub: &translationRepoStub{},
+		savedCh:             make(chan string, 4),
+	}
+	svc := service.NewAIServiceWithFeedContext(
+		&summaryRepoStub{}, transRepo, &listTranslationRepoStub{},
+		settings, ai.NewRateLimiter(100), entryRepo, nil,
+	)
+
+	alreadyCached, err := svc.WarmTranslation(context.Background(), 18, truncated, title, false)
+	require.NoError(t, err)
+	require.False(t, alreadyCached, "没有缓存时应起后台翻译任务")
+
+	select {
+	case saved := <-transRepo.savedCh:
+		require.Contains(t, saved, "TAIL_BLOCK_TRANSLATED", "后台翻译落缓存的必须是全文译文")
+	case <-time.After(8 * time.Second):
+		require.FailNow(t, "后台翻译落缓存超时")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Contains(t, strings.Join(payloads, "\n"), "UNIQUE_TAIL_MARKER", "翻译通道实际收到的是回库取的全文")
+}
+
+// P3-3(b)：流式 Summarize 对非前缀请求内容（自动翻译产出的译文 HTML）原样保留。
+func TestAIService_Summarize_KeepsNonPrefixTranslatedContent(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	original := "<p>Original English article body with ORIGINAL_TAIL_MARKER that must not be sent.</p>"
+	translated := "<p>这是一段已经由自动翻译生成的中文译文 HTML，不是英文原文的前缀。</p>"
+	title := "标题"
+	entryRepo := repositorymock.NewMockEntryRepository(ctrl)
+	entryRepo.EXPECT().GetByID(gomock.Any(), int64(19)).Return(model.Entry{
+		ID: 19, Title: &title, Content: &original,
+	}, nil).Times(1)
+
+	var mu sync.Mutex
+	var bodies []string
+	server := captureStreamServer(t, func(body string) {
+		mu.Lock()
+		bodies = append(bodies, body)
+		mu.Unlock()
+	})
+	svc := service.NewAIServiceWithFeedContext(
+		&summaryRepoStub{}, &translationRepoStub{}, &listTranslationRepoStub{},
+		newCompatibleSettings(server), ai.NewRateLimiter(100), entryRepo, nil,
+	)
+
+	textCh, errCh, err := svc.Summarize(context.Background(), 19, translated, title, false)
+	require.NoError(t, err)
+	for range textCh {
+	}
+	for e := range errCh {
+		require.NoError(t, e)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotEmpty(t, bodies)
+	require.Contains(t, bodies[0], "这是一段已经由自动翻译生成的中文译文", "非前缀译文必须原样送模型")
+	require.NotContains(t, bodies[0], "ORIGINAL_TAIL_MARKER", "不能把译文替换回英文原文")
+}
+
+// P3-3(c)：reqContent == dbSrc（手动全文）、DB 源为空、DB 源短于 reqContent。
+func TestAIService_ResolveFullContent_EdgeBranches(t *testing.T) {
+	runLocal := func(t *testing.T, entryID int64, entry model.Entry, reqContent string) string {
+		t.Helper()
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		entryRepo := repositorymock.NewMockEntryRepository(ctrl)
+		entryRepo.EXPECT().GetByID(gomock.Any(), entryID).Return(entry, nil).Times(1)
+
+		inv := &summaryCaptureInvoker{selected: true}
+		service.SetProviderInvoker(inv)
+		t.Cleanup(func() { service.SetProviderInvoker(nil) })
+
+		svc := service.NewAIServiceWithFeedContext(
+			&summaryRepoStub{}, &translationRepoStub{}, &listTranslationRepoStub{},
+			newSettingsRepoStub(), ai.NewRateLimiter(100), entryRepo, nil,
+		)
+		_, err := svc.SummarizeLocal(context.Background(), entryID, reqContent, "标题", false)
+		require.NoError(t, err)
+		return inv.captured()
+	}
+
+	t.Run("manual full content equals db source", func(t *testing.T) {
+		full := "<p>手动摘要传入的完整正文内容</p>"
+		got := runLocal(t, 20, model.Entry{ID: 20, Content: &full}, full)
+		require.Equal(t, full, got)
+	})
+
+	t.Run("db source empty falls back to request content", func(t *testing.T) {
+		got := runLocal(t, 21, model.Entry{ID: 21}, "<p>请求传入的正文</p>")
+		require.Equal(t, "<p>请求传入的正文</p>", got)
+	})
+
+	t.Run("db source shorter than request content keeps request content", func(t *testing.T) {
+		short := "<p>短源</p>"
+		reqContent := "<p>短源</p><p>请求内容更长，不是 DB 源的前缀</p>"
+		got := runLocal(t, 22, model.Entry{ID: 22, Content: &short}, reqContent)
+		require.Equal(t, reqContent, got)
+	})
+}
+
+// P3-3(d)：中文多字节正文按 rune 截断 2000 字符边界，尾部标记仍要送达模型。
+func TestAIService_ResolveFullContent_ChineseMultibyteTruncationBoundary(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	body := "<p>" + strings.Repeat("这是一段中文正文用来验证按字符截断的边界情况。", 120) + "</p>" +
+		"<p>CHINESE_TAIL_MARKER 截断之后才会出现的尾部正文。</p>"
+	runes := []rune(body)
+	require.Greater(t, len(runes), 2000)
+	truncated := string(runes[:2000])
+	// 确认这次截断确实跨过多字节边界（字节长度远大于 2000）
+	require.Greater(t, len(truncated), 2000)
+	require.NotContains(t, truncated, "CHINESE_TAIL_MARKER")
+
+	entryRepo := repositorymock.NewMockEntryRepository(ctrl)
+	entryRepo.EXPECT().GetByID(gomock.Any(), int64(23)).Return(model.Entry{
+		ID: 23, Content: &body,
+	}, nil).Times(1)
+
+	inv := &summaryCaptureInvoker{selected: true}
+	service.SetProviderInvoker(inv)
+	t.Cleanup(func() { service.SetProviderInvoker(nil) })
+
+	svc := service.NewAIServiceWithFeedContext(
+		&summaryRepoStub{}, &translationRepoStub{}, &listTranslationRepoStub{},
+		newSettingsRepoStub(), ai.NewRateLimiter(100), entryRepo, nil,
+	)
+	_, err := svc.SummarizeLocal(context.Background(), 23, truncated, "标题", false)
+	require.NoError(t, err)
+	require.Contains(t, inv.captured(), "CHINESE_TAIL_MARKER", "多字节 2000 字符截断后仍应回库取到全文")
+}
+
+// P3-1：Summarize 一次调用只 GetByID 一次（正文补全 / feedID / 摘要提示词复用同一条目）。
+func TestAIService_Summarize_LoadsEntryOnlyOnce(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	full, truncated := newLongSQLContent(t)
+	title := "测试标题"
+	reminder := "REMINDER_FOCUS_MARKER"
+	entryRepo := repositorymock.NewMockEntryRepository(ctrl)
+	feedRepo := repositorymock.NewMockFeedRepository(ctrl)
+	entryRepo.EXPECT().GetByID(gomock.Any(), int64(24)).Return(model.Entry{
+		ID: 24, FeedID: 7, Title: &title, Content: &full,
+	}, nil).Times(1)
+	feedRepo.EXPECT().GetByID(gomock.Any(), int64(7)).Return(model.Feed{
+		ID: 7, SummaryPromptReminder: &reminder,
+	}, nil).Times(1)
+
+	var mu sync.Mutex
+	var bodies []string
+	server := captureStreamServer(t, func(body string) {
+		mu.Lock()
+		bodies = append(bodies, body)
+		mu.Unlock()
+	})
+	svc := service.NewAIServiceWithFeedContext(
+		&summaryRepoStub{}, &translationRepoStub{}, &listTranslationRepoStub{},
+		newCompatibleSettings(server), ai.NewRateLimiter(100), entryRepo, feedRepo,
+	)
+
+	textCh, errCh, err := svc.Summarize(context.Background(), 24, truncated, title, false)
+	require.NoError(t, err)
+	for range textCh {
+	}
+	for e := range errCh {
+		require.NoError(t, e)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotEmpty(t, bodies)
+	require.Contains(t, bodies[0], "UNIQUE_TAIL_MARKER")
+	require.Contains(t, bodies[0], "REMINDER_FOCUS_MARKER", "摘要提示词应复用同一次回库取到的条目")
 }
