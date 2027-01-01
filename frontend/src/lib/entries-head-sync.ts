@@ -53,6 +53,53 @@ let lastRefreshStamp = 0;
 const syncedStampByQuery = new WeakMap<object, number>();
 /** 激活同步与刷新同步可能同时盯上同一个查询，按 queryHash 拒绝重入 */
 const syncInFlightByHash = new Set<string>();
+/**
+ * 文章列表的整窗重取请求若恰逢 query 正在 fetching（翻页、聚焦重拉等），
+ * 不能当下再 invalidate（默认会取消在途请求），也不能直接记成已同步——否则
+ * 本次刷新会丢。等当前请求落到 idle 后再补一次整窗重取，并合并期间到来的新刷新戳。
+ */
+const pendingArticleReloadByQuery = new WeakMap<
+  object,
+  { stamp: number; summary: HeadSyncSummary }
+>();
+
+function deferArticleReloadUntilIdle(
+  queryClient: QueryClient,
+  query: EntriesQueryRef,
+  stamp: number,
+  summary: HeadSyncSummary,
+): void {
+  const existing = pendingArticleReloadByQuery.get(query);
+  if (existing) {
+    existing.stamp = Math.max(existing.stamp, stamp);
+    existing.summary = summary;
+    return;
+  }
+
+  const pending = { stamp, summary };
+  pendingArticleReloadByQuery.set(query, pending);
+  let unsubscribe: () => void = () => undefined;
+
+  const tryRun = () => {
+    if (query.state.fetchStatus === "fetching") return;
+    const current = pendingArticleReloadByQuery.get(query);
+    if (!current) return;
+    pendingArticleReloadByQuery.delete(query);
+    unsubscribe();
+    if (isSyncedAt(query, current.stamp)) return;
+    current.summary.reloads += 1;
+    void queryClient.invalidateQueries({ queryKey: query.queryKey });
+    markSynced(query, current.stamp);
+  };
+
+  unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+    if (event.query !== query) return;
+    tryRun();
+  });
+  if (query.state.fetchStatus !== "fetching") {
+    queueMicrotask(tryRun);
+  }
+}
 
 function isInfiniteEntriesData(
   value: unknown,
@@ -128,13 +175,19 @@ async function syncOneQuery(
    * 改成「仅当缓存早于本次刷新时整窗重取一次」，不再按旧 staleTime 每次都重拉。
    */
   if (isArticleQuery(queryClient, params, contentTypeHint)) {
-    // 刷新期间每个源完成都会来一次 head sync；整窗重取若已在进行，不再重复
-    // invalidate（默认 cancelRefetch 会取消上一轮请求，导致长刷新时一直重启）。
-    if (query.state.dataUpdatedAt < stamp && query.state.fetchStatus !== "fetching") {
-      summary.reloads += 1;
-      void queryClient.invalidateQueries({ queryKey: query.queryKey });
+    if (query.state.dataUpdatedAt < stamp) {
+      if (query.state.fetchStatus === "fetching") {
+        // 当前在途请求可能是下一页、聚焦重拉，或上一轮整窗重取：都不取消，
+        // 等它结束再整窗重取一次；此时不 markSynced，保证本次刷新不会丢。
+        deferArticleReloadUntilIdle(queryClient, query, stamp, summary);
+      } else {
+        summary.reloads += 1;
+        void queryClient.invalidateQueries({ queryKey: query.queryKey });
+        markSynced(query, stamp);
+      }
+    } else {
+      markSynced(query, stamp);
     }
-    markSynced(query, stamp);
     return true;
   }
 

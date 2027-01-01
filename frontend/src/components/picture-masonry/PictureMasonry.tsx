@@ -323,8 +323,9 @@ export function PictureMasonry({
   useEffect(() => {
     void syncEntriesHeadOnActivate(queryClient, contentType);
   }, [entriesListKey, contentType]);
+  // 等瀑布流列数测量完成再发首屏查询，避免首次请求用默认列数估算后多发/少发。
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
-    useEntriesInfinite(entriesListParams, true, {
+    useEntriesInfinite(entriesListParams, isReady, {
       firstPageSize: entriesFirstPageSize(contentType, {
         pictureColumns: currentColumn,
       }),
@@ -613,6 +614,17 @@ export function PictureMasonry({
 
     let internalScroller: HTMLElement | null = null;
     let observer: MutationObserver | null = null;
+    let initialCheckFrame: number | null = null;
+
+    // 桌面端容器不会像移动端文档滚动那样在挂载时自动触发 scroll；首屏小页
+    // 若没撑满视口（不可滚动，也就没有滚动事件），需要主动检查一次续页。
+    const scheduleInitialCheck = () => {
+      if (initialCheckFrame !== null) return;
+      initialCheckFrame = requestAnimationFrame(() => {
+        initialCheckFrame = null;
+        handleScroll();
+      });
+    };
 
     const setupScrollListener = () => {
       const nextScroller = findScrollableElement(wrapper);
@@ -625,6 +637,7 @@ export function PictureMasonry({
       scrollElementRef.current = nextScroller;
       setInternalScroller(nextScroller);
       nextScroller.addEventListener("scroll", handleScroll, { passive: true });
+      scheduleInitialCheck();
       return true;
     };
 
@@ -636,10 +649,15 @@ export function PictureMasonry({
         }
       });
       observer.observe(wrapper, { childList: true, subtree: true });
+    } else {
+      scheduleInitialCheck();
     }
 
     return () => {
       observer?.disconnect();
+      if (initialCheckFrame !== null) {
+        cancelAnimationFrame(initialCheckFrame);
+      }
       internalScroller?.removeEventListener("scroll", handleScroll);
       scrollElementRef.current = null;
       setInternalScroller((current) =>

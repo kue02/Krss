@@ -409,7 +409,7 @@ describe("文章列表边界 —— 订阅范围 queryKey 不带 contentType", (
 });
 
 describe("文章列表刷新进行中不重复触发整窗重取", () => {
-  it("文章 query 正在 fetching 时，新的刷新戳不再 invalidate 取消上一轮请求", async () => {
+  it("文章 query 正在 fetching 时不打断在途请求，待其结束再补一次整窗重取", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -436,14 +436,71 @@ describe("文章列表刷新进行中不重复触发整窗重取", () => {
     const refetchPromise = observer.refetch();
     expect(observer.getCurrentResult().fetchStatus).toBe("fetching");
     const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const stamp = Date.now() + 1;
 
-    const summary = await syncEntriesHeads(client, Date.now() + 1);
+    const summary = await syncEntriesHeads(client, stamp);
 
     expect(summary).toEqual({ queries: 0, added: 0, reloads: 0 });
     expect(invalidateSpy).not.toHaveBeenCalled();
 
     resolveFetch(makeResponse(["9"], false));
     await refetchPromise;
+    await vi.waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: articleKey });
+    expect(summary.reloads).toBe(1);
+
+    const again = await syncEntriesHeads(client, stamp);
+    expect(again).toEqual({ queries: 0, added: 0, reloads: 0 });
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
+  it("翻页请求在刷新戳之后才返回，也不会吞掉本次刷新的整窗重取", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const articleParams: EntryListParams = { contentType: "article", limit: 50 };
+    const articleKey = ["entries", articleParams] as const;
+    client.setQueryData(
+      articleKey,
+      {
+        pages: [makeResponse(["1", "2"])],
+        pageParams: [0],
+      },
+      { updatedAt: Date.now() - 60_000 },
+    );
+    let resolveFetch!: (value: EntryListResponse) => void;
+    const pending = new Promise<EntryListResponse>((resolve) => {
+      resolveFetch = resolve;
+    });
+    const observer = new QueryObserver(client, {
+      queryKey: articleKey,
+      staleTime: Infinity,
+      queryFn: () => pending,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    const refetchPromise = observer.refetch();
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const stamp = Date.now();
+
+    const summary = await syncEntriesHeads(client, stamp);
+    expect(summary).toEqual({ queries: 0, added: 0, reloads: 0 });
+    expect(invalidateSpy).not.toHaveBeenCalled();
+
+    // 下一页请求在刷新戳之后才返回，dataUpdatedAt 会变成 >= stamp；
+    // 但它不是整窗重取，仍须补一次没有 cancelRefetch 的整窗刷新。
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    resolveFetch(makeResponse(["1", "2", "3"], false));
+    await refetchPromise;
+    expect(
+      client.getQueryState(articleKey)?.dataUpdatedAt,
+    ).toBeGreaterThanOrEqual(stamp);
+    await vi.waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: articleKey });
     unsubscribe();
   });
 });
