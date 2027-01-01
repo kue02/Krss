@@ -1,4 +1,8 @@
 import type { EntryListParams, ListViewType } from "@/types/api";
+import {
+  normalizeVideoColumns,
+  normalizeVideoLayout,
+} from "@/lib/video-grid-layout";
 
 /** 列表组件主查询（useEntriesInfinite）统一的参数形状：不含分页 offset。 */
 export type EntriesListParams = Omit<EntryListParams, "offset">;
@@ -20,8 +24,12 @@ export const ENTRIES_LIST_STALE_MS = 5 * 60 * 1000;
 export interface EntriesFirstPageOptions {
   /** 文章视图当前排布档（list / inoreader / rows）；决定首屏行高估算 */
   articleLayout?: string | null;
-  /** 测试可传：视口高度（默认 window.innerHeight） */
+  /** 视频视图布局形态（grid / list）与列数设置；决定首屏能铺几行 */
+  videoLayout?: string | null;
+  videoColumns?: unknown;
+  /** 测试可传：视口宽高（默认 window.innerWidth / window.innerHeight） */
   viewportHeight?: number;
+  viewportWidth?: number;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -33,6 +41,30 @@ function viewportHeightOf(options: EntriesFirstPageOptions): number {
     options.viewportHeight ??
     (typeof window !== "undefined" ? window.innerHeight : 900);
   return Number.isFinite(raw) && raw > 0 ? raw : 900;
+}
+
+function viewportWidthOf(options: EntriesFirstPageOptions): number {
+  const raw =
+    options.viewportWidth ??
+    (typeof window !== "undefined" ? window.innerWidth : 1440);
+  return Number.isFinite(raw) && raw > 0 ? raw : 1440;
+}
+
+/** 与 VideoGrid 的 auto 响应式断点（sm 2 / lg 3 / xl 4）同口径 */
+function videoAutoColumns(width: number): number {
+  if (width >= 1280) return 4;
+  if (width >= 1024) return 3;
+  if (width >= 640) return 2;
+  return 1;
+}
+
+/** 与图片瀑布流 useMasonryColumn 的容器宽度断点同口径 */
+function pictureColumns(width: number): number {
+  if (width >= 1280) return 6;
+  if (width >= 1024) return 5;
+  if (width >= 768) return 4;
+  if (width >= 512) return 3;
+  return 2;
 }
 
 /**
@@ -57,7 +89,9 @@ export function entriesFirstPageSize(
         options.articleLayout === "rows" ||
         options.articleLayout === "inoreader";
       const rowHeight = dense ? 42 : 148;
-      return clamp(Math.ceil(height / rowHeight) + 2, 8, 32);
+      // 紧凑行排布在 4K 等高视口下可能需要 50 条才铺满；上限放到整页 50，
+      // 避免首屏没铺满立刻又拉下一页 50 条。
+      return clamp(Math.ceil(height / rowHeight) + 2, 8, dense ? 50 : 32);
     }
     case "social":
       // 社交卡片高矮悬殊（平均约 400~700px），按偏矮估，保证首屏能填满
@@ -68,12 +102,24 @@ export function entriesFirstPageSize(
     case "allview":
       // 混排卡片：以常规 148px 卡片估
       return clamp(Math.ceil(height / 148) + 2, 8, 16);
-    case "picture":
-      // 三列网格：一屏约 4~5 行
-      return clamp(Math.ceil(height / 260) * 3, 12, 24);
-    case "video":
-      // 多列缩略图墙（默认 3~4 列）
-      return clamp(Math.ceil(height / 230) * 3, 9, 24);
+    case "picture": {
+      // 列数随宽度变化（2~6 列），按行高 260px 估一屏行数
+      const columns = pictureColumns(viewportWidthOf(options));
+      return clamp(Math.max(2, Math.ceil(height / 260)) * columns, 6, 48);
+    }
+    case "video": {
+      if (normalizeVideoLayout(options.videoLayout) === "list") {
+        return clamp(Math.ceil(height / 104) + 2, 8, 30);
+      }
+      const normalizedColumns = normalizeVideoColumns(
+        options.videoColumns ?? "auto",
+      );
+      const columns =
+        normalizedColumns === "auto"
+          ? videoAutoColumns(viewportWidthOf(options))
+          : normalizedColumns;
+      return clamp(Math.max(2, Math.ceil(height / 230)) * columns, 6, 48);
+    }
     case "podcast":
       return clamp(Math.ceil(height / 104) + 2, 8, 16);
     default:

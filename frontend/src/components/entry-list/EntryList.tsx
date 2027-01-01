@@ -747,15 +747,17 @@ function EntryListInner({
    * 2026-11-30：切回一个「刷新时不在前台」的列表时补一次头部同步。
    *
    * 刷新完成时 `requestEntriesHeadSync` 只并 active 查询；用户在文件夹里看时，
-   * 社媒根视图的缓存没有新条目。若这份缓存还在 staleTime（30s）内，切回来
+   * 社媒根视图的缓存没有新条目。若这份缓存还在条目列表 staleTime（5 分钟）内，切回来
    * `refetchOnMount` 不重拉，就会一直显示旧列表（用户报「点进文件夹有、点根视图没有」）。
    * 这里按「列表身份」补一次激活同步；去重交给 `entries-head-sync` 里
    * 「同一 stamp 已同步过」的 WeakMap，失败的下次切回来还能重试。
    */
   const activationSyncKey = `${scrollKey}\u0000${effectiveUnreadOnly ? "unread" : "all"}\u0000${filterValue}\u0000${activeViewId ?? ""}\u0000${mutedOnly ? "muted" : ""}`;
   useEffect(() => {
-    if (!isActive || contentType === "article") return;
-    void syncEntriesHeadOnActivate(queryClient);
+    if (!isActive) return;
+    // 文章列表也会走激活同步：entries-head-sync 对文章不做头部并入，只在缓存早于
+    // 本次刷新时整窗重取一次（见 syncOneQuery 的 article 分支）。
+    void syncEntriesHeadOnActivate(queryClient, contentType);
   }, [activationSyncKey, contentType, isActive]);
 
   const maybeFetchNextPage = useCallback(() => {
@@ -1845,7 +1847,7 @@ function EntryListInner({
     hasNextPage: Boolean(hasNextPage),
     // 5a：保存筛选视图（activeViewId）切换不改变 selection/contentType/scrollKey，
     // 之前 resetKey 不含它 ⇒ 切视图不触发 flush，滚动标掉的已读条目留在旧视图缓存里
-    // （叠加 QueryClient staleTime 30s 不重拉，切回来还在）。把 activeViewId 并入 resetKey，
+    // （叠加条目列表 staleTime 5 分钟不重拉，切回来还在）。把 activeViewId 并入 resetKey，
     // 切视图即 flush：把本段记的待摘 id 从 unreadOnly 缓存里摘掉，回来就看不到了。
     resetKey: `${scrollKey}\u0000${effectiveUnreadOnly}\u0000${scrollReadEnabled}\u0000${recommendFollowReadDecision ? "follow" : ""}\u0000${activeViewId ?? ""}`,
     // 已读判定按当前视图本身解析（推荐视图有自己的 readDecisionByView.recommended，

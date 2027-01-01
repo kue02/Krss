@@ -809,6 +809,8 @@ describe("ContentTypeSwitcher · 悬停/聚焦预载首屏", () => {
       .getAllByRole("radio")
       .find((el) => el.getAttribute("data-type") === "video")!;
     fireEvent.pointerOver(video);
+    fireEvent.pointerOver(video);
+    expect(onPrefetchView).toHaveBeenCalledTimes(1);
     expect(onPrefetchView).toHaveBeenCalledWith("video");
 
     onPrefetchView.mockClear();

@@ -38,7 +38,7 @@ describe("entriesFirstPageSize —— 首屏小页按视图行高换算", () => 
       ["notification", 14],
       ["recommended", 9],
       ["allview", 9],
-      ["picture", 12],
+      ["picture", 20],
       ["video", 12],
       ["podcast", 11],
     ] as const;
@@ -63,6 +63,45 @@ describe("entriesFirstPageSize —— 首屏小页按视图行高换算", () => 
         viewportHeight: 4000,
       }),
     ).toBeLessThanOrEqual(32);
+    // 4K 紧凑行需要接近整页才铺得满，上限放到 50 而不是卡在 32 立刻又拉下一页
+    expect(
+      entriesFirstPageSize("article", {
+        articleLayout: "rows",
+        viewportHeight: 4000,
+      }),
+    ).toBe(50);
+  });
+
+  it("视频首屏条数跟随列数与布局设置：6 列 / 列表形态 / 宽屏 auto", () => {
+    expect(
+      entriesFirstPageSize("video", {
+        viewportHeight: 900,
+        videoLayout: "grid",
+        videoColumns: 6,
+      }),
+    ).toBe(24);
+    expect(
+      entriesFirstPageSize("video", {
+        viewportHeight: 900,
+        videoLayout: "list",
+      }),
+    ).toBe(11);
+    expect(
+      entriesFirstPageSize("video", {
+        viewportHeight: 900,
+        viewportWidth: 1440,
+        videoColumns: "auto",
+      }),
+    ).toBe(16);
+  });
+
+  it("图片瀑布流首屏条数跟随视口宽度列数", () => {
+    expect(
+      entriesFirstPageSize("picture", {
+        viewportHeight: 900,
+        viewportWidth: 1440,
+      }),
+    ).toBe(24);
   });
 
   it("未知视图回退到默认估算", () => {

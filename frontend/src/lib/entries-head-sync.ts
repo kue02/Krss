@@ -73,6 +73,26 @@ function isSyncedAt(query: EntriesQueryRef, stamp: number): boolean {
 }
 
 /**
+ * 判断查询参数是否对应文章列表。
+ * 订阅（feed）范围的文章视图 queryKey 只带 feedId、不带 contentType（见 selectionToParams），
+ * 运行时从 feeds 缓存反查该订阅的类型；调用方能直接提供当前 contentType 时优先用调用方口径。
+ */
+function isArticleQuery(
+  queryClient: QueryClient,
+  params: EntryListParams,
+  contentTypeHint?: string,
+): boolean {
+  if (contentTypeHint !== undefined) return contentTypeHint === "article";
+  if (params.contentType === "article") return true;
+  if (params.contentType !== undefined) return false;
+  if (!params.feedId) return false;
+  const feeds = queryClient.getQueryData<Array<{ id: string; type?: string }>>([
+    "feeds",
+  ]);
+  return feeds?.find((feed) => feed.id === params.feedId)?.type === "article";
+}
+
+/**
  * 同步单个查询：从 offset 0 往上翻，直到撞见已知 id，把新条目并到第一页前面。
  * 返回 true 表示这个查询已经处理到「本次刷新」为止（可以记戳）。
  */
@@ -81,6 +101,7 @@ async function syncOneQuery(
   query: EntriesQueryRef,
   summary: HeadSyncSummary,
   stamp: number,
+  contentTypeHint?: string,
 ): Promise<boolean> {
   const data = query.state.data;
   if (!isInfiniteEntriesData(data) || data.pages.length === 0) return false;
@@ -104,9 +125,16 @@ async function syncOneQuery(
    * 文章列表是虚拟列表（行按 index 绝对定位、实测行高缓存在 index 上），
    * 头部插进来的行会让所有行的下标整体后移，实测缓存与下标全部错位，
    * 连「读着的那一行」都可能被卸载 —— 这类列表无法靠并入保住位置，
-   * 保持原来的整窗重取（位置保不住，但至少不会把新旧行混着排）。
+   * 改成「仅当缓存早于本次刷新时整窗重取一次」，不再按旧 staleTime 每次都重拉。
    */
-  if (params.contentType === "article") return false;
+  if (isArticleQuery(queryClient, params, contentTypeHint)) {
+    if (query.state.dataUpdatedAt < stamp) {
+      summary.reloads += 1;
+      void queryClient.invalidateQueries({ queryKey: query.queryKey });
+    }
+    markSynced(query, stamp);
+    return true;
+  }
 
   const pageSize = params.limit ?? DEFAULT_PAGE_SIZE;
   const listParams: EntryListParams = { ...params, limit: pageSize };
@@ -189,9 +217,22 @@ export async function syncEntriesHeads(
   for (const query of queries) {
     if (isSyncedAt(query, stamp)) continue;
     if (syncInFlightByHash.has(query.queryHash)) continue;
+    const params = query.queryKey[1] as EntryListParams | undefined;
+    const contentTypeHint =
+      params && typeof params === "object"
+        ? isArticleQuery(queryClient, params)
+          ? "article"
+          : undefined
+        : undefined;
     syncInFlightByHash.add(query.queryHash);
     try {
-      await syncOneQuery(queryClient, query, summary, stamp);
+      await syncOneQuery(
+        queryClient,
+        query,
+        summary,
+        stamp,
+        contentTypeHint,
+      );
     } finally {
       syncInFlightByHash.delete(query.queryHash);
     }
@@ -211,6 +252,7 @@ export async function syncEntriesHeads(
  */
 export async function syncEntriesHeadOnActivate(
   queryClient: QueryClient,
+  contentType?: string,
 ): Promise<HeadSyncSummary> {
   const summary: HeadSyncSummary = { queries: 0, added: 0, reloads: 0 };
   const stamp = lastRefreshStamp;
@@ -232,19 +274,13 @@ export async function syncEntriesHeadOnActivate(
     if (syncInFlightByHash.has(query.queryHash)) continue;
     syncInFlightByHash.add(query.queryHash);
     try {
-      const params = query.queryKey[1] as EntryListParams;
-      /**
-       * 文章列表是虚拟列表（行按 index 绝对定位、实测行高缓存在 index 上），
-       * 无法做头部并入，保持整窗重取；但只在这个列表的缓存确实早于本次刷新时
-       * 重取一次，不再因为切视图时缓存超过 staleTime 就每次重拉所有已加载页。
-       */
-      if (params.contentType === "article") {
-        summary.reloads += 1;
-        markSynced(query, stamp);
-        void queryClient.invalidateQueries({ queryKey: query.queryKey });
-        continue;
-      }
-      await syncOneQuery(queryClient, query, summary, stamp);
+      await syncOneQuery(
+        queryClient,
+        query,
+        summary,
+        stamp,
+        contentType,
+      );
     } catch {
       // 激活补齐是「锦上添花」，失败就保持现状（视图自己的 refetch 仍会跑）
     } finally {

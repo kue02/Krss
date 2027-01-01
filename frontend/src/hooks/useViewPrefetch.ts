@@ -63,17 +63,15 @@ export function useViewPrefetch({
 } {
   const queryClient = useQueryClient();
   const articleLayout = useUISettingKey("articleLayout");
+  const videoLayout = useUISettingKey("videoLayout");
+  const videoColumns = useUISettingKey("videoColumns");
+  const rememberedUnreadOnly = Boolean(useUISettingKey("unreadOnly"));
   const mutedOnly = useFilterViewStore((state) => state.mutedOnly);
   const activeViewId = useFilterViewStore((state) => state.viewId);
-  const canPrefetch =
-    !isStarredSelection(selection) &&
-    !mutedOnly &&
-    !activeViewId &&
-    selection.type !== "favorites";
+  const viewScopeKey = useFilterViewStore((state) => state.scopeKey);
 
   const prefetchView = useCallback(
     async (type: ListViewType) => {
-      if (!canPrefetch || type === contentType) return;
       // 图片视图列表接口不截断正文（hasThumbnail），首屏可能数 MB，不预载
       if (type === "picture") return;
       if (
@@ -82,39 +80,100 @@ export function useViewPrefetch({
       ) {
         return;
       }
-      const params = buildEntryListViewParams(selection, type, unreadOnly);
+      // 点顶部视图切换器统一走 selectAll：目标是「全局全部」列表，不是当前订阅 / 文件夹 /
+      // 星标态；离开收藏这类无未读筛选的视图时会回到记住的未读档位。
+      const targetSelection: SelectionType = { type: "all" };
+      const targetUnreadOnly =
+        selection.type === "favorites" ? rememberedUnreadOnly : unreadOnly;
+      const currentIsCleanAll =
+        selection.type === "all" &&
+        !isStarredSelection(selection) &&
+        !mutedOnly &&
+        !activeViewId;
+      if (
+        currentIsCleanAll &&
+        type === contentType &&
+        targetUnreadOnly === unreadOnly
+      ) {
+        return;
+      }
+      // 当前处于「已静音回看」或同一作用域的保存筛选视图时，点同一个内容类型不会清掉筛选，
+      // 目标列表仍带 mutedOnly / viewId，和全局预载口径对不上，宁可跳过。
+      const keepsMutedOnly =
+        mutedOnly &&
+        selection.type === "all" &&
+        !isStarredSelection(selection) &&
+        type === contentType &&
+        targetUnreadOnly === unreadOnly;
+      const keepsActiveView =
+        Boolean(activeViewId) && viewScopeKey === `all:${type}`;
+      if (keepsMutedOnly || keepsActiveView) return;
+      const params = buildEntryListViewParams(
+        targetSelection,
+        type,
+        targetUnreadOnly,
+      );
       await prefetchEntriesFirstPage(queryClient, params, {
-        firstPageSize: entriesFirstPageSize(type, { articleLayout }),
+        firstPageSize: entriesFirstPageSize(type, {
+          articleLayout,
+          videoLayout,
+          videoColumns,
+        }),
       });
     },
-    [canPrefetch, contentType, selection, unreadOnly, queryClient, articleLayout],
+    [
+      activeViewId,
+      articleLayout,
+      contentType,
+      mutedOnly,
+      queryClient,
+      rememberedUnreadOnly,
+      selection,
+      unreadOnly,
+      viewScopeKey,
+      videoColumns,
+      videoLayout,
+    ],
   );
 
+  const currentIsCleanAll =
+    selection.type === "all" &&
+    !isStarredSelection(selection) &&
+    !mutedOnly &&
+    !activeViewId;
   const idleTargets = useMemo(() => {
-    if (!canPrefetch) return [];
     return visibleViewTypes.filter(
       (type): type is ListViewType =>
         type !== "favorites" &&
         type !== "picture" &&
         type !== "recommended" &&
-        type !== contentType,
+        !(currentIsCleanAll && type === contentType),
     );
-  }, [canPrefetch, visibleViewTypes, contentType]);
+  }, [currentIsCleanAll, visibleViewTypes, contentType]);
 
   useEffect(() => {
     if (idleTargets.length === 0) return;
     if (typeof window === "undefined") return;
-    if (
-      typeof document !== "undefined" &&
-      document.visibilityState === "hidden"
-    ) {
-      return;
-    }
 
     let cancelled = false;
     let timer: number | null = null;
     let idleHandle: number | null = null;
     let index = 0;
+    let prefetchInFlight = false;
+
+    const clearScheduled = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      if (
+        idleHandle !== null &&
+        typeof window.cancelIdleCallback === "function"
+      ) {
+        window.cancelIdleCallback(idleHandle);
+        idleHandle = null;
+      }
+    };
 
     const canRun = () =>
       !cancelled &&
@@ -122,17 +181,20 @@ export function useViewPrefetch({
         document.visibilityState !== "hidden");
 
     const scheduleNext = (delayMs: number) => {
-      if (cancelled) return;
+      if (cancelled || prefetchInFlight || !canRun()) return;
+      if (index >= idleTargets.length) return;
       const arm = () => {
         timer = null;
-        if (!canRun()) return;
+        if (!canRun() || prefetchInFlight) return;
         const run = () => {
           idleHandle = null;
-          if (!canRun()) return;
+          if (!canRun() || prefetchInFlight) return;
           const target = idleTargets[index];
           if (!target) return;
           index += 1;
+          prefetchInFlight = true;
           void prefetchView(target).finally(() => {
+            prefetchInFlight = false;
             if (!canRun() || index >= idleTargets.length) return;
             scheduleNext(IDLE_PREFETCH_GAP_MS);
           });
@@ -150,17 +212,34 @@ export function useViewPrefetch({
       }
     };
 
-    scheduleNext(IDLE_PREFETCH_INITIAL_DELAY_MS);
+    const onVisibilityChange = () => {
+      if (cancelled) return;
+      if (document.visibilityState === "hidden") {
+        clearScheduled();
+        return;
+      }
+      if (
+        !prefetchInFlight &&
+        timer === null &&
+        idleHandle === null &&
+        index < idleTargets.length
+      ) {
+        scheduleNext(IDLE_PREFETCH_GAP_MS);
+      }
+    };
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    if (canRun()) scheduleNext(IDLE_PREFETCH_INITIAL_DELAY_MS);
+    // 后台标签页打开时先不排程；visibilitychange 回到可见后会接上剩余目标
 
     return () => {
       cancelled = true;
-      if (timer !== null) window.clearTimeout(timer);
-      if (
-        idleHandle !== null &&
-        typeof window.cancelIdleCallback === "function"
-      ) {
-        window.cancelIdleCallback(idleHandle);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
       }
+      clearScheduled();
     };
   }, [idleTargets, prefetchView]);
 

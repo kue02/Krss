@@ -346,12 +346,19 @@ export function ContentTypeSwitcher({
    * 用捕获阶段的 pointerover / focus（不依赖 HeroUI ToggleButton 是否透传事件），
    * 从 `data-type` 找回视图类型；同一视图重复触发由预载函数里的缓存检查挡掉。
    */
+  const lastPrefetchTypeRef = useRef<ListViewType | null>(null);
   const handlePrefetchFromEvent = useCallback(
-    (event: { target: EventTarget | null }) => {
+    (event: { target: EventTarget | null; type: string }) => {
       if (!onPrefetchView) return;
       const target = event.target as Element | null;
       const type = target?.closest?.("[data-type]")?.getAttribute("data-type");
-      if (type && isListViewType(type)) onPrefetchView(type);
+      if (!type || !isListViewType(type)) return;
+      // 指针在同一项的图标/文字间移动会反复触发 pointerover；同一项只触发一次预载
+      if (event.type === "pointerover") {
+        if (lastPrefetchTypeRef.current === type) return;
+        lastPrefetchTypeRef.current = type;
+      }
+      onPrefetchView(type);
     },
     [onPrefetchView],
   );

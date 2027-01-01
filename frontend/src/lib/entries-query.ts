@@ -63,7 +63,12 @@ export async function prefetchEntriesFirstPage(
 ): Promise<void> {
   const key = entriesInfiniteQueryKey(params);
   const state = queryClient.getQueryState(key);
-  if (state && (state.data !== undefined || state.fetchStatus === "fetching")) {
+  if (
+    state &&
+    (state.data !== undefined ||
+      state.fetchStatus === "fetching" ||
+      state.status === "error")
+  ) {
     return;
   }
   try {

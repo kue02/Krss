@@ -331,9 +331,6 @@ export function useEntriesInfinite(
       const pageCount = Array.isArray(data?.pages) ? data.pages.length : 0;
       return pageCount <= 1;
     },
-    // 窗口重新聚焦 / 网络重连不顺手重拉已加载窗口（刷新状态轮询与头部同步会处理新条目）
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
   });
 }
 

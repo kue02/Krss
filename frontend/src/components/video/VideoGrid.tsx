@@ -127,6 +127,11 @@ export function VideoGrid({
   const { onRefresh, isRefreshing, refreshTotal, refreshCompleted } =
     useViewRefresh(selection, contentType);
   const { data: unreadCounts } = useUnreadCounts();
+  // 视频布局（issue #11）：每行几列（自动/2–6），可在「外观 → 按视图设置 → 视频」里调
+  const videoColumns = useUISettingKey("videoColumns");
+  // 布局形态：grid = 多列缩略图墙；list = 横向列表（每行一个），由「外观 → 按视图设置 → 视频」切换
+  const videoLayout = normalizeVideoLayout(useUISettingKey("videoLayout"));
+  const isListLayout = videoLayout === "list";
   const entriesListParams = {
     ...params,
     unreadOnly: starred ? false : unreadOnly,
@@ -137,11 +142,14 @@ export function VideoGrid({
   );
   // 切回缓存的列表时（staleTime 内不会自动重拉）补一次刷新后的头部同步
   useEffect(() => {
-    void syncEntriesHeadOnActivate(queryClient);
-  }, [entriesListKey]);
+    void syncEntriesHeadOnActivate(queryClient, contentType);
+  }, [entriesListKey, contentType]);
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
     useEntriesInfinite(entriesListParams, true, {
-      firstPageSize: entriesFirstPageSize(contentType),
+      firstPageSize: entriesFirstPageSize(contentType, {
+        videoLayout,
+        videoColumns,
+      }),
     });
   useRegisterMobileEntryList(entriesListParams);
   // 星标态未读数：按当前星标列表口径取（全局全部星标不带范围），不能拿订阅未读之和。
@@ -165,11 +173,6 @@ export function VideoGrid({
   const starredBadgeCount = starredBadgeCountData?.count ?? 0;
   const { mutate: markManyAsRead } = useMarkManyAsRead();
 
-  // 视频布局（issue #11）：每行几列（自动/2–6），可在「外观 → 按视图设置 → 视频」里调
-  const videoColumns = useUISettingKey("videoColumns");
-  // 布局形态：grid = 多列缩略图墙；list = 横向列表（每行一个），由「外观 → 按视图设置 → 视频」切换
-  const videoLayout = normalizeVideoLayout(useUISettingKey("videoLayout"));
-  const isListLayout = videoLayout === "list";
   const handleToggleVideoLayout = useCallback(() => {
     setUISetting("videoLayout", isListLayout ? "grid" : "list");
   }, [isListLayout]);

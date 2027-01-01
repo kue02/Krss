@@ -135,8 +135,8 @@ export function PodcastList({
   );
   // 切回缓存的列表时（staleTime 内不会自动重拉）补一次刷新后的头部同步
   useEffect(() => {
-    void syncEntriesHeadOnActivate(queryClient);
-  }, [entriesListKey]);
+    void syncEntriesHeadOnActivate(queryClient, contentType);
+  }, [entriesListKey, contentType]);
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
     useEntriesInfinite(entriesListParams, true, {
       firstPageSize: entriesFirstPageSize(contentType),

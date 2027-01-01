@@ -127,4 +127,18 @@ describe("prefetchEntriesFirstPage", () => {
 
     expect(mockedListEntries).not.toHaveBeenCalled();
   });
+
+  it("预载失败后进入 error 状态的查询不会因反复悬停重试", async () => {
+    mockedListEntries.mockRejectedValue(new Error("boom"));
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const params: EntriesListParams = { contentType: "social", unreadOnly: true };
+
+    await prefetchEntriesFirstPage(client, params, { firstPageSize: 2 });
+    expect(mockedListEntries).toHaveBeenCalledTimes(1);
+
+    await prefetchEntriesFirstPage(client, params, { firstPageSize: 2 });
+    expect(mockedListEntries).toHaveBeenCalledTimes(1);
+  });
 });
