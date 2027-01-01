@@ -1076,7 +1076,9 @@ func (s *aiService) startEntryBrief(ctx context.Context, entryID int64, language
 		runCtx, cancel := context.WithTimeout(bg, entryBriefTimeout)
 		defer cancel()
 
-		briefSource := briefRaw
+		// 本地规则兜底与模型路径使用同一份纯文本输入（已去 HTML、截断到上限），
+		// 避免把整篇原始 HTML 交给本地规则导致长文噪声与开销失控。
+		briefSource := briefPlain
 		// 摘要场景「只用免费」：一句话摘要也先走免费翻译再交给本地规则。
 		if mode == "free" {
 			newTitle, newPlain, changed := s.translateSummaryFreeFields(runCtx, entryID, entry.FeedID, briefTitle, briefPlain, language)
