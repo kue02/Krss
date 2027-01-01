@@ -1013,6 +1013,28 @@ describe("PictureMasonry scroll mark read", () => {
     expect(mockFetchNextPage).toHaveBeenCalledTimes(1);
   });
 
+  it("桌面端内部滚动容器可滚动时首屏小页不主动续页", async () => {
+    mockEntries(entries, true);
+    mockFetchNextPage.mockClear();
+    render(<PictureMasonry {...defaultProps} />);
+    const scroller = screen.getByTestId("picture-masonry-scroll");
+    Object.defineProperty(scroller, "clientHeight", {
+      configurable: true,
+      value: 600,
+    });
+    Object.defineProperty(scroller, "scrollHeight", {
+      configurable: true,
+      value: 1000,
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(20);
+      await Promise.resolve();
+    });
+
+    expect(mockFetchNextPage).not.toHaveBeenCalled();
+  });
+
   it("瀑布流列数测量完成前不启用首屏查询", () => {
     mockEntries(entries, false);
     vi.mocked(useEntriesInfinite).mockClear();
