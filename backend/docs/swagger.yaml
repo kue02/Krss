@@ -1745,6 +1745,13 @@ definitions:
       enabled:
         type: boolean
     type: object
+  internal_handler.pluginInteropAuditResponse:
+    properties:
+      entries:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.InteropAuditEntry'
+        type: array
+    type: object
   internal_handler.pluginInvokeInteropRequest:
     properties:
       chain:
@@ -2876,6 +2883,27 @@ definitions:
         type: string
       total:
         type: integer
+    type: object
+  krss_backend_internal_service.InteropAuditEntry:
+    properties:
+      caller:
+        type: string
+      depth:
+        type: integer
+      elapsedMs:
+        type: integer
+      key:
+        type: string
+      outcome:
+        type: string
+      payloadBytes:
+        type: integer
+      reason:
+        type: string
+      target:
+        type: string
+      time:
+        type: string
     type: object
   krss_backend_internal_service.LocalFont:
     properties:
@@ -7291,6 +7319,43 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 读取单条主题详情（插件 token 域，theme:read）
+      tags:
+      - plugins
+  /api/plugins/{id}/interop/audit:
+    get:
+      description: |-
+        内存里最近 200 条（新的在前）；outcome = ok | rejected | error。路径 :id 默认按调用方过滤，
+        caller 查询参数可覆盖路径 id，target 查询参数按目标插件收窄。只回结构化元数据，不含载荷内容。
+      parameters:
+      - description: 插件 id（默认按调用方过滤）
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 按调用方插件 id 过滤（覆盖路径 id）
+        in: query
+        name: caller
+        type: string
+      - description: 按目标插件 id 过滤
+        in: query
+        name: target
+        type: string
+      - description: 最多几条（默认 50）
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.pluginInteropAuditResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 某插件最近的互调审计记录
       tags:
       - plugins
   /api/plugins/{id}/net:
