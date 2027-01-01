@@ -104,7 +104,7 @@ func TestPluginHostDataHandler_ListEndpoints(t *testing.T) {
 }
 
 func TestPluginHostDataHandler_EntriesQueryParsing(t *testing.T) {
-	fake := &fakeHostDataAPI{entries: []plugin.HostEntry{{ID: "9", FeedID: "1", Title: "E"}}}
+	fake := &fakeHostDataAPI{entries: []plugin.HostEntry{{ID: "9", FeedID: "1", Title: "E", Read: true, Starred: true}}}
 	e := newHostDataHTTP(fake)
 
 	rec := httptest.NewRecorder()
@@ -115,7 +115,7 @@ func TestPluginHostDataHandler_EntriesQueryParsing(t *testing.T) {
 	require.Equal(t, []string{"1", "2", "3"}, fake.gotQuery.FeedIDs)
 	require.Equal(t, 25, fake.gotQuery.Limit)
 	require.Equal(t, "", fake.gotQuery.View)
-	require.JSONEq(t, `{"entries":[{"id":"9","feedId":"1","title":"E","read":false,"starred":false}],"total":0}`, rec.Body.String())
+	require.JSONEq(t, `{"entries":[{"id":"9","feedId":"1","title":"E","read":true,"starred":true}],"total":0}`, rec.Body.String())
 
 	fake.gotQuery = plugin.HostEntriesQuery{}
 	rec = httptest.NewRecorder()

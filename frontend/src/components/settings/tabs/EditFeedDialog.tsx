@@ -51,6 +51,7 @@ import { AreaEntry } from "@/plugins/AreaHost";
 import { fitsAreaSelection } from "@/plugins/area-selection";
 import { matchesPanel, normalizeMatch } from "@/plugins/panelSpec";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
+import { createPluginNavigate } from "@/plugins/plugin-navigate";
 import { PluginDeclarativePanel } from "@/plugins/DeclarativePanel";
 import { PluginIcon } from "@/plugins/icons";
 import { resolvePluginIcon } from "@/plugins/plugin-icon-resolve";
@@ -264,6 +265,8 @@ export function EditFeedDialog({
     () => buildFeedBadgeCatalog(Object.values(pluginMetas), t),
     [pluginMetas, t],
   );
+  // 订阅编辑弹窗内嵌面板没有列表上下文：只接 settings 分支，entryId / viewId 静默忽略。
+  const navigate = useMemo(() => createPluginNavigate({}), []);
   const areaFeedEditContributions = useAreaContributions("feed.edit");
   const surfaceFeedEditContributions = useContributions("feed.edit");
   // 标题栏轻量保存反馈：保存中… / 短暂 已保存；失败走顶部错误条
@@ -2403,6 +2406,7 @@ export function EditFeedDialog({
                                 type: feed?.type,
                               }}
                               locale={i18n.language}
+                              onNavigate={navigate}
                               className="h-full w-full"
                             />
                           </div>

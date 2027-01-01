@@ -106,6 +106,7 @@ import { PluginConsentDialog } from "@/plugins/PluginConsentDialog";
 import { refreshPluginAreas, usePluginAreas } from "@/plugins/useAreas";
 import { invalidateEntryCardDecorations } from "@/plugins/entry-card-decorations";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
+import { createPluginNavigate } from "@/plugins/plugin-navigate";
 import { isSafeHref, pluginLang, resolveText } from "@/plugins/areas";
 import {
   PLUGIN_CONTRIBUTIONS_QUERY_KEY,
@@ -1112,6 +1113,8 @@ function PluginSettingsPages({
   divided?: boolean;
 }) {
   const { t } = useTranslation();
+  // 设置页内嵌面板没有列表上下文：只接 settings 分支，entryId / viewId 静默忽略。
+  const navigate = useMemo(() => createPluginNavigate({}), []);
   const contributions = useContributions("settings.section");
   const pages = useMemo(
     () =>
@@ -1141,6 +1144,7 @@ function PluginSettingsPages({
                 page={item.page}
                 title={item.label || plugin.name}
                 permissions={item.permissions}
+                onNavigate={navigate}
                 className="h-full w-full"
               />
             </div>

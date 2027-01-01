@@ -25,7 +25,7 @@
   var state = {
     locale: "",
     permissions: [],
-    // query 回执不下发已读 / 星标状态，这里只维护本次会话内的乐观态（重载后复位）。
+    // 已读 / 星标态以 query 回执的 read / starred 为初始值，本次会话内的翻转作为乐观覆盖。
     readIds: Object.create(null),
     starredIds: Object.create(null)
   };
@@ -68,6 +68,8 @@
       var metaBits = [];
       if (entry.author) metaBits.push(entry.author);
       if (entry.date) metaBits.push(entry.date);
+      if (state.readIds[entry.id]) metaBits.push("已读");
+      if (state.starredIds[entry.id]) metaBits.push("星标");
       if (metaBits.length) {
         var meta = document.createElement("p");
         meta.className = "entry-row__meta";
@@ -164,6 +166,13 @@
     krss.entries.query({ limit: 30 })
       .then(function (entries) {
         currentEntriesCache = Array.isArray(entries) ? entries : [];
+        // 回执已带 read / starred：先用持久态回填本地态，会话内翻转再覆盖。
+        state.readIds = Object.create(null);
+        state.starredIds = Object.create(null);
+        currentEntriesCache.forEach(function (entry) {
+          state.readIds[entry.id] = entry.read === true;
+          state.starredIds[entry.id] = entry.starred === true;
+        });
         showError("");
         renderEntries(currentEntriesCache);
       })

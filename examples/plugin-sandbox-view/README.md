@@ -57,7 +57,7 @@ plugin-sandbox-view/
 | --- | --- | --- |
 | 拿宿主上下文（locale / 已授权权限 / 当前条目·订阅） | `krss.onInit(init => …)` | — |
 | 主题变化订阅 | `krss.onTheme(theme => …)` | — |
-| 拉一批条目（只回身份与展示字段，不下发正文） | `krss.entries.query({ limit: 30 })` | `entries:read` |
+| 拉一批条目（只回身份与展示字段，含 `read` / `starred`，不下发正文） | `krss.entries.query({ limit: 30 })` | `entries:read` |
 | 标记已读 / 未读 | `krss.entries.setRead(entryId, read)` | `entries:write` |
 | 星标 / 取消星标 | `krss.entries.setStarred(entryId, starred)` | `entries:write` |
 | 打开条目（宿主阅读器） | `krss.navigate({ entryId })` | — |
@@ -87,8 +87,8 @@ zip -r plugin-sandbox-view.zip plugin.json plugin-sandbox-view
 
 ## 已知限制
 
-- `entries.query` 回执**不下发已读 / 星标状态**：页面里的已读 / 星标按钮只维护本次会话
-  内的乐观态，刷新页面后复位；需要持久状态展示时，页面自行在本地 KV（`krss.data`）里记。
+- `entries.query` 回执带 `read` / `starred` 已读 / 星标状态；页面以此为初始态，会话内的
+  翻转只做乐观覆盖，刷新后以宿主回执为准。
 - `navigate({ settings: true })` 打开宿主设置弹窗的插件标签页；暂不支持直接展开某一个
   插件的设置卡片。
 - 正文不在列表回执里：需要正文时另走 `krss.entries.get(id)`，且需要 `entries:full` 权限。
