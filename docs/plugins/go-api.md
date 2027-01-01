@@ -79,6 +79,20 @@ type Invoker interface {
 
 `InvokeResult` 可带 `Message/Level/Refresh`，以及 `Files []ExportFile`（导出文件，需要 `export` 权限）；可选 `ErrorCode`（`errorCode,omitempty`）取标准码 `not_configured` / `auth_expired` / `rate_limited` / `upstream_error`（SDK `plugin.ErrorCode*` / `ErrorCodes` / `ValidErrorCode`），语义与前端恢复引导见 [protocol.md](protocol.md)。
 
+另带可选 `Navigate *NavigateTarget`（`navigate,omitempty`）请求宿主跳转：
+
+```go
+type NavigateTarget struct {
+    ViewID   string `json:"viewId,omitempty"`
+    EntryID  string `json:"entryId,omitempty"`
+    Settings bool   `json:"settings,omitempty"`
+}
+```
+
+- `ViewID` 切到本插件自己注册的视图；宿主做归属校验，越权 / 未知视图丢弃该项；`EntryID` 打开指定条目（不做归属校验，按存在性回落）；`Settings` 为 `true` 时打开宿主设置弹窗的插件标签页。
+- `NormalizeNavigateTarget(t)` 归一化：去空白、截长 200 字符、丢弃空目标；三类都空 ⇒ nil。
+- 声明式动作 / 面板结果不带沙箱 iframe，导航直接走本回执；bridge 沙箱页导航仍是既有 `krss.navigate` 通道（见 [ui.md](ui.md#界面与导航ui--navigate)）。
+
 ## 设置段 SettingsSection
 
 ```go
@@ -398,12 +412,13 @@ type Invoker      interface { Invoke(ctx context.Context, req InvokeRequest) (In
 
 `transport: "cli-json"` 插件由宿主侧适配器包装外部命令，插件 SDK 侧只提供清单类型与归一化函数（`sdk/plugin/cli_json.go`），不常驻进程：
 
-- `CliJSONSpec`：manifest `cli` 段（`Contract` / `Command` / `Args` / `TimeoutMs` / `MaxOutputBytes` / `Provider`）。
+- `CliJSONSpec`：manifest `cli` 段（`Contract` / `Command` / `Interpreter` / `Args` / `TimeoutMs` / `MaxOutputBytes` / `Provider`）。
+- `Contract` 合法取值 `translate` / `favorite` / `sync`，与必须声明的权限词一一对应：`translate` → `translate.text`；`favorite` → `favorites.sync` + `favorites.write`；`sync` → `sync.source`（SDK `plugin.CliJSONContractPermissions` 同源核对）。`Interpreter` 白名单仅限 `python3` / `node` / `nodejs`（不含 shell）；缺省 `Command` 为可执行文件本体，声明解释器后 `Command` 为插件目录内脚本（普通文件、非 symlink）。
 - `CliJSONPlaceholders`：参数占位符名单（`targetLang` / `sourceLang` / `providerId` / `text` / `texts` / `request`）；`CliJSONPlaceholderValues` 为一次调用的取值表；`ResolveCliJSONArgs` 逐个替换占位符（解析后仍是单独 argv 元素）。
 - `CliJSONEnvelope`：stdin 报文 `{Request, Settings}`，不含宿主凭证 / token。
 - `NormalizeCliJSONSpec(spec)`：校验并归一化 `cli` 段（填缺省值、裁空白、拒绝非法形状）；conformance / 上传校验复用。
-- 错误处理：stdout `errorCode` 经 `plugin.ValidErrorCode` 校验后包装为宿主侧结构化错误 `cliJSONError{Code, Message}`（可 `errors.As` 识别；非法 / 空 code 不落 Code，退化为纯文本）；错误文本经兜底脱敏（首行、去控制字符、常见凭证形态替换 `<redacted>`、512 rune 截断）。cli-json 走能力派发 / 翻译通道（`TranslateResponse` 无 `ErrorCode` 字段），**不经过 `InvokeResult.errorCode`**，前端四码引导对该通道不适用。
-- 首批仅 `translate` 契约；favorite / sync 等契约未做。进程边界与出网残留警示见 [security.md](security.md#272-cli-json-子进程边界transport-cli-json)。示例插件：`examples/cli-translate-demo/`。
+- 错误处理：stdout `errorCode` 经 `plugin.ValidErrorCode` 校验后包装为宿主侧结构化错误 `cliJSONError{Code, Message}`（可 `errors.As` 识别；非法 / 空 code 不落 Code，退化为纯文本）；错误文本经兜底脱敏（首行、去控制字符、常见凭证形态替换 `<redacted>`、512 rune 截断）。四码同时挂到 `CapabilityResult.ErrorCode`，但不替代契约自身错误对象；cli-json **不经过 `InvokeResult.errorCode`**，前端四码引导对该通道不适用。
+- 契约回执：`translate` → `TranslateResponse`；`favorite` 仅实现基础 `pull` / `remove`（范围分页 / 正文解析 / 公开账号等可选 op 未实现），失败 `FavoriteError`；`sync` → `SyncResponse`（含 `SyncError`）。进程边界与出网残留警示见 [security.md](security.md#272-cli-json-子进程边界transport-cli-json)。示例插件：`examples/cli-translate-demo/`（翻译）、`examples/cli-sync-demo/`（同步源 `feeds` 快照）。
 
 ## 流水线阶段 PipelineStage
 
@@ -431,7 +446,7 @@ type Invoker      interface { Invoke(ctx context.Context, req InvokeRequest) (In
 | `ProviderKindTheme` | `theme.write`（既有） | `ThemeRequest` / `ThemeResponse` | Provider 通道形态的主题供给；既有插件动作 `hostEffects` 主题落库路径不变 |
 | `ProviderKindNotify` | `notify.send` | `NotifyRequest` / `NotifyResponse` | 过滤规则命中条目后转发给选中通知通道；未选 / 失败只记日志，既有 webhook 与插件动作路径不变 |
 
-请求载荷经 `CapabilityRequest.Payload`（JSON）派发；响应 `Payload` 反序列化对应类型。`QualityResponse.Score` 兼容 0–1 与 0–100 口径。读路径单调用超时 3s，通知 10s，转写 30s；插件 panic / 超时 / 报文坏由宿主隔离记日志，不中断主流程。
+请求载荷经 `CapabilityRequest.Payload`（JSON）派发；响应 `CapabilityResult{Payload, ErrorCode?}` 反序列化对应类型。`CapabilityResult.ErrorCode` 是派发链上的附加引导码，只取四码名单（`plugin.ValidErrorCode`），不替代契约自身的错误对象（如 `TranslateResponse` 无错误码字段，`FavoriteError` / `SyncError` 自带 Code）。`QualityResponse.Score` 兼容 0–1 与 0–100 口径。读路径单调用超时 3s，通知 10s，转写 30s；插件 panic / 超时 / 报文坏由宿主隔离记日志，不中断主流程。
 
 ## 宿主事件订阅
 
@@ -446,7 +461,7 @@ type Invoker      interface { Invoke(ctx context.Context, req InvokeRequest) (In
 | `EventFilterCreated` / `EventFilterUpdated` / `EventFilterDeleted` | 过滤规则新增 / 修改 / 删除 | `EventFilterPayload{Filter}` |
 | `EventRefreshDone` | 一轮刷新结束（带新 / 更新 / 失败摘要） | `EventRefreshDonePayload{Total, New, Updated, Failed, OK}` |
 | `EventFilterMatched` | 过滤规则命中一条条目并记账后 | `EventFilterMatchedPayload{Feed, Entry, FilterID, Actions}` |
-| `entries.bulk_changed` | 批量入库汇总（OPML 导入 / 备份恢复完成后发一次；不逐条发 `entry.created`） | 载荷 `{op, count, source?}`（`op`：`opml_import` / `backup_restore`；`count` 入库条目数；`source?` 可选备注） |
+| `entries.bulk_changed` | 批量入库汇总（OPML 导入 / 备份恢复 / 同步源拉取完成后发一次；同步源拉取不逐条发 `entry.created` / `entry.updated`） | 载荷 `{op, count, source?}`（`op`：`opml_import` / `backup_restore` / `sync_source_pull`；`count` 入库条目数，`sync_source_pull` 为本轮新增 + 更新条目数；`source?` 可选备注，`sync_source_pull` 为 `sync_source`） |
 
 `Event` 结构：`Name`、`PluginID`、`Payload`（JSON）、`OccurredAt`。处理出错由宿主记 warning 跳过，不影响其他插件。新增事件名同时登记在 `plugin.AllEvents`（`ValidEvent` 校验）。
 

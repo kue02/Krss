@@ -129,11 +129,11 @@
 | `filter.created` / `filter.updated` / `filter.deleted` | 过滤规则新增 / 修改 / 删除。 |
 | `refresh.done` | 一轮刷新结束（携带新 / 更新 / 失败摘要）。 |
 | `filter.matched` | 过滤规则命中一条条目并记账后。 |
-| `entries.bulk_changed` | 批量入库汇总事件，载荷 `{op, count, source?}`：`op` 为批量来源（`opml_import` OPML 导入、`backup_restore` 备份恢复），`count` 为本次入库条目数，`source?` 为可选来源备注。完成后发一次汇总，不逐条发 `entry.created`。 |
+| `entries.bulk_changed` | 批量入库汇总事件，载荷 `{op, count, source?}`：`op` 为批量来源（`opml_import` OPML 导入、`backup_restore` 备份恢复、`sync_source_pull` 同步源拉取），`count` 为本次入库条目数（`sync_source_pull` 为本轮新增 + 更新条目数），`source?` 为可选来源备注（`sync_source_pull` 为 `sync_source`）。完成后发一次汇总，不逐条发 `entry.created` / `entry.updated`。 |
 
 「全部已读」这类按范围操作会发 `entry.read`，载荷 `all=true` 且 `entryIds` 为空，范围由 `feedId` / `folderId` 表示（0 = 不限定）；`entryIds` 自动去重。单条星标事件若未查订阅则 `feedId` 可能为 0。宿主不提供单条 `entry.deleted` 事件（没有单条删除入口，删除订阅/文件夹带来的级联删除见 `feed.deleted` / `folder.deleted`）。
 
-**覆盖边界**：事件覆盖用户/服务层 API 触发的变更（含新建订阅首抓失败分支，且 `feed.created` 先于首批 `entry.created`）；`refresh_service.saveEntries()` 与 `feed_service.Add()` 两条既有入库路径仍逐条发 `entry.created`，保持不变。`entries.bulk_changed` 目前只覆盖 **OPML 导入**（`op=opml_import`）与 **备份恢复**（`op=backup_restore`）两条批量路径；**未覆盖 / 未改动**：规则引擎派生动作、MCP、同步源回写等其它批量/派生路径仍不逐条发 `entry.created`，也暂不发汇总事件；文件夹批量改类型只发 `folder.updated`，不逐个子订阅发 `feed.updated`。事件载荷统一脱敏：不含代理用户名/密码、MCP 配置、同步字段、抓取错误详情、webhook 地址、插件动作私有配置与规则 lastError。
+**覆盖边界**：事件覆盖用户/服务层 API 触发的变更（含新建订阅首抓失败分支，且 `feed.created` 先于首批 `entry.created`）；`refresh_service.saveEntries()` 与 `feed_service.Add()` 两条既有入库路径仍逐条发 `entry.created`，保持不变。`entries.bulk_changed` 目前覆盖 **OPML 导入**（`op=opml_import`）、**备份恢复**（`op=backup_restore`）与 **同步源拉取**（`op=sync_source_pull`，`source=sync_source`，`count` 为本轮新增 + 更新条目数；该路径不逐条投递 `entry.created` / `entry.updated`）。**未覆盖 / 未改动**：规则引擎派生动作、MCP、收藏来源等其它路径不产生新条目，仍不逐条发 `entry.created`，也暂不发汇总事件；文件夹批量改类型只发 `folder.updated`，不逐个子订阅发 `feed.updated`。事件载荷统一脱敏：不含代理用户名/密码、MCP 配置、同步字段、抓取错误详情、webhook 地址、插件动作私有配置与规则 lastError。
 
 事件载荷结构与 `EventHandler` 接口见 [go-api.md](go-api.md) 的「宿主事件订阅」。
 
@@ -222,6 +222,7 @@
 - **空 / 缺省 = 不允许代抓**：`POST /api/plugins/<id>/net` 直接返回 `plugin_net_hosts_required`。宿主不再按插件 id 内置任何白名单，插件要代抓就必须自己声明。
 - 每一次重定向都按同一份 `hosts` 重新校验；跳到未声明的主机一律拒绝。
 - 私网 / 回环 / 链路本地 / ULA 地址默认拦截；云元数据地址（`169.254.169.254` / `169.254.170.2` / `fd00:ec2::254`）永远拦截。受控私网目标（自建实例）只能由本机用户在插件页通过 `/api/plugins/:id/net/hosts` 显式新增完整 origin 放行，与 `hosts` 声明是两套允许集；详见 [security.md](security.md) §4 受控私网信任模型。
+- 诊断：声明了 `network` 权限却没有任何 `network.hosts` 记一条 `permission.network_without_hosts`（warning）；cli-json 轨另记 `permission.cli_child_unmanaged`（info：子进程出网不由宿主代抓 / 拦截，`network` + `hosts` 只是声明与授权口径，宿主不拦截子进程自行连接）。
 
 `network.requestHeaders` 声明代抓请求允许附带的附加请求头名（数组，小写，如 `["x-zse-96"]`）：
 
@@ -309,7 +310,7 @@
 
 ## cli-json 运行时
 
-`transport: "cli-json"` 是除常驻 Go 进程外的第二种运行时形态：插件**不起常驻进程**，宿主在每次能力调用时短生命周期拉起一次外部命令，请求 JSON 走 stdin、响应 JSON 从 stdout 取回，映射到既有 SDK 契约。首批只落地 **`translate`（翻译通道）** 契约；favorite / sync 等其它契约未做。
+`transport: "cli-json"` 是除常驻 Go 进程外的第二种运行时形态：插件**不起常驻进程**，宿主在每次能力调用时短生命周期拉起一次外部命令，请求 JSON 走 stdin、响应 JSON 从 stdout 取回，映射到既有 SDK 契约。已落地三个契约：`translate`（翻译通道）、`favorite`（收藏来源）、`sync`（同步源）。
 
 ```json
 {
@@ -328,12 +329,13 @@
 
 | `cli` 字段 | 说明 |
 | --- | --- |
-| `contract` | 契约名，首批仅 `"translate"`；决定 stdin / stdout 的 JSON 形状。 |
-| `command` | 插件目录内的相对可执行脚本路径（如 `./translate.sh`）；解释器由脚本 shebang 提供；拒绝绝对路径、`..` 穿越、符号链接与目录外解释器。 |
+| `contract` | 契约名，合法取值 `translate` / `favorite` / `sync`；决定 stdin / stdout 的 JSON 形状。契约与必须声明的权限词一一对应：`translate` → `translate.text`；`favorite` → `favorites.sync` + `favorites.write`；`sync` → `sync.source`。conformance 与加载校验按 SDK `plugin.CliJSONContractPermissions` 同源核对。 |
+| `command` | 插件目录内的相对脚本 / 可执行文件路径（如 `./translate.sh`）。边界：拒绝绝对路径、`..` 穿越、`~` 开头与反斜杠分隔符；先 `lstat` 拒绝符号链接，再 `EvalSymlinks` 解析真实路径，真实路径必须仍落在插件目录内；必须是普通文件。不经 shell（argv 逐元素传入）。 |
+| `interpreter` | 可选解释器名，白名单仅限 `python3` / `node` / `nodejs`（刻意不含 `bash` / `sh` / `zsh` 等 shell 解释器）。缺省时 `command` 是插件目录内的可执行文件本体（保留可执行位校验，由内核按 shebang 解析）；声明后 `command` 是脚本文件（普通文件、非 symlink，不强求可执行位，执行权限由解释器赋予）。 |
 | `args` | 静态参数数组（≤16 个元素，单元素 ≤4096 字节）；元素可含占位符（见下）。占位符解析后仍是**单独一个 argv 元素**，不会被 shell 拆分。 |
 | `timeoutMs` | 单次调用超时毫秒；范围 100–30000，缺省 8000；超时强杀进程组。 |
 | `maxOutputBytes` | stdout 最大读取字节数；范围 1KiB–10MiB，缺省 256KiB。 |
-| `provider` | 对外暴露的 Provider 描述 `{id, label}`；缺省用 id `default`。 |
+| `provider` | 对外暴露的 Provider 描述 `{id, label}`；缺省用 id `default`。仅 `translate` 契约经 Provider 注册表暴露；`favorite` / `sync` 走对应能力派发。 |
 
 **参数占位符**（`args` 元素内 `{{name}}` 整体替换）：
 
@@ -350,11 +352,16 @@
 
 **stdout 报文**（命令 → 宿主）：
 
-- 成功：`{"texts": ["译文", ...]}`，返回条数必须与请求条数一致。
-- 失败：`{"error": "可读错误"}`，可选带 `errorCode`；`errorCode` 经 `plugin.ValidErrorCode` 校验后包装成结构化错误（宿主侧可 `errors.As` 识别；非法 / 空 code 不落 Code，退化为纯文本）。cli-json 走能力派发 / 翻译通道，`TranslateResponse` 契约无 `ErrorCode` 字段，**不经过 `InvokeResult.errorCode`**，前端四码引导对该通道不适用。
+- 成功：按契约映射既有 SDK 响应体——`translate` 返回 `{"texts": ["译文", ...]}`（返回条数必须与请求条数一致）；`favorite` 的 `pull` 返回 `{items, nextCursor, done, truncated?, warnings?}`，`remove` 返回空对象；`sync` 返回 `SyncResponse`（按 `op` 携带订阅清单 / 条目增量 / push 回执）。
+- 失败：各契约有各自的错误形状——`translate` 为扁平 `{"error": "可读错误", "errorCode"?: "..."}`；`favorite` 为 `{"error": {"code": "login_required|risk_control|rate_limited|not_found|other", "message": "...", "retryAfterSeconds"?: n}}`，兼容扁平 `{"error": "...", "errorCode"?: "..."}`（扁平 `errorCode` 不落 `FavoriteError.Code`，归 `other`）；`sync` 为 `SyncError` 结构化错误。
+- 错误码载体：`CapabilityResult.ErrorCode` 只取四码名单（`not_configured` / `auth_expired` / `rate_limited` / `upstream_error`，SDK `plugin.ValidErrorCode`），是能力派发链上的附加引导码，**不替代**契约自身的错误对象（`TranslateResponse` 无错误码字段，`FavoriteError` / `SyncError` 自带 Code）。现有消费方不读取派发层 `ErrorCode`，前端四码引导（ActionErrorBanner）对 cli-json 通道暂不适用。
 - 非零退出码：stderr 截取前 4KiB 拼成可读错误。错误文本只留首个非空行、去控制字符、对常见凭证形态脱敏、截断 512 rune（兜底非完整扫描，命令不得在 stderr / stdout 回显凭证）；stdout 超出 `maxOutputBytes` 判超限错误。
 
-**安全边界与残留限制**：命令不经 shell（argv 逐个元素传入）；环境变量最小白名单，HOME / TMPDIR / XDG_* 指到插件专属目录；工作目录 = 插件目录。**CLI 自己发起的出网连接宿主拦不住**：需要出网的命令必须声明 `network` 权限与 `network.hosts`，授权门禁与 http 轨一致。解释器白名单（python3 / node 等）与 Windows Job Object 隔离尚未实现。运行态诊断字段 `runtime.cliJson = {contract, command, lastOk, lastError, lastInvokedAt}`（`lastError` 同源脱敏）。conformance 校验 `cli` 段合法形状与所需权限词。示例：`examples/cli-translate-demo/`（`translate.sh` 经 `--texts {{texts}}` 按输入条数逐条返回示例译文；脚本用逗号计数文本条数，含逗号的文本属示例局限）。详细进程边界见 [security.md](security.md#272-cli-json-子进程边界transport-cli-json)。
+**安全边界与残留限制**：命令不经 shell（argv 逐个元素传入）；环境变量最小白名单，HOME / TMPDIR / XDG_* 指到插件专属目录；工作目录 = 插件目录。解释器白名单已落地，仅限 `python3` / `node` / `nodejs`，刻意不收录 bash / sh / zsh 等 shell。**CLI 自己发起的出网连接宿主拦不住**（不经过代抓守卫）：需要出网的命令必须声明 `network` 权限与 `network.hosts`，授权门禁与 http 轨一致；`network` + `hosts` 只是声明与授权口径，宿主不拦截子进程自行建立的连接。诊断 code：`permission.network_without_hosts`（warning：声明了 `network` 但无 `network.hosts`）；`permission.cli_child_unmanaged`（info，仅 cli-json 轨：子进程出网不由宿主代抓 / 拦截，如实提示残留边界，不构成失败）。运行态诊断字段 `runtime.cliJson = {contract, command, lastOk, lastError, lastInvokedAt}`（`lastError` 同源脱敏）。conformance 校验 `cli` 段合法形状与所需权限词。示例：`examples/cli-translate-demo/`（`translate.sh` 经 `--texts {{texts}}` 按输入条数逐条返回示例译文；脚本用逗号计数文本条数，含逗号的文本属示例局限）、`examples/cli-sync-demo/`（`sync.sh` 返回 `feeds` 轻量快照，含成功 / 失败两种报文形状）。详细进程边界见 [security.md](security.md#272-cli-json-子进程边界transport-cli-json)。
+
+**动作结果导航（`navigate`）**：声明式 area / 动作贡献的 `InvokeResult` 可带可选 `navigate` 目标 `{viewId, entryId, settings}`，三类目标由宿主分流：切本插件自己注册的视图 / 打开条目 / 打开宿主设置弹窗的插件标签页。`viewId` 必须是本插件在注册表里声明过的视图（宿主补 owner 前缀并按已注册视图清单校验归属），越权 / 未知视图丢弃该项；`entryId` 不做归属校验，宿主按存在性回落；`settings` 为 `true` 时打开设置弹窗插件标签页；三类都空视同没带导航。协议与前端通道见 [protocol.md](protocol.md) 的「动作」与 [ui.md](ui.md#界面与导航ui--navigate)。
+
+**`entry.list.actions` 挂点**：条目行内动作的统一 area，挂在文章 rows / plain 列表、通知卡、条目卡、推荐壳与移动面板上；密集铺排的图片 / 视频墙与社媒画廊不挂行内动作，插件动作经长按 / 右键菜单进入。挂点清单与变体见 [ui.md](ui.md)。
 
 ## 兼容声明
 

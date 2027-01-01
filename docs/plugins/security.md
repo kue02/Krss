@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | 独立进程组 | `Setpgid=true`（Pgid=0 ⇒ 进程组 ID = 子进程 pid），与宿主及其他插件不同组 | macOS / Linux（Unix） |
 | 停用时杀整棵进程树 | 停用 / 崩溃重启 / 卸载 / 更新收尾时，按整组发 `SIGTERM` → 宽限后 `SIGKILL`；插件自己 fork 的孙进程随组一并退出，不残留逃逸 | macOS / Linux |
-| Windows Job Object | 进程启动后 `AssignProcessToJobObject` 进带 `KILL_ON_JOB_CLOSE` 的 Job；关闭宿主持有的 Job 句柄时，Job 内所有派生进程一并终止 | Windows |
+| Windows Job Object | 进程启动后 `AssignProcessToJobObject` 进带 `KILL_ON_JOB_CLOSE` 的 Job；关闭宿主持有的 Job 句柄时，Job 内所有派生进程一并终止。代码已落地，仅交叉编译验证、本机未实机断言（见 §4 第 4 条） | Windows |
 | 可执行文件可信解析 | entrypoint 一律解析为**插件目录内的绝对路径**再 `exec`；解析后逃逸出插件目录（`..` / 拼接越界）直接拒收；不走宿主 PATH 查找，避免 PATH 劫持 | 全平台 |
 | 最小 fd 继承 | Go `os/exec` 只把 stdin/stdout/stderr + `ExtraFiles` 传给子进程，宿主其余打开的文件描述符不下传给插件 | 全平台 |
 | 进程存活探测 | Unix 用 `kill(pid, 0)`（ESRCH 视为已退出）；Windows 用 `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` | 全平台 |
@@ -146,7 +146,9 @@
 - **目标门**：目标插件必须存在且已启用；目标 key 必须在目标 `provides`（兜底 `/meta` 自报）内；宿主再复用目标能力自己的声明 / 授权门禁，互调不放大任一插件的既有数据面。
 - **链状态防伪造**：链状态随每跳请求体 `chain`（`depth` / `seen`）跨跳传递；宿主 handler 校验 `depth` 0–5、`seen` 每项非空 ≤64 字符且为合法插件 id、去重后 ≤6 条，伪造 / 非法链按 400 拒绝；旧插件不带 `chain` 按单跳处理。
 - **链路上限**：最多 5 跳、成环（含自调用）即拒（409）；单跳 15s 超时；目标不可达 502；错误链原样回传。
-- **残留边界**：互调通道目前**未加审计日志**；互调发生在已授权插件之间，宿主不区分调用方与目标的信任层级。
+- **互调审计（已落地）**：每跳互调记录一条审计，字段 `time` / `caller` / `target` / `key` / `depth` / `outcome`（`ok` / `rejected` / `error`）/ `reason?` / `payloadBytes?` / `elapsedMs`。审计先入内存环缓冲（最近 200 条，重启清空），再打结构化 slog 到 stdout；**不进 DB 表**。
+- **脱敏口径**：审计不落 payload 内容、headers、token、设置值；错误摘要只取按哨兵归类的稳定原因码（`caller_not_found` / `caller_disabled` / `caller_forbidden` / `depth_exceeded` / `cycle` / `target_not_found` / `target_disabled` / `capability_unknown` / `capability_undeclared` / `target_not_granted` / `unreachable` / `timeout` / `canceled` / `target_error`），不读取插件回传的原始错误消息文本，避免夹带请求 / 载荷里的敏感串。
+- **残留边界**：审计目前无对外 HTTP 查询端点（宿主仅 net 审计 `/net/audit` 挂了 GET 路由）；环缓冲重启即失；互调发生在已授权插件之间，宿主不区分调用方与目标的信任层级。
 
 ### 2.6 包签名与本地上传确认
 
@@ -194,13 +196,16 @@
 cli-json 插件不起常驻进程，宿主每次调用短生命周期拉起外部命令（契约见 [manifest.md](manifest.md#cli-json-运行时)）：
 
 - **无 shell 拼接**：命令与参数经 `exec.CommandContext` 逐元素传入 argv，参数数组里的空格 / 引号 / `;` / `|` 一律作为普通字符，不被二次解释；不做 shell 解析。
-- **命令位置**：`command` 限定在插件安装目录内（相对路径）；拒绝绝对路径、`..` 穿越、symlink 与目录外解释器；工作目录 = 插件目录。
+- **命令位置与解释器**：`command` 限定在插件安装目录内（相对路径）；拒绝绝对路径、`..` 穿越、`~` 开头、反斜杠分隔符与目录外路径；先 `lstat` 拒绝符号链接，再 `EvalSymlinks` 解析真实路径，真实路径必须仍落在插件目录内，且必须是普通文件；工作目录 = 插件目录。`interpreter` 白名单仅限 `python3` / `node` / `nodejs`（刻意不收录 bash / sh / zsh 等 shell）；缺省解释器时 `command` 为可执行文件本体（保留可执行位校验），声明解释器后 `command` 为脚本文件（普通文件、非 symlink，不强求可执行位）。
 - **环境变量**：最小白名单（`PATH` / `LANG` / `LC_ALL` / `TZ` / `SSL_CERT_*` / 代理系列），`HOME` / `TMPDIR` / `TMP` / `TEMP` / `XDG_*` 指到插件目录内专属子目录；不透传宿主 token、凭证与敏感 env；持久数据目录经 `KRSS_PLUGIN_DATA_DIR` 注入。
 - **资源与回收**：stdout 上限 `maxOutputBytes`（缺省 256KiB，1KiB–10MiB）；stderr 保留前 4KiB 进错误信息；超时（缺省 8s，100–30000ms）按整棵进程组回收，避免派生孙进程残留。
 - **错误文本脱敏（兜底，非完整扫描）**：stderr / stdout 错误文本只保留首个非空行、去除控制字符，对 `Authorization: Bearer/Basic`、`api_key`、`access_token`、`secret`、`token`、`password` 等常见形态把取值替换为 `<redacted>`，截断 512 rune；诊断 `LastError` 与回传错误同源脱敏。**这是尽力减少外泄面的兜底，不是完整凭证扫描**：命令把敏感信息拼进普通错误短语（如「登录用户 alice 的口令已失效」）不在覆盖范围内；命令不得在 stderr / stdout 回显凭证。
-- **错误码边界**：stdout 报文的 `errorCode` 经 `plugin.ValidErrorCode` 校验后包装成结构化错误 `cliJSONError{Code, Message}`（宿主侧可 `errors.As` 识别；非法 / 空 code 不落 Code，退化为纯文本）。但 cli-json 走能力派发 / 翻译通道（`TranslateResponse` 契约无 `ErrorCode` 字段），**不经过 `InvokeResult.errorCode`**，前端四码引导（ActionErrorBanner）对该通道不适用。
-- **出网残留警示**：CLI 自己发起的出网连接宿主拦不住（不经过代抓守卫）；需要出网的命令必须在 manifest 声明 `network` 权限与 `network.hosts` 并走授权，与 http 轨同一口径。
-- **未做项（如实记录）**：解释器白名单（python3 / node 等）尚未限制；Windows 侧 Job Object 进程树隔离未实现；cli-json 错误码不透传前端引导通道。
+- **错误码边界**：stdout 报文的 `errorCode` 经 `plugin.ValidErrorCode` 校验后包装成结构化错误 `cliJSONError{Code, Message}`（宿主侧可 `errors.As` 识别；非法 / 空 code 不落 Code，退化为纯文本）。四码同时挂到 `CapabilityResult.ErrorCode` 随派发结果返回，作为派发链上的附加引导码，不替代契约自身的错误对象：`TranslateResponse` 无错误码字段，`FavoriteError` / `SyncError` 自带 Code。现有消费方不读取派发层 `ErrorCode`，**不经过 `InvokeResult.errorCode`**，前端四码引导（ActionErrorBanner）对该通道不适用。
+- **出网：声明 + 提示，不拦截**：CLI 自己发起的出网连接宿主拦不住（不经过代抓守卫）；`network` 权限与 `network.hosts` 只是声明与授权口径，宿主无法阻止子进程自行连接。诊断 `permission.cli_child_unmanaged`（info，仅 cli-json 轨）如实提示这一残留边界；声明了 `network` 却无 `network.hosts` 记 `permission.network_without_hosts`（warning）。
+- **残留 / 未做项（如实记录）**：
+  - 前端四码引导对 cli-json 通道仍不适用（错误码不透传到 ActionErrorBanner，见上）。
+  - `favorite` cli-json 契约仅实现基础 `pull` / `remove`；范围分页 / 正文解析 / 公开账号刷新与拉取等可选 op 未实现。
+  - Windows Job Object 代码已落地，但仅经 `GOOS=windows GOARCH=amd64 go build` / vet 交叉编译验证；本机未跑 Windows 单测，未做进程树回收 / 内存上限的实机行为断言（见 §4 第 4 条）。
 
 ### 2.8 插件包成员 registry 拉取
 

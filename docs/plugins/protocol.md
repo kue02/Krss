@@ -39,6 +39,8 @@
 
 `/feed-icon`、`/feed-badges`、`/readability/*`、`/original-site/*`、`/public`、`/api`、`/remote-access` 等扩展点端点是**按能力门控**的：`/meta` 的 `capabilities` 没声明对应项，宿主根本不会发这些 RPC（`remote.go` 先查自报能力 / `CapabilityReporter` 再连 socket），所以没实现这些接口的插件不受影响。`/decorate` 与 `/ui/` 不走这套门控：前者未实现时回空数组，后者由 `ui:custom` 权限和 `UIAssets` 接口共同决定。
 
+`entries.bulk_changed` 汇总事件载荷 `{op, count, source?}`：`op` ∈ `opml_import`（OPML 导入）/ `backup_restore`（备份恢复）/ `sync_source_pull`（同步源拉取，`source=sync_source`，`count` 为本轮新增 + 更新条目数）；同步源拉取路径不逐条投递 `entry.created` / `entry.updated`，仅靠本汇总事件告知订阅者。
+
 SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实现 Go 接口。下面给出协议报文，便于非 Go 实现或调试。
 
 ## GET /meta
@@ -117,7 +119,8 @@ POST /api/plugins/<self>/host/invoke
   - 旧插件不带 `chain`：按零值（单跳）处理，向后兼容。
 - **调用链限制**：链最多 5 跳（第 6 跳 `ErrPluginInteropDepthExceeded`，409）；链路上已出现过的插件再被调判成环（`ErrPluginInteropCycle`，含 A 调 A 自调用，409）；单跳超时 15s；错误链原样保留回传调用方；目标不可达 / 超时 502。
 - **SDK**：外部插件经 `Host.InvokePluginCapability(ctx, targetPluginID, key, payload)` 发起（见 [go-api.md](go-api.md#宿主只读数据--凭证--写操作sdkhost)）；链状态从 ctx 读取并随请求体带上；内置插件不走本通道，直接调宿主 service 层同名方法。
-- **边界**：本通道目前**未加审计日志**；旧插件零改动，不实现 `plugin.invoke` 就与该通道完全无关。
+- **审计**：每跳互调记一条审计，字段 `time` / `caller` / `target` / `key` / `depth` / `outcome`（`ok` / `rejected` / `error`）/ `reason?` / `payloadBytes?` / `elapsedMs`；内存环缓冲最近 200 条（重启清空）+ 结构化 slog 落 stdout，不进 DB 表。审计不落 payload 内容、headers、token、设置值；错误摘要只取稳定原因码（哨兵归类，不读插件原始错误消息文本）。目前审计暂无对外 HTTP 查询端点。
+- **边界**：旧插件零改动，不实现 `plugin.invoke` 就与该通道完全无关。
 
 ## 设置
 
@@ -242,7 +245,7 @@ POST /api
 | GET | `/api/plugins/:id/host/feeds` | `feeds:read` | `{"feeds":[{"id","title","url","siteUrl","folderId","type","sourceType","iconPath?","lastFetchedAt?"}]}` |
 | GET | `/api/plugins/:id/host/folders` | `feeds:read` | `{"folders":[{"id","name","parentId"}]}` |
 | GET | `/api/plugins/:id/host/filters` | `filters:read` | `{"filters":[{"id","name","kind","enabled"}]}`（`kind`: `view` 智能文件夹 / `rule` 规则） |
-| GET | `/api/plugins/:id/host/entries` | `entries:read`（`content` / `fullContent` 需 `entries:full`） | `{"entries":[{"id","feedId","feedTitle","title","url","author","publishedAt","createdAt","updatedAt","summary","content?"}],"total":123}` |
+| GET | `/api/plugins/:id/host/entries` | `entries:read`（`content` / `fullContent` 需 `entries:full`） | `{"entries":[{"id","feedId","feedTitle","title","url","author","read","starred","publishedAt","createdAt","updatedAt","summary","content?"}],"total":123}` |
 | GET | `/api/plugins/:id/host/stats` | `entries:read` | `{"totalUnread":123,"feedUnread":{"<feedId>":1},"folderUnread":{"<folderId>":2},"starred":4}`（文件夹含子孙子树递归计数） |
 | GET | `/api/plugins/:id/host/entry-ids?unread=true|false&starred=true` | `entries:read` | `{"ids":["1","2"]}`，按条目 ID 升序；`unread` 缺省不限已读状态，`starred=true` 仅星标 |
 | GET | `/api/plugins/:id/host/themes` | `theme:read` | `{"themes":[{"id","name","mode","builtin"}]}` |
@@ -274,7 +277,7 @@ POST /api
 - `offset=<n>`：分页偏移，缺省 0。
 - `limit`：默认 50，上限 100；必须是正整数。
 
-响应字段：`summary` 为纯文本（HTML 去标签后截断 300 字符，超出加 `…`）；`content` 仅在已授予 `entries:full` 时下发（优先可读正文，否则原始正文，不截断）；`publishedAt` 为 UTC RFC3339。不返回任何凭证、代理配置、正文以外的订阅私有字段。
+响应字段：`summary` 为纯文本（HTML 去标签后截断 300 字符，超出加 `…`）；`read` / `starred` 为条目已读 / 星标状态；`content` 仅在已授予 `entries:full` 时下发（优先可读正文，否则原始正文，不截断）；`publishedAt` 为 UTC RFC3339。不返回任何凭证、代理配置、正文以外的订阅私有字段。
 
 错误：插件不存在 404；停用 / 未授权对应权限 403；目标文件夹 / 视图不存在 404；参数非法（目标缺失/冲突、未知视图、非法 id、超 100 个订阅、关键词范围受限）400；推荐/数据服务不可用 503。SDK `sdk.Host` 提供 `HostFeeds/HostFolders/HostFilters/HostEntries` 客户端 helper。
 
@@ -370,6 +373,13 @@ PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manif
 
 - `errorCode` 与 `message` 并存：`message` 仍是兜底展示文案，前端按 code 决定是否给直达入口。
 - **兼容**：旧插件不带 `errorCode`，行为完全不变；未知 code 前端忽略、保持原 `message` 展示，不报错。
+
+**`navigate`（可选宿主跳转）**：`InvokeResult` 另带可选 `navigate`（`json:"navigate,omitempty"`），形状 `{viewId?, entryId?, settings?}`（SDK `plugin.NavigateTarget`，归一化 `plugin.NormalizeNavigateTarget`：去空白、截长 200 字符、丢弃空目标，三类都空 ⇒ nil）：
+
+- `viewId`：切到本插件自己注册的视图。宿主先做归属校验：`viewId` 必须是本插件在注册表里声明过的视图（后端 `registryOwnsView`），越权 / 未知视图丢弃该项；`entryId` 不做归属校验，宿主按存在性回落。
+- `entryId`：打开指定条目。
+- `settings`：`true` 时打开宿主设置弹窗的插件标签页。
+- 声明式动作 / 面板结果不带沙箱 iframe，导航直接走本回执通道（不经 bridge `plugin:navigate` 报文）；bridge 沙箱页的导航仍是既有 `krss.navigate` 通道，见 [ui.md](ui.md#界面与导航ui--navigate)。
 
 注意：条目/订阅 id 是 19 位整数，宿主一律用 **JSON 字符串**传，避免 JavaScript 精度丢失；SDK 的 `Selection.UnmarshalJSON` 也兼容数字形式。`selection` 字段可含 `entryIds`、`feedIds`、`filterId`、`folderId`、`viewId`、`textRange`（`folder.contextmenu` 填 `folderId`，`filter.contextmenu` 填 `filterId`）。
 
@@ -596,10 +606,11 @@ PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manif
 
 ## 流水线阶段与扩展 Provider
 
-流水线阶段（`fetch.request` / `fetch.response` / `extract` / `rank`）与扩展 Provider（`summary` / `quality` / `classify` / `asr` / `theme` / `notify`）都走通用能力派发入口 `POST /capabilities/<key>`：请求体 `CapabilityRequest{payload}`，响应 `CapabilityResult{payload}`。
+流水线阶段（`fetch.request` / `fetch.response` / `extract` / `rank`）与扩展 Provider（`summary` / `quality` / `classify` / `asr` / `theme` / `notify`）都走通用能力派发入口 `POST /capabilities/<key>`：请求体 `CapabilityRequest{payload}`，响应 `CapabilityResult{payload, errorCode?}`。
 
 - 流水线阶段 key 为 `pipeline.<stage>`；请求 / 响应载荷是 `PipelineContext`（`feed` / `entry` / `payload` 及阶段回填字段）。宿主逐阶段调度，超时 / 错误隔离。
 - Provider 类别 key 与权限词同名（`summary.generate` / `quality.judge` / `classify.tag` / `asr.transcribe` / `theme.write` / `notify.send`）；请求载荷是对应 `*Request` JSON，响应反序列化 `*Response`。宿主只调用当前选中且已授权的 Provider，未选中 / 失败回落内置逻辑。
+- `CapabilityResult.errorCode` 是派发链上的附加引导码，只取四码名单（`plugin.ValidErrorCode`）；它不替代契约自身的错误对象（`TranslateResponse` 无错误码字段，`FavoriteError` / `SyncError` 自带 Code）。
 
 ## 界面资源
 
@@ -614,5 +625,5 @@ SDK conformance（开发期契约自检）对声明做严格校验，运行期�
 - **组件树**：conformance 仍用严格 `ValidateComponentTree` 对未知组件、超 8 层、超 200 节点报错；运行期归一化改为清洗降级——未知组件节点跳过（保留其余合法节点）、超深度 / 超节点截断并记 warn，area 贡献不再因组件树问题整条丢弃。
 - **capabilities**：manifest 声明标签与进程 `/meta.capabilities` 自报不一致只列诊断 issue（`capability.mismatch`，区分 `missing` / `extra`，两侧都空不记；插件未运行 / 无自报列表时跳过比对），不构成 conformance 硬失败，旧插件不受影响。
 - **provides / 自定义 key**：`provides` 内自定义 key 必须格式合法且归属本插件命名空间；内置词与内部时机 key 走内置轨。
-- **cli-json**：`transport=cli-json` 必须带合法 `cli` 段（`plugin.NormalizeCliJSONSpec`：contract 已知、command 目录内相对路径、限额在区间内），并声明契约所需权限词。
+- **cli-json**：`transport=cli-json` 必须带合法 `cli` 段（`plugin.NormalizeCliJSONSpec`：contract 已知、command 目录内相对路径、限额在区间内、`interpreter` 命中白名单），并声明契约所需权限词：`translate` → `translate.text`；`favorite` → `favorites.sync` + `favorites.write`；`sync` → `sync.source`。
 - **权限词 / 事件 / replaces**：逐条命中 SDK 词表；`plugin.invoke` 为互调专用权限词。
