@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -62,4 +64,39 @@ func TestInterop_DepthExceeded_Internal(t *testing.T) {
 
 	_, err = svc.InvokePluginCapabilityFrom(context.Background(), "alpha", "bark", "bark.notify", nil)
 	require.ErrorIs(t, err, ErrPluginInteropDepthExceeded)
+
+	entries := svc.interopAudit.audit("", "", 10)
+	require.Len(t, entries, 1)
+	require.Equal(t, "rejected", entries[0].Outcome)
+	require.Equal(t, "depth_exceeded", entries[0].Reason)
+	require.Equal(t, "alpha", entries[0].Caller)
+	require.Equal(t, "bark", entries[0].Target)
+}
+
+// TestClassifyInteropTargetError 目标侧错误归类：哨兵 → 稳定结果 / 原因码；%w 包裹后仍可命中。
+func TestClassifyInteropTargetError(t *testing.T) {
+	tests := []struct {
+		name    string
+		err     error
+		outcome string
+		reason  string
+	}{
+		{"not found", ErrPluginNotFound, interopAuditOutcomeRejected, reasonTargetNotFound},
+		{"disabled", ErrPluginDisabled, interopAuditOutcomeRejected, reasonTargetDisabled},
+		{"unknown capability", ErrPluginCapabilityUnknown, interopAuditOutcomeRejected, reasonCapabilityUnknown},
+		{"undeclared", ErrPluginCapabilityUndeclared, interopAuditOutcomeRejected, reasonCapabilityUndeclared},
+		{"not granted", ErrPluginCapabilityNotGranted, interopAuditOutcomeRejected, reasonTargetNotGranted},
+		{"unreachable", ErrPluginUnreachable, interopAuditOutcomeError, reasonUnreachable},
+		{"timeout", context.DeadlineExceeded, interopAuditOutcomeError, reasonTimeout},
+		{"canceled", context.Canceled, interopAuditOutcomeError, reasonCanceled},
+		{"other", errors.New("boom"), interopAuditOutcomeError, reasonTargetError},
+		{"wrapped", fmt.Errorf("wrap: %w", ErrPluginUnreachable), interopAuditOutcomeError, reasonUnreachable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			outcome, reason := classifyInteropTargetError(tt.err)
+			require.Equal(t, tt.outcome, outcome)
+			require.Equal(t, tt.reason, reason)
+		})
+	}
 }
