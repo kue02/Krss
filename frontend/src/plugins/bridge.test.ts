@@ -424,7 +424,7 @@ describe("createPluginBridge · bridge v2 新方法", () => {
     expect(theme?.theme).toMatchObject({ "--foreground": "#222222" });
   });
 
-  it("plugin:entries.query 成功：只回白名单字段（不含正文），filter 单值下推", async () => {
+  it("plugin:entries.query 成功：只回白名单字段（含已读/星标，不含正文/敏感字段），filter 单值下推", async () => {
     mocks.listEntries.mockResolvedValue({
       entries: [
         {
@@ -435,7 +435,11 @@ describe("createPluginBridge · bridge v2 新方法", () => {
           contentType: "video",
           publishedAt: "2026-01-01",
           author: "A",
+          read: true,
+          starred: false,
           content: "SECRET-BODY",
+          muted: true,
+          filterId: "rule-1",
         },
       ],
     });
@@ -451,7 +455,7 @@ describe("createPluginBridge · bridge v2 新方法", () => {
           payload: {
             id: "q1",
             entries: [
-              { id: "e1", title: "T", url: "https://b/1", feedId: 7, contentType: "video", date: "2026-01-01", author: "A" },
+              { id: "e1", title: "T", url: "https://b/1", read: true, starred: false, feedId: 7, contentType: "video", date: "2026-01-01", author: "A" },
             ],
           },
         },
@@ -460,6 +464,8 @@ describe("createPluginBridge · bridge v2 新方法", () => {
     );
     const entries = lastPayload(frame, "host:entries.query.result")?.entries as Record<string, unknown>[];
     expect(entries[0]).not.toHaveProperty("content");
+    expect(entries[0]).not.toHaveProperty("muted");
+    expect(entries[0]).not.toHaveProperty("filterId");
     expect(mocks.listEntries).toHaveBeenCalledWith({ limit: 5, offset: 0, feedId: "7", contentType: "video" });
   });
 

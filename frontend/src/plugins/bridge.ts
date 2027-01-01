@@ -1101,6 +1101,8 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
       id: entry.id,
       title: entry.title ?? "",
       url: entry.url ?? "",
+      read: entry.read,
+      starred: entry.starred,
     };
     if (entry.feedId) out.feedId = entry.feedId;
     if (entry.contentType) out.contentType = entry.contentType;
@@ -1116,7 +1118,7 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
   /**
    * 查一批条目（plugin:entries.query，契约 v2 §6.5）。
    *
-   * 只回身份与展示字段（`{id,title,url,feedId?,contentType?,date?,author?,summary?,thumbnailUrl?}`），
+   * 只回身份与展示字段（`{id,title,url,read,starred,feedId?,contentType?,date?,author?,summary?,thumbnailUrl?}`），
    * **绝不下发正文** —— 正文要插件按 entries:full 单独走 plugin:entries.get。
    * filter 宽进严出：feedIds 数字非法丢弃、types 只留字符串、limit 1..100、offset>=0。
    */

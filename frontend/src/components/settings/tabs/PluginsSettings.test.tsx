@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -9,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { PluginsSettings } from "./PluginsSettings";
 import { ApiError } from "@/api";
+import { useSettingsModalStore } from "@/stores/settings-modal-store";
 import type { MarketBundleMember, MarketPlugin } from "@/plugins/api";
 import type { PluginMeta, PluginSection } from "@/plugins/types";
 
@@ -242,6 +244,7 @@ function cardSwitch(id: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useSettingsModalStore.setState({ open: false, initialTab: null, focusPluginId: null });
   mocks.lang = "zh";
   mocks.dictionaries = {};
   mocks.refreshPluginAreas.mockImplementation(() => Promise.resolve());
@@ -861,6 +864,53 @@ describe("设置 → 插件（55-8）", () => {
     );
     // 未声明 height 时容器回落通用高度 420px
     expect(iframe?.parentElement?.style.height).toBe("420px");
+  });
+
+  it("设置页内嵌沙箱的 navigate：settings 打开插件设置页；entryId/viewId 静默忽略", async () => {
+    mocks.fetchPlugins.mockResolvedValue([plugin({ enabled: true })]);
+    mocks.useContributions.mockImplementation((surface: string) =>
+      surface === "settings.section"
+        ? [
+            {
+              plugin: "demo",
+              id: "demo-page",
+              surface: "settings.section",
+              action: "",
+              label: "插件自定义设置",
+              selection: "none",
+              page: "settings.html",
+              permissions: ["settings"],
+            },
+          ]
+        : [],
+    );
+    render(<PluginsSettings />);
+    await screen.findByText("Demo 插件");
+    const iframe = (await screen.findByTitle("插件自定义设置")) as HTMLIFrameElement;
+    const win = iframe.contentWindow as Window;
+    fireEvent.load(iframe);
+
+    // 没有列表上下文：entryId / viewId 被静默忽略，不打开设置弹窗
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: win,
+          data: { type: "plugin:navigate", payload: { entryId: "e9", viewId: "stats" } },
+        }),
+      );
+    });
+    expect(useSettingsModalStore.getState().open).toBe(false);
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: win,
+          data: { type: "plugin:navigate", payload: { settings: true } },
+        }),
+      );
+    });
+    expect(useSettingsModalStore.getState().open).toBe(true);
+    expect(useSettingsModalStore.getState().initialTab).toBe("plugins");
   });
 
   it("settings.section 空 label 不渲染页头标题，iframe 容器无多余圆角边框", async () => {
