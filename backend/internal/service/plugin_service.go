@@ -114,6 +114,8 @@ type pluginService struct {
 	data repository.PluginDataRepository
 	// net 插件网络代抓（评论插件的地基，规格 §3）：handler 只取插件 + 转调，SSRF / 白名单 / 超时在这里。
 	net *PluginNetService
+	// interopAudit 插件间互调审计（每跳一条，内存环形 + 结构化日志，不落库）。
+	interopAudit *interopAuditRecorder
 	// netClientFactory 代抓的出网客户端工厂（与 RSS 抓取同一套代理配置，含智能档）。
 	netClientFactory *network.ClientFactory
 	// sizeCache 已安装插件目录静态占用缓存（key=插件目录，value=pluginSizeCacheEntry，按目录 mtime 失效）。
@@ -300,7 +302,17 @@ func NewPluginService(registry *plugin.Registry, plugins repository.PluginReposi
 		opt(svc)
 	}
 	svc.net = svc.newPluginNetService()
+	svc.interopAudit = newInteropAuditRecorder()
 	return svc
+}
+
+// InteropAudit 最近的插件间互调审计记录（新的在前；caller / target 为空 = 不过滤）。
+// 与 PluginNetAudit 同口径：类型断言取，不往 PluginService 接口上加方法。
+func (s *pluginService) InteropAudit(callerID, targetID string, limit int) []InteropAuditEntry {
+	if s.interopAudit == nil {
+		return nil
+	}
+	return s.interopAudit.audit(callerID, targetID, limit)
 }
 
 // PluginNetAudit 某个插件最近的代抓审计记录（K0 · F2）。handler 用类型断言取（同 PluginNet）。

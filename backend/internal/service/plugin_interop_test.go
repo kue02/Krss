@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,6 +26,8 @@ type interopPlugin struct {
 	fail  error
 	delay time.Duration
 	block bool
+	// callsMu 保护 calls 并发追加（并发互调测试下多个 goroutine 同打一个假插件）。
+	callsMu sync.Mutex
 	// svc / nextTarget / nextKey 模拟真实插件 handler 收到派发后再经互调通道跳下一跳：
 	// 下一跳复用 handler 收到的 ctx（链状态随 ctx 跨跳累积）。
 	svc        service.PluginGrantsService
@@ -42,7 +45,9 @@ func (p *interopPlugin) RegisterCapabilities(_ context.Context, r *plugin.Capabi
 	for _, key := range p.keys {
 		key := key
 		if err := r.Register(key, func(ctx context.Context, req plugin.CapabilityRequest) (plugin.CapabilityResult, error) {
+			p.callsMu.Lock()
 			p.calls = append(p.calls, req)
+			p.callsMu.Unlock()
 			if p.block {
 				<-ctx.Done()
 				return plugin.CapabilityResult{}, ctx.Err()
