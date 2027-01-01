@@ -834,9 +834,22 @@ func (h *PluginHost) startCliJSONLocked(manifest pluginManifest) error {
 	return nil
 }
 
-// registerShellLocked 注册停用占位壳（已在册则不动）。
+// registerShellLocked 注册停用占位壳。
+//
+// 已有在册条目时：只有旧的停用壳才用磁盘上的新 manifest 重刷（升级 / 重装后，壳里的版本、
+// 权限、域名、替换声明不能继续留旧值，权限面板 / 诊断读到的必须是当前磁盘包的 meta）；
+// 在跑的进程适配器、cli-json 适配器、判死占位都保持不动。
 func (h *PluginHost) registerShellLocked(manifest pluginManifest) {
-	if _, ok := h.registry.Meta(manifest.ID); ok {
+	if existing, ok := h.registry.Lookup(manifest.ID); ok {
+		if _, isShell := existing.(shellPlugin); !isShell {
+			return
+		}
+		h.registry.Unregister(manifest.ID)
+		if err := h.registry.Register(newShellPlugin(manifest)); err != nil {
+			logger.Warn("refresh disabled plugin shell failed",
+				"module", "service", "action", "register", "resource", "plugin", "result", "failed",
+				"plugin_id", manifest.ID, "error", err)
+		}
 		return
 	}
 	if err := h.registry.Register(newShellPlugin(manifest)); err != nil {

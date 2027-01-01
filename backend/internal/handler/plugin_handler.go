@@ -1475,16 +1475,15 @@ type putPluginGrantsRequest struct {
 
 // PutPluginGrants godoc
 // @Summary 写一个插件的逐条授权（能力词 + 出网域名 + 替换设施）
-// @Description 只能授予 manifest 声明过的项（含 replaces 声明的核心设施）：越出声明一律 400；内置插件不接受逐条授权（409）。
+// @Description 只能授予 manifest 声明过的项（含 replaces 声明的核心设施）：越出声明 / 内置插件逐条授权一律 400。
 // @Tags plugins
 // @Accept json
 // @Produce json
 // @Param id path string true "插件 id"
 // @Param body body putPluginGrantsRequest true "要授权的能力词与域名"
 // @Success 200 {object} service.PluginGrants
-// @Failure 400 {object} errorResponse "越出 manifest 声明"
+// @Failure 400 {object} errorResponse "越出 manifest 声明 / 内置插件"
 // @Failure 404 {object} errorResponse
-// @Failure 409 {object} errorResponse "内置插件 / 已停用"
 // @Failure 503 {object} errorResponse
 // @Router /api/plugins/{id}/grants [put]
 func (h *PluginHandler) PutPluginGrants(c echo.Context) error {
