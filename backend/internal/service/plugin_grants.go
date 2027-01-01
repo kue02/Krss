@@ -17,12 +17,13 @@ import (
 
 // K0 · F3：能力注册表 + 声明不等于授权。
 //
-// manifest 里的 permissions / network.hosts 只是**申请**；能不能用看 plugin_grants 表（迁移 51）：
+// manifest 里的 permissions / network.hosts / replaces 只是**申请**；能不能用看 plugin_grants 表（迁移 51）：
 //   - 能力词（kind=capability）：按宿主设施命名（entries:read / network / theme.write …），逐个授权；
-//   - 域名（kind=host）：逐域名授权（含 manifest 自己声明的 "*" 通配主机）。
+//   - 域名（kind=host）：逐域名授权（含 manifest 自己声明的 "*" 通配主机）；
+//   - 替换设施（kind=replace）：逐设施授权（接管宿主内置链路）。
 //
 // 启用门禁（迁移 52）：非内置插件首次启用 / 市场更新新增声明权限时，必须先在权限确认弹窗里
-// 明确同意，把 manifest 声明的全部能力词与域名一次性授权；同意快照记在 plugin_grant_state.consent。
+// 明确同意，把 manifest 声明的全部能力词、域名与替换设施一次性授权；同意快照记在 plugin_grant_state.consent。
 
 // pluginConsentSnapshot 已确认声明快照的持久化形状（规范化 JSON）。
 type pluginConsentSnapshot struct {
@@ -750,21 +751,22 @@ func (s *pluginService) SetPluginGrants(ctx context.Context, pluginID string, ca
 			Source: repository.PluginGrantSourceUser, GrantedAt: now, GrantedBy: by,
 		})
 	}
-	if err := s.grants.Sync(ctx, pluginID, rows); err != nil {
+	// 只有把当前声明的全部能力词、域名与替换设施都授予了（点「允许」/ 逐项全开），才记为「已确认」。
+	// 部分 / 空保存不写同意快照：首次安装时这样保存仍过不了启用门禁（确认后必须全开）；
+	// 已确认过的插件之后在面板关掉单项，旧快照仍覆盖当前声明，停用再启用不重复弹。
+	var consentSnapshot *string
+	if allDeclaredGranted(declared, grantedValues(rows, repository.PluginGrantKindCapability),
+		declaredHosts, grantedValues(rows, repository.PluginGrantKindHost),
+		declaredReplaces, grantedValues(rows, repository.PluginGrantKindReplace)) {
+		snap := consentSnapshotJSON(declared, declaredHosts, declaredReplaces)
+		consentSnapshot = &snap
+	}
+	// 授权行与同意态在同一事务里落库：要么一起生效，要么一起回滚，不会出现授权已写、同意态没写。
+	if err := s.grants.SyncWithConsent(ctx, pluginID, rows, consentSnapshot); err != nil {
 		return PluginGrants{}, err
 	}
 	// 记录用户手工撤销的声明项：旧内置插件迁移重试时不得把它们重新授予。
 	s.recordGrantRevocations(ctx, pluginID, declared, declaredHosts, declaredReplaces, rows)
-	// 只有把当前声明的全部能力词、域名与替换设施都授予了（点「允许」/ 逐项全开），才记为「已确认声明」。
-	// 部分 / 空保存不写同意快照：首次安装时这样保存仍过不了启用门禁（确认后必须全开）；
-	// 已确认过的插件之后在面板关掉单项，旧快照仍覆盖当前声明，停用再启用不重复弹。
-	if allDeclaredGranted(declared, grantedValues(rows, repository.PluginGrantKindCapability),
-		declaredHosts, grantedValues(rows, repository.PluginGrantKindHost),
-		declaredReplaces, grantedValues(rows, repository.PluginGrantKindReplace)) {
-		if err := s.grants.SetConsent(ctx, pluginID, consentSnapshotJSON(declared, declaredHosts, declaredReplaces)); err != nil {
-			return PluginGrants{}, err
-		}
-	}
 	return s.PluginGrants(ctx, pluginID)
 }
 

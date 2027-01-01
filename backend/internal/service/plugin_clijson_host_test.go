@@ -52,6 +52,21 @@ func (r *fakeGrantRepo) Sync(_ context.Context, pluginID string, grants []reposi
 	r.grants = append(kept, grants...)
 	return nil
 }
+func (r *fakeGrantRepo) SyncWithConsent(_ context.Context, pluginID string, grants []repository.PluginGrant, consent *string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	kept := r.grants[:0]
+	for _, g := range r.grants {
+		if g.PluginID != pluginID {
+			kept = append(kept, g)
+		}
+	}
+	r.grants = append(kept, grants...)
+	if consent != nil {
+		r.consent[pluginID] = *consent
+	}
+	return nil
+}
 func (r *fakeGrantRepo) DeleteAll(_ context.Context, pluginID string) (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

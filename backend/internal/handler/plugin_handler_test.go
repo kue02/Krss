@@ -1134,3 +1134,179 @@ func TestPluginHandler_InvokeInterop_NoChainIsLegacy(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.True(t, stub.interopCalled)
 }
+
+// ---- 授权面板 GET/PUT /api/plugins/:id/grants handler 层行为测试 ----
+
+type pluginGrantsStubRequest struct {
+	capabilities []string
+	hosts        []string
+	replaces     []string
+	grantedBy    string
+}
+
+type pluginGrantsStubService struct {
+	*mock.MockPluginService
+	grants service.PluginGrants
+	err    error
+	last   pluginGrantsStubRequest
+}
+
+func (s *pluginGrantsStubService) PluginGrants(context.Context, string) (service.PluginGrants, error) {
+	return s.grants, s.err
+}
+
+func (s *pluginGrantsStubService) SetPluginGrants(_ context.Context, _ string, caps, hosts, replaces []string, grantedBy string) (service.PluginGrants, error) {
+	s.last = pluginGrantsStubRequest{capabilities: caps, hosts: hosts, replaces: replaces, grantedBy: grantedBy}
+	return s.grants, s.err
+}
+
+func (s *pluginGrantsStubService) InvokeCapability(context.Context, string, string, json.RawMessage) (plugin.CapabilityResult, error) {
+	return plugin.CapabilityResult{}, nil
+}
+
+func (s *pluginGrantsStubService) InvokePluginCapabilityFrom(context.Context, string, string, string, json.RawMessage) (plugin.CapabilityResult, error) {
+	return plugin.CapabilityResult{}, nil
+}
+
+func (s *pluginGrantsStubService) AreaContributions(context.Context) service.PluginAreasResult {
+	return service.PluginAreasResult{}
+}
+
+// TestPluginHandler_GetPluginGrants_Success 正常读取授权面板：200，响应带插件 id 与已授权项。
+func TestPluginHandler_GetPluginGrants_Success(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	stub := &pluginGrantsStubService{MockPluginService: mock.NewMockPluginService(ctrl),
+		grants: service.PluginGrants{PluginID: "demo", Granted: []string{"feeds:read"}, ConsentRequired: false}}
+	h := handler.NewPluginHandler(stub)
+
+	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins/demo/grants", nil, "id")
+	c.SetParamValues("demo")
+	require.NoError(t, h.GetPluginGrants(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var got service.PluginGrants
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, "demo", got.PluginID)
+	require.Equal(t, []string{"feeds:read"}, got.Granted)
+}
+
+// TestPluginHandler_GetPluginGrants_NotFound 插件不存在 → 404。
+func TestPluginHandler_GetPluginGrants_NotFound(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	stub := &pluginGrantsStubService{MockPluginService: mock.NewMockPluginService(ctrl), err: service.ErrPluginNotFound}
+	h := handler.NewPluginHandler(stub)
+
+	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins/ghost/grants", nil, "id")
+	c.SetParamValues("ghost")
+	require.NoError(t, h.GetPluginGrants(c))
+	require.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+// TestPluginHandler_GetPluginGrants_Unavailable service 不实现授权能力（旧版本宿主）→ 503。
+func TestPluginHandler_GetPluginGrants_Unavailable(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	h := handler.NewPluginHandler(mock.NewMockPluginService(ctrl))
+
+	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins/demo/grants", nil, "id")
+	c.SetParamValues("demo")
+	require.NoError(t, h.GetPluginGrants(c))
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}
+
+// TestPluginHandler_PutPluginGrants_Success 保存授权：200；能力 / 主机 / 替换设施原样进 service，授权人记 user。
+func TestPluginHandler_PutPluginGrants_Success(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	stub := &pluginGrantsStubService{MockPluginService: mock.NewMockPluginService(ctrl),
+		grants: service.PluginGrants{PluginID: "demo", Granted: []string{"feeds:read"}, HostsGranted: []string{"example.com"}}}
+	h := handler.NewPluginHandler(stub)
+
+	body := map[string]any{"capabilities": []string{"feeds:read"}, "hosts": []string{"example.com"}, "replaces": []string{}}
+	c, rec := newPluginTestContext(http.MethodPut, "/api/plugins/demo/grants", body, "id")
+	c.SetParamValues("demo")
+	require.NoError(t, h.PutPluginGrants(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	require.Equal(t, []string{"feeds:read"}, stub.last.capabilities)
+	require.Equal(t, []string{"example.com"}, stub.last.hosts)
+	require.Empty(t, stub.last.replaces)
+	require.Equal(t, "user", stub.last.grantedBy)
+}
+
+// TestPluginHandler_PutPluginGrants_InvalidPayload 请求体不是合法 JSON → 400（解析失败，不进 service）。
+func TestPluginHandler_PutPluginGrants_InvalidPayload(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	stub := &pluginGrantsStubService{MockPluginService: mock.NewMockPluginService(ctrl)}
+	h := handler.NewPluginHandler(stub)
+
+	req := httptest.NewRequest(http.MethodPut, "/api/plugins/ghost/grants", bytes.NewReader([]byte(`{not-json`)))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	e := echo.New()
+	c := e.NewContext(req, rec)
+	c.SetParamNames("id")
+	c.SetParamValues("ghost")
+
+	require.NoError(t, h.PutPluginGrants(c))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Empty(t, stub.last.capabilities, "坏 body 不能进 service")
+}
+
+// TestPluginHandler_PutPluginGrants_Invalid 越出 manifest 声明 / 内置插件逐条授权 → service ErrInvalid → 400。
+func TestPluginHandler_PutPluginGrants_Invalid(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	stub := &pluginGrantsStubService{MockPluginService: mock.NewMockPluginService(ctrl), err: service.ErrInvalid}
+	h := handler.NewPluginHandler(stub)
+
+	body := map[string]any{"capabilities": []string{"entries:full"}, "hosts": nil, "replaces": nil}
+	c, rec := newPluginTestContext(http.MethodPut, "/api/plugins/odd/grants", body, "id")
+	c.SetParamValues("odd")
+	require.NoError(t, h.PutPluginGrants(c))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+// TestPluginHandler_PutPluginGrants_NotFound 插件不存在 → 404。
+func TestPluginHandler_PutPluginGrants_NotFound(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	stub := &pluginGrantsStubService{MockPluginService: mock.NewMockPluginService(ctrl), err: service.ErrPluginNotFound}
+	h := handler.NewPluginHandler(stub)
+
+	body := map[string]any{"capabilities": []string{"feeds:read"}, "hosts": nil, "replaces": nil}
+	c, rec := newPluginTestContext(http.MethodPut, "/api/plugins/ghost/grants", body, "id")
+	c.SetParamValues("ghost")
+	require.NoError(t, h.PutPluginGrants(c))
+	require.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+// TestPluginHandler_PutPluginGrants_InternalError service 层事务 / 仓储失败（非已知业务错误）→ 500。
+func TestPluginHandler_PutPluginGrants_InternalError(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	stub := &pluginGrantsStubService{MockPluginService: mock.NewMockPluginService(ctrl), err: errors.New("grants down")}
+	h := handler.NewPluginHandler(stub)
+
+	body := map[string]any{"capabilities": []string{"feeds:read"}, "hosts": nil, "replaces": nil}
+	c, rec := newPluginTestContext(http.MethodPut, "/api/plugins/demo/grants", body, "id")
+	c.SetParamValues("demo")
+	require.NoError(t, h.PutPluginGrants(c))
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+// TestPluginHandler_PutPluginGrants_Unavailable service 不实现授权能力 → 503。
+func TestPluginHandler_PutPluginGrants_Unavailable(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	h := handler.NewPluginHandler(mock.NewMockPluginService(ctrl))
+
+	body := map[string]any{"capabilities": []string{"feeds:read"}, "hosts": nil, "replaces": nil}
+	c, rec := newPluginTestContext(http.MethodPut, "/api/plugins/demo/grants", body, "id")
+	c.SetParamValues("demo")
+	require.NoError(t, h.PutPluginGrants(c))
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}

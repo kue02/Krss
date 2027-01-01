@@ -2383,10 +2383,9 @@ func (s *pluginService) grantDeclaredPluginGrants(ctx context.Context, id, grant
 		seen[key] = true
 		merged = append(merged, row)
 	}
-	if err := s.grants.Sync(ctx, id, merged); err != nil {
-		return false, err
-	}
-	if err := s.grants.SetConsent(ctx, id, consentSnapshotJSON(declared, declaredHosts, declaredReplaces)); err != nil {
+	// 授权行与同意快照同一事务落库（SyncWithConsent），不会出现一半生效。
+	snap := consentSnapshotJSON(declared, declaredHosts, declaredReplaces)
+	if err := s.grants.SyncWithConsent(ctx, id, merged, &snap); err != nil {
 		return false, err
 	}
 	return skippedRevoked, nil
