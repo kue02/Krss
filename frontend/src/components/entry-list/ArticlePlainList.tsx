@@ -14,6 +14,7 @@ import { formatRelativeTime } from "@/lib/date-utils";
 import { cn } from "@/lib/utils";
 import type { Entry, Feed } from "@/types/api";
 import { EntryContextMenuContent } from "./EntryListItem";
+import { EntryListPluginActions } from "./EntryListPluginActions";
 import { RowQuickActions } from "./RowQuickActions";
 import {
   EntryFeedbackButtons,
@@ -203,6 +204,8 @@ export function ArticlePlainListRow({
             entry={entry}
             className={cn("self-center", entryFeedbackHoverClass)}
           />
+          {/* 插件行内动作挂点；无贡献时零残留 */}
+          <EntryListPluginActions entry={entry} className="self-center" />
           </EntryCardBlur>
         </div>
       </ContextMenuTrigger>

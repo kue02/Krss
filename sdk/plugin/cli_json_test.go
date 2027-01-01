@@ -20,6 +20,46 @@ func TestNormalizeCliJSONSpec_DefaultsFilled(t *testing.T) {
 	require.Equal(t, "default", spec.Provider.Label)
 }
 
+func TestNormalizeCliJSONSpec_ContractsAccepted(t *testing.T) {
+	for _, contract := range []string{CliJSONContractTranslate, CliJSONContractFavorite, CliJSONContractSync} {
+		spec, err := NormalizeCliJSONSpec(&CliJSONSpec{Contract: contract, Command: "./x.sh"})
+		require.NoError(t, err, "契约 %q 应被接受", contract)
+		require.Equal(t, contract, spec.Contract)
+	}
+}
+
+func TestNormalizeCliJSONSpec_Interpreter(t *testing.T) {
+	// 白名单解释器接受：脚本仍是插件目录内相对路径。
+	for _, interp := range []string{"python3", "node", "nodejs"} {
+		spec, err := NormalizeCliJSONSpec(&CliJSONSpec{
+			Contract:    CliJSONContractSync,
+			Command:     "./sync.py",
+			Interpreter: interp,
+		})
+		require.NoError(t, err)
+		require.Equal(t, interp, spec.Interpreter)
+	}
+
+	rejected := []CliJSONSpec{
+		{Contract: CliJSONContractTranslate, Command: "./x.py", Interpreter: "/usr/bin/python3"},
+		{Contract: CliJSONContractTranslate, Command: "./x.sh", Interpreter: "bash"},
+		{Contract: CliJSONContractTranslate, Command: "./x.sh", Interpreter: "python3 --version"},
+		{Contract: CliJSONContractTranslate, Command: "./x.sh", Interpreter: "powershell.exe"},
+		{Contract: CliJSONContractTranslate, Command: "./x.sh", Interpreter: "../node"},
+	}
+	for _, spec := range rejected {
+		_, err := NormalizeCliJSONSpec(&spec)
+		require.Error(t, err, "解释器 %q 应被拒绝", spec.Interpreter)
+	}
+}
+
+func TestCliJSONContractPermissions(t *testing.T) {
+	require.Equal(t, []string{PermissionTranslateText}, CliJSONContractPermissions(CliJSONContractTranslate))
+	require.Equal(t, []string{PermissionFavoritesSync, PermissionFavoritesWrite}, CliJSONContractPermissions(CliJSONContractFavorite))
+	require.Equal(t, []string{PermissionSyncSource}, CliJSONContractPermissions(CliJSONContractSync))
+	require.Nil(t, CliJSONContractPermissions("unknown"))
+}
+
 func TestNormalizeCliJSONSpec_RejectsInvalid(t *testing.T) {
 	cases := []struct {
 		name string
@@ -62,9 +102,9 @@ func TestNormalizeCliJSONSpec_ArgsTrimAndPlaceholders(t *testing.T) {
 func TestResolveCliJSONArgs_PlaceholdersStaySingleArg(t *testing.T) {
 	args := []string{"--text", "{{text}}", "--target", "{{targetLang}}", "--json", "{{texts}}"}
 	values := CliJSONPlaceholderValues{
-		"text":      `hello; world "quoted"`,
+		"text":       `hello; world "quoted"`,
 		"targetLang": "zh-CN",
-		"texts":     `["a","b"]`,
+		"texts":      `["a","b"]`,
 	}
 	out := ResolveCliJSONArgs(args, values)
 	require.Len(t, out, 6)

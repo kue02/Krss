@@ -57,6 +57,11 @@ const (
 	DiagnosticDependencyDisabled    = "dependency.disabled"
 	DiagnosticCapabilityMismatch    = "capability.mismatch"
 	DiagnosticIconMissing           = "icon.missing"
+	// DiagnosticPermissionNetworkWithoutHosts 声明了 network 权限却没声明任何 network.hosts。
+	DiagnosticPermissionNetworkWithoutHosts = "permission.network_without_hosts"
+	// DiagnosticCliChildUnmanaged cli-json 子进程的出网不由宿主代抓 / 拦截：network + hosts 只是
+	// 声明与授权口径，宿主无法阻止子进程自行连接（残留边界，info 级提示，不构成失败）。
+	DiagnosticCliChildUnmanaged = "permission.cli_child_unmanaged"
 )
 
 // 问题严重级。
@@ -236,6 +241,22 @@ func (s *pluginService) buildDiagnosticIssues(item plugin.CatalogItem, diag *Plu
 	}
 	for _, h := range diag.Permissions.HostsMissing {
 		add("permission", DiagnosticPermissionHostMissing, DiagnosticSeverityWarning, map[string]string{"host": h})
+	}
+
+	if !item.Builtin {
+		declaresNetwork := false
+		for _, p := range diag.Permissions.Declared {
+			if p == plugin.PermissionNetwork {
+				declaresNetwork = true
+			}
+		}
+		if declaresNetwork && len(diag.Permissions.HostsDeclared) == 0 {
+			add("permission", DiagnosticPermissionNetworkWithoutHosts, DiagnosticSeverityWarning, nil)
+		}
+		// cli-json 子进程的出网宿主拦不住：network / hosts 只是声明 + 授权口径，如实提示残留边界。
+		if item.Transport == plugin.TransportCLIJSON {
+			add("permission", DiagnosticCliChildUnmanaged, DiagnosticSeverityInfo, nil)
+		}
 	}
 	for _, r := range diag.Replaces.Unknown {
 		add("replaces", DiagnosticReplacesUnknown, DiagnosticSeverityError, map[string]string{"key": r})

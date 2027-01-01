@@ -433,6 +433,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
         timeLabel={relativeTime || null}
         showContentTypeBadge={showContentTypeBadge}
         showFeedback={showFeedback}
+        showPluginActions
         inlineHeader={mediaInlineHeader}
         mediaSlot={mediaInlineHeader ? coverNode : undefined}
         rootProps={{

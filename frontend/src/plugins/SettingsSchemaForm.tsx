@@ -25,6 +25,7 @@ import type { CredentialSiteLabels } from "./settings-schema";
 import { CredentialField } from "./CredentialField";
 import { ActionResultView, parseActionResult } from "./action-result";
 import { QrLoginModal } from "./QrLoginModal";
+import { dispatchPluginResultNavigate } from "./plugin-navigate-host";
 import { credentialSiteName } from "./credential-display";
 import { pluginHasCredentialAccess } from "./permissions";
 import { PLUGIN_MASKED_VALUE } from "./types";
@@ -359,6 +360,7 @@ export function SettingsSchemaForm({ plugin, onSaved }: SettingsSchemaFormProps)
           selection: {},
           params: values,
         });
+        dispatchPluginResultNavigate(result, plugin.id);
         if (result.message) showToast(result.message);
         invalidate(result.refresh);
         const parsed = parseActionResult(result);

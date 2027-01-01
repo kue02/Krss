@@ -130,6 +130,18 @@
 
 **兼容**：以上新字段全部可选；旧插件不带 `filters` / `sortOptions` / `pageSize` / `detail` / `nextCursor` / `hasMore` 时行为与既有版本完全一致。声明式面板行内动作可带 `disabled: true`，宿主渲染成不可点、不调插件动作。
 
+### 条目行内动作 area（`entry.list.actions`）
+
+条目行内动作的统一 area（`entry.list.actions`），selection 只带当前条目 `{entryIds: [id]}`，变体跟所在布局：`row`（行内图标按钮，默认）/ `menu`（菜单项）/ `sheet`（移动面板）。已挂载的宿主位置：
+
+- 文章 rows 列表（`ArticleRowsList`）与 plain 列表（`ArticlePlainList`）；
+- 通知卡（`NotificationCards`，既有 `RecommendAvatarCard` 链路分支，也有直挂分支）；
+- 条目卡（`EntryListItem`，文章 / 社媒条目共享卡片）；
+- 推荐壳链路：`RecommendEntryCard` 按内容形态分流 `VideoCard`（视频）/ `PodcastEpisodeRow`（播客）/ `RecommendedPictureCard`（图片）；`VideoCard`、`PodcastEpisodeRow`、`RecommendedPictureCard` 经 `RecommendAvatarCard` → `RecommendSourceRow` 挂出动作（`showPluginActions` 门控）；
+- 移动端条目操作面板（`MobileEntryActions`，`sheet` 变体）。
+
+密集铺排的图片 / 视频墙与社媒画廊不挂行内动作（避免挤占网格）；插件动作经长按 / 右键菜单进入。该 area 没有贡献时 `AreaMount` 零残留，不占布局、不撑操作栏。
+
 ### 图标（`icon`）
 
 界面贡献上的 `icon`（area 贡献、modal 标题/底栏、RowAction、组件树含空态图标、DeclarativePanel/DeclarativeUI 动作、legacy `Contribution`，以及 `manifest.icon`、`badges[].icon`）支持两种写法，规则单一、前后端同源：
@@ -211,8 +223,8 @@
 
 **已知缺口（如实记录，未实现）**：
 
-- `entries.query` 回执不含已读 / 星标状态；无条目批量写、订阅写、文件夹写的 bridge 通道（写订阅 / 文件夹走 Go 侧 Host 方法，沙箱页面不可达）。
-- 无跨插件导航 / 跨插件调用。导航目标（切视图 / 打开条目 / 打开设置弹窗）已在 custom 视图、`PluginPanel` 富面板、`pageModal` 页面模态框透传（共享导航工厂）；`entryId` / `viewId` 在没有列表 / 视图上下文的入口静默忽略。仍未接 `onNavigate` 的内嵌沙箱：设置页插件面板（`PluginsSettings`）、订阅编辑弹窗（`EditFeedDialog`）；`modal` 原生声明式弹框由宿主原生控件渲染、无 iframe，不走 bridge 导航（见 [navigate 说明](#界面与导航ui--navigate)）。
+- `entries.query` 回执已带 `read` / `starred` 已读 / 星标状态；无条目批量写、订阅写、文件夹写的 bridge 通道（写订阅 / 文件夹走 Go 侧 Host 方法，沙箱页面不可达）。
+- 无跨插件导航 / 跨插件调用。导航目标（切视图 / 打开条目 / 打开设置弹窗）已在 custom 视图、`PluginPanel` 富面板、`pageModal` 页面模态框透传（共享导航工厂）；设置页插件面板（`PluginsSettings`）、订阅编辑弹窗（`EditFeedDialog`）内嵌沙箱也复用 `createPluginNavigate({})` 接入 `onNavigate`：只对 `settings:true` 打开插件设置页，`entryId` / `viewId` 在该上下文没有对应依赖时静默忽略。声明式动作回执（无 iframe）另可经 `result.navigate` 请求宿主跳转，归属校验与通道见 [protocol.md](protocol.md) 的「动作」；`modal` 原生声明式弹框由宿主原生控件渲染、无 iframe，不走 bridge 导航（见 [navigate 说明](#界面与导航ui--navigate)）。
 - 宿主主动事件目前只推主题 / 语言变化，selection 等事件仍是预留。
 
 **最小接入**：manifest 声明 `ui:custom` 权限与 `views`（或贡献 `page` / 动作结果 `pageModal`）→ 页面引入 `./bridge.js` → `krss.ready()` + `krss.onInit(...)` 读取上下文与主题。最小可运行示例：`examples/plugin-sandbox-view/`（含 Go 侧 Meta / UIAssets、沙箱页面与契约自检测试）；脚手架 `krss-plugin init --kind sandbox-view` 生成同形态骨架。
@@ -303,13 +315,13 @@
 | 调用 | 参数 | 返回 | 所需权限 |
 | --- | --- | --- | --- |
 | `krss.entries.get(entryId)` | `entryId` 非空字符串 | `Promise<entry \| null>`；条目正文取决于权限（见下） | `entries:read` 或 `entries:full` |
-| `krss.entries.query(options?)` | `options.filter?`, `options.limit?`, `options.offset?` | `Promise<entry[]>`（只含身份与展示字段，**绝不下发正文**；回执也不含已读 / 星标状态） | `entries:read` 或 `entries:full` |
+| `krss.entries.query(options?)` | `options.filter?`, `options.limit?`, `options.offset?` | `Promise<entry[]>`（只含身份与展示字段，**绝不下发正文**；回执带 `read` / `starred` 已读 / 星标状态） | `entries:read` 或 `entries:full` |
 | `krss.entries.setRead(entryId, read)` | `entryId` 非空；`read` 布尔 | `Promise<true>`（复用宿主 `/host/entries/:id/read`） | `entries:write` |
 | `krss.entries.setStarred(entryId, starred)` | `entryId` 非空；`starred` 布尔 | `Promise<true>`（复用宿主 `/host/entries/:id/starred`） | `entries:write` |
 | `krss.feeds.list()` | — | `Promise<feed[]>`（只含身份与展示字段，不含凭证/代理配置） | `feeds:read` 或 `feeds:write` |
 | `krss.panels.list({entryId})` | `entryId` 非空字符串 | `Promise<panel[]>`：`{plugin, id, title, icon, page, order}`，按 `order` 升序 | `entries:read` 或 `entries:full` |
 
-`entries.get` 的正文裁剪：只有 `entries:full` 才给 `content` / `readableContent`；仅有 `entries:read` 时这两个字段被抹掉，其余元信息照给。`entries.query` 的投影字段固定为 `{id, title, url, feedId?, contentType?, date?, author?, summary?, thumbnailUrl?}`，正文要拿必须再按 `entries:full` 走 `entries.get`。
+`entries.get` 的正文裁剪：只有 `entries:full` 才给 `content` / `readableContent`；仅有 `entries:read` 时这两个字段被抹掉，其余元信息照给。`entries.query` 的投影字段固定为 `{id, title, url, read, starred, feedId?, contentType?, date?, author?, summary?, thumbnailUrl?}`，正文要拿必须再按 `entries:full` 走 `entries.get`。
 
 `entries.query` 的过滤条件（宽进严出：认不出的键/值丢弃，不报错）：
 
@@ -357,7 +369,12 @@
 | --- | --- | --- | --- |
 | `krss.toast(message)` | `message` 任意值，转字符串 | — | 无 |
 | `krss.confirm(title, body?)` | `title`, `body` 转字符串 | `Promise<boolean>`（宿主没接确认能力时一律回 `false`） | 无 |
-| `krss.navigate({viewId?, entryId?, settings?})` | `viewId` / `entryId` / `settings:true` 三选一，均转字符串；优先级 viewId → entryId → settings | — | 无；只允许「切视图 / 打开条目 / 打开宿主设置弹窗插件标签页」，其余键丢掉（沙箱不能揣任意 URL 进宿主路由）。custom 视图、`PluginPanel` 富面板、`pageModal` 页面模态框均已透传导航；`entryId` / `viewId` 在无列表 / 视图上下文的入口静默忽略。设置页插件面板、订阅编辑弹窗内嵌沙箱仍未接 `onNavigate`；原生声明式 `modal` 弹框无 iframe，不走 bridge 导航。 |
+| `krss.navigate({viewId?, entryId?, settings?})` | `viewId` / `entryId` / `settings:true` 三选一，均转字符串；bridge 通道优先级 viewId → entryId → settings | — | 无；只允许「切视图 / 打开条目 / 打开宿主设置弹窗插件标签页」，其余键丢掉（沙箱不能揣任意 URL 进宿主路由）。custom 视图、`PluginPanel` 富面板、`pageModal` 页面模态框均已透传导航；设置页插件面板（`PluginsSettings`）、订阅编辑弹窗（`EditFeedDialog`）内嵌沙箱也接入 `onNavigate`（`createPluginNavigate({})`，仅 `settings:true` 生效，`entryId` / `viewId` 在无列表 / 视图上下文时静默忽略）。原生声明式 `modal` 弹框无 iframe，不走 bridge 导航。 |
+
+导航有两条通道，形状同为 `{viewId, entryId, settings}`：
+
+- **bridge 沙箱通道**（上表 `krss.navigate`，postMessage `plugin:navigate`）：iframe 页面调用，优先级 viewId → entryId → settings。
+- **声明式动作回执通道**（`InvokeResult.navigate`，无 iframe）：声明式动作 / 面板结果直接带 `navigate`，不经 bridge 报文；优先级 entryId → settings → viewId。`viewId` 按贡献归属插件补 owner 前缀（`<plugin>:<viewId>`），并在已注册视图清单里校验归属，越权 / 未知视图不进宿主路由；`entryId` 不做归属校验，按存在性回落；`settings: true` 打开设置弹窗插件标签页；三类都空视同没带导航。形状与后端归属校验见 [protocol.md](protocol.md) 的「动作」。
 | `krss.copyText(text)` | `text` 转字符串，上限 1 MiB | `Promise<true>` | 无；宿主优先 `navigator.clipboard.writeText`，被拒时用 `execCommand("copy")` 回退（并恢复原焦点），失败 reject |
 | `krss.openExternal(url)` | 仅绝对 `http://` / `https://` | `Promise<true>` | 无；宿主以 `window.open(url, "_blank", "noopener,noreferrer")` 打开，非法 scheme 或调用抛异常时 reject；浏览器拦截弹窗不报错 |
 | `krss.saveFile(filename, content, mime?)` | 文件名宿主清洗（去路径/控制字符、限长 200），内容上限 10 MiB，mime 缺省 `text/plain;charset=utf-8` | `Promise<true>` | 无；宿主用 Blob 触发下载，超限 reject |

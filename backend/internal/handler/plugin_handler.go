@@ -185,6 +185,8 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.POST("/plugins/:id/net", h.PluginNet)
 	// K0 · F2 代抓审计（最近的记录，给插件页排障用）。
 	g.GET("/plugins/:id/net/audit", h.PluginNetAudit)
+	// 插件间互调审计（最近的记录，给插件页排障用；口径同代抓审计）。
+	g.GET("/plugins/:id/interop/audit", h.PluginInteropAudit)
 	// 受控私网：用户显式新增的放行主机（完整 origin）。GET 读声明 + 用户主机；POST 新增；DELETE 删除。
 	g.GET("/plugins/:id/net/hosts", h.NetHosts)
 	g.POST("/plugins/:id/net/hosts", h.AddNetHost)
@@ -1243,7 +1245,7 @@ type pluginNetAuditResponse struct {
 // @Tags plugins
 // @Produce json
 // @Param id path string true "插件 id"
-// @Param limit query int false "最多几条（默认 50）"
+// @Param limit query int false "最多几条（默认 50，最大 200）"
 // @Success 200 {object} pluginNetAuditResponse
 // @Failure 503 {object} errorResponse
 // @Router /api/plugins/{id}/net/audit [get]
@@ -1252,10 +1254,11 @@ func (h *PluginHandler) PluginNetAudit(c echo.Context) error {
 	if !ok {
 		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin net audit is not available"})
 	}
+	const maxPluginAuditLimit = 200 // 与 service 审计环形缓冲容量一致
 	limit := 50
 	if raw := strings.TrimSpace(c.QueryParam("limit")); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			limit = n
+			limit = min(n, maxPluginAuditLimit)
 		}
 	}
 	entries := auditor.PluginNetAudit(c.Param("id"), limit)
@@ -1263,6 +1266,52 @@ func (h *PluginHandler) PluginNetAudit(c echo.Context) error {
 		entries = []service.PluginNetAuditEntry{}
 	}
 	return c.JSON(http.StatusOK, pluginNetAuditResponse{Entries: entries})
+}
+
+// pluginInteropAuditor 互调审计。类型断言取，不往 PluginService 接口加方法（同 pluginNetAuditor）。
+type pluginInteropAuditor interface {
+	InteropAudit(callerID, targetID string, limit int) []service.InteropAuditEntry
+}
+
+type pluginInteropAuditResponse struct {
+	Entries []service.InteropAuditEntry `json:"entries"`
+}
+
+// PluginInteropAudit godoc
+// @Summary 某插件最近的互调审计记录
+// @Description 内存里最近 200 条（新的在前）；outcome = ok | rejected | error。路径 :id 默认按调用方过滤，
+// @Description caller 查询参数可覆盖路径 id，target 查询参数按目标插件收窄。只回结构化元数据，不含载荷内容。
+// @Tags plugins
+// @Produce json
+// @Param id path string true "插件 id（默认按调用方过滤）"
+// @Param caller query string false "按调用方插件 id 过滤（覆盖路径 id）"
+// @Param target query string false "按目标插件 id 过滤"
+// @Param limit query int false "最多几条（默认 50，最大 200）"
+// @Success 200 {object} pluginInteropAuditResponse
+// @Failure 503 {object} errorResponse
+// @Router /api/plugins/{id}/interop/audit [get]
+func (h *PluginHandler) PluginInteropAudit(c echo.Context) error {
+	auditor, ok := h.service.(pluginInteropAuditor)
+	if !ok {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin interop audit is not available"})
+	}
+	const maxPluginAuditLimit = 200 // 与 service 审计环形缓冲容量一致
+	limit := 50
+	if raw := strings.TrimSpace(c.QueryParam("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = min(n, maxPluginAuditLimit)
+		}
+	}
+	caller := strings.TrimSpace(c.QueryParam("caller"))
+	if caller == "" {
+		caller = c.Param("id")
+	}
+	target := strings.TrimSpace(c.QueryParam("target"))
+	entries := auditor.InteropAudit(caller, target, limit)
+	if entries == nil {
+		entries = []service.InteropAuditEntry{}
+	}
+	return c.JSON(http.StatusOK, pluginInteropAuditResponse{Entries: entries})
 }
 
 // pluginNetHostsService 受控私网用户主机读写能力。类型断言取（同 PluginNet / PluginNetAudit），
@@ -1483,16 +1532,15 @@ type putPluginGrantsRequest struct {
 
 // PutPluginGrants godoc
 // @Summary 写一个插件的逐条授权（能力词 + 出网域名 + 替换设施）
-// @Description 只能授予 manifest 声明过的项（含 replaces 声明的核心设施）：越出声明一律 400；内置插件不接受逐条授权（409）。
+// @Description 只能授予 manifest 声明过的项（含 replaces 声明的核心设施）：越出声明 / 内置插件逐条授权一律 400。
 // @Tags plugins
 // @Accept json
 // @Produce json
 // @Param id path string true "插件 id"
 // @Param body body putPluginGrantsRequest true "要授权的能力词与域名"
 // @Success 200 {object} service.PluginGrants
-// @Failure 400 {object} errorResponse "越出 manifest 声明"
+// @Failure 400 {object} errorResponse "越出 manifest 声明 / 内置插件"
 // @Failure 404 {object} errorResponse
-// @Failure 409 {object} errorResponse "内置插件 / 已停用"
 // @Failure 503 {object} errorResponse
 // @Router /api/plugins/{id}/grants [put]
 func (h *PluginHandler) PutPluginGrants(c echo.Context) error {

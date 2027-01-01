@@ -6,6 +6,7 @@ import { invokePluginAction, savePluginCredential } from "./api";
 import { copyToClipboard, showToast } from "@/stores/toast-store";
 import { useSettingsModalStore } from "@/stores/settings-modal-store";
 import { writeOrDownload } from "./useInvokePluginAction";
+import { dispatchPluginResultNavigate } from "./plugin-navigate-host";
 import { normalizePluginErrorCode, type PluginErrorCode } from "./action-error-codes";
 import { isSafeHref, isSafeImageSrc, parsePageModalSpec } from "./areas";
 import type {
@@ -384,6 +385,7 @@ function QrResult({ plugin, response }: { plugin: string; response: Extract<Acti
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let failCount = 0;
+    let navigateDispatched = false;
     const interval = Math.max(1000, poll.intervalMs ?? 2000);
     const tick = async () => {
       if (stopped) return;
@@ -393,6 +395,10 @@ function QrResult({ plugin, response }: { plugin: string; response: Extract<Acti
           selection: {},
           params: poll.params ?? {},
         });
+        if (!navigateDispatched && res.navigate) {
+          navigateDispatched = true;
+          dispatchPluginResultNavigate(res, plugin);
+        }
         // 外层没有 payload 时用 result 本身（契约 v2 §4.4：插件动作直接回 { status, message?, credentials? }）。
         const raw = (res.payload ?? res) as Record<string, unknown>;
         const rawStatus = typeof raw.status === "string" ? raw.status : "";
@@ -602,6 +608,7 @@ function ReviewResult({
         selection: {},
         params: { decisions: decisionList },
       });
+      dispatchPluginResultNavigate(result, plugin);
       if (result.message) showToast(result.message);
       onSettled?.();
       onReplace(parseActionResult(result));

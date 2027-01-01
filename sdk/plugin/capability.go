@@ -95,6 +95,11 @@ type CapabilityRequest struct {
 // CapabilityResult 一次能力调用的出参。Payload 同样不透明。
 type CapabilityResult struct {
 	Payload json.RawMessage `json:"payload,omitempty"`
+	// ErrorCode 结构化错误码（四码名单 plugin.ValidErrorCode 内；空 = 无错误码）。
+	// 能力派发链的通用载体：外部轨经既有 /capabilities 报文自动透传；未知码由适配器在边界拒绝，
+	// 不冒充合法码。注意：翻译 / 收藏 / 同步等既有契约的响应体有各自的错误形状（TranslateResponse /
+	// FavoriteError / SyncError），该字段只做派发链上的附加引导码，不替代契约自身的错误对象。
+	ErrorCode string `json:"errorCode,omitempty"`
 }
 
 // CapabilityHandler 一个能力实现。

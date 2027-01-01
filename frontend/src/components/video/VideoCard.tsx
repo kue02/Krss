@@ -337,6 +337,7 @@ export const VideoCard = memo(function VideoCard({
             timeLabel={publishedAt}
             showContentTypeBadge={showContentTypeBadge}
             showFeedback={showFeedback}
+            showPluginActions
             inlineHeader={mediaInlineHeader}
             mediaSlot={mediaInlineHeader ? thumbnail : undefined}
             rootProps={{

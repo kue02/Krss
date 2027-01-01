@@ -219,6 +219,7 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
       isSelected={isSelected}
       onSelectFeedFromEntry={onSelectFeedFromEntry}
       showFeedback={showFeedback}
+      showPluginActions
       timeLabel={publishedAt}
       rootProps={{
         ...longPress.touchHandlers,

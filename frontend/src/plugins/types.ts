@@ -507,6 +507,19 @@ export type PluginView = {
   detail?: PluginDetailSpec;
 };
 
+/**
+ * 插件请求宿主跳转的目标（与沙箱 bridge `plugin:navigate` 同一套形状）。
+ * 三类目标：切插件自己的视图 / 打开条目 / 打开宿主设置弹窗插件标签页；其余键宿主丢弃。
+ */
+export type PluginNavigateTarget = {
+  /** 插件自己注册的视图 id（宿主补 owner 前缀；越权 / 未知视图被忽略） */
+  viewId?: string;
+  /** 要打开的条目 id */
+  entryId?: string;
+  /** 为 true 时打开宿主设置弹窗的插件标签页 */
+  settings?: boolean;
+};
+
 /** 插件动作的返回：给一句提示 + 要刷新哪些 caches */
 export type PluginInvokeResult = {
   message?: string;
@@ -526,6 +539,11 @@ export type PluginInvokeResult = {
    * 缺省 = 旧插件，行为完全不变；认不出的 code 宿主忽略，仍按原 message 展示。
    */
   errorCode?: string;
+  /**
+   * 可选的宿主跳转目标：声明式动作无需沙箱 iframe，凭回执请求宿主跳转。
+   * 形状后端已校过；前端只在共享 navigate 工厂里按既有优先级分流执行。
+   */
+  navigate?: PluginNavigateTarget;
 };
 
 /*

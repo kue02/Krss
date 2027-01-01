@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, EmptyState, Input, SearchField, Skeleton, Spinner } from "@heroui/react";
 import { ArrowRight } from "lucide-react";
 import { ContextMenuItem } from "@/components/ui/context-menu";
+import { MobileActionSheetItem } from "@/components/mobile/MobileActionSheet";
 import { showToast } from "@/stores/toast-store";
 import { cn } from "@/lib/utils";
 import { invokePluginAction } from "./api";
@@ -66,6 +67,7 @@ import {
   type AreaView,
 } from "./areaHostStore";
 import { createPluginNavigate } from "./plugin-navigate";
+import { dispatchPluginResultNavigate } from "./plugin-navigate-host";
 import {
   REFRESH_QUERY_KEYS,
   writeOrDownload,
@@ -102,7 +104,9 @@ export type AreaEntryVariant =
   /** 设置页里的一行：标题 + 说明 + 右侧按钮 */
   | "settings"
   /** 详情页脚的一块：标题 + 说明 + 按钮 */
-  | "block";
+  | "block"
+  /** 移动端长按操作面板里的一行（52px 触控行） */
+  | "sheet";
 
 export interface AreaEntryProps {
   contribution: AreaContribution;
@@ -127,6 +131,7 @@ interface AreaRunner {
   /**
    * 分派一次结果。`hostEffects` 分支返回执行宿主效果的 Promise：行内动作要等它跑完才收 pending
    * （否则写库还没完成按钮就恢复可点，连点会重复打外网）；其余分支同步返回 `undefined`。
+   * navigate 由 invoke 收口派发一次，present 只负责视觉分派，不碰跳转。
    */
   present: (outcome: AreaOutcome) => void | Promise<void>;
   /** 执行一批宿主效果（结果 kind = `hostEffects`）：注册表 → 授权门 → 执行器 → toast → 写后偏好 */
@@ -304,9 +309,12 @@ function useAreaRunner(contribution: AreaContribution, selection: PluginSelectio
         payload: input.payload,
         lang,
       });
-      // 副作用（与结果怎么画无关）：文件落盘 / 失效缓存
+      // 副作用（与结果怎么画无关）：文件落盘 / 失效缓存 / 宿主跳转。
+      // navigate 在这里收口派发一次：无论结果画成 toast / 模态框 / 数据 / 空态，都只跳一次，
+      // 下游 present 不再重复派发。owner 取贡献归属插件，由宿主处理器补前缀 / 校验归属。
       if (result.files && result.files.length > 0) void writeOrDownload(result.files);
       applyRefresh(result.refresh ?? contribution.refresh ?? []);
+      dispatchPluginResultNavigate(result, contribution.plugin);
       return { result, outcome: classifyAreaResult(result) };
     },
     [applyRefresh, contribution.area, contribution.plugin, contribution.refresh, lang, selection],
@@ -314,12 +322,15 @@ function useAreaRunner(contribution: AreaContribution, selection: PluginSelectio
 
   const present = useCallback(
     (outcome: AreaOutcome) =>
-      presentOutcome(outcome, {
-        surface: contribution.area,
-        selection,
-        action: contribution.action,
-        permissions: contribution.permissions,
-      }),
+      presentOutcome(
+        outcome,
+        {
+          surface: contribution.area,
+          selection,
+          action: contribution.action,
+          permissions: contribution.permissions,
+        },
+      ),
     [contribution.action, contribution.area, contribution.permissions, presentOutcome, selection],
   );
 
@@ -453,6 +464,17 @@ export function AreaEntry({ contribution, selection, variant, className }: AreaE
         {icon}
         {title}
       </ContextMenuItem>
+    );
+  }
+
+  if (variant === "sheet") {
+    return (
+      <MobileActionSheetItem
+        icon={icon}
+        label={title}
+        disabled={busy}
+        onClick={open}
+      />
     );
   }
 
@@ -1879,14 +1901,19 @@ function AreaFormModalView({ view }: { view: FormModalView }) {
       if (result.files && result.files.length > 0) void writeOrDownload(result.files);
       presenter.applyRefresh(result.refresh ?? []);
       const outcome = classifyAreaResult(result);
+      // 该路径绕过 runner.invoke，navigate 在此收口派发一次；present 只做视觉分派。
+      dispatchPluginResultNavigate(result, view.plugin);
       setBusy(false);
       close();
-      void presenter.present(outcome, {
-        surface,
-        selection,
-        action: submitSpec.action,
-        permissions: view.permissions,
-      });
+      void presenter.present(
+        outcome,
+        {
+          surface,
+          selection,
+          action: submitSpec.action,
+          permissions: view.permissions,
+        },
+      );
     } catch (error) {
       setBusy(false);
       setSubmitError(
@@ -2042,6 +2069,7 @@ function AreaPanelView({ view }: { view: PanelView }) {
         params: refresh?.params,
         lang,
       });
+      dispatchPluginResultNavigate(result, view.plugin);
       const parsed = result.kind === "panel" ? parsePanelSpec(result.payload) : null;
       if (!parsed) throw new Error(t("plugin_area.invalid_payload", { kind: "panel" }));
       setSpec(parsed);

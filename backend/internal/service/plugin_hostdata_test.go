@@ -265,6 +265,7 @@ func TestPluginHostData_EntriesViewRecommendedAndContentGate(t *testing.T) {
 		ID: 9, FeedID: 2, Title: hostStrPtr("标题"), URL: hostStrPtr("https://e.example/9"),
 		Author: hostStrPtr("作者"), PublishedAt: &pub,
 		Content: hostStrPtr("<p>原始正文</p>"), ReadableContent: hostStrPtr(longContent),
+		Read: true, Starred: true,
 	}}, nil)
 	f.entries.EXPECT().Count(gomock.Any(), gomock.Any()).Return(1, nil)
 	resp, err := f.svc.PluginHostEntries(ctx, hostDataPluginID, plugin.HostEntriesQuery{View: "article", Limit: 3})
@@ -277,10 +278,11 @@ func TestPluginHostData_EntriesViewRecommendedAndContentGate(t *testing.T) {
 		Author: "作者", PublishedAt: "2026-12-28T08:30:00Z",
 		Summary: strings.Repeat("摘", 300) + "…",
 		Content: longContent,
+		Read:    true, Starred: true,
 	}, got[0])
 
 	// recommended 走 RecommendService.ListRecommended(limit, 0)。
-	rec := &fakeRecommendService{entries: []model.Entry{{ID: 21, FeedID: 2, Title: hostStrPtr("推荐条目")}}}
+	rec := &fakeRecommendService{entries: []model.Entry{{ID: 21, FeedID: 2, Title: hostStrPtr("推荐条目"), Read: true, Starred: true}}}
 	f2 := newHostDataFixture(t,
 		[]string{plugin.PermissionEntriesRead, plugin.PermissionEntriesFull},
 		[]string{plugin.PermissionEntriesRead}, rec)
@@ -292,6 +294,8 @@ func TestPluginHostData_EntriesViewRecommendedAndContentGate(t *testing.T) {
 	require.Len(t, gotRec, 1)
 	require.Equal(t, "21", gotRec[0].ID)
 	require.Empty(t, gotRec[0].Content, "仅 entries:read 时不下发正文")
+	require.True(t, gotRec[0].Read, "仅 entries:read 也下发已读状态")
+	require.True(t, gotRec[0].Starred, "仅 entries:read 也下发星标状态")
 	require.Equal(t, 1, rec.calls)
 	require.Equal(t, 100, rec.limit, "limit 上限 100")
 	require.Equal(t, 0, rec.offset)

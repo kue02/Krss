@@ -12,6 +12,7 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
+import { EntryListPluginActions } from "./EntryListPluginActions";
 import { NotificationBodyPreview } from "./NotificationBodyPreview";
 import { SelectableEntryRow } from "./SelectableEntryRow";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
@@ -287,6 +288,7 @@ const TimelineCard = memo(function TimelineCard({
           showContentTypeBadge={showContentTypeBadge}
           showReasonChips={showReasonChips}
           showFeedback={showFeedback}
+          showPluginActions
           rootProps={{
             ...longPress.touchHandlers,
             "data-timeline-card": node,
@@ -453,6 +455,8 @@ const TimelineCard = memo(function TimelineCard({
                   className={entryFeedbackHoverClass}
                 />
               )}
+              {/* 插件行内动作挂点；无贡献时零残留 */}
+              <EntryListPluginActions entry={entry} />
               {/* issue #12：通知视图卡片也显示质量标签，已打分才占位 */}
               <QualityBadges entryId={entry.id} />
               {/* 54-5：预览文字显示的是译文时挂语言图标（判据 = store 里真有译文） */}

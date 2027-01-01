@@ -64,6 +64,7 @@ import { regenerateEntryBriefForEntry } from "@/services/entry-brief-client";
 import { EntryBriefLine } from "./EntryBriefLine";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { AreaMount } from "@/plugins/AreaHost";
+import { EntryListPluginActions } from "./EntryListPluginActions";
 import { useTargetOps } from "@/plugins/useTargetOps";
 import { openFilterEditorForEntry } from "@/stores/filter-editor-store";
 import { useAutoReadable } from "@/hooks/useAutoReadable";
@@ -891,11 +892,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
             </>
           )}
           {/* K0 · F1：行内动作挂点（图标按钮）；没有贡献时不渲染 */}
-          <AreaMount
-            area="entry.list.actions"
-            variant="row"
-            selection={{ entryIds: [entry.id] }}
-          />
+          <EntryListPluginActions entry={entry} />
         </>
       );
 

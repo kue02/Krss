@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { PanelSpec } from "./declarative";
 import { PluginDeclarativePanel } from "./DeclarativePanel";
 import { resetPluginAreas } from "./useAreas";
+import { registerPluginHostNavigate } from "./plugin-navigate-host";
 
 const mocks = vi.hoisted(() => ({
   invokePluginAction: vi.fn(),
@@ -155,6 +156,47 @@ afterEach(() => {
 });
 
 describe("PluginDeclarativePanel · 设置卡片内嵌宿主面板", () => {
+  it("面板加载回执带 navigate：交给宿主处理器一次（与 AreaHost reload 口径一致）", async () => {
+    const host = vi.fn();
+    registerPluginHostNavigate(host);
+    try {
+      mocks.invokePluginAction.mockResolvedValueOnce({
+        kind: "panel",
+        payload: panelSpec([]),
+        navigate: { settings: true },
+      });
+
+      render(<PluginDeclarativePanel plugin="demo" loadAction="settingsPanel" surface="settings.section" />);
+      expect(await screen.findByText("新建分享")).toBeTruthy();
+      await waitFor(() => expect(host).toHaveBeenCalledTimes(1));
+      expect(host).toHaveBeenCalledWith({ settings: true }, "demo");
+    } finally {
+      registerPluginHostNavigate(null);
+    }
+  });
+
+  it("面板动作回执带 navigate：旧轨直接 invokePluginAction 也会交给宿主处理器一次", async () => {
+    const host = vi.fn();
+    registerPluginHostNavigate(host);
+    try {
+      mocks.invokePluginAction.mockImplementation(async (_plugin: string, action: string) => {
+        if (action === "createLink") {
+          return { kind: "toast", message: "已生成分享链接", navigate: { settings: true } };
+        }
+        return { kind: "panel", payload: panelSpec([]) };
+      });
+
+      render(<PluginDeclarativePanel plugin="demo" loadAction="settingsPanel" surface="settings.section" />);
+      expect(await screen.findByText("新建分享")).toBeTruthy();
+      press(screen.getByRole("button", { name: "生成链接" }));
+
+      await waitFor(() => expect(host).toHaveBeenCalledTimes(1));
+      expect(host).toHaveBeenCalledWith({ settings: true }, "demo");
+    } finally {
+      registerPluginHostNavigate(null);
+    }
+  });
+
   it("先骨架、拉 PanelSpec 后渲染表单+空态；无 iframe、无原生 select、无独立滚动容器", async () => {
     let resolveSpec: (value: unknown) => void = () => {};
     mocks.invokePluginAction.mockReturnValueOnce(

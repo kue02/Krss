@@ -52,6 +52,21 @@ func (r *fakeGrantRepo) Sync(_ context.Context, pluginID string, grants []reposi
 	r.grants = append(kept, grants...)
 	return nil
 }
+func (r *fakeGrantRepo) SyncWithConsent(_ context.Context, pluginID string, grants []repository.PluginGrant, consent *string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	kept := r.grants[:0]
+	for _, g := range r.grants {
+		if g.PluginID != pluginID {
+			kept = append(kept, g)
+		}
+	}
+	r.grants = append(kept, grants...)
+	if consent != nil {
+		r.consent[pluginID] = *consent
+	}
+	return nil
+}
 func (r *fakeGrantRepo) DeleteAll(_ context.Context, pluginID string) (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -198,4 +213,105 @@ func TestPluginCLIJSON_GrantDenied(t *testing.T) {
 	payload, _ := json.Marshal(plugin.TranslateRequest{Texts: []string{"x"}, TargetLang: "zh"})
 	_, err := svc.InvokeCapability(context.Background(), "cli-deny", plugin.PermissionTranslateText, payload)
 	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
+}
+
+// writeCLIJSONCustomPlugin 落盘任意 cli-json manifest + 脚本（favorite / sync 契约 e2e 用）。
+func writeCLIJSONCustomPlugin(t *testing.T, pluginsDir, id, manifest, scriptName, scriptBody string) {
+	t.Helper()
+	dir := filepath.Join(pluginsDir, id)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, scriptName), []byte(scriptBody), 0o755))
+}
+
+// TestPluginCLIJSON_FavoriteBridge 收藏契约经注册表 FavoriteSourceProvider 枚举并真拉起脚本拉取收藏。
+func TestPluginCLIJSON_FavoriteBridge(t *testing.T) {
+	pluginsDir := t.TempDir()
+	manifest := `{
+	  "id": "cli-fav",
+	  "name": "CLI 收藏示例",
+	  "version": "0.1.0",
+	  "transport": "cli-json",
+	  "permissions": ["favorites.sync", "favorites.write"],
+	  "cli": {
+	    "contract": "favorite",
+	    "command": "./fav.sh",
+	    "timeoutMs": 5000,
+	    "provider": {"id": "demo", "label": "演示收藏"}
+	  }
+	}`
+	script := "#!/bin/sh\ncat >/dev/null\nprintf '{\"items\":[{\"id\":\"a1\",\"title\":\"标题\",\"url\":\"https://x/a1\"}],\"done\":true}\n'\n"
+	writeCLIJSONCustomPlugin(t, pluginsDir, "cli-fav", manifest, "fav.sh", script)
+
+	repo := newFakePluginRepo()
+	repo.states["cli-fav"] = true
+	reg := plugin.NewRegistry()
+	host := service.NewPluginHost(reg, repo, pluginsDir)
+	require.NoError(t, host.Ensure(context.Background()))
+
+	svc := service.NewPluginService(reg, repo, newSettingsStub(),
+		service.WithPluginHost(host), service.WithPluginGrantRepo(&fakeGrantRepo{consent: map[string]string{}})).(service.PluginGrantsService)
+	_, err := svc.SetPluginGrants(context.Background(), "cli-fav",
+		[]string{plugin.PermissionFavoritesSync, plugin.PermissionFavoritesWrite}, nil, nil, "user")
+	require.NoError(t, err)
+
+	// 注册表枚举到该收藏来源。
+	var found *plugin.FavoriteSourceEntry
+	for i := range reg.FavoriteSources() {
+		if reg.FavoriteSources()[i].PluginID == "cli-fav" {
+			found = &reg.FavoriteSources()[i]
+		}
+	}
+	require.NotNil(t, found)
+	require.Equal(t, "demo", found.Desc.ID)
+
+	provider, desc, ok := reg.LookupFavoriteSource("cli-fav", "demo")
+	require.True(t, ok)
+	require.Equal(t, "demo", desc.ID)
+
+	list, err := provider.PullFavorites(context.Background(), plugin.FavoritePullRequest{SourceID: "demo"})
+	require.NoError(t, err)
+	require.Len(t, list.Items, 1)
+	require.Equal(t, "a1", list.Items[0].ID)
+	require.True(t, list.Done)
+}
+
+// TestPluginCLIJSON_SyncBridge 同步源契约经 sync.source 能力派发，真拉起脚本返回 SyncResponse。
+func TestPluginCLIJSON_SyncBridge(t *testing.T) {
+	pluginsDir := t.TempDir()
+	manifest := `{
+	  "id": "cli-sync",
+	  "name": "CLI 同步示例",
+	  "version": "0.1.0",
+	  "transport": "cli-json",
+	  "permissions": ["sync.source"],
+	  "cli": {
+	    "contract": "sync",
+	    "command": "./sync.sh",
+	    "timeoutMs": 5000
+	  }
+	}`
+	script := "#!/bin/sh\ncat >/dev/null\nprintf '{\"op\":\"feeds\",\"feeds\":{\"feeds\":[{\"key\":\"f1\",\"title\":\"订阅\",\"url\":\"https://x/feed\"}]}}\n'\n"
+	writeCLIJSONCustomPlugin(t, pluginsDir, "cli-sync", manifest, "sync.sh", script)
+
+	repo := newFakePluginRepo()
+	repo.states["cli-sync"] = true
+	reg := plugin.NewRegistry()
+	host := service.NewPluginHost(reg, repo, pluginsDir)
+	require.NoError(t, host.Ensure(context.Background()))
+
+	svc := service.NewPluginService(reg, repo, newSettingsStub(),
+		service.WithPluginHost(host), service.WithPluginGrantRepo(&fakeGrantRepo{consent: map[string]string{}})).(service.PluginGrantsService)
+	_, err := svc.SetPluginGrants(context.Background(), "cli-sync",
+		[]string{plugin.PermissionSyncSource}, nil, nil, "user")
+	require.NoError(t, err)
+
+	payload, _ := json.Marshal(plugin.SyncRequest{Op: plugin.SyncOpFeeds})
+	res, err := svc.InvokeCapability(context.Background(), "cli-sync", plugin.PermissionSyncSource, payload)
+	require.NoError(t, err)
+	var resp plugin.SyncResponse
+	require.NoError(t, json.Unmarshal(res.Payload, &resp))
+	require.NotNil(t, resp.Feeds)
+	require.Len(t, resp.Feeds.Feeds, 1)
+	require.Equal(t, "f1", resp.Feeds.Feeds[0].Key)
 }

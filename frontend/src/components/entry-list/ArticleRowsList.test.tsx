@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { translationActions } from "@/stores/translation-store";
@@ -12,7 +13,7 @@ vi.mock("@/plugins/entry-card-decorations", () => ({
   resetEntryCardDecorations: vi.fn(),
 }));
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh" } }),
 }));
 
 vi.mock("@/hooks/useFeedMenuActions", () => ({
@@ -48,6 +49,28 @@ vi.mock("@/plugins/useContributions", () => ({
 vi.mock("@/plugins/useInvokePluginAction", () => ({
   useInvokePluginAction: () => ({ mutate: vi.fn(), isPending: false }),
 }));
+
+const mocks = vi.hoisted(() => ({
+  invokePluginAction: vi.fn(),
+}));
+vi.mock("@/plugins/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/plugins/api")>()),
+  invokePluginAction: mocks.invokePluginAction,
+}));
+
+import { __setPluginAreas, resetPluginAreas } from "@/plugins/useAreas";
+import type { AreaContribution } from "@/plugins/areas";
+
+const LIST_ACTION_FIXTURE: AreaContribution = {
+  id: "demo:mark",
+  plugin: "demo",
+  area: "entry.list.actions",
+  title: "标记已读",
+  icon: "check",
+  action: "mark",
+  selection: "single",
+  visible: true,
+};
 
 function makeEntry(overrides: Partial<Entry>): Entry {
   return {
@@ -175,5 +198,42 @@ describe("ArticleRowsList 译文标题", () => {
       container.querySelector(`[data-entry-id="${ID}"]`) as Element,
     );
     expect(onSelectEntry).toHaveBeenCalledWith(ID);
+  });
+});
+
+describe("ArticleRowsList 插件条目动作挂点", () => {
+  afterEach(() => {
+    resetPluginAreas();
+    mocks.invokePluginAction.mockClear();
+  });
+
+  it("渲染 entry.list.actions 行内按钮，点击带当前条目调用插件动作", async () => {
+    mocks.invokePluginAction.mockResolvedValue({ message: "ok" });
+    __setPluginAreas({
+      areas: [LIST_ACTION_FIXTURE],
+      dictionaries: {},
+      capabilities: [],
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <ArticleRowsList
+            items={[{ entry: makeEntry({ id: "e1", title: "文章标题" }), feed: makeFeed({}) }]}
+          />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    const button = await screen.findByRole("button", { name: "标记已读" });
+    fireEvent.mouseDown(button);
+    fireEvent.mouseUp(button);
+    fireEvent.click(button);
+
+    expect(mocks.invokePluginAction).toHaveBeenCalledWith("demo", "mark", expect.objectContaining({
+      surface: "entry.list.actions",
+      selection: { entryIds: ["e1"] },
+    }));
   });
 });

@@ -579,6 +579,44 @@ func (mr *MockpluginNetAuditorMockRecorder) PluginNetAudit(pluginID, limit any) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PluginNetAudit", reflect.TypeOf((*MockpluginNetAuditor)(nil).PluginNetAudit), pluginID, limit)
 }
 
+// MockpluginInteropAuditor is a mock of pluginInteropAuditor interface.
+type MockpluginInteropAuditor struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginInteropAuditorMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginInteropAuditorMockRecorder is the mock recorder for MockpluginInteropAuditor.
+type MockpluginInteropAuditorMockRecorder struct {
+	mock *MockpluginInteropAuditor
+}
+
+// NewMockpluginInteropAuditor creates a new mock instance.
+func NewMockpluginInteropAuditor(ctrl *gomock.Controller) *MockpluginInteropAuditor {
+	mock := &MockpluginInteropAuditor{ctrl: ctrl}
+	mock.recorder = &MockpluginInteropAuditorMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginInteropAuditor) EXPECT() *MockpluginInteropAuditorMockRecorder {
+	return m.recorder
+}
+
+// InteropAudit mocks base method.
+func (m *MockpluginInteropAuditor) InteropAudit(callerID, targetID string, limit int) []service.InteropAuditEntry {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InteropAudit", callerID, targetID, limit)
+	ret0, _ := ret[0].([]service.InteropAuditEntry)
+	return ret0
+}
+
+// InteropAudit indicates an expected call of InteropAudit.
+func (mr *MockpluginInteropAuditorMockRecorder) InteropAudit(callerID, targetID, limit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InteropAudit", reflect.TypeOf((*MockpluginInteropAuditor)(nil).InteropAudit), callerID, targetID, limit)
+}
+
 // MockpluginNetHostsService is a mock of pluginNetHostsService interface.
 type MockpluginNetHostsService struct {
 	ctrl     *gomock.Controller

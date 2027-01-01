@@ -3214,7 +3214,7 @@ const docTemplate = `{
                 }
             },
             "put": {
-                "description": "只能授予 manifest 声明过的项（含 replaces 声明的核心设施）：越出声明一律 400；内置插件不接受逐条授权（409）。",
+                "description": "只能授予 manifest 声明过的项（含 replaces 声明的核心设施）：越出声明 / 内置插件逐条授权一律 400。",
                 "consumes": [
                     "application/json"
                 ],
@@ -3251,19 +3251,13 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "越出 manifest 声明",
+                        "description": "越出 manifest 声明 / 内置插件",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.errorResponse"
-                        }
-                    },
-                    "409": {
-                        "description": "内置插件 / 已停用",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.errorResponse"
                         }
@@ -3465,6 +3459,59 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/plugins/{id}/interop/audit": {
+            "get": {
+                "description": "内存里最近 200 条（新的在前）；outcome = ok | rejected | error。路径 :id 默认按调用方过滤，\ncaller 查询参数可覆盖路径 id，target 查询参数按目标插件收窄。只回结构化元数据，不含载荷内容。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "某插件最近的互调审计记录",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件 id（默认按调用方过滤）",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "按调用方插件 id 过滤（覆盖路径 id）",
+                        "name": "caller",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "按目标插件 id 过滤",
+                        "name": "target",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "最多几条（默认 50，最大 200）",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginInteropAuditResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/{id}/net": {
             "post": {
                 "description": "只对声明了 network 权限的插件开放。目标必须过主机白名单、不是私网 / loopback，\n整体 15s 超时、响应体截断到 2 MiB、只回文本类（json/text/javascript）。\n安全红线：不把宿主 cookie / token 透传给外网；日志不打印敏感头。",
@@ -3556,7 +3603,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "最多几条（默认 50）",
+                        "description": "最多几条（默认 50，最大 200）",
                         "name": "limit",
                         "in": "query"
                     }
@@ -11916,6 +11963,17 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.pluginInteropAuditResponse": {
+            "type": "object",
+            "properties": {
+                "entries": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.InteropAuditEntry"
+                    }
+                }
+            }
+        },
         "internal_handler.pluginInvokeInteropRequest": {
             "type": "object",
             "properties": {
@@ -13855,6 +13913,38 @@ const docTemplate = `{
                 },
                 "total": {
                     "type": "integer"
+                }
+            }
+        },
+        "krss_backend_internal_service.InteropAuditEntry": {
+            "type": "object",
+            "properties": {
+                "caller": {
+                    "type": "string"
+                },
+                "depth": {
+                    "type": "integer"
+                },
+                "elapsedMs": {
+                    "type": "integer"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "outcome": {
+                    "type": "string"
+                },
+                "payloadBytes": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "target": {
+                    "type": "string"
+                },
+                "time": {
+                    "type": "string"
                 }
             }
         },
@@ -16200,6 +16290,10 @@ const docTemplate = `{
         "plugin.CapabilityResult": {
             "type": "object",
             "properties": {
+                "errorCode": {
+                    "description": "ErrorCode 结构化错误码（四码名单 plugin.ValidErrorCode 内；空 = 无错误码）。\n能力派发链的通用载体：外部轨经既有 /capabilities 报文自动透传；未知码由适配器在边界拒绝，\n不冒充合法码。注意：翻译 / 收藏 / 同步等既有契约的响应体有各自的错误形状（TranslateResponse /\nFavoriteError / SyncError），该字段只做派发链上的附加引导码，不替代契约自身的错误对象。",
+                    "type": "string"
+                },
                 "payload": {
                     "type": "array",
                     "items": {
@@ -16825,6 +16919,14 @@ const docTemplate = `{
                 "message": {
                     "type": "string"
                 },
+                "navigate": {
+                    "description": "Navigate 可选的宿主跳转目标：声明式动作无需沙箱 iframe，凭回执请求宿主跳转；\n形状校验在宿主 service，执行在前端共享 navigate 工厂。旧插件不带此字段（零回归）。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.NavigateTarget"
+                        }
+                    ]
+                },
                 "payload": {
                     "description": "Payload 对应 Kind 的结构化载荷（JSON 原样透传，结构见前端 ActionResponse 各分支）。",
                     "type": "array",
@@ -17008,6 +17110,23 @@ const docTemplate = `{
                 },
                 "title": {
                     "$ref": "#/definitions/plugin.Text"
+                }
+            }
+        },
+        "plugin.NavigateTarget": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "description": "EntryID 要打开的条目 id（字符串形态，与 bridge navigate 一致）。",
+                    "type": "string"
+                },
+                "settings": {
+                    "description": "Settings 为 true 时打开宿主设置弹窗的插件标签页。",
+                    "type": "boolean"
+                },
+                "viewId": {
+                    "description": "ViewID 插件自己注册的视图 id（宿主补 owner 前缀；不是本插件声明的视图会被丢弃）。",
+                    "type": "string"
                 }
             }
         },

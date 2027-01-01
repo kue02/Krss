@@ -78,29 +78,76 @@ func InteropChainContext(ctx context.Context, chain plugin.InteropChain) (contex
 //  2. 调用方声明并被授予 plugin.invoke 权限（内置插件同信任域放行）；
 //  3. 链路守卫：深度上限 / 自调用 / 成环；
 //  4. 目标侧全部门禁（存在、启用、声明、授权、命名空间）走 InvokeCapability，与通用派发入口同一套。
-func (s *pluginService) InvokePluginCapabilityFrom(ctx context.Context, callerID, targetID, key string, payload json.RawMessage) (plugin.CapabilityResult, error) {
+//
+// 每次调用（每跳）落一条互调审计：调用方 / 目标 / 能力 key / 链深度 / 结果 / 原因码 / 耗时 /
+// 载荷长度；不落 payload 内容、headers、token 或设置值。跨跳链上每跳各记一条，depth 标位置，
+// 不在入口重复落整条链。
+func (s *pluginService) InvokePluginCapabilityFrom(ctx context.Context, callerID, targetID, key string, payload json.RawMessage) (result plugin.CapabilityResult, err error) {
+	start := time.Now()
+	chain := plugin.InteropChainFromContext(ctx)
+	entry := InteropAuditEntry{
+		Time:         start.UTC().Format(time.RFC3339),
+		Caller:       callerID,
+		Target:       targetID,
+		Key:          key,
+		Depth:        chain.Depth,
+		PayloadBytes: len(payload),
+	}
+	audit := s.interopAudit
+	if audit == nil {
+		audit = newInteropAuditRecorder()
+	}
+	defer func() {
+		entry.ElapsedMs = time.Since(start).Milliseconds()
+		switch {
+		case err == nil:
+			entry.Outcome = interopAuditOutcomeOK
+		case entry.Outcome == "":
+			// 目标侧错误：哨兵归类成稳定原因码（不读错误消息文本）。
+			entry.Outcome, entry.Reason = classifyInteropTargetError(err)
+		}
+		audit.record(entry)
+	}()
+
 	callerMeta, ok := s.registry.Meta(callerID)
 	if !ok {
-		return plugin.CapabilityResult{}, ErrPluginNotFound
+		err = ErrPluginNotFound
+		entry.Outcome = interopAuditOutcomeRejected
+		entry.Reason = reasonCallerNotFound
+		return plugin.CapabilityResult{}, err
 	}
 	if !s.registry.Enabled(callerID) {
-		return plugin.CapabilityResult{}, ErrPluginDisabled
+		err = ErrPluginDisabled
+		entry.Outcome = interopAuditOutcomeRejected
+		entry.Reason = reasonCallerDisabled
+		return plugin.CapabilityResult{}, err
 	}
 	// 调用方权限：没声明 / 没授权 plugin.invoke 一律不放行。
 	if !callerMeta.Builtin && !s.permissionsSatisfied(ctx, callerMeta, []string{plugin.PermissionPluginInvoke}) {
-		return plugin.CapabilityResult{}, fmt.Errorf("%w: 调用方 %s 未获授权 plugin.invoke", ErrPluginInteropForbidden, callerID)
+		err = fmt.Errorf("%w: 调用方 %s 未获授权 plugin.invoke", ErrPluginInteropForbidden, callerID)
+		entry.Outcome = interopAuditOutcomeRejected
+		entry.Reason = reasonCallerForbidden
+		return plugin.CapabilityResult{}, err
 	}
 
-	chain := plugin.InteropChainFromContext(ctx)
 	if chain.Depth >= maxInteropDepth {
-		return plugin.CapabilityResult{}, ErrPluginInteropDepthExceeded
+		err = ErrPluginInteropDepthExceeded
+		entry.Outcome = interopAuditOutcomeRejected
+		entry.Reason = reasonDepthExceeded
+		return plugin.CapabilityResult{}, err
 	}
 	if targetID == callerID {
-		return plugin.CapabilityResult{}, ErrPluginInteropCycle
+		err = ErrPluginInteropCycle
+		entry.Outcome = interopAuditOutcomeRejected
+		entry.Reason = reasonCycle
+		return plugin.CapabilityResult{}, err
 	}
 	for _, seen := range chain.Seen {
 		if seen == targetID {
-			return plugin.CapabilityResult{}, ErrPluginInteropCycle
+			err = ErrPluginInteropCycle
+			entry.Outcome = interopAuditOutcomeRejected
+			entry.Reason = reasonCycle
+			return plugin.CapabilityResult{}, err
 		}
 	}
 
@@ -113,10 +160,10 @@ func (s *pluginService) InvokePluginCapabilityFrom(ctx context.Context, callerID
 	dispatchCtx, cancel := context.WithTimeout(stepCtx, interopTimeout)
 	defer cancel()
 
-	result, err := s.InvokeCapability(dispatchCtx, targetID, key, payload)
+	result, err = s.InvokeCapability(dispatchCtx, targetID, key, payload)
 	if err != nil {
 		// 保留 errors.Is 链：%w 展开后仍能命中 ErrPluginDisabled / NotGranted / Unknown 等 sentinel。
-		return result, fmt.Errorf("%w (target=%s)", err, targetID)
+		err = fmt.Errorf("%w (target=%s)", err, targetID)
 	}
-	return result, nil
+	return result, err
 }
