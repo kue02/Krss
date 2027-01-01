@@ -478,12 +478,22 @@ function EntryListInner({
     useEntriesInfinite(entriesListParams, true, {
       firstPageSize: entriesFirstPageSize(contentType, { articleLayout }),
     });
+  const [isRankingRefreshing, setIsRankingRefreshing] = useState(false);
+  const rankingRefreshInFlightRef = useRef(false);
   const handleRefreshRanking = useCallback(async () => {
-    // refresh=true 让后端跳过会话稳定缓存并重建推荐顺序，随后刷新普通列表取新排序。
-    await listEntries({ ...entriesListParams, limit: 50, refresh: true }).catch(
-      () => undefined,
-    );
-    await queryClient.invalidateQueries({ queryKey: ["entries"] });
+    if (rankingRefreshInFlightRef.current) return;
+    rankingRefreshInFlightRef.current = true;
+    setIsRankingRefreshing(true);
+    try {
+      // refresh=true 让后端跳过会话稳定缓存并重建推荐顺序，随后刷新普通列表取新排序。
+      await listEntries({ ...entriesListParams, limit: 50, refresh: true }).catch(
+        () => undefined,
+      );
+      await queryClient.invalidateQueries({ queryKey: ["entries"] });
+    } finally {
+      rankingRefreshInFlightRef.current = false;
+      setIsRankingRefreshing(false);
+    }
   }, [entriesListParams, queryClient]);
   // 移动端切上下篇严格跟随当前主列表：折叠查询（foldedOnly）不注册，只注册这一份。
   useRegisterMobileEntryList(entriesListParams);
@@ -2290,10 +2300,10 @@ function EntryListInner({
     >
       <MobilePullToRefresh
         enabled={Boolean(isMobile && isActive)}
-        isRefreshing={showRefreshing}
-        onRefresh={handleRefresh}
-        progressTotal={showRefreshing ? shownTotal : 0}
-        progressCompleted={shownCompleted}
+        isRefreshing={isRecommendedFeed ? isRankingRefreshing : showRefreshing}
+        onRefresh={isRecommendedFeed ? handleRefreshRanking : handleRefresh}
+        progressTotal={isRecommendedFeed ? 0 : showRefreshing ? shownTotal : 0}
+        progressCompleted={isRecommendedFeed ? 0 : shownCompleted}
       />
       <MobileDocumentHeader
         enabled={usesDocumentScroll}
@@ -2325,10 +2335,8 @@ function EntryListInner({
           onMarkAllRead={onMarkAllRead}
           onMarkAboveVisibleRead={handleMarkAboveVisibleRead}
           markReadAction={markReadAction}
-          onRefresh={handleRefresh}
-          onRefreshRanking={
-            isRecommendedFeed ? handleRefreshRanking : undefined
-          }
+          onRefresh={isRecommendedFeed ? handleRefreshRanking : handleRefresh}
+          refreshKind={isRecommendedFeed ? "ranking" : "feeds"}
           onForceRefresh={() => void handleRefresh(true)}
           starredViewOnly={starred ? !starredAll : undefined}
           onToggleStarredViewOnly={
@@ -2339,9 +2347,9 @@ function EntryListInner({
           starredActive={starred}
           starredCount={starredBadgeCount}
           onToggleStarred={onToggleStarred}
-          isRefreshing={showRefreshing}
-          refreshTotal={shownTotal}
-          refreshCompleted={shownCompleted}
+          isRefreshing={isRecommendedFeed ? isRankingRefreshing : showRefreshing}
+          refreshTotal={isRecommendedFeed ? 0 : shownTotal}
+          refreshCompleted={isRecommendedFeed ? 0 : shownCompleted}
           refreshStatus={globalRefreshStatus}
           scrollToTopScope="entrylist"
           isMobile={isMobile}
