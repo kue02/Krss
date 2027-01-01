@@ -26,11 +26,34 @@ import (
 // TransportCLIJSON 声明式 CLI 运行时标识（manifest 的 transport 字段）。
 const TransportCLIJSON = "cli-json"
 
-// cli-json 首批支持的契约（cli.contract 取值）。
+// cli-json 支持的契约（cli.contract 取值）。
 const (
 	// CliJSONContractTranslate 翻译通道契约：stdin = TranslateRequest，stdout = TranslateResponse。
 	CliJSONContractTranslate = "translate"
+	// CliJSONContractFavorite 收藏来源契约：经 favorites.sync / favorites.write 能力派发，
+	// stdin = favoriteCapabilityPayload 同形载荷，stdout 为 FavoriteList / FavoriteRef 回执。
+	CliJSONContractFavorite = "favorite"
+	// CliJSONContractSync 同步源契约：经 sync.source 能力派发，stdin = SyncRequest，stdout = SyncResponse。
+	CliJSONContractSync = "sync"
 )
+
+// CliJSONAllowedInterpreters 声明式外部解释器白名单。
+//
+// 缺省（interpreter 为空）：command 是插件目录内的可执行文件本体，由内核按 shebang 解析。
+// 声明 interpreter 后：command 是脚本文件（插件目录内、普通文件、非 symlink，不强求可执行位），
+// argv = [解释器路径, 脚本路径, 静态参数...]。解释器名只能取自这张白名单，不放开任意系统命令；
+// 被白名单解释器执行的脚本仍受插件目录 / 普通文件 / 非 symlink 约束。
+//
+// 刻意不收录 bash / sh / zsh 等 shell 解释器：cli-json 的安全前提是不经 shell 解释，
+// 白名单只收通用脚本运行时。
+var CliJSONAllowedInterpreters = map[string]bool{
+	"python3": true,
+	"node":    true,
+	"nodejs":  true,
+}
+
+// cliJSONInterpreterPattern 解释器名形态：首字符字母数字，其余字母数字 . _ -（拒路径分隔符 / 空白）。
+var cliJSONInterpreterPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // cli-json 运行参数上下限（包级常量便于测试调小，生产固定）。
 const (
@@ -53,11 +76,14 @@ type CliJSONProviderSpec struct {
 
 // CliJSONSpec manifest 的 `cli` 段：声明包装的外部命令及其调用参数。
 type CliJSONSpec struct {
-	// Contract 契约名，首批仅 "translate"。决定 stdin / stdout 的 JSON 形状。
+	// Contract 契约名，取值见 CliJSONContract*。决定 stdin / stdout 的 JSON 形状。
 	Contract string `json:"contract"`
-	// Command 插件目录内的相对可执行脚本路径（如 "./translate.sh"）。
-	// 解释器由脚本 shebang 提供；v1 不允许绝对路径 / 目录外解释器。
+	// Command 插件目录内的相对脚本 / 可执行文件路径（如 "./translate.sh"）。
+	// 解释器由脚本 shebang 提供；不允许绝对路径 / 目录外文件。
 	Command string `json:"command"`
+	// Interpreter 可选解释器名（CliJSONAllowedInterpreters 白名单内，见该表说明）。
+	// 缺省 = Command 为可执行文件本体；声明后 Command 是脚本文件，不强求可执行位。
+	Interpreter string `json:"interpreter,omitempty"`
 	// Args 静态参数数组；元素可含占位符（见 CliJSONPlaceholders）。每个占位符解析后
 	// 仍是**单独一个 argv 元素**，不会被拆分。
 	Args []string `json:"args,omitempty"`
@@ -88,6 +114,22 @@ var cliJSONIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 // CliJSONKnownContracts 宿主认识的契约集合（校验用）。
 var CliJSONKnownContracts = map[string]bool{
 	CliJSONContractTranslate: true,
+	CliJSONContractFavorite:  true,
+	CliJSONContractSync:      true,
+}
+
+// CliJSONContractPermissions 契约 → 该契约必须在 manifest.permissions 里声明的权限词清单。
+// conformance 与宿主加载校验同源（单一出处）；favorite 拆读写两道授权，故两个词都要声明。
+func CliJSONContractPermissions(contract string) []string {
+	switch contract {
+	case CliJSONContractTranslate:
+		return []string{PermissionTranslateText}
+	case CliJSONContractFavorite:
+		return []string{PermissionFavoritesSync, PermissionFavoritesWrite}
+	case CliJSONContractSync:
+		return []string{PermissionSyncSource}
+	}
+	return nil
 }
 
 // NormalizeCliJSONSpec 校验并归一化 cli 段：填缺省值、裁空白、拒绝非法形状。
@@ -99,7 +141,7 @@ func NormalizeCliJSONSpec(spec *CliJSONSpec) (*CliJSONSpec, error) {
 	out := *spec
 	out.Contract = strings.TrimSpace(spec.Contract)
 	if !CliJSONKnownContracts[out.Contract] {
-		return nil, fmt.Errorf("cli.contract=%q 不支持（当前仅支持 %q）", spec.Contract, CliJSONContractTranslate)
+		return nil, fmt.Errorf("cli.contract=%q 不支持（合法取值：translate / favorite / sync）", spec.Contract)
 	}
 	command, err := SafePluginRelPath(spec.Command)
 	if err != nil {
@@ -109,6 +151,13 @@ func NormalizeCliJSONSpec(spec *CliJSONSpec) (*CliJSONSpec, error) {
 		return nil, fmt.Errorf("cli.command 过长（上限 %d 字符）", CliJSONMaxCommandBytes)
 	}
 	out.Command = command
+
+	out.Interpreter = strings.TrimSpace(spec.Interpreter)
+	if out.Interpreter != "" {
+		if !cliJSONInterpreterPattern.MatchString(out.Interpreter) || !CliJSONAllowedInterpreters[out.Interpreter] {
+			return nil, fmt.Errorf("cli.interpreter=%q 不在白名单内（合法：python3 / node / nodejs）", spec.Interpreter)
+		}
+	}
 
 	if len(spec.Args) > CliJSONMaxArgs {
 		return nil, fmt.Errorf("cli.args 最多 %d 个元素（当前 %d）", CliJSONMaxArgs, len(spec.Args))

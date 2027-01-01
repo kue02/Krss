@@ -15,6 +15,8 @@ const CODE_MESSAGE_KEYS: Record<string, string> = {
   "permission.missing": "plugins.diag_code_permission_missing",
   "permission.unknown": "plugins.diag_code_permission_unknown",
   "permission.host_missing": "plugins.diag_code_permission_host_missing",
+  "permission.network_without_hosts": "plugins.diag_code_permission_network_without_hosts",
+  "permission.cli_child_unmanaged": "plugins.diag_code_cli_child_unmanaged",
   "replaces.unknown": "plugins.diag_code_replaces_unknown",
   "compatibility.sdk_newer": "plugins.diag_code_sdk_newer",
   "compatibility.host_older": "plugins.diag_code_host_older",

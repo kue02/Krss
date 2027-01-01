@@ -22,24 +22,17 @@ func (c *checker) checkCLIJSON(meta plugin.Meta) {
 		c.fail("cli 段无效: %v", err)
 		return
 	}
-	required := cliJSONContractPermission(spec.Contract)
-	if required == "" {
+	required := plugin.CliJSONContractPermissions(spec.Contract)
+	if len(required) == 0 {
 		return
 	}
 	declared := make(map[string]bool, len(meta.Permissions))
 	for _, perm := range meta.Permissions {
 		declared[strings.TrimSpace(perm)] = true
 	}
-	if !declared[required] {
-		c.fail("cli.contract=%q 需要权限词 %q，但 Meta.Permissions 没声明它", spec.Contract, required)
+	for _, perm := range required {
+		if !declared[perm] {
+			c.fail("cli.contract=%q 需要权限词 %q，但 Meta.Permissions 没声明它", spec.Contract, perm)
+		}
 	}
-}
-
-// cliJSONContractPermission 契约 → 必需的权限词（与宿主 providerKindRequiredPermission 同源）。
-func cliJSONContractPermission(contract string) string {
-	switch contract {
-	case plugin.CliJSONContractTranslate:
-		return plugin.PermissionTranslateText
-	}
-	return ""
 }

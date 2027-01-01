@@ -48,3 +48,40 @@ func TestRun_CLIJSON非法命令路径报错(t *testing.T) {
 	require.False(t, report.OK())
 	require.Contains(t, report.Error(), "cli")
 }
+
+func TestRun_CLIJSONFavorite权限词(t *testing.T) {
+	spec := &plugin.CliJSONSpec{
+		Contract: plugin.CliJSONContractFavorite,
+		Command:  "./fav.py",
+		Provider: &plugin.CliJSONProviderSpec{ID: "demo", Label: "Demo"},
+	}
+	// 缺任一收藏权限词都判失败。
+	for _, perms := range [][]string{
+		nil,
+		{plugin.PermissionFavoritesSync},
+		{plugin.PermissionFavoritesWrite},
+	} {
+		report := conformance.Run(context.Background(), cliJSONFixture(perms, spec), conformance.Options{})
+		require.False(t, report.OK(), "perms=%v 应失败", perms)
+	}
+	// 读写双词齐全通过。
+	report := conformance.Run(context.Background(), cliJSONFixture(
+		[]string{plugin.PermissionFeedsRead, plugin.PermissionFavoritesSync, plugin.PermissionFavoritesWrite}, spec),
+		conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+	require.True(t, report.OK(), "%s", report.Error())
+}
+
+func TestRun_CLIJSONSync权限词(t *testing.T) {
+	spec := &plugin.CliJSONSpec{
+		Contract: plugin.CliJSONContractSync,
+		Command:  "./sync.py",
+	}
+	report := conformance.Run(context.Background(), cliJSONFixture(nil, spec), conformance.Options{})
+	require.False(t, report.OK())
+	require.Contains(t, report.Error(), plugin.PermissionSyncSource)
+
+	report = conformance.Run(context.Background(), cliJSONFixture(
+		[]string{plugin.PermissionFeedsRead, plugin.PermissionSyncSource}, spec),
+		conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+	require.True(t, report.OK(), "%s", report.Error())
+}

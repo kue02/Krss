@@ -127,8 +127,17 @@ func processAlive(pid int) bool {
 	return true
 }
 
-// killPluginGroup Windows 无 POSIX 进程组语义：一次性命令的孙进程回收不在此路径承接
-// （cli-json 命令为短生命周期派生，残留风险可接受；与 Job Object 路径后续可再挂接）。
+// killPluginGroup Windows 无 POSIX 进程组语义：先 TerminateProcess 收主进程；派生孙进程
+// 由 Job Object（attachPluginJob / attachCliJSONJob）在句柄关闭时按 KILL_ON_JOB_CLOSE 回收。
+// 挂 Job 失败时孙进程回收退化为既有 Windows 行为（见 plugin_clijson_windows.go 注释）。
 func killPluginGroup(pid int) {
-	_ = pid
+	if pid <= 0 {
+		return
+	}
+	h, err := windows.OpenProcess(processTerminate, false, uint32(pid))
+	if err != nil {
+		return
+	}
+	defer windows.CloseHandle(h)
+	_ = windows.TerminateProcess(h, 1)
 }

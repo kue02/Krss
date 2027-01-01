@@ -29,6 +29,22 @@ func TestInvokeResult_ErrorCodeOmitempty(t *testing.T) {
 	require.Equal(t, plugin.ErrorCodeNotConfigured, decoded.ErrorCode)
 }
 
+func TestCapabilityResult_ErrorCodeOmitempty(t *testing.T) {
+	// 无错误码时序列化不落 errorCode（旧插件 / 旧行为零回归）。
+	raw, err := json.Marshal(plugin.CapabilityResult{Payload: json.RawMessage(`{"texts":["a"]}`)})
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "errorCode")
+
+	// 带合法错误码时原样透传。
+	raw, err = json.Marshal(plugin.CapabilityResult{Payload: json.RawMessage(`{}`), ErrorCode: plugin.ErrorCodeAuthExpired})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"payload":{},"errorCode":"auth_expired"}`, string(raw))
+
+	var decoded plugin.CapabilityResult
+	require.NoError(t, json.Unmarshal(raw, &decoded))
+	require.Equal(t, plugin.ErrorCodeAuthExpired, decoded.ErrorCode)
+}
+
 func TestValidErrorCode(t *testing.T) {
 	for _, code := range plugin.ErrorCodes {
 		require.True(t, plugin.ValidErrorCode(code))

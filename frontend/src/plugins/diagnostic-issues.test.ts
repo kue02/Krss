@@ -83,7 +83,7 @@ describe("describeDiagnosticIssue（code + params → 本地化文案）", () =>
     expect(resolved.severityKey).toBe("plugins.diag_severity_info");
   });
 
-  it("后端约定的 13 个固定 code 全部映射到已知文案键，不走未知回退", () => {
+  it("后端约定的固定 code 全部映射到已知文案键，不走未知回退", () => {
     const fixedCodes: Array<[string, Record<string, string>]> = [
       ["area.unsupported", { area: "a" }],
       ["area.not_unified", { area: "a" }],
@@ -91,6 +91,8 @@ describe("describeDiagnosticIssue（code + params → 本地化文案）", () =>
       ["permission.missing", { permission: "p" }],
       ["permission.unknown", { permission: "p" }],
       ["permission.host_missing", { host: "h" }],
+      ["permission.network_without_hosts", {}],
+      ["permission.cli_child_unmanaged", {}],
       ["replaces.unknown", { key: "k" }],
       ["compatibility.sdk_newer", { required: "1", current: "2" }],
       ["compatibility.host_older", { required: "1", current: "2" }],

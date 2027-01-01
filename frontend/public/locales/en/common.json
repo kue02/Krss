@@ -1988,6 +1988,8 @@
     "diag_code_permission_missing": "Missing permission {{permission}}",
     "diag_code_permission_unknown": "Unknown permission word {{permission}}",
     "diag_code_permission_host_missing": "Missing site authorization {{host}}",
+    "diag_code_permission_network_without_hosts": "Declares the network permission but no network.hosts; the outbound host boundary is missing",
+    "diag_code_cli_child_unmanaged": "The CLI child process's outbound traffic is not proxied or blocked by the host; network / hosts are declaration and grant only",
     "diag_code_replaces_unknown": "Unknown host capability replacement {{key}}",
     "diag_code_sdk_newer": "Plugin requires SDK {{required}}, host has {{current}}",
     "diag_code_host_older": "Plugin requires host ≥ {{required}}, current is {{current}}",
