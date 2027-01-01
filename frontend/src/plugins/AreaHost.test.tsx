@@ -342,6 +342,27 @@ describe("行内动作", () => {
     );
   });
 
+  it("行内动作回执 navigate：宿主处理器恰好被调一次（data 分支不重复派发）", async () => {
+    const hostNavigate = vi.fn();
+    registerPluginHostNavigate(hostNavigate);
+    try {
+      mocks.invokePluginAction.mockResolvedValue({
+        kind: "data",
+        payload: { items: [ROW_A], total: 1 },
+        navigate: { entryId: "1024" },
+      });
+
+      renderHost(<AreaQueryPanel contribution={area()} selection={NO_SELECTION} />);
+      await screen.findByText("订阅源 A");
+      press(screen.getByRole("button", { name: "探测" }));
+
+      await waitFor(() => expect(hostNavigate).toHaveBeenCalledTimes(1));
+      expect(hostNavigate).toHaveBeenCalledWith({ entryId: "1024" }, "feed-health");
+    } finally {
+      registerPluginHostNavigate(null);
+    }
+  });
+
   it("带 confirm 的动作：先弹宿主确认框，确认后才调", async () => {
     mocks.invokePluginAction.mockResolvedValue({ kind: "data", payload: { items: [ROW_A], total: 1 } });
 
@@ -1296,6 +1317,41 @@ describe("AreaHostDialog · formModal / linkResult（宿主原生声明式弹框
       openSpy.mockRestore();
     }
   });
+
+  it("formModal 提交回执 navigate：宿主处理器恰好被调一次", async () => {
+    const hostNavigate = vi.fn();
+    registerPluginHostNavigate(hostNavigate);
+    try {
+      mocks.invokePluginAction.mockResolvedValue({
+        kind: "linkResult",
+        payload: {
+          title: "分享链接已生成",
+          items: [{ label: "网页", url: "https://krss.example/share/abc", open: true }],
+          doneLabel: "完成",
+        },
+        navigate: { settings: true },
+      });
+
+      renderHost(<div />);
+      act(() => {
+        openAreaView({
+          kind: "formModal",
+          plugin: "demo",
+          surface: "settings.section",
+          selection: { folderId: "7" },
+          spec: formSpec,
+        });
+      });
+      await screen.findByTestId("plugin-area-form-modal");
+
+      press(screen.getByRole("button", { name: "生成链接" }));
+
+      await waitFor(() => expect(hostNavigate).toHaveBeenCalledTimes(1));
+      expect(hostNavigate).toHaveBeenCalledWith({ settings: true }, "demo");
+    } finally {
+      registerPluginHostNavigate(null);
+    }
+  });
 });
 
 describe("AreaHost · 资产路径图标", () => {
@@ -1436,6 +1492,32 @@ describe("查询筛选 / 排序 / 游标分页 / 按需详情", () => {
       ),
     );
     await screen.findByText("详情：订阅源 A");
+  });
+
+  it("详情动作回执 navigate：宿主处理器恰好被调一次", async () => {
+    const hostNavigate = vi.fn();
+    registerPluginHostNavigate(hostNavigate);
+    try {
+      mocks.invokePluginAction
+        .mockResolvedValueOnce({ kind: "data", payload: { items: [ROW_A], total: 1 } })
+        .mockResolvedValueOnce({
+          kind: "data",
+          payload: { items: [{ key: "a", props: { title: "详情：订阅源 A" } }], total: 1 },
+          navigate: { viewId: "stats" },
+        });
+
+      renderHost(<AreaQueryPanel contribution={area({ query: queryWithExtras })} selection={NO_SELECTION} />);
+      await screen.findByText("订阅源 A");
+
+      const row = document.querySelector('[data-slot="plugin-area-row-detail"]');
+      expect(row).toBeTruthy();
+      press(row as Element);
+
+      await waitFor(() => expect(hostNavigate).toHaveBeenCalledTimes(1));
+      expect(hostNavigate).toHaveBeenCalledWith({ viewId: "stats" }, "feed-health");
+    } finally {
+      registerPluginHostNavigate(null);
+    }
   });
 
   it("页面模态框沙箱的 navigate settings 同样打开设置弹窗的插件标签页", async () => {

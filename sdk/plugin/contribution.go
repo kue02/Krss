@@ -260,21 +260,32 @@ type NavigateTarget struct {
 	Settings bool `json:"settings,omitempty"`
 }
 
-// Navigate 字段长度上限：视图 id / 条目 id 只是定位键，超长截断后仍按未知目标处理。
+// Navigate 字段长度上限（字节）：视图 id / 条目 id 只是定位键，超长截断后仍按未知目标处理。
 const navigateTargetMaxLen = 200
+
+// truncateRunes 按字节上限安全截断：逐码点累加，下一个码点会超上限就停下，
+// 绝不从中间切开一个多字节 UTF-8 字符（不会留下非法 UTF-8 尾字节）。
+func truncateRunes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	var b []byte
+	for _, r := range s {
+		rb := string(r)
+		if len(b)+len(rb) > maxBytes {
+			break
+		}
+		b = append(b, rb...)
+	}
+	return string(b)
+}
 
 // NormalizeNavigateTarget 清洗导航目标：去空白、截长、丢弃空目标；三类都空 ⇒ nil。
 // 未知字段本就不进结构体；`settings` 非 true 忽略。视图归属（是不是本插件声明的视图）
 // 由宿主 service 再校一遍，这里只做形状与长度边界。
 func NormalizeNavigateTarget(t NavigateTarget) *NavigateTarget {
-	viewID := strings.TrimSpace(t.ViewID)
-	entryID := strings.TrimSpace(t.EntryID)
-	if len(viewID) > navigateTargetMaxLen {
-		viewID = viewID[:navigateTargetMaxLen]
-	}
-	if len(entryID) > navigateTargetMaxLen {
-		entryID = entryID[:navigateTargetMaxLen]
-	}
+	viewID := truncateRunes(strings.TrimSpace(t.ViewID), navigateTargetMaxLen)
+	entryID := truncateRunes(strings.TrimSpace(t.EntryID), navigateTargetMaxLen)
 	if viewID == "" && entryID == "" && !t.Settings {
 		return nil
 	}

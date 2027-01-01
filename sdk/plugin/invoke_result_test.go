@@ -2,7 +2,9 @@ package plugin_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 
@@ -86,6 +88,24 @@ func TestNormalizeNavigateTarget(t *testing.T) {
 	nav = plugin.NormalizeNavigateTarget(plugin.NavigateTarget{Settings: false, EntryID: "7"})
 	require.NotNil(t, nav)
 	require.False(t, nav.Settings)
+}
+
+func TestNormalizeNavigateTarget_MultibyteTruncation(t *testing.T) {
+	// 中文每字 3 字节：200 字节上限落在整字边界（66 字 = 198 字节），不切出尾字节。
+	chinese := strings.Repeat("中", 200)
+	nav := plugin.NormalizeNavigateTarget(plugin.NavigateTarget{ViewID: chinese})
+	require.NotNil(t, nav)
+	require.LessOrEqual(t, len(nav.ViewID), 200)
+	require.True(t, utf8.ValidString(nav.ViewID))
+	require.Equal(t, 66, utf8.RuneCountInString(nav.ViewID))
+
+	// emoji 4 字节贴边：198 个 ASCII + 一个 emoji 共 202 字节，截断后不落孤立尾字节。
+	withEmoji := strings.Repeat("a", 198) + "🎉"
+	nav = plugin.NormalizeNavigateTarget(plugin.NavigateTarget{EntryID: withEmoji})
+	require.NotNil(t, nav)
+	require.LessOrEqual(t, len(nav.EntryID), 200)
+	require.True(t, utf8.ValidString(nav.EntryID))
+	require.Equal(t, strings.Repeat("a", 198), nav.EntryID)
 }
 
 func TestValidErrorCode(t *testing.T) {
