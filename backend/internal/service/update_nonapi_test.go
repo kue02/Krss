@@ -320,3 +320,81 @@ func TestUpdateService_NonAPI_ManifestURLRejectedByWhitelist(t *testing.T) {
 		})
 	}
 }
+
+// TestUpdateService_Check_NonAPIDev_SeesNewerStable：非 API 兜底的开发通道同时比较 atom 里的
+// 最新 dev 预发布与 releases/latest 的最新稳定版，稳定版更高时选稳定版。
+func TestUpdateService_Check_NonAPIDev_SeesNewerStable(t *testing.T) {
+	dataDir := t.TempDir()
+	stableVersion := "1.5.0"
+	devVersion := "1.5.0-dev.20+abc1234"
+	stableTag := "v" + stableVersion
+	stableAsset := "krss-" + stableVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	stablePkg := buildUpdateTarball(t, fakeUpdateBinary(stableVersion, "stable150", "2027-01-01T10:00:00Z", "stable", db.SchemaVersion))
+	stableManifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: stableVersion, commit: "stable150",
+		builtAt: "2027-01-01T10:00:00Z", schema: db.SchemaVersion,
+		assetName: stableAsset, pkg: stablePkg,
+	})
+	atom := `<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <title>` + devVersion + `</title>
+    <link rel="alternate" href="/` + nonAPIRepoPath + `/releases/tag/v` + devVersion + `"/>
+  </entry>
+</feed>`
+
+	var apiHits, atomHits, latestHits, stableManifestHits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/releases"):
+			atomic.AddInt32(&apiHits, 1)
+			http.NotFound(w, r)
+		case strings.HasSuffix(r.URL.Path, "/releases.atom"):
+			atomic.AddInt32(&atomHits, 1)
+			_, _ = w.Write([]byte(atom))
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/latest":
+			atomic.AddInt32(&latestHits, 1)
+			http.Redirect(w, r, "/"+nonAPIRepoPath+"/releases/tag/"+stableTag, http.StatusFound)
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/tag/"+stableTag:
+			w.WriteHeader(http.StatusOK)
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/download/"+stableTag+"/manifest.json":
+			atomic.AddInt32(&stableManifestHits, 1)
+			_, _ = w.Write(stableManifest)
+		case strings.HasSuffix(r.URL.Path, stableAsset):
+			_, _ = w.Write(stablePkg)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateAPIBase(srv.URL),
+		service.WithUpdateNonAPIEnabled(true),
+		service.WithUpdateNonAPIBase(srv.URL),
+		service.WithUpdateDataDir(dataDir),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion(devVersion),
+		service.WithUpdateCurrentBuild("abc1234", "2026-12-31T10:00:00Z", "dev"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "dev", info.Channel)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, stableVersion, info.LatestVersion)
+	require.Equal(t, stableVersion, info.TargetVersion)
+	require.Equal(t, "stable150", info.LatestCommit)
+	require.Equal(t, srv.URL+"/"+nonAPIRepoPath+"/releases/tag/"+stableTag, info.ReleaseURL)
+	require.True(t, info.CanSelfUpdate)
+	require.Empty(t, info.BlockedReason)
+	require.Equal(t, int32(1), atomic.LoadInt32(&atomHits))
+	require.Equal(t, int32(1), atomic.LoadInt32(&latestHits))
+	require.Equal(t, int32(1), atomic.LoadInt32(&stableManifestHits))
+	require.Greater(t, atomic.LoadInt32(&apiHits), int32(0))
+}

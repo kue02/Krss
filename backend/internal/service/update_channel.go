@@ -401,11 +401,17 @@ func (s *updateService) fetchGitHubStable(ctx context.Context) (*UpdateInfo, *up
 var devPrereleaseTagRE = regexp.MustCompile(`^v?\d+\.\d+\.\d+-dev\.\d+(\+[0-9A-Za-z.-]+)?$`)
 
 // fetchGitHubDev 开发通道：每个开发版是独立 prerelease（tag 为 v<版本>、标题为版号），
-// 从 releases 列表里按版本号挑最新的版本化 dev 预发布；列表里没有时回退到旧版固定 tag develop 的滚动 prerelease。
+// 从 releases 列表里按版本号挑最新的版本化 dev 预发布；同时对最新稳定版做一次比较：
+// 稳定版版本号更高时（例如 1.5.0 > 1.5.0-dev.47）改用稳定版作为更新目标，
+// 避免稳定版发布后开发版一直停在「已是最新」。列表里没有 dev 预发布时回退到旧版固定 tag develop。
 func (s *updateService) fetchGitHubDev(ctx context.Context) (*UpdateInfo, *updateCandidate, error) {
-	rel, listEtag, listBody, err := s.latestDevPrerelease(ctx)
+	devRel, stableRel, listEtag, listBody, err := s.latestDevChannelReleases(ctx)
 	if err != nil {
 		return nil, nil, err
+	}
+	rel := devRel
+	if stableRel != nil && (rel == nil || selfupdate.CompareVersions(stableRel.TagName, rel.TagName) > 0) {
+		rel = stableRel
 	}
 	if rel == nil {
 		rel, err = s.legacyDevelopRelease(ctx)
@@ -417,6 +423,15 @@ func (s *updateService) fetchGitHubDev(ctx context.Context) (*UpdateInfo, *updat
 	cand, err := s.candidateFromGitHubRelease(ctx, *rel, updateChannelDev)
 	if err != nil {
 		return nil, nil, err
+	}
+	// 选中的稳定版缺 manifest.json（老 Release 或附件缺失）时退回开发版候选，
+	// 不让一次缺附件把整个开发通道更新检查打失败。
+	if (cand == nil || cand.manifest == nil) && rel == stableRel && devRel != nil {
+		rel = devRel
+		cand, err = s.candidateFromGitHubRelease(ctx, *rel, updateChannelDev)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	// 即使这版没有 manifest，也要把 API 列表的 ETag/原始 body 持久化，供下次 304 回放。
 	if cand == nil {
@@ -450,7 +465,7 @@ func (s *updateService) fetchGitHubDev(ctx context.Context) (*UpdateInfo, *updat
 		Assets:           assets,
 		Releases:         []UpdateRelease{},
 	}
-	info.HasUpdate = s.devHasUpdate(m)
+	info.HasUpdate = s.devChannelHasUpdate(m)
 	if info.HasUpdate {
 		info.Releases = []UpdateRelease{{
 			Version:     m.Version,
@@ -465,34 +480,49 @@ func (s *updateService) fetchGitHubDev(ctx context.Context) (*UpdateInfo, *updat
 	return info, cand, nil
 }
 
-// latestDevPrerelease 从 GitHub releases 列表里找最新的版本化开发版 prerelease；
-// 列表里没有任何符合 tag 形态的开发版 prerelease 时返回 (nil, nil)。
+// latestDevChannelReleases 从 GitHub releases 列表里同时挑出最新的版本化开发版 prerelease
+// 与最新稳定版：开发通道需要比较两者版本，稳定版更高时改用稳定版作为更新目标。
 // 列表接口 404（老仓库/接口不可用）也按「没有」处理，交给调用方回退固定 tag develop。
-func (s *updateService) latestDevPrerelease(ctx context.Context) (*githubRelease, string, string, error) {
+func (s *updateService) latestDevChannelReleases(ctx context.Context) (*githubRelease, *githubRelease, string, string, error) {
 	endpoint := fmt.Sprintf("%s/repos/%s/releases?per_page=%d", s.apiBase, s.repo, updateMaxReleases)
 	raw, etag, err := s.fetchAPIList(ctx, endpoint, "application/vnd.github+json", updateChannelDev)
 	if err != nil {
 		if errors.Is(err, ErrUpdateReleaseNotFound) {
-			return nil, "", "", nil
+			return nil, nil, "", "", nil
 		}
-		return nil, "", "", err
+		return nil, nil, "", "", err
 	}
 	var rels []githubRelease
 	if err := json.Unmarshal(raw, &rels); err != nil {
-		return nil, "", "", fmt.Errorf("%w: decode: %v", ErrUpdateCheckFailed, err)
+		return nil, nil, "", "", fmt.Errorf("%w: decode: %v", ErrUpdateCheckFailed, err)
 	}
-	var best *githubRelease
+	var dev, stable *githubRelease
 	for i := range rels {
 		rel := rels[i]
-		if rel.Draft || !rel.Prerelease || !devPrereleaseTagRE.MatchString(strings.TrimSpace(rel.TagName)) {
+		tag := strings.TrimSpace(rel.TagName)
+		if rel.Draft || tag == "" {
 			continue
 		}
-		if best == nil || selfupdate.CompareVersions(rel.TagName, best.TagName) > 0 {
+		if rel.Prerelease {
+			if !devPrereleaseTagRE.MatchString(tag) {
+				continue
+			}
+			if dev == nil || selfupdate.CompareVersions(tag, dev.TagName) > 0 {
+				cp := rel
+				dev = &cp
+			}
+			continue
+		}
+		// 非 prerelease：只认版本形态不带预发布后缀的正式版（prerelease 标记缺失时兜底）。
+		if selfupdate.IsPrerelease(tag) {
+			continue
+		}
+		if stable == nil || selfupdate.CompareVersions(tag, stable.TagName) > 0 {
 			cp := rel
-			best = &cp
+			stable = &cp
 		}
 	}
-	return best, etag, string(raw), nil
+	return dev, stable, etag, string(raw), nil
 }
 
 // legacyDevelopRelease 读旧版固定 tag develop 的滚动 prerelease（兼容过渡期）。
@@ -511,30 +541,63 @@ func (s *updateService) legacyDevelopRelease(ctx context.Context) (*githubReleas
 
 // fetchStatic 静态源模式：GET {base}/{channel}/manifest.json，资产在 {base}/{channel}/{name}。
 // 本地模拟（python3 -m http.server）与自建镜像源都用这条路径。
+// 开发通道同时读取 /dev/manifest.json 与 /stable/manifest.json，版本号更高的那份作为更新目标
+// （稳定版发布后 1.5.0 > 1.5.0-dev.x，开发版应能看到稳定版更新）。
 func (s *updateService) fetchStatic(ctx context.Context, channel string) (*UpdateInfo, *updateCandidate, error) {
-	manifestURL := fmt.Sprintf("%s/%s/manifest.json", s.baseURL, channel)
-	raw, err := s.getURLBytes(ctx, manifestURL, "application/json", updateManifestMaxBytes, channel, false)
+	if channel == updateChannelDev {
+		return s.fetchStaticDev(ctx)
+	}
+	m, manifestURL, cand, err := s.loadStaticManifest(ctx, channel)
 	if err != nil {
 		return nil, nil, err
 	}
+	return s.staticUpdateInfo(ctx, channel, m, manifestURL, cand), cand, nil
+}
+
+// loadStaticManifest 读取指定通道目录下的 manifest.json 并校验通道一致。
+func (s *updateService) loadStaticManifest(ctx context.Context, manifestChannel string) (*selfupdate.Manifest, string, *updateCandidate, error) {
+	manifestURL := fmt.Sprintf("%s/%s/manifest.json", s.baseURL, manifestChannel)
+	raw, err := s.getURLBytes(ctx, manifestURL, "application/json", updateManifestMaxBytes, manifestChannel, false)
+	if err != nil {
+		return nil, "", nil, err
+	}
 	m, err := selfupdate.ParseManifest(raw)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %v", ErrUpdateCheckFailed, err)
+		return nil, "", nil, fmt.Errorf("%w: %v", ErrUpdateCheckFailed, err)
 	}
-	if m.Channel != channel {
-		return nil, nil, fmt.Errorf("%w: manifest channel %q != requested %q", ErrUpdateCheckFailed, m.Channel, channel)
+	if m.Channel != manifestChannel {
+		return nil, "", nil, fmt.Errorf("%w: manifest channel %q != requested %q", ErrUpdateCheckFailed, m.Channel, manifestChannel)
 	}
 	assetURLs := make(map[string]string, len(m.Assets))
 	for _, a := range m.Assets {
-		assetURLs[a.Arch] = fmt.Sprintf("%s/%s/%s", s.baseURL, channel, a.Name)
+		assetURLs[a.Arch] = fmt.Sprintf("%s/%s/%s", s.baseURL, manifestChannel, a.Name)
 	}
-	cand := &updateCandidate{manifest: m, assetURLs: assetURLs}
+	return m, manifestURL, &updateCandidate{manifest: m, assetURLs: assetURLs}, nil
+}
 
-	assets := manifestAssetsToUpdateAssets(m, assetURLs)
+// fetchStaticDev 开发通道静态源：dev / stable 两份 manifest 都尝试，版本号更高的胜出；
+// 稳定版缺失或损坏时仍用 dev manifest，不影响既有开发版检查。
+func (s *updateService) fetchStaticDev(ctx context.Context) (*UpdateInfo, *updateCandidate, error) {
+	devM, devURL, devCand, devErr := s.loadStaticManifest(ctx, updateChannelDev)
+	stableM, stableURL, stableCand, stableErr := s.loadStaticManifest(ctx, updateChannelStable)
+	if devErr != nil && stableErr != nil {
+		return nil, nil, devErr
+	}
+	m, manifestURL, cand := devM, devURL, devCand
+	if stableM != nil && (devM == nil || selfupdate.CompareVersions(stableM.Version, devM.Version) > 0) {
+		m, manifestURL, cand = stableM, stableURL, stableCand
+	}
+	return s.staticUpdateInfo(ctx, updateChannelDev, m, manifestURL, cand), cand, nil
+}
+
+// staticUpdateInfo 由静态源 manifest 组装 UpdateInfo：开发通道用 devChannelHasUpdate
+// （稳定版候选比版本号、开发版候选沿用 devHasUpdate），稳定通道比版本号。
+func (s *updateService) staticUpdateInfo(ctx context.Context, channel string, m *selfupdate.Manifest, manifestURL string, cand *updateCandidate) *UpdateInfo {
+	assets := manifestAssetsToUpdateAssets(m, cand.assetURLs)
 	notesHTML := notesToHTML(m.Notes)
 	var hasUpdate bool
 	if channel == updateChannelDev {
-		hasUpdate = s.devHasUpdate(m)
+		hasUpdate = s.devChannelHasUpdate(m)
 	} else {
 		hasUpdate = selfupdate.CompareVersions(m.Version, s.currentVersion) > 0
 	}
@@ -565,7 +628,7 @@ func (s *updateService) fetchStatic(ctx context.Context, channel string) (*Updat
 		info.CurrentRelease = &cr
 	}
 	s.decorateInfo(ctx, info, channel, cand, m.Version)
-	return info, cand, nil
+	return info
 }
 
 // fetchNonAPI feed 与 GitHub API 都失败后的非 API 兜底：不经过 api.github.com，
@@ -589,7 +652,7 @@ func (s *updateService) fetchNonAPI(ctx context.Context, channel string) (*Updat
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", ErrUpdateCheckFailed, err)
 	}
-	if m.Channel != channel {
+	if !manifestChannelAccepted(channel, m.Channel) {
 		return nil, nil, fmt.Errorf("%w: manifest channel %q does not match %q", ErrUpdateCheckFailed, m.Channel, channel)
 	}
 	assetURLs := make(map[string]string, len(m.Assets))
@@ -600,10 +663,14 @@ func (s *updateService) fetchNonAPI(ctx context.Context, channel string) (*Updat
 	assets := manifestAssetsToUpdateAssets(m, assetURLs)
 	notesHTML := notesToHTML(m.Notes)
 	releaseURL := fmt.Sprintf("%s/%s/releases/tag/%s", s.nonAPIBase, s.repo, tag)
+	hasUpdate := selfupdate.CompareVersions(m.Version, s.currentVersion) > 0
+	if channel == updateChannelDev {
+		hasUpdate = s.devChannelHasUpdate(m)
+	}
 	info := &UpdateInfo{
 		CurrentVersion:   s.currentVersion,
 		LatestVersion:    m.Version,
-		HasUpdate:        selfupdate.CompareVersions(m.Version, s.currentVersion) > 0,
+		HasUpdate:        hasUpdate,
 		ReleaseName:      m.Version,
 		ReleaseURL:       releaseURL,
 		PublishedAt:      m.BuiltAt,
@@ -626,11 +693,31 @@ func (s *updateService) fetchNonAPI(ctx context.Context, channel string) (*Updat
 }
 
 // resolveLatestTagNonAPI 非 API 路径下解析目标 tag：stable 走 releases/latest 的 302；
-// dev 通道解析 releases.atom 找最新版本化 dev 预发布。
+// dev 通道同时解析 releases.atom 的最新 dev 预发布与 releases/latest 的最新稳定版，
+// 版本号更高者胜出（稳定版发布后开发版也能看到稳定版更新）。
 func (s *updateService) resolveLatestTagNonAPI(ctx context.Context, channel string) (string, error) {
 	if channel == updateChannelDev {
-		return s.latestDevPrereleaseFromAtom(ctx)
+		devTag, devErr := s.latestDevPrereleaseFromAtom(ctx)
+		stableTag, stableErr := s.resolveLatestStableTagNonAPI(ctx)
+		switch {
+		case devErr == nil && stableErr == nil:
+			if selfupdate.CompareVersions(stableTag, devTag) > 0 {
+				return stableTag, nil
+			}
+			return devTag, nil
+		case devErr == nil:
+			return devTag, nil
+		case stableErr == nil:
+			return stableTag, nil
+		default:
+			return "", devErr
+		}
 	}
+	return s.resolveLatestStableTagNonAPI(ctx)
+}
+
+// resolveLatestStableTagNonAPI 走 github.com/<repo>/releases/latest 的 302 解析最新稳定版 tag。
+func (s *updateService) resolveLatestStableTagNonAPI(ctx context.Context) (string, error) {
 	latestURL := fmt.Sprintf("%s/%s/releases/latest", s.nonAPIBase, s.repo)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
 	if err != nil {
@@ -814,7 +901,7 @@ func (s *updateService) candidateFromGitHubRelease(ctx context.Context, rel gith
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUpdateCheckFailed, err)
 	}
-	if m.Channel != channel {
+	if !manifestChannelAccepted(channel, m.Channel) {
 		return nil, fmt.Errorf("%w: manifest channel %q does not match %q", ErrUpdateCheckFailed, m.Channel, channel)
 	}
 	urlByName := make(map[string]string, len(rel.Assets))
@@ -834,6 +921,16 @@ func (s *updateService) candidateFromGitHubRelease(ctx context.Context, rel gith
 		}
 	}
 	return &updateCandidate{manifest: m, assetURLs: assetURLs, downloadURLs: downloadURLs}, nil
+}
+
+// manifestChannelAccepted 判断 manifest 声明的通道能否用于当前请求通道：
+// 同通道直接接受；开发通道额外接受稳定版 manifest —— 稳定版版本号高于当前开发版
+// （例如 1.5.0 > 1.5.0-dev.47）时应提示升级到稳定版，而不是只看 dev 预发布。
+func manifestChannelAccepted(requested, manifestChannel string) bool {
+	if manifestChannel == requested {
+		return true
+	}
+	return requested == updateChannelDev && manifestChannel == updateChannelStable
 }
 
 // devHasUpdate 开发通道的更新判定：版本号必须比当前新，且 commit 不同、manifest 构建时间更晚。
@@ -857,6 +954,19 @@ func (s *updateService) devHasUpdate(m *selfupdate.Manifest) bool {
 		return true
 	}
 	return latest.After(current)
+}
+
+// devChannelHasUpdate 开发通道对候选 manifest 的判定：
+// 稳定版候选只比版本号（稳定版 > 当前开发版即算更新）；开发版候选沿用 devHasUpdate
+// （要求 commit 不同且构建时间更晚）。
+func (s *updateService) devChannelHasUpdate(m *selfupdate.Manifest) bool {
+	if m == nil {
+		return false
+	}
+	if m.Channel == updateChannelStable {
+		return selfupdate.CompareVersions(m.Version, s.currentVersion) > 0
+	}
+	return s.devHasUpdate(m)
 }
 
 // decorateInfo 填充通道 / 构建信息 / 目标模板 / 自更新能力与拦截原因 / 版本来源 / 上次结果。
@@ -890,7 +1000,7 @@ func (s *updateService) decorateInfo(ctx context.Context, info *UpdateInfo, chan
 		info.BlockedReason = blockedNoManifest
 	default:
 		m := cand.manifest
-		if m.Channel != channel {
+		if !manifestChannelAccepted(channel, m.Channel) {
 			info.BlockedReason = blockedChannelMismatch
 			break
 		}

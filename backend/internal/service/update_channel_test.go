@@ -1108,3 +1108,203 @@ func TestUpdateService_Apply_UseProxy_InvalidProxyURL(t *testing.T) {
 	require.Contains(t, err.Error(), "invalid forced proxy url")
 	require.Equal(t, int32(0), atomic.LoadInt32(&manifestHits), "非法代理地址不得静默直连拉 manifest")
 }
+
+// TestUpdateService_Check_StaticDev_SeesNewerStable：开发版检测更新时，如果稳定版版本号高于
+// 当前开发版（典型场景：v1.5.0 稳定版发布，当前跑 1.5.0-dev.20），应把稳定版当作可用更新并允许安装。
+func TestUpdateService_Check_StaticDev_SeesNewerStable(t *testing.T) {
+	dataDir := t.TempDir()
+	conn := openUpdateTestDB(t, dataDir)
+
+	devVersion := "1.5.0-dev.20+abc1234"
+	stableVersion := "1.5.0"
+	devAsset := "krss-" + devVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	stableAsset := "krss-" + stableVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	devPkg := buildUpdateTarball(t, fakeUpdateBinary(devVersion, "abc1234", "2026-12-31T10:00:00Z", "dev", db.SchemaVersion))
+	stablePkg := buildUpdateTarball(t, fakeUpdateBinary(stableVersion, "stable150", "2027-01-01T10:00:00Z", "stable", db.SchemaVersion))
+
+	devManifest := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: devVersion, commit: "abc1234",
+		builtAt: "2026-12-31T10:00:00Z", schema: db.SchemaVersion,
+		assetName: devAsset, pkg: devPkg, notes: "dev notes",
+	})
+	stableManifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: stableVersion, commit: "stable150",
+		builtAt: "2027-01-01T10:00:00Z", schema: db.SchemaVersion,
+		assetName: stableAsset, pkg: stablePkg, notes: "## 新增\n\n- **稳定版发布**\n",
+	})
+	srv, _ := newStaticUpdateServer(t,
+		map[string][]byte{"/dev/manifest.json": devManifest, "/stable/manifest.json": stableManifest},
+		map[string][]byte{"/dev/" + devAsset: devPkg, "/stable/" + stableAsset: stablePkg},
+	)
+
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	restarted := make(chan struct{}, 1)
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateBaseURL(srv.URL),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateDataDir(dataDir),
+		service.WithUpdateDB(conn),
+		service.WithUpdateDBPath(filepath.Join(dataDir, "krss.db")),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion(devVersion),
+		service.WithUpdateCurrentBuild("abc1234", "2026-12-31T10:00:00Z", "dev"),
+		service.WithUpdateRestart(func() {
+			select {
+			case restarted <- struct{}{}:
+			default:
+			}
+		}),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "dev", info.Channel)
+	require.True(t, info.HasUpdate, "稳定版 1.5.0 比当前开发版 1.5.0-dev.20 新，应提示可更新")
+	require.Equal(t, stableVersion, info.LatestVersion)
+	require.Equal(t, stableVersion, info.TargetVersion)
+	require.Equal(t, "stable150", info.LatestCommit)
+	require.Equal(t, "dev", info.CurrentChannel)
+	require.False(t, info.CurrentAheadOfChannel)
+	require.True(t, info.CanSelfUpdate)
+	require.Empty(t, info.BlockedReason, "开发通道接收稳定版 manifest 时不应被通道不匹配拦下")
+	require.Len(t, info.Releases, 1)
+	require.Equal(t, stableVersion, info.Releases[0].Version)
+	require.Contains(t, info.Releases[0].NotesHTML, "<h2>新增</h2>")
+	require.Contains(t, info.Releases[0].NotesHTML, "<strong>稳定版发布</strong>")
+	require.NotContains(t, info.Releases[0].NotesHTML, "## 新增")
+
+	// 允许从开发版直接安装稳定版（manifest channel=stable 在 dev 通道下放行）。
+	require.NoError(t, svc.Apply(context.Background(), service.UpdateApplyOptions{}))
+	select {
+	case <-restarted:
+	case <-time.After(15 * time.Second):
+		t.Fatal("apply did not finish in time")
+	}
+	require.Equal(t, stableVersion, selfupdate.ReadCurrentVersion(dataDir))
+}
+
+// TestUpdateService_Check_StaticDev_PrefersNewerDevOverStable：dev 预发布版本号高于稳定版时仍选 dev。
+func TestUpdateService_Check_StaticDev_PrefersNewerDevOverStable(t *testing.T) {
+	devVersion := "1.5.1-dev.1+def5678"
+	stableVersion := "1.5.0"
+	devAsset := "krss-" + devVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	stableAsset := "krss-" + stableVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	devPkg := buildUpdateTarball(t, fakeUpdateBinary(devVersion, "def5678", "2027-01-02T10:00:00Z", "dev", db.SchemaVersion))
+	stablePkg := buildUpdateTarball(t, fakeUpdateBinary(stableVersion, "stable150", "2027-01-01T10:00:00Z", "stable", db.SchemaVersion))
+	devManifest := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: devVersion, commit: "def5678",
+		builtAt: "2027-01-02T10:00:00Z", schema: db.SchemaVersion,
+		assetName: devAsset, pkg: devPkg,
+	})
+	stableManifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: stableVersion, commit: "stable150",
+		builtAt: "2027-01-01T10:00:00Z", schema: db.SchemaVersion,
+		assetName: stableAsset, pkg: stablePkg,
+	})
+	srv, _ := newStaticUpdateServer(t,
+		map[string][]byte{"/dev/manifest.json": devManifest, "/stable/manifest.json": stableManifest},
+		map[string][]byte{"/dev/" + devAsset: devPkg, "/stable/" + stableAsset: stablePkg},
+	)
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateBaseURL(srv.URL),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion("1.5.0-dev.20+abc1234"),
+		service.WithUpdateCurrentBuild("abc1234", "2026-12-31T10:00:00Z", "dev"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, devVersion, info.LatestVersion)
+	require.Equal(t, devVersion, info.TargetVersion)
+	require.Equal(t, "def5678", info.LatestCommit)
+	require.Contains(t, info.ReleaseURL, "/dev/manifest.json")
+}
+
+// TestUpdateService_Check_GitHubDev_SeesNewerStable：GitHub API 开发通道列表里有一份更新的稳定版时，
+// 开发版应选稳定版（manifest channel=stable），不再只盯着 dev prerelease。
+func TestUpdateService_Check_GitHubDev_SeesNewerStable(t *testing.T) {
+	stableVersion := "1.5.0"
+	devVersion := "1.5.0-dev.20+abc1234"
+	stableAsset := "krss-" + stableVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	stablePkg := buildUpdateTarball(t, fakeUpdateBinary(stableVersion, "stable150", "2027-01-01T10:00:00Z", "stable", db.SchemaVersion))
+	stableManifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: stableVersion, commit: "stable150",
+		builtAt: "2027-01-01T10:00:00Z", schema: db.SchemaVersion,
+		assetName: stableAsset, pkg: stablePkg, notes: "stable notes",
+	})
+	devAsset := "krss-" + devVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+
+	var srv *httptest.Server
+	var stableManifestHits, devManifestHits int32
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/kue02/Krss/releases":
+			require.Equal(t, "application/vnd.github+json", r.Header.Get("Accept"))
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"tag_name": "v" + devVersion, "name": devVersion, "prerelease": true,
+					"html_url":     "https://github.com/kue02/Krss/releases/tag/v" + devVersion,
+					"published_at": "2026-12-31T10:00:00Z",
+					"assets": []map[string]any{
+						{"id": 202, "name": "manifest.json", "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + devVersion + "/manifest.json"},
+						{"id": 203, "name": devAsset, "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + devVersion + "/" + devAsset},
+					},
+				},
+				{
+					"tag_name": "v" + stableVersion, "name": "v" + stableVersion, "prerelease": false,
+					"html_url":     "https://github.com/kue02/Krss/releases/tag/v" + stableVersion,
+					"published_at": "2027-01-01T10:00:00Z",
+					"assets": []map[string]any{
+						{"id": 201, "name": "manifest.json", "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + stableVersion + "/manifest.json"},
+						{"id": 204, "name": stableAsset, "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + stableVersion + "/" + stableAsset},
+					},
+				},
+			})
+		case "/repos/kue02/Krss/releases/assets/201":
+			atomic.AddInt32(&stableManifestHits, 1)
+			_, _ = w.Write(stableManifest)
+		case "/repos/kue02/Krss/releases/assets/202":
+			atomic.AddInt32(&devManifestHits, 1)
+			http.Error(w, "dev manifest must not be fetched when stable is newer", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateAPIBase(srv.URL),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion(devVersion),
+		service.WithUpdateCurrentBuild("abc1234", "2026-12-31T10:00:00Z", "dev"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "dev", info.Channel)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, stableVersion, info.LatestVersion)
+	require.Equal(t, stableVersion, info.TargetVersion)
+	require.Equal(t, "stable150", info.LatestCommit)
+	require.Equal(t, "https://github.com/kue02/Krss/releases/tag/v"+stableVersion, info.ReleaseURL)
+	require.True(t, info.CanSelfUpdate)
+	require.Empty(t, info.BlockedReason)
+	require.Len(t, info.Releases, 1)
+	require.Equal(t, stableVersion, info.Releases[0].Version)
+	require.Equal(t, int32(1), atomic.LoadInt32(&stableManifestHits))
+	require.Equal(t, int32(0), atomic.LoadInt32(&devManifestHits))
+}
