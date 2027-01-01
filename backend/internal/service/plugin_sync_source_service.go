@@ -821,6 +821,8 @@ func (s *syncSourceService) runSync(ctx context.Context, pluginID string) (SyncR
 	nextCursor, pullErr := s.pullLoop(ctx, pluginID, invoker, state.Cursor, iconHashes, warn, acc, priorLink)
 	// 已入库的条目无论本轮最终成败都要走完后处理（记录刷新结果、规则、质量、图标）。
 	s.postProcessTouched(ctx, touched, &summary)
+	// 批量入库汇总：本轮触及的条目在 postProcessTouched 之前已落库；部分失败也要把已入库条数报出。
+	s.publishSyncSourceBulkChanged(touched)
 	if pullErr != nil {
 		state.LastError = pullErr.Error()
 		state.LastWarning = strings.Join(warnings, "；")
@@ -1159,6 +1161,20 @@ func (s *syncSourceService) ingestEntries(
 		}
 	}
 	return nil
+}
+
+// publishSyncSourceBulkChanged 一轮同步拉取结束后发一次 entries.bulk_changed 汇总事件：
+// Count = 本轮新增 + 更新的条目数；本轮未触及任何条目时不发（周期自动同步的空轮不产生噪音）。
+// 本路径沿用既有语义：不逐条投递 entry.created / entry.updated，仅靠本汇总事件告知订阅者。
+func (s *syncSourceService) publishSyncSourceBulkChanged(touched map[int64]*syncFeedAccum) {
+	var total int
+	for _, accum := range touched {
+		total += accum.newCount + accum.updatedCnt
+	}
+	if total <= 0 {
+		return
+	}
+	publishEntriesBulkChanged("sync_source_pull", total, "sync_source")
 }
 
 // postProcessTouched 对本次同步触及的本地订阅走完既有后处理管道（刷新结果、规则、质量、图标）。
