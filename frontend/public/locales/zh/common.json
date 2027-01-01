@@ -1988,6 +1988,8 @@
     "diag_code_permission_missing": "缺少权限 {{permission}}",
     "diag_code_permission_unknown": "未知权限词 {{permission}}",
     "diag_code_permission_host_missing": "缺少站点授权 {{host}}",
+    "diag_code_permission_network_without_hosts": "声明了 network 权限但未列出 network.hosts，出网主机边界缺失",
+    "diag_code_cli_child_unmanaged": "CLI 子进程的出网不由宿主代抓或拦截，network / hosts 仅作声明与授权口径",
     "diag_code_replaces_unknown": "未知的宿主能力接管 {{key}}",
     "diag_code_sdk_newer": "插件要求 SDK {{required}}，宿主为 {{current}}",
     "diag_code_host_older": "插件要求宿主 ≥ {{required}}，当前为 {{current}}",
