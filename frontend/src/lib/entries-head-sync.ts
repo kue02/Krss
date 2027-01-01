@@ -222,7 +222,8 @@ export async function syncEntriesHeadOnActivate(
     .filter((query) => query.isActive() && query.getObserversCount() > 0)
     .filter((query) => {
       const params = query.queryKey[1] as EntryListParams | undefined;
-      if (!params || params.contentType === "article") return false;
+      if (!params || typeof params !== "object") return false;
+      if (!isInfiniteEntriesData(query.state.data)) return false;
       if (query.state.dataUpdatedAt >= stamp) return false;
       return !isSyncedAt(query, stamp);
     });
@@ -231,6 +232,18 @@ export async function syncEntriesHeadOnActivate(
     if (syncInFlightByHash.has(query.queryHash)) continue;
     syncInFlightByHash.add(query.queryHash);
     try {
+      const params = query.queryKey[1] as EntryListParams;
+      /**
+       * 文章列表是虚拟列表（行按 index 绝对定位、实测行高缓存在 index 上），
+       * 无法做头部并入，保持整窗重取；但只在这个列表的缓存确实早于本次刷新时
+       * 重取一次，不再因为切视图时缓存超过 staleTime 就每次重拉所有已加载页。
+       */
+      if (params.contentType === "article") {
+        summary.reloads += 1;
+        markSynced(query, stamp);
+        void queryClient.invalidateQueries({ queryKey: query.queryKey });
+        continue;
+      }
       await syncOneQuery(queryClient, query, summary, stamp);
     } catch {
       // 激活补齐是「锦上添花」，失败就保持现状（视图自己的 refetch 仍会跑）

@@ -120,6 +120,8 @@ interface SidebarProps {
   onSelectFeed: (feedId: string) => void;
   onSelectFolder: (folderId: string, contentType?: ListViewType) => void;
   onSelectAll?: (contentType?: ListViewType) => void;
+  /** 悬停 / 聚焦视图切换项时预载目标视图的首屏数据（App 传下来的稳定回调） */
+  onPrefetchView?: (type: ListViewType) => void;
   contentType: ListViewType;
   /** 第二栏当前的「只看未读」档（推荐视图第一栏的参与订阅条数跟它一致）。 */
   appearanceSettings?: AppearanceSettings;
@@ -183,6 +185,7 @@ function SidebarImpl({
   onSelectFeed,
   onSelectFolder,
   onSelectAll,
+  onPrefetchView,
   contentType,
   appearanceSettings,
   pluginViews,
@@ -1266,6 +1269,7 @@ function SidebarImpl({
           counts={contentTypeCounts}
           recommendedCount={recommendedCount}
           onSelect={(type) => onSelectAll?.(type)}
+          onPrefetchView={onPrefetchView}
           visibleViewTypes={visibleViewTypes}
           pluginViews={pluginViews}
           activePluginView={activePluginView}
