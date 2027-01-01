@@ -314,7 +314,6 @@ func (s *updateService) fetchFeedStable(ctx context.Context) (*UpdateInfo, *upda
 	return info, cand, nil
 }
 
-// fetchFeedDev 开发通道：feed.latest 的 manifest 驱动更新判定（与 GitHub dev 路径同语义）。
 // fetchFeedDev 开发通道：dev feed 的 manifest 是开发版更新源；同时比较 stable feed，
 // 稳定版版本号更高时（稳定版发布后高于当前开发版）改用稳定版作为更新目标。
 func (s *updateService) fetchFeedDev(ctx context.Context) (*UpdateInfo, *updateCandidate, error) {
@@ -349,6 +348,15 @@ func (s *updateService) fetchFeedDev(ctx context.Context) (*UpdateInfo, *updateC
 	}
 	if cand == nil || cand.manifest == nil {
 		return nil, nil, fmt.Errorf("%w: dev release has no manifest.json", ErrUpdateCheckFailed)
+	}
+	// dev 预发布版本号更高但不满足 dev 更新条件（commit 相同或构建时间不更晚）时，
+	// 若稳定版版本号仍高于当前开发版，改选稳定版快照。
+	if feedChannel == updateChannelDev && !s.devChannelHasUpdate(cand.manifest) &&
+		stableRel != nil && selfupdate.CompareVersions(feedReleaseVersion(stableRel), s.currentVersion) > 0 {
+		if stableCand, serr := s.candidateFromFeedRelease(stableRel, updateChannelStable); serr == nil &&
+			stableCand != nil && stableCand.manifest != nil && s.devChannelHasUpdate(stableCand.manifest) {
+			rel, cand = stableRel, stableCand
+		}
 	}
 	m := cand.manifest
 	assets := manifestAssetsToUpdateAssets(m, cand.assetURLs)
@@ -385,18 +393,29 @@ func (s *updateService) fetchFeedDev(ctx context.Context) (*UpdateInfo, *updateC
 	return info, cand, nil
 }
 
-// feedLatestRelease 取 feed 的最新一版快照：优先 latest，缺失时回退 releases 首条。
+// feedLatestRelease 取 feed 的最新一版快照：遍历 releases 按版本号取最大（稳定通道排除预发布/草稿），
+// 缺失时回退 latest，与 fetchFeedStable 的版本排序口径一致。
 func feedLatestRelease(doc *feedDocument) *feedRelease {
 	if doc == nil {
 		return nil
 	}
-	if doc.Latest != nil {
-		return doc.Latest
+	var best *feedRelease
+	for i := range doc.Releases {
+		rel := &doc.Releases[i]
+		if rel.Draft {
+			continue
+		}
+		if doc.Channel == updateChannelStable && (rel.Prerelease || isPrereleaseReleaseVersion(rel)) {
+			continue
+		}
+		if best == nil || selfupdate.CompareVersions(feedReleaseVersion(rel), feedReleaseVersion(best)) > 0 {
+			best = rel
+		}
 	}
-	if len(doc.Releases) > 0 {
-		return &doc.Releases[0]
+	if best != nil {
+		return best
 	}
-	return nil
+	return doc.Latest
 }
 
 // feedReleaseVersion 取 feed 快照的版本号（version 为空时回退 tag），用于 dev/stable 比较。

@@ -1157,6 +1157,7 @@ describe("设置 → 插件（55-8）", () => {
     // README 是后端转好的 HTML，前端消毒后渲染 —— 标题/正文/行内代码都要在
     expect(await screen.findByText("配置")).toBeTruthy();
     expect(screen.getByText("device_key")).toBeTruthy();
+    expect(mocks.renderPluginReadme).not.toHaveBeenCalled();
     const link = screen.getByText("plugins.detail_homepage").closest("a");
     expect(link?.getAttribute("href")).toBe(
       "https://github.com/kue02/krss/tree/main/plugins/bark",
@@ -1220,6 +1221,89 @@ describe("设置 → 插件（55-8）", () => {
       "# 旧说明\n\n- 第一项\n- **第二项**",
     );
     expect(screen.queryByText(/^# 旧说明$/)).toBeNull();
+  });
+
+  it("发现：readme 原文含 HTML 标签时仍按 Markdown 走后端渲染", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    const raw =
+      '<p align="center"><img src="https://x/badge.svg"></p>\n\n# 带徽章标题\n\n- **第一项**';
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "legacy-html",
+        name: "带 HTML 的旧清单",
+        description: "readme 里带 HTML 徽章",
+        version: "0.0.1",
+        readme: raw,
+        tier: "official",
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1 } },
+        installed: false,
+        updateAvailable: false,
+      },
+    ]);
+    mocks.renderPluginReadme.mockResolvedValue(
+      "<h1>带徽章标题</h1><ul><li><strong>第一项</strong></li></ul>",
+    );
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("带 HTML 的旧清单");
+    fireEvent.click(screen.getByTestId("plugin-market-item-legacy-html"));
+
+    expect(await screen.findByText("带徽章标题")).toBeTruthy();
+    expect(screen.getByText("第一项")).toBeTruthy();
+    expect(mocks.renderPluginReadme).toHaveBeenCalledWith(raw);
+    expect(screen.queryByText(/# 带徽章标题/)).toBeNull();
+  });
+
+  it("发现：Markdown 后备渲染返回空内容时显示空态而不是读取失败", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "legacy-empty",
+        name: "空 Markdown 插件",
+        description: "渲染结果为空",
+        version: "0.0.1",
+        readme: "# 只有空白输出",
+        tier: "official",
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1 } },
+        installed: false,
+        updateAvailable: false,
+      },
+    ]);
+    mocks.renderPluginReadme.mockResolvedValue("");
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("空 Markdown 插件");
+    fireEvent.click(screen.getByTestId("plugin-market-item-legacy-empty"));
+
+    expect(await screen.findByText("plugins.detail_empty")).toBeTruthy();
+    expect(screen.queryByText("plugins.detail_read_failed")).toBeNull();
+  });
+
+  it("发现：Markdown 后备渲染失败时显示读取失败", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "legacy-fail",
+        name: "渲染失败插件",
+        description: "后端渲染失败",
+        version: "0.0.1",
+        readme: "# 会失败",
+        tier: "official",
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1 } },
+        installed: false,
+        updateAvailable: false,
+      },
+    ]);
+    mocks.renderPluginReadme.mockRejectedValue(new Error("render failed"));
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("渲染失败插件");
+    fireEvent.click(screen.getByTestId("plugin-market-item-legacy-fail"));
+
+    expect(await screen.findByText("plugins.detail_read_failed")).toBeTruthy();
   });
 
   it("已安装分组：默认全部折叠，卡头展示大小 / SDK / Krss 要求，展开后可见说明且保留开关", async () => {

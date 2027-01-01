@@ -1300,48 +1300,35 @@ const README_COMPONENTS: Components = {
     }),
 };
 
-/** README 里出现这些块级/行内 HTML 标签就按 HTML 处理，否则当作 Markdown 原文。 */
-const README_HTML_TAG_RE =
-  /<(?:p|div|span|h[1-6]|ul|ol|li|pre|code|blockquote|table|thead|tbody|tr|th|td|img|br|hr|a|strong|em|del|input|details|summary)\b/i;
-
-/** 历史清单 / 第三方来源可能直接给 Markdown 原文：识别出来交给后端 goldmark 渲染，避免露出 md 源码。 */
-function isMarkdownSource(raw: string): boolean {
-  const text = raw.trim();
-  if (!text) return false;
-  if (README_HTML_TAG_RE.test(text)) return false;
-  return (
-    /(^|\n)\s*(#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```)/.test(text) ||
-    /\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\[[^\]\n]+\]\([^)\n]+\)/.test(text)
-  );
-}
-
-/** 插件详情里的 README：后端已用 goldmark 转成 HTML，这里只消毒后渲染。 */
-function PluginReadme({ html }: { html: string }) {
+/** 插件详情里的 README：HTML 直接消毒渲染；Markdown 原文交给后端 goldmark 渲染后再消毒展示。 */
+function PluginReadme({
+  content,
+  markdown,
+}: {
+  content: string;
+  markdown: boolean;
+}) {
   const { t } = useTranslation();
-  const markdownSource = useMemo(
-    () => (isMarkdownSource(html) ? html : ""),
-    [html],
-  );
   const [renderedHtml, setRenderedHtml] = useState<string | null>(null);
   const [renderFailed, setRenderFailed] = useState(false);
 
   useEffect(() => {
-    if (!markdownSource) {
+    if (!markdown) {
       setRenderedHtml(null);
+      setRenderFailed(false);
+      return;
+    }
+    if (!content.trim()) {
+      setRenderedHtml("");
       setRenderFailed(false);
       return;
     }
     let alive = true;
     setRenderedHtml(null);
     setRenderFailed(false);
-    renderPluginReadme(markdownSource)
+    renderPluginReadme(content)
       .then((out) => {
-        if (!alive) return;
-        if (out.trim() === "") {
-          setRenderFailed(true);
-          return;
-        }
-        setRenderedHtml(out);
+        if (alive) setRenderedHtml(out);
       })
       .catch(() => {
         if (alive) setRenderFailed(true);
@@ -1349,40 +1336,40 @@ function PluginReadme({ html }: { html: string }) {
     return () => {
       alive = false;
     };
-  }, [markdownSource]);
+  }, [content, markdown]);
 
-  const content = useMemo(() => {
-    const source = markdownSource ? renderedHtml : html;
-    if (!source) return null;
+  const html = markdown ? renderedHtml : content;
+  const parsed = useMemo(() => {
+    if (!html || !html.trim()) return null;
     try {
-      return parseHtml(source, { components: README_COMPONENTS }).toContent();
+      return parseHtml(html, { components: README_COMPONENTS }).toContent();
     } catch {
       return null;
     }
-  }, [html, markdownSource, renderedHtml]);
+  }, [html]);
 
-  if (markdownSource && renderFailed) {
+  if (markdown && renderFailed) {
     return (
       <p className="text-sm text-muted-foreground">
         {t("plugins.detail_read_failed")}
       </p>
     );
   }
-  if (markdownSource && renderedHtml === null) {
+  if (markdown && renderedHtml === null) {
     return (
       <p className="text-sm text-muted-foreground">
         {t("plugins.detail_loading")}
       </p>
     );
   }
-  if (!content) {
+  if (!parsed) {
     return (
       <p className="text-sm text-muted-foreground">{t("plugins.detail_empty")}</p>
     );
   }
   return (
     <div className="prose prose-sm max-w-none text-foreground dark:prose-invert">
-      {content}
+      {parsed}
     </div>
   );
 }
@@ -1485,8 +1472,12 @@ export function PluginsSettings() {
   const [detailItem, setDetailItem] = useState<MarketPlugin | null>(null);
   // 成员行打开详情时记下来源 registry：第三方/社区成员图标按 source 解析，顶层市场项保持旧路由。
   const [detailSource, setDetailSource] = useState<string | undefined>(undefined);
-  // 详情 README 按需拉：readmeUrl 拉回来的 HTML + 加载/失败态（清单里不再塞全文）。
-  const [detailHtml, setDetailHtml] = useState("");
+  // 详情 README 来源：清单里有 readmeHtml（HTML）直接用；只有 readme（Markdown 原文）时走后端渲染。
+  // readmeUrl 按需拉回来的也是 HTML，覆盖初始内容。
+  const [detailReadme, setDetailReadme] = useState<{
+    content: string;
+    markdown: boolean;
+  }>({ content: "", markdown: false });
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailFailed, setDetailFailed] = useState(false);
   // 展开中的插件包 id（内联下拉，各包独立，可同时展开多个；不弹包级 Modal，避免成员详情叠框）。
@@ -1559,7 +1550,13 @@ export function PluginsSettings() {
   const openDetail = (item: MarketPlugin, source?: string) => {
     setDetailItem(item);
     setDetailSource(source);
-    setDetailHtml(item.readmeHtml || item.readme || "");
+    if (item.readmeHtml?.trim()) {
+      setDetailReadme({ content: item.readmeHtml, markdown: false });
+    } else if (item.readme?.trim()) {
+      setDetailReadme({ content: item.readme, markdown: true });
+    } else {
+      setDetailReadme({ content: "", markdown: false });
+    }
     setDetailFailed(false);
     if (!item.readmeUrl) {
       setDetailLoading(false);
@@ -1568,7 +1565,7 @@ export function PluginsSettings() {
     setDetailLoading(true);
     fetchPluginReadme(item.readmeUrl)
       .then((html) => {
-        setDetailHtml(html);
+        setDetailReadme({ content: html, markdown: false });
         setDetailFailed(html.trim() === "");
       })
       .catch(() => setDetailFailed(true))
@@ -3373,10 +3370,13 @@ export function PluginsSettings() {
                 <div className="max-h-[52vh] overflow-y-auto rounded-xl border border-border/50 bg-card/40 px-3.5 py-3">
                   {detailLoading ? (
                     <p className="text-sm text-muted-foreground">{t("plugins.detail_loading")}</p>
-                  ) : detailFailed && !detailHtml ? (
+                  ) : detailFailed && !detailReadme.content ? (
                     <p className="text-sm text-muted-foreground">{t("plugins.detail_read_failed")}</p>
                   ) : (
-                    <PluginReadme html={detailHtml} />
+                    <PluginReadme
+                      content={detailReadme.content}
+                      markdown={detailReadme.markdown}
+                    />
                   )}
                 </div>
               </Modal.Body>

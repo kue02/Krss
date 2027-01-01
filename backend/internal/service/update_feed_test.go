@@ -512,3 +512,75 @@ func TestUpdateService_Check_FeedDev_SeesNewerStable(t *testing.T) {
 	require.Equal(t, int32(1), atomic.LoadInt32(&devHits))
 	require.Equal(t, int32(0), atomic.LoadInt32(&apiHits), "feed 成功时不得回退 GitHub API")
 }
+
+// TestUpdateService_Check_FeedDev_FallsBackToStableWhenNewerDevIneligible：
+// feed 开发通道里更高的 dev 预发布（1.5.1-dev.1）构建时间早于当前开发版时，
+// 应回退到版本号高于当前开发版的稳定版 1.5.0。
+func TestUpdateService_Check_FeedDev_FallsBackToStableWhenNewerDevIneligible(t *testing.T) {
+	currentVersion := "1.5.0-dev.20+abc1234"
+	stableVersion := "1.5.0"
+	devVersion := "1.5.1-dev.1+def5678"
+	stableAsset := "krss-" + stableVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	devAsset := "krss-" + devVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	stablePkg := buildUpdateTarball(t, fakeUpdateBinary(stableVersion, "stable150", "2027-01-01T10:05:00Z", "stable", db.SchemaVersion))
+	devPkg := buildUpdateTarball(t, fakeUpdateBinary(devVersion, "def5678", "2027-01-01T09:00:00Z", "dev", db.SchemaVersion))
+	stableManifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: stableVersion, commit: "stable150",
+		builtAt: "2027-01-01T10:05:00Z", schema: db.SchemaVersion,
+		assetName: stableAsset, pkg: stablePkg,
+	})
+	devManifest := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: devVersion, commit: "def5678",
+		builtAt: "2027-01-01T09:00:00Z", schema: db.SchemaVersion,
+		assetName: devAsset, pkg: devPkg,
+	})
+	var stableMap, devMap map[string]any
+	require.NoError(t, json.Unmarshal(stableManifest, &stableMap))
+	require.NoError(t, json.Unmarshal(devManifest, &devMap))
+	stableFeed := feedDocumentJSON(t, "stable",
+		feedReleaseJSON(stableVersion, "v"+stableVersion, "https://github.com/x/y/releases/tag/v"+stableVersion,
+			"<p>stable feed notes</p>", stableMap, []map[string]any{{
+				"name": stableAsset, "url": "/stable/" + stableAsset, "size": len(stablePkg), "arch": runtime.GOARCH,
+			}}), nil)
+	devFeed := feedDocumentJSON(t, "dev",
+		feedReleaseJSON(devVersion, "v"+devVersion, "https://github.com/x/y/releases/tag/v"+devVersion,
+			"<p>dev feed notes</p>", devMap, []map[string]any{{
+				"name": devAsset, "url": "/dev/" + devAsset, "size": len(devPkg), "arch": runtime.GOARCH,
+			}}), nil)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/stable.json":
+			_, _ = w.Write(stableFeed)
+		case "/dev.json":
+			_, _ = w.Write(devFeed)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateFeedURL(srv.URL),
+		service.WithUpdateAPIBase(srv.URL),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion(currentVersion),
+		service.WithUpdateCurrentBuild("abc1234", "2027-01-01T10:00:00Z", "dev"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "dev", info.Channel)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, stableVersion, info.LatestVersion)
+	require.Equal(t, stableVersion, info.TargetVersion)
+	require.Equal(t, "stable150", info.LatestCommit)
+	require.Equal(t, "<p>stable feed notes</p>", info.ReleaseNotesHTML)
+	require.Len(t, info.Releases, 1)
+	require.Equal(t, stableVersion, info.Releases[0].Version)
+}

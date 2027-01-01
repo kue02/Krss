@@ -30,7 +30,40 @@ func TestPluginHandler_RenderReadme(t *testing.T) {
 func TestPluginHandler_RenderReadme_RejectsOversizedBody(t *testing.T) {
 	e := newBundleHandlerServer(t)
 
-	body := `{"markdown":"` + strings.Repeat("a", 1<<20) + `"}`
+	body := `{"markdown":"` + strings.Repeat("a", 8<<20) + `"}`
 	rec := doPOSTJSON(t, e, "/api/plugins/market/readme/render", body)
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+}
+
+func TestPluginHandler_RenderReadme_EmptyMarkdown(t *testing.T) {
+	e := newBundleHandlerServer(t)
+
+	rec := doPOSTJSON(t, e, "/api/plugins/market/readme/render", `{"markdown":"  \n"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp struct {
+		HTML string `json:"html"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Equal(t, "", resp.HTML)
+}
+
+func TestPluginHandler_RenderReadme_InvalidJSON(t *testing.T) {
+	e := newBundleHandlerServer(t)
+
+	rec := doPOSTJSON(t, e, "/api/plugins/market/readme/render", `{"markdown":`)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "请求体不合法或超过大小限制")
+}
+
+func TestPluginHandler_RenderReadme_EscapesRawHTML(t *testing.T) {
+	e := newBundleHandlerServer(t)
+
+	rec := doPOSTJSON(t, e, "/api/plugins/market/readme/render", `{"markdown":"**加粗** <script>alert(1)</script>"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp struct {
+		HTML string `json:"html"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Contains(t, resp.HTML, "<strong>加粗</strong>")
+	require.NotContains(t, resp.HTML, "<script>")
 }

@@ -2168,10 +2168,11 @@ func (h *PluginHandler) RenderReadme(c echo.Context) error {
 	if !ok {
 		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持渲染插件说明"})
 	}
-	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 1<<20)
+	// README 原文上限与市场侧一致（registry 4 MiB / 内联 2 MiB），并预留 JSON 转义后的体积膨胀。
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 8<<20)
 	var req pluginReadmeRenderRequest
 	if err := c.Bind(&req); err != nil {
-		return Error(c, http.StatusBadRequest, "invalid request")
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "请求体不合法或超过大小限制"})
 	}
 	return c.JSON(http.StatusOK, pluginReadmeResponse{HTML: m.RenderPluginReadme(req.Markdown)})
 }

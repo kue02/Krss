@@ -1308,3 +1308,410 @@ func TestUpdateService_Check_GitHubDev_SeesNewerStable(t *testing.T) {
 	require.Equal(t, int32(1), atomic.LoadInt32(&stableManifestHits))
 	require.Equal(t, int32(0), atomic.LoadInt32(&devManifestHits))
 }
+
+// TestUpdateService_Check_StaticDev_FallsBackToStableWhenNewerDevIneligible：
+// 版本号更高的 dev 预发布（1.5.1-dev.1）构建时间早于当前开发版（不满足 devHasUpdate）时，
+// 仍应回退到版本号高于当前开发版的稳定版 1.5.0。
+func TestUpdateService_Check_StaticDev_FallsBackToStableWhenNewerDevIneligible(t *testing.T) {
+	dataDir := t.TempDir()
+	conn := openUpdateTestDB(t, dataDir)
+
+	currentVersion := "1.5.0-dev.20+abc1234"
+	devVersion := "1.5.1-dev.1+def5678"
+	stableVersion := "1.5.0"
+	devAsset := "krss-" + devVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	stableAsset := "krss-" + stableVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	devPkg := buildUpdateTarball(t, fakeUpdateBinary(devVersion, "def5678", "2027-01-01T09:00:00Z", "dev", db.SchemaVersion))
+	stablePkg := buildUpdateTarball(t, fakeUpdateBinary(stableVersion, "stable150", "2027-01-01T10:05:00Z", "stable", db.SchemaVersion))
+	devManifest := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: devVersion, commit: "def5678",
+		builtAt: "2027-01-01T09:00:00Z", schema: db.SchemaVersion,
+		assetName: devAsset, pkg: devPkg,
+	})
+	stableManifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: stableVersion, commit: "stable150",
+		builtAt: "2027-01-01T10:05:00Z", schema: db.SchemaVersion,
+		assetName: stableAsset, pkg: stablePkg,
+	})
+	srv, _ := newStaticUpdateServer(t,
+		map[string][]byte{"/dev/manifest.json": devManifest, "/stable/manifest.json": stableManifest},
+		map[string][]byte{"/dev/" + devAsset: devPkg, "/stable/" + stableAsset: stablePkg},
+	)
+
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateBaseURL(srv.URL),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateDataDir(dataDir),
+		service.WithUpdateDB(conn),
+		service.WithUpdateDBPath(filepath.Join(dataDir, "krss.db")),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion(currentVersion),
+		service.WithUpdateCurrentBuild("abc1234", "2027-01-01T10:00:00Z", "dev"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "dev", info.Channel)
+	require.True(t, info.HasUpdate, "更高的 dev 预发布不满足 dev 更新条件时，应回退到较新的稳定版")
+	require.Equal(t, stableVersion, info.LatestVersion)
+	require.Equal(t, stableVersion, info.TargetVersion)
+	require.Equal(t, "stable150", info.LatestCommit)
+	require.Contains(t, info.ReleaseURL, "/stable/manifest.json")
+	require.Len(t, info.Releases, 1)
+	require.Equal(t, stableVersion, info.Releases[0].Version)
+}
+
+// TestUpdateService_Check_GitHubDev_FallsBackToStableWhenNewerDevIneligible：
+// GitHub API 开发通道同时存在更高的 dev 预发布与较新的稳定版，dev 预发布不满足更新条件时回退稳定版。
+func TestUpdateService_Check_GitHubDev_FallsBackToStableWhenNewerDevIneligible(t *testing.T) {
+	currentVersion := "1.5.0-dev.20+abc1234"
+	devVersion := "1.5.1-dev.1+def5678"
+	stableVersion := "1.5.0"
+	devAsset := "krss-" + devVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	stableAsset := "krss-" + stableVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	devPkg := buildUpdateTarball(t, fakeUpdateBinary(devVersion, "def5678", "2027-01-01T09:00:00Z", "dev", db.SchemaVersion))
+	stablePkg := buildUpdateTarball(t, fakeUpdateBinary(stableVersion, "stable150", "2027-01-01T10:05:00Z", "stable", db.SchemaVersion))
+	devManifest := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: devVersion, commit: "def5678",
+		builtAt: "2027-01-01T09:00:00Z", schema: db.SchemaVersion,
+		assetName: devAsset, pkg: devPkg,
+	})
+	stableManifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: stableVersion, commit: "stable150",
+		builtAt: "2027-01-01T10:05:00Z", schema: db.SchemaVersion,
+		assetName: stableAsset, pkg: stablePkg,
+	})
+
+	var srv *httptest.Server
+	var stableManifestHits, devManifestHits int32
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/kue02/Krss/releases":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"tag_name": "v" + devVersion, "name": devVersion, "prerelease": true,
+					"html_url":     "https://github.com/kue02/Krss/releases/tag/v" + devVersion,
+					"published_at": "2027-01-01T09:00:00Z",
+					"assets": []map[string]any{
+						{"id": 202, "name": "manifest.json", "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + devVersion + "/manifest.json"},
+						{"id": 203, "name": devAsset, "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + devVersion + "/" + devAsset},
+					},
+				},
+				{
+					"tag_name": "v" + stableVersion, "name": "v" + stableVersion, "prerelease": false,
+					"html_url":     "https://github.com/kue02/Krss/releases/tag/v" + stableVersion,
+					"published_at": "2027-01-01T10:05:00Z",
+					"assets": []map[string]any{
+						{"id": 201, "name": "manifest.json", "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + stableVersion + "/manifest.json"},
+						{"id": 204, "name": stableAsset, "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + stableVersion + "/" + stableAsset},
+					},
+				},
+			})
+		case "/repos/kue02/Krss/releases/assets/201":
+			atomic.AddInt32(&stableManifestHits, 1)
+			_, _ = w.Write(stableManifest)
+		case "/repos/kue02/Krss/releases/assets/202":
+			atomic.AddInt32(&devManifestHits, 1)
+			_, _ = w.Write(devManifest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateAPIBase(srv.URL),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion(currentVersion),
+		service.WithUpdateCurrentBuild("abc1234", "2027-01-01T10:00:00Z", "dev"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "dev", info.Channel)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, stableVersion, info.LatestVersion)
+	require.Equal(t, stableVersion, info.TargetVersion)
+	require.Equal(t, "stable150", info.LatestCommit)
+	require.Equal(t, "https://github.com/kue02/Krss/releases/tag/v"+stableVersion, info.ReleaseURL)
+	require.Len(t, info.Releases, 1)
+	require.Equal(t, stableVersion, info.Releases[0].Version)
+	require.Equal(t, int32(1), atomic.LoadInt32(&devManifestHits))
+	require.Equal(t, int32(1), atomic.LoadInt32(&stableManifestHits))
+}
+
+// TestUpdateService_Check_GitHubDev_FallsBackToDevWhenStableManifestUnavailable：
+// 选中稳定版但其 manifest 缺失 / 损坏 / HTTP 失败时，回退开发版候选而不是让整个检查失败。
+func TestUpdateService_Check_GitHubDev_FallsBackToDevWhenStableManifestUnavailable(t *testing.T) {
+	devVersion := "1.5.0-dev.30+def5678"
+	stableVersion := "1.5.0"
+	devAsset := "krss-" + devVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	stableAsset := "krss-" + stableVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	devPkg := buildUpdateTarball(t, fakeUpdateBinary(devVersion, "def5678", "2027-01-01T11:00:00Z", "dev", db.SchemaVersion))
+	devManifest := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: devVersion, commit: "def5678",
+		builtAt: "2027-01-01T11:00:00Z", schema: db.SchemaVersion,
+		assetName: devAsset, pkg: devPkg,
+	})
+
+	for _, mode := range []string{"missing", "corrupt", "http500"} {
+		t.Run(mode, func(t *testing.T) {
+			var devManifestHits, stableManifestHits int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/kue02/Krss/releases":
+					stableAssets := []map[string]any{
+						{"id": 204, "name": stableAsset, "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + stableVersion + "/" + stableAsset},
+					}
+					if mode != "missing" {
+						stableAssets = append([]map[string]any{
+							{"id": 201, "name": "manifest.json", "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + stableVersion + "/manifest.json"},
+						}, stableAssets...)
+					}
+					_ = json.NewEncoder(w).Encode([]map[string]any{
+						{
+							"tag_name": "v" + devVersion, "name": devVersion, "prerelease": true,
+							"html_url":     "https://github.com/kue02/Krss/releases/tag/v" + devVersion,
+							"published_at": "2027-01-01T11:00:00Z",
+							"assets": []map[string]any{
+								{"id": 202, "name": "manifest.json", "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + devVersion + "/manifest.json"},
+								{"id": 203, "name": devAsset, "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + devVersion + "/" + devAsset},
+							},
+						},
+						{
+							"tag_name": "v" + stableVersion, "name": "v" + stableVersion, "prerelease": false,
+							"html_url":     "https://github.com/kue02/Krss/releases/tag/v" + stableVersion,
+							"published_at": "2027-01-01T12:00:00Z",
+							"assets":       stableAssets,
+						},
+					})
+				case "/repos/kue02/Krss/releases/assets/201":
+					atomic.AddInt32(&stableManifestHits, 1)
+					if mode == "corrupt" {
+						_, _ = w.Write([]byte("{"))
+						return
+					}
+					http.Error(w, "stable manifest unavailable", http.StatusInternalServerError)
+				case "/repos/kue02/Krss/releases/assets/202":
+					atomic.AddInt32(&devManifestHits, 1)
+					_, _ = w.Write(devManifest)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(srv.Close)
+
+			settings := newSettingsRepoStub()
+			require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+			svc := service.NewUpdateService(
+				network.NewClientFactoryForTest(srv.Client()),
+				service.WithUpdateAPIBase(srv.URL),
+				service.WithUpdateSettingsRepo(settings),
+				service.WithUpdateMode("managed"),
+				service.WithUpdateArch(runtime.GOARCH),
+				service.WithUpdateCurrentVersion("1.5.0-dev.20+abc1234"),
+				service.WithUpdateCurrentBuild("abc1234", "2027-01-01T10:00:00Z", "dev"),
+			)
+
+			info, err := svc.Check(context.Background())
+			require.NoError(t, err)
+			require.True(t, info.HasUpdate)
+			require.Equal(t, devVersion, info.LatestVersion)
+			require.Equal(t, "def5678", info.LatestCommit)
+			require.Equal(t, int32(1), atomic.LoadInt32(&devManifestHits))
+			if mode == "missing" {
+				require.Equal(t, int32(0), atomic.LoadInt32(&stableManifestHits))
+			} else {
+				require.Equal(t, int32(1), atomic.LoadInt32(&stableManifestHits))
+			}
+		})
+	}
+}
+
+// TestUpdateService_Check_GitHubDev_LegacyFallbackWithStablePresent：
+// 列表里只有稳定版、没有版本化 dev 预发布时，仍应回退旧版固定 tag develop，而不是被稳定版短路。
+func TestUpdateService_Check_GitHubDev_LegacyFallbackWithStablePresent(t *testing.T) {
+	devVersion := "1.5.0-dev.30+def5678"
+	stableVersion := "1.4.9"
+	devAsset := "krss-" + devVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	stableAsset := "krss-" + stableVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	devPkg := buildUpdateTarball(t, fakeUpdateBinary(devVersion, "def5678", "2027-01-01T11:00:00Z", "dev", db.SchemaVersion))
+	stablePkg := buildUpdateTarball(t, fakeUpdateBinary(stableVersion, "stable149", "2026-12-31T10:00:00Z", "stable", db.SchemaVersion))
+	devManifest := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: devVersion, commit: "def5678",
+		builtAt: "2027-01-01T11:00:00Z", schema: db.SchemaVersion,
+		assetName: devAsset, pkg: devPkg,
+	})
+	stableManifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: stableVersion, commit: "stable149",
+		builtAt: "2026-12-31T10:00:00Z", schema: db.SchemaVersion,
+		assetName: stableAsset, pkg: stablePkg,
+	})
+
+	var srv *httptest.Server
+	var developHits, stableManifestHits int32
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/kue02/Krss/releases":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"tag_name": "v" + stableVersion, "name": "v" + stableVersion, "prerelease": false,
+					"html_url":     "https://github.com/kue02/Krss/releases/tag/v" + stableVersion,
+					"published_at": "2026-12-31T10:00:00Z",
+					"assets": []map[string]any{
+						{"id": 401, "name": "manifest.json", "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + stableVersion + "/manifest.json"},
+						{"id": 402, "name": stableAsset, "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + stableVersion + "/" + stableAsset},
+					},
+				},
+			})
+		case "/repos/kue02/Krss/releases/tags/develop":
+			atomic.AddInt32(&developHits, 1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name": "develop", "name": "develop", "prerelease": true,
+				"html_url":     "https://github.com/kue02/Krss/releases/tag/develop",
+				"published_at": "2027-01-01T11:00:00Z",
+				"assets": []map[string]any{
+					{"name": "manifest.json", "browser_download_url": srv.URL + "/assets/develop-manifest.json", "size": len(devManifest)},
+					{"name": devAsset, "browser_download_url": srv.URL + "/assets/" + devAsset, "size": len(devPkg)},
+				},
+			})
+		case "/repos/kue02/Krss/releases/assets/401":
+			atomic.AddInt32(&stableManifestHits, 1)
+			_, _ = w.Write(stableManifest)
+		case "/assets/develop-manifest.json":
+			_, _ = w.Write(devManifest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateAPIBase(srv.URL),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion("1.5.0-dev.20+abc1234"),
+		service.WithUpdateCurrentBuild("abc1234", "2027-01-01T10:00:00Z", "dev"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, devVersion, info.LatestVersion)
+	require.Equal(t, "def5678", info.LatestCommit)
+	require.Equal(t, "https://github.com/kue02/Krss/releases/tag/develop", info.ReleaseURL)
+	require.Equal(t, int32(1), atomic.LoadInt32(&developHits))
+	require.Equal(t, int32(0), atomic.LoadInt32(&stableManifestHits))
+}
+
+// TestUpdateService_Check_GitHubDev_IgnoresNonVersionStableTags：
+// sdk/v0.1.8、<plugin>/v0.0.2 这类非应用版本 tag 不能当成稳定版候选。
+func TestUpdateService_Check_GitHubDev_IgnoresNonVersionStableTags(t *testing.T) {
+	devVersion := "1.5.0-dev.30+def5678"
+	devAsset := "krss-" + devVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	devPkg := buildUpdateTarball(t, fakeUpdateBinary(devVersion, "def5678", "2027-01-01T11:00:00Z", "dev", db.SchemaVersion))
+	devManifest := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: devVersion, commit: "def5678",
+		builtAt: "2027-01-01T11:00:00Z", schema: db.SchemaVersion,
+		assetName: devAsset, pkg: devPkg,
+	})
+
+	var srv *httptest.Server
+	var devManifestHits, sdkManifestHits int32
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/kue02/Krss/releases":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"tag_name": "v" + devVersion, "name": devVersion, "prerelease": true,
+					"html_url":     "https://github.com/kue02/Krss/releases/tag/v" + devVersion,
+					"published_at": "2027-01-01T11:00:00Z",
+					"assets": []map[string]any{
+						{"id": 502, "name": "manifest.json", "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + devVersion + "/manifest.json"},
+						{"id": 503, "name": devAsset, "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + devVersion + "/" + devAsset},
+					},
+				},
+				{
+					"tag_name": "sdk/v9.9.9", "name": "sdk/v9.9.9", "prerelease": false,
+					"html_url":     "https://github.com/kue02/Krss/releases/tag/sdk%2Fv9.9.9",
+					"published_at": "2027-01-01T12:00:00Z",
+					"assets": []map[string]any{
+						{"id": 501, "name": "manifest.json", "browser_download_url": "https://github.com/kue02/Krss/releases/download/sdk%2Fv9.9.9/manifest.json"},
+					},
+				},
+			})
+		case "/repos/kue02/Krss/releases/assets/502":
+			atomic.AddInt32(&devManifestHits, 1)
+			_, _ = w.Write(devManifest)
+		case "/repos/kue02/Krss/releases/assets/501":
+			atomic.AddInt32(&sdkManifestHits, 1)
+			http.Error(w, "sdk tag must be ignored", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateAPIBase(srv.URL),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion("1.5.0-dev.20+abc1234"),
+		service.WithUpdateCurrentBuild("abc1234", "2027-01-01T10:00:00Z", "dev"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, devVersion, info.LatestVersion)
+	require.Equal(t, int32(1), atomic.LoadInt32(&devManifestHits))
+	require.Equal(t, int32(0), atomic.LoadInt32(&sdkManifestHits))
+}
+
+// TestUpdateService_Check_StaticDev_ReportsDevManifestErrorWhenStableNotNewer：
+// dev manifest 损坏且稳定版不比当前新时，应报错而不是静默显示「已是最新」。
+func TestUpdateService_Check_StaticDev_ReportsDevManifestErrorWhenStableNotNewer(t *testing.T) {
+	stableVersion := "1.4.9"
+	stableAsset := "krss-" + stableVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	stablePkg := buildUpdateTarball(t, fakeUpdateBinary(stableVersion, "stable149", "2026-12-31T10:00:00Z", "stable", db.SchemaVersion))
+	stableManifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: stableVersion, commit: "stable149",
+		builtAt: "2026-12-31T10:00:00Z", schema: db.SchemaVersion,
+		assetName: stableAsset, pkg: stablePkg,
+	})
+	srv, _ := newStaticUpdateServer(t,
+		map[string][]byte{"/dev/manifest.json": []byte("{bad"), "/stable/manifest.json": stableManifest}, nil)
+
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateBaseURL(srv.URL),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion("1.5.0-dev.20+abc1234"),
+		service.WithUpdateCurrentBuild("abc1234", "2027-01-01T10:00:00Z", "dev"),
+	)
+
+	_, err := svc.Check(context.Background())
+	require.Error(t, err)
+	require.ErrorIs(t, err, service.ErrUpdateCheckFailed)
+}
