@@ -7,7 +7,7 @@ import type { EmbeddingStatus } from "@/types/settings";
  * 设置页状态卡 / 搜索弹窗语义档 / 正文「找相似」按钮共用，15 秒内不重复请求；
  * 不用 react-query，避免只为一份状态去扩大量既有测试的 react-query mock。
  */
-let cache: {
+const cache: {
   data?: EmbeddingStatus;
   error?: string;
   fetchedAt: number;

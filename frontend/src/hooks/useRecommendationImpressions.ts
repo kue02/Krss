@@ -23,7 +23,7 @@ export function useRecommendationImpressions(
     const root = rootRef.current;
     if (!root || typeof IntersectionObserver === "undefined") return;
 
-    let pending = new Set<string>();
+    const pending = new Set<string>();
     let flushTimer: number | null = null;
     let retryTimer: number | null = null;
     let retryCount = 0;

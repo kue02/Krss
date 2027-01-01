@@ -222,7 +222,7 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
   const handleSaveAndLeave = React.useCallback(async () => {
     const entries = getDirtySettings();
     setLeaving(true);
-    let savedOk = true;
+    let savedOk: boolean;
     try {
       const results = await Promise.all(
         entries.map((entry) => entry.save?.()),
