@@ -1237,7 +1237,7 @@ type pluginNetAuditResponse struct {
 // @Tags plugins
 // @Produce json
 // @Param id path string true "插件 id"
-// @Param limit query int false "最多几条（默认 50）"
+// @Param limit query int false "最多几条（默认 50，最大 200）"
 // @Success 200 {object} pluginNetAuditResponse
 // @Failure 503 {object} errorResponse
 // @Router /api/plugins/{id}/net/audit [get]
@@ -1246,10 +1246,11 @@ func (h *PluginHandler) PluginNetAudit(c echo.Context) error {
 	if !ok {
 		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin net audit is not available"})
 	}
+	const maxInteropAuditLimit = 200 // 与 service 审计环形缓冲容量一致
 	limit := 50
 	if raw := strings.TrimSpace(c.QueryParam("limit")); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			limit = n
+			limit = min(n, maxInteropAuditLimit)
 		}
 	}
 	entries := auditor.PluginNetAudit(c.Param("id"), limit)
@@ -1277,7 +1278,7 @@ type pluginInteropAuditResponse struct {
 // @Param id path string true "插件 id（默认按调用方过滤）"
 // @Param caller query string false "按调用方插件 id 过滤（覆盖路径 id）"
 // @Param target query string false "按目标插件 id 过滤"
-// @Param limit query int false "最多几条（默认 50）"
+// @Param limit query int false "最多几条（默认 50，最大 200）"
 // @Success 200 {object} pluginInteropAuditResponse
 // @Failure 503 {object} errorResponse
 // @Router /api/plugins/{id}/interop/audit [get]
@@ -1286,10 +1287,11 @@ func (h *PluginHandler) PluginInteropAudit(c echo.Context) error {
 	if !ok {
 		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin interop audit is not available"})
 	}
+	const maxInteropAuditLimit = 200 // 与 service 审计环形缓冲容量一致
 	limit := 50
 	if raw := strings.TrimSpace(c.QueryParam("limit")); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			limit = n
+			limit = min(n, maxInteropAuditLimit)
 		}
 	}
 	caller := strings.TrimSpace(c.QueryParam("caller"))

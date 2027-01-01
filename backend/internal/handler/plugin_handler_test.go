@@ -1396,6 +1396,33 @@ func TestPluginHandler_InteropAudit(t *testing.T) {
 	require.Contains(t, body, `"entries":[]`)
 }
 
+type interopAuditLimitStub struct {
+	service.PluginService
+	got int
+}
+
+func (s *interopAuditLimitStub) InteropAudit(_, _ string, limit int) []service.InteropAuditEntry {
+	s.got = limit
+	return nil
+}
+
+func TestPluginHandler_InteropAudit_LimitClampedToBuffer(t *testing.T) {
+	stub := &interopAuditLimitStub{}
+	h := handler.NewPluginHandler(stub)
+
+	for raw, want := range map[string]int{"": 50, "0": 50, "-3": 50, "12": 12, "500": 200} {
+		u := "/api/plugins/alpha/interop/audit"
+		if raw != "" {
+			u += "?limit=" + raw
+		}
+		c, rec := newPluginTestContext(http.MethodGet, u, nil, "id")
+		c.SetParamValues("alpha")
+		require.NoError(t, h.PluginInteropAudit(c))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, want, stub.got, "limit=%q 应收敛到 %d", raw, want)
+	}
+}
+
 // TestPluginHandler_InteropAudit_Unavailable service 未实现审计查询 ⇒ 503（对齐 net audit）。
 func TestPluginHandler_InteropAudit_Unavailable(t *testing.T) {
 	ctrl := gomock.NewController(t)
