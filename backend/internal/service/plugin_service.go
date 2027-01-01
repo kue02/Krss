@@ -674,6 +674,10 @@ func (s *pluginService) installPackageAs(ctx context.Context, wantID, filename s
 		s.restorePluginRow(ctx, before, installedID)
 		return nil, fmt.Errorf("%w：包内插件 id 是 %s，与索引声明的 %s 不一致", ErrPluginPackageInvalid, installedID, wantID)
 	}
+	// 新 manifest 落位后对账授权行：裁剪掉新版已删除声明项的残留授权行与同意快照项，不补授新项。
+	if err := s.ReconcileDeclaredGrants(ctx, installedID); err != nil {
+		slog.Warn("plugin install: 对账授权行失败", "plugin", installedID, "err", err)
+	}
 	return s.Catalog(ctx)
 }
 

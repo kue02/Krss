@@ -770,6 +770,73 @@ func (s *pluginService) SetPluginGrants(ctx context.Context, pluginID string, ca
 	return s.PluginGrants(ctx, pluginID)
 }
 
+// ReconcileDeclaredGrants 新 manifest 落位后对账：裁剪掉新版已删除声明项对应的残留授权行，
+// 同意快照同步裁掉已不存在的项；仍在声明内的授权行原样保留，不补授新声明项（市场更新不自动放权）。
+// 只影响本插件，读不到声明 / 内置插件不动。
+func (s *pluginService) ReconcileDeclaredGrants(ctx context.Context, pluginID string) error {
+	if s.grants == nil {
+		return nil
+	}
+	declared, _, declaredHosts, declaredReplaces, _, builtin, ok := s.declaredPluginGrants(ctx, pluginID)
+	if !ok || builtin {
+		return nil
+	}
+	existing, err := s.grants.List(ctx, pluginID)
+	if err != nil {
+		return err
+	}
+	keep := make(map[string]bool, len(declared)+len(declaredHosts)+len(declaredReplaces))
+	for _, perm := range declared {
+		keep[grantKey(repository.PluginGrantKindCapability, perm)] = true
+	}
+	for _, host := range declaredHosts {
+		keep[grantKey(repository.PluginGrantKindHost, host)] = true
+	}
+	for _, repl := range declaredReplaces {
+		keep[grantKey(repository.PluginGrantKindReplace, repl)] = true
+	}
+	trimmed := make([]repository.PluginGrant, 0, len(existing))
+	for _, row := range existing {
+		if keep[grantKey(row.Kind, row.Value)] {
+			trimmed = append(trimmed, row)
+		}
+	}
+	snap := trimmedConsentSnapshot(s.grants, ctx, pluginID, declared, declaredHosts, declaredReplaces)
+	return s.grants.SyncWithConsent(ctx, pluginID, trimmed, snap)
+}
+
+// trimmedConsentSnapshot 把既有同意快照与新声明取交集：已从 manifest 删掉的项从快照里裁掉；
+// 快照缺失 / 解析失败 / 无既有快照时返回 nil（保留原快照不动）。
+func trimmedConsentSnapshot(repo repository.PluginGrantRepository, ctx context.Context, pluginID string, declaredCaps, declaredHosts, declaredReplaces []string) *string {
+	if repo == nil {
+		return nil
+	}
+	saved, err := repo.GetConsent(ctx, pluginID)
+	if err != nil || strings.TrimSpace(saved) == "" {
+		return nil
+	}
+	var snap pluginConsentSnapshot
+	if json.Unmarshal([]byte(saved), &snap) != nil {
+		return nil
+	}
+	intersect := func(old, declared []string) []string {
+		keep := make(map[string]bool, len(declared))
+		for _, d := range declared {
+			keep[d] = true
+		}
+		out := make([]string, 0, len(old))
+		for _, v := range old {
+			if keep[strings.TrimSpace(v)] {
+				out = append(out, v)
+			}
+		}
+		return out
+	}
+	out := consentSnapshotJSON(intersect(snap.Capabilities, declaredCaps),
+		intersect(snap.Hosts, declaredHosts), intersect(snap.Replaces, declaredReplaces))
+	return &out
+}
+
 // allDeclaredGranted 这次保存是否覆盖了当前声明的全部可授予能力词、域名与替换设施。
 func allDeclaredGranted(declaredCaps, grantedCaps, declaredHosts, grantedHosts, declaredReplaces, grantedReplaces []string) bool {
 	capSet := make(map[string]bool, len(grantedCaps))

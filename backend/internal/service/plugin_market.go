@@ -2364,10 +2364,24 @@ func (s *pluginService) grantDeclaredPluginGrants(ctx context.Context, id, grant
 	if err != nil {
 		return false, err
 	}
-	// 合并：保留已有授权行（用户授权 / 历史迁移），只补缺失项；不再整表 Sync 覆盖。
+	// 裁剪：新版 manifest 已删除的声明项对应的旧授权行不再保留（防止旧能力 / 主机 / 替换设施残留）；
+	// 仍在声明内的已有授权行原样保留，再补上缺失项。
+	keep := make(map[string]bool, len(declared)+len(declaredHosts)+len(declaredReplaces))
+	for _, perm := range declared {
+		keep[grantKey(repository.PluginGrantKindCapability, perm)] = true
+	}
+	for _, host := range declaredHosts {
+		keep[grantKey(repository.PluginGrantKindHost, host)] = true
+	}
+	for _, repl := range declaredReplaces {
+		keep[grantKey(repository.PluginGrantKindReplace, repl)] = true
+	}
 	merged := make([]repository.PluginGrant, 0, len(existing)+len(desired))
 	seen := make(map[string]bool, len(existing)+len(desired))
 	for _, row := range existing {
+		if !keep[grantKey(row.Kind, row.Value)] {
+			continue
+		}
 		key := grantKey(row.Kind, row.Value)
 		if seen[key] {
 			continue

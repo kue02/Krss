@@ -147,3 +147,61 @@ func TestHost_DisabledShellMetaRefreshesOnManifestRewrite(t *testing.T) {
 	require.NotNil(t, meta.Network)
 	require.Equal(t, []string{"example.com"}, meta.Network.Hosts, "域名声明必须刷新成新包")
 }
+
+// grantsReconciler 授权对账入口的测试断言接口。
+type grantsReconciler interface {
+	ReconcileDeclaredGrants(ctx context.Context, pluginID string) error
+}
+
+// TestPluginGrants_升级后裁剪已删除声明的残留授权 新版 manifest 掉了某能力词 / 主机后，
+// 对账把旧版残留授权行与同意快照项一并裁掉；仍在声明内的授权保留；别的插件不受影响。
+func TestPluginGrants_升级后裁剪已删除声明的残留授权(t *testing.T) {
+	f := newGrantsFixture(t)
+	f.install(t, grantsSpec{id: "demo", permissions: []string{"feeds:read", "entries:write"}, hosts: []string{"a.com"}})
+	f.install(t, grantsSpec{id: "other", permissions: []string{"feeds:read"}, hosts: []string{"b.com"}})
+	f.boot(t)
+	f.catalog(t)
+	ctx := context.Background()
+
+	_, err := f.grantsSvc(t).SetPluginGrants(ctx, "demo",
+		[]string{"feeds:read", "entries:write"}, []string{"a.com"}, nil, "user")
+	require.NoError(t, err)
+	_, err = f.grantsSvc(t).SetPluginGrants(ctx, "other",
+		[]string{"feeds:read"}, []string{"b.com"}, nil, "user")
+	require.NoError(t, err)
+
+	// 新版 manifest：demo 只剩 feeds:read + host b.com；entries:write、a.com 被删。
+	f.rewriteManifest(t, grantsSpec{id: "demo", permissions: []string{"feeds:read"}, hosts: []string{"b.com"}})
+	f.catalog(t)
+
+	rec := f.svc.(grantsReconciler)
+	require.NoError(t, rec.ReconcileDeclaredGrants(ctx, "demo"))
+
+	rows, err := f.grantRepo.List(ctx, "demo")
+	require.NoError(t, err)
+	var caps, hosts []string
+	for _, row := range rows {
+		switch row.Kind {
+		case repository.PluginGrantKindCapability:
+			caps = append(caps, row.Value)
+		case repository.PluginGrantKindHost:
+			hosts = append(hosts, row.Value)
+		}
+	}
+	require.Equal(t, []string{"feeds:read"}, caps, "旧能力 entries:write 的授权行必须被裁掉")
+	require.Empty(t, hosts, "旧主机 a.com 的授权行必须被裁掉；新主机 b.com 不自动授予")
+
+	snap, err := f.grantRepo.GetConsent(ctx, "demo")
+	require.NoError(t, err)
+	require.Contains(t, snap, "feeds:read")
+	require.NotContains(t, snap, "entries:write")
+	require.NotContains(t, snap, "a.com")
+
+	// other 插件授权行与快照原样保留。
+	otherRows, err := f.grantRepo.List(ctx, "other")
+	require.NoError(t, err)
+	require.Len(t, otherRows, 2)
+	otherSnap, err := f.grantRepo.GetConsent(ctx, "other")
+	require.NoError(t, err)
+	require.Contains(t, otherSnap, "b.com")
+}
