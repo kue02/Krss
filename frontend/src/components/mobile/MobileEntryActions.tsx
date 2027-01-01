@@ -34,6 +34,7 @@ import { queryClient } from "@/lib/queryClient";
 import type { ContentType, Entry, Folder } from "@/types/api";
 import type { FilterRule } from "@/types/filters";
 import { MobileActionSheet, MobileActionSheetItem } from "./MobileActionSheet";
+import { EntryListPluginActions } from "@/components/entry-list/EntryListPluginActions";
 
 type FeedSubmenu = "folder" | "type" | null;
 
@@ -254,6 +255,9 @@ export function MobileEntryActions({
               openFilterEditorForEntry(entry);
             }}
           />
+
+          {/* 插件条目动作挂点（52px 触控行）；无贡献时零残留 */}
+          <EntryListPluginActions entry={entry} variant="sheet" />
 
           {feed ? (
             <>

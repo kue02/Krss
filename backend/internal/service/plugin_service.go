@@ -1386,6 +1386,8 @@ func (s *pluginService) Invoke(ctx context.Context, pluginID, actionID string, r
 	req = s.enrichInvoke(ctx, meta, req)
 	result, err := invoker.Invoke(ctx, req)
 	if err == nil {
+		// 导航回执：形状 / 长度边界 + 视图归属校验，越权 / 未知目标丢掉。
+		result.Navigate = s.sanitizeNavigate(pluginID, result.Navigate)
 		// hostOps（v2 §4.2/§4.3.1）：写操作不能在插件进程里做，宿主按白名单执行并回执。
 		if result.Kind == invokeKindHostOps {
 			return s.executeHostOps(ctx, contribution, result)
@@ -1427,6 +1429,7 @@ func (s *pluginService) InvokeHostAction(ctx context.Context, pluginID, actionID
 	req = s.enrichInvoke(ctx, meta, req)
 	result, err := invoker.Invoke(ctx, req)
 	if err == nil {
+		result.Navigate = s.sanitizeNavigate(pluginID, result.Navigate)
 		return result, nil
 	}
 	if errors.Is(err, plugin.ErrTransport) {
@@ -1437,6 +1440,36 @@ func (s *pluginService) InvokeHostAction(ctx context.Context, pluginID, actionID
 		reason = err.Error()
 	}
 	return result, PluginActionError{Reason: reason}
+}
+
+// sanitizeNavigate 清洗动作回执里的导航目标：形状 / 空白 / 长度边界走 SDK 归一化；
+// viewId 必须是本插件在注册表里声明过的视图（owner 归属校验），越权 / 未知视图丢掉这一项；
+// 清洗后三类目标都空 ⇒ nil（视同没带导航）。entryId 不做归属校验：宿主选条目时按存在性回落。
+func (s *pluginService) sanitizeNavigate(pluginID string, nav *plugin.NavigateTarget) *plugin.NavigateTarget {
+	if nav == nil {
+		return nil
+	}
+	normalized := plugin.NormalizeNavigateTarget(*nav)
+	if normalized == nil {
+		return nil
+	}
+	if normalized.ViewID != "" && !s.registryOwnsView(pluginID, normalized.ViewID) {
+		normalized.ViewID = ""
+		if normalized.EntryID == "" && !normalized.Settings {
+			return nil
+		}
+	}
+	return normalized
+}
+
+// registryOwnsView 判断某视图 id 是否归属指定插件（只认已启用清单里的条目）。
+func (s *pluginService) registryOwnsView(pluginID, viewID string) bool {
+	for _, view := range s.registry.AllViews() {
+		if view.Plugin == pluginID && view.ID == viewID {
+			return true
+		}
+	}
+	return false
 }
 
 // enrichInvoke 按插件声明的权限补上下文（内置插件不裁剪，仍然补 —— 方便插件出文案）。

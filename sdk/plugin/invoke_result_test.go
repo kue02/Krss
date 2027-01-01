@@ -29,6 +29,49 @@ func TestInvokeResult_ErrorCodeOmitempty(t *testing.T) {
 	require.Equal(t, plugin.ErrorCodeNotConfigured, decoded.ErrorCode)
 }
 
+func TestInvokeResult_NavigateOmitempty(t *testing.T) {
+	// 旧插件不带 navigate：序列化后不出现该字段（零回归）。
+	raw, err := json.Marshal(plugin.InvokeResult{Kind: plugin.ResultKindToast, Message: "ok"})
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "navigate")
+
+	// 带导航目标时原样下发。
+	raw, err = json.Marshal(plugin.InvokeResult{
+		Kind:    plugin.ResultKindToast,
+		Message: "ok",
+		Navigate: &plugin.NavigateTarget{EntryID: "1024"},
+	})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"kind":"toast","message":"ok","navigate":{"entryId":"1024"}}`, string(raw))
+
+	var decoded plugin.InvokeResult
+	require.NoError(t, json.Unmarshal(raw, &decoded))
+	require.Equal(t, "1024", decoded.Navigate.EntryID)
+}
+
+func TestNormalizeNavigateTarget(t *testing.T) {
+	// 三选一 / 组合都保留，去空白。
+	nav := plugin.NormalizeNavigateTarget(plugin.NavigateTarget{ViewID: "  stats "})
+	require.NotNil(t, nav)
+	require.Equal(t, "stats", nav.ViewID)
+	require.Empty(t, nav.EntryID)
+	require.False(t, nav.Settings)
+
+	nav = plugin.NormalizeNavigateTarget(plugin.NavigateTarget{EntryID: " 1024 ", Settings: true})
+	require.NotNil(t, nav)
+	require.Equal(t, "1024", nav.EntryID)
+	require.True(t, nav.Settings)
+
+	// 三类都空 / 纯空白 ⇒ nil（视同没带导航）。
+	require.Nil(t, plugin.NormalizeNavigateTarget(plugin.NavigateTarget{}))
+	require.Nil(t, plugin.NormalizeNavigateTarget(plugin.NavigateTarget{ViewID: "   ", EntryID: ""}))
+
+	// settings 非 true 忽略；空目标不保留 settings=false。
+	nav = plugin.NormalizeNavigateTarget(plugin.NavigateTarget{Settings: false, EntryID: "7"})
+	require.NotNil(t, nav)
+	require.False(t, nav.Settings)
+}
+
 func TestValidErrorCode(t *testing.T) {
 	for _, code := range plugin.ErrorCodes {
 		require.True(t, plugin.ValidErrorCode(code))
