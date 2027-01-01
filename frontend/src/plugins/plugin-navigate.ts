@@ -36,7 +36,8 @@ export function parsePluginNavigateTarget(
 /**
  * 主视图 / 面板 / 页面模态框共用的 navigate 处理器。
  *
- * 优先级与 bridge 协议一致：entryId → settings → viewId（`handleNavigate` 同序）。
+ * 优先级：entryId → settings → viewId（这是共享工厂的既有行为；沙箱 bridge 的
+ * `handleNavigate` 历史顺序为 viewId → entryId → settings，两套入口分别保持各自语义）。
  * 没有列表上下文的入口只接 settings 这条 store 调用；entryId / viewId 在该上下文
  * 没有对应依赖时静默忽略，与旧「没接 onNavigate 就丢掉」的行为一致。
  */
