@@ -914,6 +914,13 @@ func renderReadme(src string) string {
 	return buf.String()
 }
 
+// RenderPluginReadme 把一段 Markdown 原文渲染成 HTML。
+// 详情弹窗的后备渲染入口：当历史/第三方来源直接把 Markdown 原文交给前端时，
+// 前端不再把原文当 HTML 展示（否则会露出 md 源码），而是回到这里用同一套 goldmark 转换。
+func (s *pluginService) RenderPluginReadme(src string) string {
+	return renderReadme(src)
+}
+
 // ErrPluginReadmeUnavailable README 拉取失败（网络/404/不是允许的主机）。
 var ErrPluginReadmeUnavailable = errors.New("插件说明暂时读不到")
 

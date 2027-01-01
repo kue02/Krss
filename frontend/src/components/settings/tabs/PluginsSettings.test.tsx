@@ -37,6 +37,7 @@ const mocks = vi.hoisted(() => ({
   fetchPluginCredentials: vi.fn(() => Promise.resolve({})),
   savePluginCredential: vi.fn(() => Promise.resolve({})),
   fetchPluginReadme: vi.fn(() => Promise.resolve("")),
+  renderPluginReadme: vi.fn(() => Promise.resolve("")),
   invokePluginAction: vi.fn(),
   fetchProviders: vi.fn(),
   selectProvider: vi.fn(),
@@ -92,6 +93,7 @@ vi.mock("@/plugins/api", () => ({
   fetchPluginCredentials: mocks.fetchPluginCredentials,
   savePluginCredential: mocks.savePluginCredential,
   fetchPluginReadme: mocks.fetchPluginReadme,
+  renderPluginReadme: mocks.renderPluginReadme,
   invokePluginAction: mocks.invokePluginAction,
   fetchProviders: mocks.fetchProviders,
   selectProvider: mocks.selectProvider,
@@ -265,6 +267,7 @@ beforeEach(() => {
     plugins: [],
     failed: [],
   });
+  mocks.renderPluginReadme.mockResolvedValue("");
   mocks.fetchPluginSettings.mockResolvedValue({});
   mocks.savePluginSettings.mockResolvedValue({});
   mocks.fetchPluginGrants.mockResolvedValue({
@@ -1184,6 +1187,39 @@ describe("设置 → 插件（55-8）", () => {
     fireEvent.click(screen.getByTestId("plugin-market-item-bare"));
 
     expect(await screen.findByText("plugins.detail_empty")).toBeTruthy();
+  });
+
+  it("发现：历史清单只给 Markdown 原文时走后端渲染，不直接露出 md 源码", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "legacy",
+        name: "旧清单插件",
+        description: "只带 readme 原文",
+        version: "0.0.1",
+        readme: "# 旧说明\n\n- 第一项\n- **第二项**",
+        tier: "official",
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1 } },
+        installed: false,
+        updateAvailable: false,
+      },
+    ]);
+    mocks.renderPluginReadme.mockResolvedValue(
+      "<h1>旧说明</h1><ul><li>第一项</li><li><strong>第二项</strong></li></ul>",
+    );
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("旧清单插件");
+    fireEvent.click(screen.getByTestId("plugin-market-item-legacy"));
+
+    expect(await screen.findByText("旧说明")).toBeTruthy();
+    expect(screen.getByText("第一项")).toBeTruthy();
+    expect(screen.getByText("第二项")).toBeTruthy();
+    expect(mocks.renderPluginReadme).toHaveBeenCalledWith(
+      "# 旧说明\n\n- 第一项\n- **第二项**",
+    );
+    expect(screen.queryByText(/^# 旧说明$/)).toBeNull();
   });
 
   it("已安装分组：默认全部折叠，卡头展示大小 / SDK / Krss 要求，展开后可见说明且保留开关", async () => {
@@ -2108,8 +2144,22 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       expect(bundleBadge).toBeTruthy();
       // 「插件包」徽章带 Package 图标，与官方/社区/审核徽章的图标规格一致
       expect(bundleBadge.querySelector("svg")).toBeTruthy();
+      const membersCount = within(card).getByText(
+        "plugins.bundle_members_count(count=3)",
+      );
+      expect(membersCount).toBeTruthy();
+      // 「包含 N 个插件」在标签行（插件包 / 官方 之后），不在描述里
+      const metaRow = card.querySelector('[data-slot="plugin-row-meta"]');
+      const tierSlot = card.querySelector('[data-slot="plugin-row-tier"]');
+      const descSlot = card.querySelector('[data-slot="plugin-row-desc"]');
+      expect(metaRow?.contains(membersCount)).toBe(true);
+      expect(tierSlot?.contains(membersCount)).toBe(false);
+      expect(descSlot?.contains(membersCount)).toBe(false);
       expect(
-        within(card).getByText("plugins.bundle_members_count(count=3)"),
+        tierSlot &&
+          membersCount &&
+          tierSlot.compareDocumentPosition(membersCount) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       await waitFor(() =>
         expect(

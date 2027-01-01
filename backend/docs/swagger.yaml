@@ -1928,6 +1928,11 @@ definitions:
       pluginId:
         type: string
     type: object
+  internal_handler.pluginReadmeRenderRequest:
+    properties:
+      markdown:
+        type: string
+    type: object
   internal_handler.pluginReadmeResponse:
     properties:
       html:
@@ -8443,6 +8448,34 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 按需拉取插件自身的 README（?url=raw.githubusercontent.com 上的地址）
+      tags:
+      - plugins
+  /api/plugins/market/readme/render:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        详情弹窗的后备渲染入口：历史清单或第三方来源可能只带 Markdown 原文，
+        前端把原文 POST 到这里，用与市场 README 相同的 goldmark 管线转成 HTML 后再展示，避免露出 md 源码。
+      parameters:
+      - description: README 的 Markdown 原文
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.pluginReadmeRenderRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.pluginReadmeResponse'
+        "400":
+          description: 请求体不合法或超过大小限制
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 把插件 README 的 Markdown 原文渲染成 HTML
       tags:
       - plugins
   /api/plugins/market/search:

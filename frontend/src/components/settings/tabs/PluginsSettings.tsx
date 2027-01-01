@@ -59,6 +59,7 @@ import {
   savePluginSettings,
   searchPluginMarket,
   fetchPluginReadme,
+  renderPluginReadme,
   fetchPluginCredentials,
   savePluginCredential,
   fetchPluginMirrors,
@@ -568,6 +569,7 @@ function PluginListRow({
   kindBadge,
   tier,
   reviewed,
+  metaExtra,
   versionLabel,
   specs,
   installedNote,
@@ -594,6 +596,8 @@ function PluginListRow({
   kindBadge?: ReactNode;
   tier?: string;
   reviewed?: boolean;
+  /** 紧跟类型/来源徽章之后的补充元信息（如插件包的「包含 N 个插件」）。 */
+  metaExtra?: ReactNode;
   versionLabel?: string | null;
   specs?: {
     size?: number;
@@ -647,6 +651,14 @@ function PluginListRow({
               <PluginTierBadges tier={tier} reviewed={reviewed} />
             ) : null}
           </span>
+          {metaExtra ? (
+            <span
+              data-slot="plugin-row-extra"
+              className="inline-flex shrink-0 items-center whitespace-nowrap text-[11px] leading-4 text-muted-foreground/75"
+            >
+              {metaExtra}
+            </span>
+          ) : null}
           <span
             data-slot="plugin-row-version"
             className={cn(
@@ -1288,19 +1300,81 @@ const README_COMPONENTS: Components = {
     }),
 };
 
+/** README 里出现这些块级/行内 HTML 标签就按 HTML 处理，否则当作 Markdown 原文。 */
+const README_HTML_TAG_RE =
+  /<(?:p|div|span|h[1-6]|ul|ol|li|pre|code|blockquote|table|thead|tbody|tr|th|td|img|br|hr|a|strong|em|del|input|details|summary)\b/i;
+
+/** 历史清单 / 第三方来源可能直接给 Markdown 原文：识别出来交给后端 goldmark 渲染，避免露出 md 源码。 */
+function isMarkdownSource(raw: string): boolean {
+  const text = raw.trim();
+  if (!text) return false;
+  if (README_HTML_TAG_RE.test(text)) return false;
+  return (
+    /(^|\n)\s*(#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```)/.test(text) ||
+    /\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\[[^\]\n]+\]\([^)\n]+\)/.test(text)
+  );
+}
+
 /** 插件详情里的 README：后端已用 goldmark 转成 HTML，这里只消毒后渲染。 */
 function PluginReadme({ html }: { html: string }) {
   const { t } = useTranslation();
+  const markdownSource = useMemo(
+    () => (isMarkdownSource(html) ? html : ""),
+    [html],
+  );
+  const [renderedHtml, setRenderedHtml] = useState<string | null>(null);
+  const [renderFailed, setRenderFailed] = useState(false);
+
+  useEffect(() => {
+    if (!markdownSource) {
+      setRenderedHtml(null);
+      setRenderFailed(false);
+      return;
+    }
+    let alive = true;
+    setRenderedHtml(null);
+    setRenderFailed(false);
+    renderPluginReadme(markdownSource)
+      .then((out) => {
+        if (!alive) return;
+        if (out.trim() === "") {
+          setRenderFailed(true);
+          return;
+        }
+        setRenderedHtml(out);
+      })
+      .catch(() => {
+        if (alive) setRenderFailed(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [markdownSource]);
 
   const content = useMemo(() => {
-    if (!html) return null;
+    const source = markdownSource ? renderedHtml : html;
+    if (!source) return null;
     try {
-      return parseHtml(html, { components: README_COMPONENTS }).toContent();
+      return parseHtml(source, { components: README_COMPONENTS }).toContent();
     } catch {
       return null;
     }
-  }, [html]);
+  }, [html, markdownSource, renderedHtml]);
 
+  if (markdownSource && renderFailed) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t("plugins.detail_read_failed")}
+      </p>
+    );
+  }
+  if (markdownSource && renderedHtml === null) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t("plugins.detail_loading")}
+      </p>
+    );
+  }
   if (!content) {
     return (
       <p className="text-sm text-muted-foreground">{t("plugins.detail_empty")}</p>
@@ -1485,7 +1559,7 @@ export function PluginsSettings() {
   const openDetail = (item: MarketPlugin, source?: string) => {
     setDetailItem(item);
     setDetailSource(source);
-    setDetailHtml(item.readmeHtml ?? "");
+    setDetailHtml(item.readmeHtml || item.readme || "");
     setDetailFailed(false);
     if (!item.readmeUrl) {
       setDetailLoading(false);
@@ -2225,28 +2299,25 @@ export function PluginsSettings() {
           }
           tier={!item.error ? item.tier : undefined}
           reviewed={item.reviewed}
+          metaExtra={
+            !item.error ? (
+              <span data-slot="bundle-members-count">
+                {t("plugins.bundle_members_count", {
+                  count: resolutions.length,
+                })}
+              </span>
+            ) : undefined
+          }
           description={
             item.error ? (
               <span className="block break-all text-xs leading-relaxed text-destructive">
                 {item.error}
               </span>
-            ) : (
-              <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                <span
-                  data-slot="bundle-members-count"
-                  className="shrink-0 text-[11px] text-muted-foreground/75"
-                >
-                  {t("plugins.bundle_members_count", {
-                    count: resolutions.length,
-                  })}
-                </span>
-                {item.description && (
-                  <span className="text-xs leading-relaxed text-muted-foreground">
-                    {item.description}
-                  </span>
-                )}
+            ) : item.description ? (
+              <span className="text-xs leading-relaxed text-muted-foreground">
+                {item.description}
               </span>
-            )
+            ) : undefined
           }
           action={
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground">

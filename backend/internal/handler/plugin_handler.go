@@ -111,6 +111,7 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/market", h.Market)
 	g.GET("/plugins/market/search", h.SearchMarket)
 	g.GET("/plugins/market/readme", h.MarketReadme)
+	g.POST("/plugins/market/readme/render", h.RenderReadme)
 	g.GET("/plugins/market/icon/:id", h.MarketIcon)
 	g.GET("/plugins/market/mirrors", h.MarketMirrors)
 	g.PUT("/plugins/market/mirrors", h.MarketMirrors)
@@ -2140,6 +2141,39 @@ func (h *PluginHandler) MarketReadme(c echo.Context) error {
 		return writeServiceError(c, err)
 	}
 	return c.JSON(http.StatusOK, pluginReadmeResponse{HTML: html})
+}
+
+// pluginReadmeRenderer 由真实现提供：把 Markdown 原文渲染成 HTML（详情弹窗后备）。
+type pluginReadmeRenderer interface {
+	RenderPluginReadme(src string) string
+}
+
+type pluginReadmeRenderRequest struct {
+	Markdown string `json:"markdown"`
+}
+
+// RenderReadme godoc
+// @Summary 把插件 README 的 Markdown 原文渲染成 HTML
+// @Description 详情弹窗的后备渲染入口：历史清单或第三方来源可能只带 Markdown 原文，
+// @Description 前端把原文 POST 到这里，用与市场 README 相同的 goldmark 管线转成 HTML 后再展示，避免露出 md 源码。
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param request body pluginReadmeRenderRequest true "README 的 Markdown 原文"
+// @Success 200 {object} pluginReadmeResponse
+// @Failure 400 {object} errorResponse "请求体不合法或超过大小限制"
+// @Router /api/plugins/market/readme/render [post]
+func (h *PluginHandler) RenderReadme(c echo.Context) error {
+	m, ok := h.service.(pluginReadmeRenderer)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持渲染插件说明"})
+	}
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 1<<20)
+	var req pluginReadmeRenderRequest
+	if err := c.Bind(&req); err != nil {
+		return Error(c, http.StatusBadRequest, "invalid request")
+	}
+	return c.JSON(http.StatusOK, pluginReadmeResponse{HTML: m.RenderPluginReadme(req.Markdown)})
 }
 
 type pluginMarketInstallRequest struct {
