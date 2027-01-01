@@ -33,25 +33,25 @@ type grantsSpec struct {
 }
 
 type grantsFixture struct {
-	dir      string
-	bin      string
-	reg      *plugin.Registry
-	repo     *fakePluginRepo
-	settings *settingsStub
+	dir       string
+	bin       string
+	reg       *plugin.Registry
+	repo      *fakePluginRepo
+	settings  *settingsStub
 	grantRepo repository.PluginGrantRepository
-	host     *service.PluginHost
-	svc      service.PluginService
+	host      *service.PluginHost
+	svc       service.PluginService
 }
 
 func newGrantsFixture(t *testing.T) *grantsFixture {
 	t.Helper()
 	db := testutil.NewTestDB(t)
 	return &grantsFixture{
-		dir:      shortTempDir(t),
-		bin:      pluginsrvBinary(t),
-		reg:      plugin.NewRegistry(),
-		repo:     newFakePluginRepo(),
-		settings: newSettingsStub(),
+		dir:       shortTempDir(t),
+		bin:       pluginsrvBinary(t),
+		reg:       plugin.NewRegistry(),
+		repo:      newFakePluginRepo(),
+		settings:  newSettingsStub(),
 		grantRepo: repository.NewPluginGrantRepository(db),
 	}
 }
@@ -562,7 +562,8 @@ func TestPluginGrants_声明移除后面板按新声明展示(t *testing.T) {
 	require.Empty(t, grants.HostsDeclared)
 	require.Empty(t, grants.ReplacesDeclared)
 
-	// 残留 cruft：旧授权行还在库里（下次面板保存 / 卸载时由 Sync / DeleteAll 清掉），
+	// 残留 cruft：本用例只走目录刷新（未触发安装 / 更新对账），旧授权行还在库里；
+	// 下次面板保存（Sync）、安装 / 更新对账（ReconcileDeclaredGrants）或卸载（DeleteAll）时清掉。
 	// 面板条目只按声明生成，不会把残留行显示成已授权项。
 	rows, err := f.grantRepo.List(context.Background(), "demo")
 	require.NoError(t, err)
