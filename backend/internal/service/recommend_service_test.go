@@ -144,14 +144,15 @@ func TestSourceScore(t *testing.T) {
 	// 「多看这类」与感兴趣同权 +4，并计入 clear 置信度（按篇去重由 SQL 保证）。
 	require.InDelta(t, math.Tanh(8.0/20.0)*0.18*0.2, sourceScore(repository.FeedFeedbackStat{MoreLike: 2}), 1e-12)
 
-	// open 弱信号：没有明确反馈时置信度只有 0.1，raw 每打开 1 条 +0.5，单独出现也很小（不会单独越过来源阈值）。
+	// open 弱信号增强：没有明确反馈时置信度 0.25，raw 每打开 1 条 +1.5；
+	// open-only 理论上限 0.18×0.25=0.045 < 0.05，仍不足以单独形成来源理由。
 	openOnly := sourceScore(repository.FeedFeedbackStat{Opened: 4})
-	require.InDelta(t, math.Tanh(2.0/20.0)*0.18*0.1, openOnly, 1e-12)
+	require.InDelta(t, math.Tanh(6.0/20.0)*0.18*0.25, openOnly, 1e-12)
 	require.Greater(t, openOnly, 0.0)
 	require.Less(t, openOnly, 0.05, "open-only 不足以单独形成来源理由")
 	require.InDelta(t, math.Tanh(-3.5/20.0)*0.18*0.1, sourceScore(repository.FeedFeedbackStat{Muted: 1}), 1e-12, "只有负向明确反馈时不走 open-only 分支")
-	// 有明确反馈时 open 只加 raw，不改变 clearFactor。
-	require.InDelta(t, math.Tanh(7.0/20.0)*0.18*0.1, sourceScore(repository.FeedFeedbackStat{Starred: 1, Opened: 2}), 1e-12)
+	// 有明确反馈时 open 只加 raw，不改变 clearFactor：raw = 星标 6 + 2×1.5 = 9。
+	require.InDelta(t, math.Tanh(9.0/20.0)*0.18*0.1, sourceScore(repository.FeedFeedbackStat{Starred: 1, Opened: 2}), 1e-12)
 
 	// 取消星标立即撤销来源分加分：starred 1 → 0，来源分回落到无信号的 0，无历史残留。
 	starred := repository.FeedFeedbackStat{Starred: 1}
