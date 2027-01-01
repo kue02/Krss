@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils";
 import {
   allViewMeta,
   contentTypeMeta,
+  isListViewType,
   recommendedMeta,
 } from "@/lib/content-type-meta";
 import { ViewIcon } from "@/components/automation/ViewIcon";
@@ -46,6 +47,8 @@ interface ContentTypeSwitcherProps {
   /** 推荐视图候选数（GET /api/entries/count?contentType=recommended）；随分类视图配置显隐与排序 */
   recommendedCount?: number;
   onSelect: (type: ListViewType) => void;
+  /** 悬停 / 键盘聚焦到某个视图项时预载它切过去要用的首屏数据（可选） */
+  onPrefetchView?: (type: ListViewType) => void;
   /** 按外观设置顺序排列的一级视图（内容类型 + 收藏 + 推荐；均可排序/隐藏） */
   visibleViewTypes: AppearanceViewType[];
   /**
@@ -131,6 +134,7 @@ export function ContentTypeSwitcher({
   counts,
   recommendedCount = 0,
   onSelect,
+  onPrefetchView,
   visibleViewTypes,
   pluginViews = [],
   activePluginView = null,
@@ -337,6 +341,44 @@ export function ContentTypeSwitcher({
     onSelectFavorites?.();
   };
 
+  /**
+   * 指针扫过 / 键盘 Tab 到某个视图项时，提前预载它切过去要用的首屏小页。
+   * 用捕获阶段的 pointerover / focus（不依赖 HeroUI ToggleButton 是否透传事件），
+   * 从 `data-type` 找回视图类型；同一视图重复触发由预载函数里的缓存检查挡掉。
+   */
+  const lastPrefetchTypeRef = useRef<ListViewType | null>(null);
+  useEffect(() => {
+    lastPrefetchTypeRef.current = null;
+  }, [onPrefetchView]);
+  const handlePointerOutCapture = useCallback(
+    (event: { target: EventTarget | null; relatedTarget: EventTarget | null }) => {
+      const target = event.target as Element | null;
+      const item = target?.closest?.("[data-type]");
+      if (!item) return;
+      const related = event.relatedTarget as Node | null;
+      if (related && item.contains(related)) return;
+      if (lastPrefetchTypeRef.current === item.getAttribute("data-type")) {
+        lastPrefetchTypeRef.current = null;
+      }
+    },
+    [],
+  );
+  const handlePrefetchFromEvent = useCallback(
+    (event: { target: EventTarget | null; type: string }) => {
+      if (!onPrefetchView) return;
+      const target = event.target as Element | null;
+      const type = target?.closest?.("[data-type]")?.getAttribute("data-type");
+      if (!type || !isListViewType(type)) return;
+      // 指针在同一项的图标/文字间移动会反复触发 pointerover；同一项只触发一次预载
+      if (event.type === "pointerover") {
+        if (lastPrefetchTypeRef.current === type) return;
+        lastPrefetchTypeRef.current = type;
+      }
+      onPrefetchView(type);
+    },
+    [onPrefetchView],
+  );
+
   /** 按视图标识解析图标/名称/计数/选中态/回调，供 classic 胶囊与 board 面板共用。 */
   const resolveViewItem = (type: AppearanceViewType) => {
     if (type === "recommended") {
@@ -419,7 +461,12 @@ export function ContentTypeSwitcher({
     <div className="relative mb-1 mt-2 px-1">
       <div data-testid="view-switcher-builtin">
         {isClassic ? (
-          <div className="relative">
+          <div
+            className="relative"
+            onPointerOverCapture={handlePrefetchFromEvent}
+            onPointerOutCapture={handlePointerOutCapture}
+            onFocusCapture={handlePrefetchFromEvent}
+          >
             {/* 捕获阶段处理：HeroUI ToggleButton（React Aria usePress）在
                 pointerdown 的合成事件里会 stopPropagation，冒泡阶段收不到，
                 必须用 Capture 变体，否则轨道拖动横滑会失效。 */}
@@ -597,6 +644,9 @@ export function ContentTypeSwitcher({
                   role="group"
                   aria-labelledby={boardTitleId}
                   className="grid max-h-[min(60vh,18rem)] grid-cols-2 gap-1 overflow-y-auto overscroll-contain"
+                  onPointerOverCapture={handlePrefetchFromEvent}
+                  onPointerOutCapture={handlePointerOutCapture}
+                  onFocusCapture={handlePrefetchFromEvent}
                 >
                   {visibleItems.map((type) => {
                     const item = resolveViewItem(type);

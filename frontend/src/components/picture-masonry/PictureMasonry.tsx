@@ -26,6 +26,9 @@ import {
   type SelectionType,
 } from "@/hooks/useSelection";
 import { flattenUniqueEntries } from "@/lib/entry-pagination";
+import { entriesFirstPageSize, entriesInfiniteQueryKey } from "@/lib/entries-query-key";
+import { syncEntriesHeadOnActivate } from "@/lib/entries-head-sync";
+import { queryClient } from "@/lib/queryClient";
 import { computeFolderSubtreeUnread } from "@/lib/folder-tree";
 import { cn } from "@/lib/utils";
 import { useImageDimensionsStore } from "@/stores/image-dimensions-store";
@@ -55,7 +58,8 @@ import { getProxiedImageUrl } from "@/lib/image-proxy";
 import { EntryListHeader } from "@/components/entry-list/EntryListHeader";
 import { MobileDocumentHeader } from "@/components/layout/MobileDocumentHeader";
 import { MobilePullToRefresh } from "@/components/mobile/MobilePullToRefresh";
-import { useEntryListScrollSurface } from "@/components/entry-list/scroll-surface";
+import { shouldWaitForScrollBeforeNextPage,
+  useEntryListScrollSurface } from "@/components/entry-list/scroll-surface";
 import { useViewRefresh } from "@/hooks/useViewRefresh";
 import type { LightboxGalleryItem } from "@/stores/lightbox-store";
 import type { ContentType, Entry, Feed } from "@/types/api";
@@ -312,8 +316,20 @@ export function PictureMasonry({
     hasThumbnail: true,
     ...(starred ? { includeMuted: true } : {}),
   };
+  const entriesListKey = JSON.stringify(
+    entriesInfiniteQueryKey(entriesListParams),
+  );
+  // 切回缓存的列表时（staleTime 内不会自动重拉）补一次刷新后的头部同步
+  useEffect(() => {
+    void syncEntriesHeadOnActivate(queryClient, contentType);
+  }, [entriesListKey, contentType]);
+  // 等瀑布流列数测量完成再发首屏查询，避免首次请求用默认列数估算后多发/少发。
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
-    useEntriesInfinite(entriesListParams);
+    useEntriesInfinite(entriesListParams, isReady, {
+      firstPageSize: entriesFirstPageSize(contentType, {
+        pictureColumns: currentColumn,
+      }),
+    });
   useRegisterMobileEntryList(entriesListParams);
   // 星标态未读数：按当前星标列表口径取（全局全部星标不带范围），不能拿订阅未读之和。
   const { data: starredUnreadCountData } = useEntryCount(
@@ -574,6 +590,14 @@ export function PictureMasonry({
 
     const handleScroll = () => {
       if (
+        shouldWaitForScrollBeforeNextPage(
+          scrollSurface,
+          data?.pages.length ?? 0,
+        )
+      ) {
+        return;
+      }
+      if (
         scrollSurface.getDistanceToBottom() < 300 &&
         hasNextPage &&
         !isFetchingNextPage
@@ -590,6 +614,17 @@ export function PictureMasonry({
 
     let internalScroller: HTMLElement | null = null;
     let observer: MutationObserver | null = null;
+    let initialCheckFrame: number | null = null;
+
+    // 桌面端容器不会像移动端文档滚动那样在挂载时自动触发 scroll；首屏小页
+    // 若没撑满视口（不可滚动，也就没有滚动事件），需要主动检查一次续页。
+    const scheduleInitialCheck = () => {
+      if (initialCheckFrame !== null) return;
+      initialCheckFrame = requestAnimationFrame(() => {
+        initialCheckFrame = null;
+        handleScroll();
+      });
+    };
 
     const setupScrollListener = () => {
       const nextScroller = findScrollableElement(wrapper);
@@ -602,6 +637,7 @@ export function PictureMasonry({
       scrollElementRef.current = nextScroller;
       setInternalScroller(nextScroller);
       nextScroller.addEventListener("scroll", handleScroll, { passive: true });
+      scheduleInitialCheck();
       return true;
     };
 
@@ -613,10 +649,15 @@ export function PictureMasonry({
         }
       });
       observer.observe(wrapper, { childList: true, subtree: true });
+    } else {
+      scheduleInitialCheck();
     }
 
     return () => {
       observer?.disconnect();
+      if (initialCheckFrame !== null) {
+        cancelAnimationFrame(initialCheckFrame);
+      }
       internalScroller?.removeEventListener("scroll", handleScroll);
       scrollElementRef.current = null;
       setInternalScroller((current) =>
@@ -624,6 +665,7 @@ export function PictureMasonry({
       );
     };
   }, [
+    data?.pages.length,
     fetchNextPage,
     filterKey,
     hasNextPage,

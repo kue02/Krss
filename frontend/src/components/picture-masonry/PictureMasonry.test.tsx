@@ -194,6 +194,7 @@ vi.mock("@/components/entry-list/EntryListHeader", () => ({
 }));
 
 import { PictureMasonry } from "./PictureMasonry";
+import { useMasonryColumn } from "@/hooks/useMasonryColumn";
 import { useEntriesInfinite } from "@/hooks/useEntries";
 import { useGeneralSettings } from "@/hooks/useGeneralSettings";
 import { useListTitleTranslations } from "@/hooks/useListTitleTranslations";
@@ -988,6 +989,65 @@ describe("PictureMasonry scroll mark read", () => {
     } finally {
       setUISetting("pictureMultiStack", true);
     }
+  });
+
+  it("桌面端首屏小页撑不满容器时会主动续页（无需用户滚动）", async () => {
+    mockEntries(entries, true);
+    mockFetchNextPage.mockClear();
+    render(<PictureMasonry {...defaultProps} />);
+    const scroller = screen.getByTestId("picture-masonry-scroll");
+    Object.defineProperty(scroller, "clientHeight", {
+      configurable: true,
+      value: 600,
+    });
+    Object.defineProperty(scroller, "scrollHeight", {
+      configurable: true,
+      value: 500,
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(20);
+      await Promise.resolve();
+    });
+
+    expect(mockFetchNextPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("桌面端内部滚动容器可滚动时首屏小页不主动续页", async () => {
+    mockEntries(entries, true);
+    mockFetchNextPage.mockClear();
+    render(<PictureMasonry {...defaultProps} />);
+    const scroller = screen.getByTestId("picture-masonry-scroll");
+    Object.defineProperty(scroller, "clientHeight", {
+      configurable: true,
+      value: 600,
+    });
+    Object.defineProperty(scroller, "scrollHeight", {
+      configurable: true,
+      value: 1000,
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(20);
+      await Promise.resolve();
+    });
+
+    expect(mockFetchNextPage).not.toHaveBeenCalled();
+  });
+
+  it("瀑布流列数测量完成前不启用首屏查询", () => {
+    mockEntries(entries, false);
+    vi.mocked(useEntriesInfinite).mockClear();
+    const { current: currentContainer } = { current: null };
+    vi.mocked(useMasonryColumn).mockReturnValueOnce({
+      containerRef: { current: currentContainer },
+      currentColumn: 3,
+      isReady: false,
+    });
+
+    render(<PictureMasonry {...defaultProps} />);
+
+    expect(vi.mocked(useEntriesInfinite).mock.calls.at(-1)?.[1]).toBe(false);
   });
 
   it("切换多图叠加后重建 Virtuoso：新滚动容器接管触底翻页，旧容器监听已移除", async () => {

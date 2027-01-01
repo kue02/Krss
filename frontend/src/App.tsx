@@ -20,6 +20,7 @@ import {
   installSettingsFlushOnHide,
 } from "@/lib/settings-sync";
 import { requestEntriesHeadSync } from "@/lib/entries-head-sync";
+import { useViewPrefetch } from "@/hooks/useViewPrefetch";
 import { useLocalFonts } from "@/hooks/useLocalFonts";
 import { showToast } from "@/stores/toast-store";
 import { ThreeColumnLayout } from "@/components/layout/three-column-layout";
@@ -717,6 +718,13 @@ function AuthenticatedApp() {
     [appearanceSettings],
   );
   const favoritesVisible = visibleViewTypes.includes("favorites");
+  // 视图切换首屏预载：悬停切换器视图项 / 当前视图稳定后的空闲时间，预取首屏小页
+  const { prefetchView } = useViewPrefetch({
+    selection,
+    contentType,
+    unreadOnly,
+    visibleViewTypes,
+  });
 
   const goToFirstVisible = useCallback(() => {
     const next = visibleViewTypes[0];
@@ -1062,6 +1070,7 @@ function AuthenticatedApp() {
       onSelectFeed={handleSelectFeed}
       onSelectFolder={handleSelectFolder}
       onSelectAll={handleSelectAll}
+      onPrefetchView={prefetchView}
       favoritesActive={selection.type === "favorites"}
       onSelectFavorites={handleSelectFavorites}
       contentType={contentType}
