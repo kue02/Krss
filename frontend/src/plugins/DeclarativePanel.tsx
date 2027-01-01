@@ -43,6 +43,7 @@ import {
 import { PluginIcon, PluginIconProvider } from "./icons";
 import { usePluginText } from "./useAreas";
 import { applyPluginRefresh } from "./useInvokePluginAction";
+import { dispatchPluginResultNavigate } from "./plugin-navigate-host";
 import type { PluginInvokeResult, PluginSelection } from "./types";
 
 /**
@@ -1207,9 +1208,11 @@ export function PluginDeclarativePanel({
   const queryClient = useContext(QueryClientContext);
   const handleActionResult = useCallback(
     (result: PluginInvokeResult) => {
+      // 面板内表单 / 列表 / 信息组动作的回执 navigate 同样要消费，不能只在 setBusy 的路径里丢掉。
+      dispatchPluginResultNavigate(result, plugin);
       applyPluginRefresh(result.refresh, queryClient ?? undefined);
     },
-    [queryClient],
+    [plugin, queryClient],
   );
   // 表单提交后要等刷新拿到**新** PanelSpec 再 remount 表单；若提交瞬间就递增 formVersion，
   // 表单会用旧默认值初始化，随后新 spec 到达也不会重算 state（开关/输入回弹成保存前的值）。

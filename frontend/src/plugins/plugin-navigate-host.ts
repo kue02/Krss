@@ -1,4 +1,5 @@
-import type { PluginNavigateTarget } from "./types";
+import { parsePluginNavigateTarget } from "./plugin-navigate";
+import type { PluginInvokeResult, PluginNavigateTarget } from "./types";
 
 /**
  * 宿主 navigate 注册点（声明式动作链路）。
@@ -26,4 +27,17 @@ export function requestPluginNavigate(
   ownerPluginId?: string,
 ): void {
   hostNavigate?.(target, ownerPluginId);
+}
+
+/**
+ * 消费动作回执里的 `navigate`：形状边界与 owner 校验统一走这里。
+ * AreaHost runner/formModal、旧轨 useInvokePluginAction 以及直接调用 invokePluginAction
+ * 的声明式面板 / 设置表单 / 结果弹窗 / 收藏扫码入口都调用它，避免某条旧轨静默丢弃回执导航。
+ */
+export function dispatchPluginResultNavigate(
+  result: Pick<PluginInvokeResult, "navigate"> | null | undefined,
+  ownerPluginId?: string,
+): void {
+  const navigate = parsePluginNavigateTarget(result?.navigate);
+  if (navigate) requestPluginNavigate(navigate, ownerPluginId);
 }

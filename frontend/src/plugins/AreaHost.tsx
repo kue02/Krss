@@ -66,8 +66,8 @@ import {
   useAreaHostStore,
   type AreaView,
 } from "./areaHostStore";
-import { createPluginNavigate, parsePluginNavigateTarget } from "./plugin-navigate";
-import { requestPluginNavigate } from "./plugin-navigate-host";
+import { createPluginNavigate } from "./plugin-navigate";
+import { dispatchPluginResultNavigate } from "./plugin-navigate-host";
 import {
   REFRESH_QUERY_KEYS,
   writeOrDownload,
@@ -314,8 +314,7 @@ function useAreaRunner(contribution: AreaContribution, selection: PluginSelectio
       // 下游 present 不再重复派发。owner 取贡献归属插件，由宿主处理器补前缀 / 校验归属。
       if (result.files && result.files.length > 0) void writeOrDownload(result.files);
       applyRefresh(result.refresh ?? contribution.refresh ?? []);
-      const navigate = parsePluginNavigateTarget(result.navigate);
-      if (navigate) requestPluginNavigate(navigate, contribution.plugin);
+      dispatchPluginResultNavigate(result, contribution.plugin);
       return { result, outcome: classifyAreaResult(result) };
     },
     [applyRefresh, contribution.area, contribution.plugin, contribution.refresh, lang, selection],
@@ -1903,8 +1902,7 @@ function AreaFormModalView({ view }: { view: FormModalView }) {
       presenter.applyRefresh(result.refresh ?? []);
       const outcome = classifyAreaResult(result);
       // 该路径绕过 runner.invoke，navigate 在此收口派发一次；present 只做视觉分派。
-      const navigate = parsePluginNavigateTarget(result.navigate);
-      if (navigate) requestPluginNavigate(navigate, view.plugin);
+      dispatchPluginResultNavigate(result, view.plugin);
       setBusy(false);
       close();
       void presenter.present(
@@ -2071,6 +2069,7 @@ function AreaPanelView({ view }: { view: PanelView }) {
         params: refresh?.params,
         lang,
       });
+      dispatchPluginResultNavigate(result, view.plugin);
       const parsed = result.kind === "panel" ? parsePanelSpec(result.payload) : null;
       if (!parsed) throw new Error(t("plugin_area.invalid_payload", { kind: "panel" }));
       setSpec(parsed);

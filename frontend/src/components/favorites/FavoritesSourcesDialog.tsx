@@ -33,6 +33,7 @@ import { useFavoriteFilterStore } from "@/stores/favorite-filter-store";
 import { invokePluginAction } from "@/plugins/api";
 import { parseActionResult } from "@/plugins/action-result";
 import { QrLoginModal } from "@/plugins/QrLoginModal";
+import { dispatchPluginResultNavigate } from "@/plugins/plugin-navigate-host";
 import { usePluginLoginActions } from "@/plugins/useLoginActions";
 import type { ActionResponse, PluginLoginAction } from "@/plugins/types";
 import {
@@ -568,6 +569,7 @@ function SourceCard({
         selection: {},
         params: {},
       });
+      dispatchPluginResultNavigate(result, action.pluginId);
       const parsed = parseActionResult(result);
       if (parsed.kind !== "qr" || !parsed.image) {
         showToast(
