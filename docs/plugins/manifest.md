@@ -85,6 +85,7 @@
 | `filters:write` | 写入过滤规则：新建 / 修改 / 删除 / 启停。 |
 | `export` | 可通过 `InvokeResult.Files` 产出导出文件。 |
 | `network` | 访问网络（由宿主代抓，只限 `network.hosts` 声明的域名）；bridge `net.get` 与后端 `/api/plugins/:id/net` 都以此为门。 |
+| `local.network` | 访问本机回环服务（`127.0.0.1` / `localhost`）：仅放行回环出站，用于接入本机运行的桥接服务或本地模型（如 Nowledge Mem）；不放开入站 / 绑定 / 子进程派生。 |
 | `sync.source` | 充当同步源（如自托管 Miniflux）：注册并处理 `sync.source` 能力，供宿主拉取（`op=pull`）与回写（`op=push`）订阅和条目状态；用户需在授权面板显式授权后宿主才会调用，详见 [sync-source.md](sync-source.md)。 |
 | `public:http` | 提供匿名公开只读路由：允许宿主把 `publicRoutes` 匹配的匿名请求（仅 GET/HEAD）转给插件 `PublicHTTPProvider`（协议 `POST /public`）。宿主统一做限流、安全头、超时与响应体上限；未授权 / 停用插件时公开路由返回 403 / 404，不落进 SPA。 |
 | `api:http` | 提供需鉴权的对外 API 路由：允许宿主把 `apiRoutes` 匹配的读写请求转给插件 `APIHTTPProvider`（协议 `POST /api`）。鉴权（Basic / Bearer / Cookie / 登录接口等）与业务限流由插件负责；宿主统一做来源限流、安全头、超时、请求/响应体上限与响应头白名单；未授权 403、停用 404。 |
@@ -96,6 +97,7 @@
 | `quality.judge` | 充当质量打分通道：宿主把标题 / 正文交给插件取回分值判定（`quality` Provider 类别）。 |
 | `classify.tag` | 充当条目分类通道：宿主把条目交给插件取回标签 / 分类（`classify` Provider 类别）。 |
 | `asr.transcribe` | 充当音频转写通道：宿主把音频地址交给插件取回转写文本（`asr` Provider 类别）。 |
+| `memory.context` | 充当外部记忆通道：宿主在推荐打分前向插件请求只读记忆上下文（`memory` Provider 类别）；召回结果只用于小幅情境加分，不写回画像 / 偏好。 |
 | `notify.send` | 充当通知推送通道：宿主把通知内容交给插件发出（`notify` Provider 类别）。 |
 | `theme:read` | 读取宿主主题库（列出 / 读取导入主题）。 |
 | `screen.write` | 设置整页显示效果（染色 / 纸纹 / 压暗 / 灰度）；经宿主效果 `screen.write` 通道下发中性参数，宿主不认识具体色调 / 面板语义。 |

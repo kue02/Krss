@@ -252,7 +252,7 @@ replace github.com/kue02/krss/sdk v0.1.7 => ../krss/sdk
 | 收藏来源 | `plugin.FavoriteSourceProvider`（`favorites.sync`、`favorites.write`） | 把外部收藏夹接进「收藏」视图 |
 | 同步源 | `plugin.CapabilityProvider` 注册 `sync.source` | 与外部阅读服务双向同步订阅、条目与已读 / 星标（Miniflux 适配） |
 | 后台任务 | `plugin.TaskProvider`、`TaskHandler`、`ScheduledTaskHandler` | 耗时工作交给宿主后台队列执行与周期调度（见 [runtime-extensions.md](runtime-extensions.md)） |
-| Provider 注册表 | `plugin.ProviderProvider` | 注册翻译、摘要、质量打分、分类、ASR、通知、主题等 Provider，由宿主在设置里选一个生效 |
+| Provider 注册表 | `plugin.ProviderProvider` | 注册翻译、摘要、质量打分、分类、ASR、通知、主题、外部记忆等 Provider，由宿主在设置里选一个生效 |
 | 处理流水线 | `plugin.PipelineProvider` | 往「抓取 → 入库 → 阅读」链路的阶段挂处理器 |
 | 宿主事件 | `plugin.EventProvider` / `plugin.EventHandler` + manifest `events` | 订阅条目、订阅、文件夹、规则、刷新完成、规则命中及批量入库汇总（`entries.bulk_changed`）等 18 类事件 |
 | 生命周期钩子 | `plugin.LifecycleHandler` | install / upgrade / enable / disable / uninstall 时收到一次回调 |

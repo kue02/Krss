@@ -271,3 +271,76 @@ func TestExternalMemory_ReadOnlyNoWrites(t *testing.T) {
 	after := snapshotTables()
 	require.Equal(t, before, after, "外部记忆服务不得写回任何 DB 表")
 }
+
+// fakeMemorySourceWithProviders 同时实现 Provider 清单，验证状态里的人话名称。
+type fakeMemorySourceWithProviders struct {
+	*fakeMemorySource
+	infos []ProviderInfo
+}
+
+func (f *fakeMemorySourceWithProviders) Providers(_ context.Context, _ string) ([]ProviderInfo, error) {
+	return f.infos, nil
+}
+
+// Status 的 Provider 标签优先展示 Provider 清单里的声明名称，而不是内部 provider id。
+func TestExternalMemory_StatusUsesProviderLabel(t *testing.T) {
+	source := &fakeMemorySourceWithProviders{
+		fakeMemorySource: &fakeMemorySource{ref: &plugin.ProviderRef{Kind: plugin.ProviderKindMemory, PluginID: "nowledge-mem", ID: "nowledgemem"}},
+		infos: []ProviderInfo{{
+			Kind: plugin.ProviderKindMemory, PluginID: "nowledge-mem", ID: "nowledgemem", Label: "Nowledge Mem",
+		}},
+	}
+	invoker := &fakeMemoryInvoker{result: memCapabilityResult(plugin.MemoryResponse{Items: []plugin.MemoryItem{{ID: "m1", Title: "记忆"}}})}
+	svc := NewExternalMemoryService(source).(*externalMemoryService).WithInvoker(invoker).(*externalMemoryService)
+
+	status := svc.Status(context.Background())
+	require.True(t, status.Configured)
+	require.NotNil(t, status.Provider)
+	require.Equal(t, "Nowledge Mem", status.Provider.Label)
+	require.Equal(t, "nowledgemem", status.Provider.ID)
+}
+
+// 外部记忆匹配防误报：日期数字、「版本」「系统」「设计」等泛词与短缩写叠加不够时，不能给毫不相干的文章打记忆标签。
+func TestExternalMemory_BonusForIgnoresGenericAndDateOverlap(t *testing.T) {
+	svc := &externalMemoryService{}
+	snap := ExternalMemorySnapshot{Items: []plugin.MemoryItem{
+		{ID: "tone", Title: "Tone UI 是建在 Base UI 之上的设计系统", Summary: "Tone UI 是建在 Base UI 之上的设计系统"},
+		{ID: "hermes", Title: "Hermes 版本升至 canary v1.1.2（12/29 日报）", Summary: "Hermes 版本升至 canary v1.1.2（12/29 日报）"},
+		{ID: "tinyasr", Title: "tinyasr 在 NAS 上的实测性能（zh.tzf 模型）", Summary: "tinyasr 在 NAS 上的实测性能（zh.tzf 模型）"},
+	}}
+	cases := []struct {
+		name    string
+		title   string
+		content string
+	}{
+		{name: "早报与日期版本泛词", title: "派早报：大模型与系统设计更新", content: "2026年12月29日版本更新日报，系统设计内容与性能实测。"},
+		{name: "基金文章与通用词", title: "跟踪主动偏股基金整体表现", content: "本周市场温度 29°，版本更新与系统设计说明。"},
+		{name: "只命中泛词 NAS", title: "NAS 存储体验", content: "家庭 NAS 文件备份与网络设置。"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := model.Entry{ID: 1, Title: strPtrMem(tc.title), Content: strPtrMem(tc.content)}
+			hit := svc.BonusFor(entry, nil, snap)
+			require.Zero(t, hit.Bonus, "泛词/日期不应触发外部记忆加分")
+			require.Empty(t, hit.Label, "泛词/日期不应显示来自外部记忆理由")
+		})
+	}
+
+	positive := []struct {
+		name  string
+		title string
+		want  string
+	}{
+		{name: "Tone UI 实体", title: "Tone UI 设计系统介绍", want: "Tone UI 是建在 Base UI 之上的设计系统"},
+		{name: "Hermes 实体", title: "Hermes 发布新版本", want: "Hermes 版本升至 canary v1.1.2（12/29 日报）"},
+		{name: "tinyasr 实体", title: "tinyasr 发布新版本", want: "tinyasr 在 NAS 上的实测性能（zh.tzf 模型）"},
+	}
+	for _, tc := range positive {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := model.Entry{ID: 2, Title: strPtrMem(tc.title)}
+			hit := svc.BonusFor(entry, nil, snap)
+			require.Greater(t, hit.Bonus, 0.0, "具体实体重合应触发小幅情境加分")
+			require.Equal(t, tc.want, hit.Label)
+		})
+	}
+}
