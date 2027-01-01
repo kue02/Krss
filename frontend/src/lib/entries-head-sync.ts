@@ -40,7 +40,7 @@ export interface HeadSyncSummary {
 interface EntriesQueryRef {
   queryKey: readonly unknown[];
   queryHash: string;
-  state: { data: unknown; dataUpdatedAt: number };
+  state: { data: unknown; dataUpdatedAt: number; fetchStatus?: string };
   isActive(): boolean;
   getObserversCount(): number;
 }
@@ -128,7 +128,9 @@ async function syncOneQuery(
    * 改成「仅当缓存早于本次刷新时整窗重取一次」，不再按旧 staleTime 每次都重拉。
    */
   if (isArticleQuery(queryClient, params, contentTypeHint)) {
-    if (query.state.dataUpdatedAt < stamp) {
+    // 刷新期间每个源完成都会来一次 head sync；整窗重取若已在进行，不再重复
+    // invalidate（默认 cancelRefetch 会取消上一轮请求，导致长刷新时一直重启）。
+    if (query.state.dataUpdatedAt < stamp && query.state.fetchStatus !== "fetching") {
       summary.reloads += 1;
       void queryClient.invalidateQueries({ queryKey: query.queryKey });
     }

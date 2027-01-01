@@ -100,7 +100,10 @@ import {
   subscribeDeferredRemovals,
 } from "./deferred-removal";
 import { collectUnreadIdsUpToVisible } from "./mark-above-visible";
-import { useEntryListScrollSurface } from "./scroll-surface";
+import {
+  shouldWaitForScrollBeforeNextPage,
+  useEntryListScrollSurface,
+} from "./scroll-surface";
 import { useEntryHotkeys } from "@/hooks/useEntryHotkeys";
 import {
   useUISettingKey,
@@ -760,12 +763,23 @@ function EntryListInner({
     void syncEntriesHeadOnActivate(queryClient, contentType);
   }, [activationSyncKey, contentType, isActive]);
 
+  const mainPagesCount = data?.pages.length ?? 0;
   const maybeFetchNextPage = useCallback(() => {
     if (!isActive || !hasNextPage || isFetchingNextPage) return;
+    if (shouldWaitForScrollBeforeNextPage(scrollSurface, mainPagesCount)) {
+      return;
+    }
     if (scrollSurface.getDistanceToBottom() <= 600) {
       fetchNextPage();
     }
-  }, [fetchNextPage, hasNextPage, isActive, isFetchingNextPage, scrollSurface]);
+  }, [
+    fetchNextPage,
+    hasNextPage,
+    isActive,
+    isFetchingNextPage,
+    mainPagesCount,
+    scrollSurface,
+  ]);
 
   // 选中回调**必须身份稳定**：它作为 prop 传给每一张 EntryListItem，
   // 一变就是几百张卡全量重渲（实测：点一条 = 50 张卡重渲）。

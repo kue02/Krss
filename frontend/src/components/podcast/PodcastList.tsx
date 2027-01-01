@@ -33,7 +33,8 @@ import { cn } from "@/lib/utils";
 import { EntryListHeader } from "@/components/entry-list/EntryListHeader";
 import { MobileDocumentHeader } from "@/components/layout/MobileDocumentHeader";
 import { MobilePullToRefresh } from "@/components/mobile/MobilePullToRefresh";
-import { useEntryListScrollSurface } from "@/components/entry-list/scroll-surface";
+import { shouldWaitForScrollBeforeNextPage,
+  useEntryListScrollSurface } from "@/components/entry-list/scroll-surface";
 import { useScrollMarkRead } from "@/components/entry-list/useScrollMarkRead";
 import {
   getDeferredRemovalsVersion,
@@ -288,12 +289,14 @@ export function PodcastList({
   ]);
 
   // 触底加载下一页
+  const pagesCount = data?.pages.length ?? 0;
   const handleScroll = useCallback(() => {
     if (!hasNextPage || isFetchingNextPage) return;
+    if (shouldWaitForScrollBeforeNextPage(scrollSurface, pagesCount)) return;
     if (scrollSurface.getDistanceToBottom() < 400) {
       void fetchNextPage();
     }
-  }, [hasNextPage, isFetchingNextPage, scrollSurface, fetchNextPage]);
+  }, [pagesCount, hasNextPage, isFetchingNextPage, scrollSurface, fetchNextPage]);
 
   useEffect(() => {
     handleScroll();

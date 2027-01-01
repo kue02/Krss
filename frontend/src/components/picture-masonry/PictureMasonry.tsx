@@ -58,7 +58,8 @@ import { getProxiedImageUrl } from "@/lib/image-proxy";
 import { EntryListHeader } from "@/components/entry-list/EntryListHeader";
 import { MobileDocumentHeader } from "@/components/layout/MobileDocumentHeader";
 import { MobilePullToRefresh } from "@/components/mobile/MobilePullToRefresh";
-import { useEntryListScrollSurface } from "@/components/entry-list/scroll-surface";
+import { shouldWaitForScrollBeforeNextPage,
+  useEntryListScrollSurface } from "@/components/entry-list/scroll-surface";
 import { useViewRefresh } from "@/hooks/useViewRefresh";
 import type { LightboxGalleryItem } from "@/stores/lightbox-store";
 import type { ContentType, Entry, Feed } from "@/types/api";
@@ -324,7 +325,9 @@ export function PictureMasonry({
   }, [entriesListKey, contentType]);
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
     useEntriesInfinite(entriesListParams, true, {
-      firstPageSize: entriesFirstPageSize(contentType),
+      firstPageSize: entriesFirstPageSize(contentType, {
+        pictureColumns: currentColumn,
+      }),
     });
   useRegisterMobileEntryList(entriesListParams);
   // 星标态未读数：按当前星标列表口径取（全局全部星标不带范围），不能拿订阅未读之和。
@@ -586,6 +589,14 @@ export function PictureMasonry({
 
     const handleScroll = () => {
       if (
+        shouldWaitForScrollBeforeNextPage(
+          scrollSurface,
+          data?.pages.length ?? 0,
+        )
+      ) {
+        return;
+      }
+      if (
         scrollSurface.getDistanceToBottom() < 300 &&
         hasNextPage &&
         !isFetchingNextPage
@@ -636,6 +647,7 @@ export function PictureMasonry({
       );
     };
   }, [
+    data?.pages.length,
     fetchNextPage,
     filterKey,
     hasNextPage,

@@ -407,3 +407,43 @@ describe("文章列表边界 —— 订阅范围 queryKey 不带 contentType", (
     unsubscribe();
   });
 });
+
+describe("文章列表刷新进行中不重复触发整窗重取", () => {
+  it("文章 query 正在 fetching 时，新的刷新戳不再 invalidate 取消上一轮请求", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const articleParams: EntryListParams = { contentType: "article", limit: 50 };
+    const articleKey = ["entries", articleParams] as const;
+    client.setQueryData(
+      articleKey,
+      {
+        pages: [makeResponse(["1", "2"])],
+        pageParams: [0],
+      },
+      { updatedAt: Date.now() - 60_000 },
+    );
+    let resolveFetch!: (value: EntryListResponse) => void;
+    const pending = new Promise<EntryListResponse>((resolve) => {
+      resolveFetch = resolve;
+    });
+    const observer = new QueryObserver(client, {
+      queryKey: articleKey,
+      staleTime: Infinity,
+      queryFn: () => pending,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    const refetchPromise = observer.refetch();
+    expect(observer.getCurrentResult().fetchStatus).toBe("fetching");
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+
+    const summary = await syncEntriesHeads(client, Date.now() + 1);
+
+    expect(summary).toEqual({ queries: 0, added: 0, reloads: 0 });
+    expect(invalidateSpy).not.toHaveBeenCalled();
+
+    resolveFetch(makeResponse(["9"], false));
+    await refetchPromise;
+    unsubscribe();
+  });
+});

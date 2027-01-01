@@ -38,7 +38,7 @@ describe("entriesFirstPageSize —— 首屏小页按视图行高换算", () => 
       ["notification", 14],
       ["recommended", 9],
       ["allview", 9],
-      ["picture", 20],
+      ["picture", 12],
       ["video", 12],
       ["podcast", 11],
     ] as const;
@@ -95,11 +95,44 @@ describe("entriesFirstPageSize —— 首屏小页按视图行高换算", () => 
     ).toBe(16);
   });
 
-  it("图片瀑布流首屏条数跟随视口宽度列数", () => {
+  it("图片瀑布流首屏条数跟随容器实测列数，未知时按桌面默认 3 列", () => {
     expect(
       entriesFirstPageSize("picture", {
         viewportHeight: 900,
-        viewportWidth: 1440,
+        pictureColumns: 3,
+      }),
+    ).toBe(12);
+    expect(
+      entriesFirstPageSize("picture", {
+        viewportHeight: 900,
+        pictureColumns: 6,
+      }),
+    ).toBe(24);
+  });
+
+  it("视频固定列数跟随响应式断点：窄屏 1 列、中屏 2 列、宽屏才展开到设置列数", () => {
+    expect(
+      entriesFirstPageSize("video", {
+        viewportHeight: 900,
+        viewportWidth: 390,
+        videoLayout: "grid",
+        videoColumns: 6,
+      }),
+    ).toBe(6);
+    expect(
+      entriesFirstPageSize("video", {
+        viewportHeight: 900,
+        viewportWidth: 900,
+        videoLayout: "grid",
+        videoColumns: 6,
+      }),
+    ).toBe(8);
+    expect(
+      entriesFirstPageSize("video", {
+        viewportHeight: 900,
+        viewportWidth: 1280,
+        videoLayout: "grid",
+        videoColumns: 6,
       }),
     ).toBe(24);
   });

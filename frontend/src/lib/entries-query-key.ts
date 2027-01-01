@@ -27,6 +27,8 @@ export interface EntriesFirstPageOptions {
   /** 视频视图布局形态（grid / list）与列数设置；决定首屏能铺几行 */
   videoLayout?: string | null;
   videoColumns?: unknown;
+  /** 图片瀑布流当前容器实际列数（useMasonryColumn） */
+  pictureColumns?: number;
   /** 测试可传：视口宽高（默认 window.innerWidth / window.innerHeight） */
   viewportHeight?: number;
   viewportWidth?: number;
@@ -58,14 +60,6 @@ function videoAutoColumns(width: number): number {
   return 1;
 }
 
-/** 与图片瀑布流 useMasonryColumn 的容器宽度断点同口径 */
-function pictureColumns(width: number): number {
-  if (width >= 1280) return 6;
-  if (width >= 1024) return 5;
-  if (width >= 768) return 4;
-  if (width >= 512) return 3;
-  return 2;
-}
 
 /**
  * 首屏（offset=0）只取「正好填满一屏 + 少量余量」的条数，剩余数据等用户滚动
@@ -103,21 +97,33 @@ export function entriesFirstPageSize(
       // 混排卡片：以常规 148px 卡片估
       return clamp(Math.ceil(height / 148) + 2, 8, 16);
     case "picture": {
-      // 列数随宽度变化（2~6 列），按行高 260px 估一屏行数
-      const columns = pictureColumns(viewportWidthOf(options));
+      // 列数由列表容器宽度决定（useMasonryColumn 实测 currentColumn）；未知时按桌面默认 3 列
+      const columns =
+        options.pictureColumns && options.pictureColumns > 0
+          ? options.pictureColumns
+          : 3;
       return clamp(Math.max(2, Math.ceil(height / 260)) * columns, 6, 48);
     }
     case "video": {
       if (normalizeVideoLayout(options.videoLayout) === "list") {
         return clamp(Math.ceil(height / 104) + 2, 8, 30);
       }
+      const width = viewportWidthOf(options);
+      // 与 videoGridColumnsClass 的响应式一致：<640px 只有基础 grid-cols-1，
+      // 固定列数在 sm(>=640) 是 2 列、lg(>=1024) 才展开到 N 列。
       const normalizedColumns = normalizeVideoColumns(
         options.videoColumns ?? "auto",
       );
-      const columns =
-        normalizedColumns === "auto"
-          ? videoAutoColumns(viewportWidthOf(options))
-          : normalizedColumns;
+      let columns: number;
+      if (width < 640) {
+        columns = 1;
+      } else if (normalizedColumns === "auto") {
+        columns = videoAutoColumns(width);
+      } else if (width < 1024) {
+        columns = 2;
+      } else {
+        columns = normalizedColumns;
+      }
       return clamp(Math.max(2, Math.ceil(height / 230)) * columns, 6, 48);
     }
     case "podcast":

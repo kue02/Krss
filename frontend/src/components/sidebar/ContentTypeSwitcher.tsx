@@ -347,6 +347,22 @@ export function ContentTypeSwitcher({
    * 从 `data-type` 找回视图类型；同一视图重复触发由预载函数里的缓存检查挡掉。
    */
   const lastPrefetchTypeRef = useRef<ListViewType | null>(null);
+  useEffect(() => {
+    lastPrefetchTypeRef.current = null;
+  }, [onPrefetchView]);
+  const handlePointerOutCapture = useCallback(
+    (event: { target: EventTarget | null; relatedTarget: EventTarget | null }) => {
+      const target = event.target as Element | null;
+      const item = target?.closest?.("[data-type]");
+      if (!item) return;
+      const related = event.relatedTarget as Node | null;
+      if (related && item.contains(related)) return;
+      if (lastPrefetchTypeRef.current === item.getAttribute("data-type")) {
+        lastPrefetchTypeRef.current = null;
+      }
+    },
+    [],
+  );
   const handlePrefetchFromEvent = useCallback(
     (event: { target: EventTarget | null; type: string }) => {
       if (!onPrefetchView) return;
@@ -448,6 +464,7 @@ export function ContentTypeSwitcher({
           <div
             className="relative"
             onPointerOverCapture={handlePrefetchFromEvent}
+            onPointerOutCapture={handlePointerOutCapture}
             onFocusCapture={handlePrefetchFromEvent}
           >
             {/* 捕获阶段处理：HeroUI ToggleButton（React Aria usePress）在
@@ -628,6 +645,7 @@ export function ContentTypeSwitcher({
                   aria-labelledby={boardTitleId}
                   className="grid max-h-[min(60vh,18rem)] grid-cols-2 gap-1 overflow-y-auto overscroll-contain"
                   onPointerOverCapture={handlePrefetchFromEvent}
+                  onPointerOutCapture={handlePointerOutCapture}
                   onFocusCapture={handlePrefetchFromEvent}
                 >
                   {visibleItems.map((type) => {
