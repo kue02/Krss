@@ -1134,3 +1134,101 @@ func TestPluginHandler_InvokeInterop_NoChainIsLegacy(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.True(t, stub.interopCalled)
 }
+
+// TestPluginHandler_InteropAudit 互调审计 HTTP 查询：成功返回、按 caller/target/limit 过滤、
+// 未知插件回空数组（对齐 net audit）、响应不含载荷秘密串。
+func TestPluginHandler_InteropAudit(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	grants := repository.NewPluginGrantRepository(db)
+	reg := plugin.NewRegistry()
+	a := &interopHandlerFake{
+		meta: plugin.Meta{ID: "alpha", Permissions: []string{plugin.PermissionPluginInvoke}},
+		keys: []string{"alpha.ping"},
+	}
+	b := &interopHandlerFake{
+		meta: plugin.Meta{ID: "bark", Provides: []string{"bark.notify"}},
+		keys: []string{"bark.notify"},
+	}
+	require.NoError(t, reg.Register(a))
+	require.NoError(t, reg.Register(b))
+	require.NoError(t, grants.Sync(context.Background(), "alpha", []repository.PluginGrant{{
+		PluginID: "alpha", Kind: repository.PluginGrantKindCapability,
+		Value: plugin.PermissionPluginInvoke, Source: repository.PluginGrantSourceUser,
+	}}))
+	require.NoError(t, grants.Sync(context.Background(), "bark", []repository.PluginGrant{{
+		PluginID: "bark", Kind: repository.PluginGrantKindCapability,
+		Value: "bark.notify", Source: repository.PluginGrantSourceUser,
+	}}))
+	svc := service.NewPluginService(reg, nil, nil, service.WithPluginGrantRepo(grants))
+	h := handler.NewPluginHandler(svc)
+
+	const secretToken = "tok-interop-audit-9zq2"
+	payload := json.RawMessage(`{"token":"` + secretToken + `"}`)
+	granter := svc.(service.PluginGrantsService)
+	_, err := granter.InvokePluginCapabilityFrom(context.Background(), "alpha", "bark", "bark.notify", payload)
+	require.NoError(t, err)
+
+	type auditResponse struct {
+		Entries []service.InteropAuditEntry `json:"entries"`
+	}
+	get := func(pluginID string, query url.Values) ([]service.InteropAuditEntry, string) {
+		u := "/api/plugins/" + pluginID + "/interop/audit"
+		if q := query.Encode(); q != "" {
+			u += "?" + q
+		}
+		c, rec := newPluginTestContext(http.MethodGet, u, nil, "id")
+		c.SetParamValues(pluginID)
+		require.NoError(t, h.PluginInteropAudit(c))
+		require.Equal(t, http.StatusOK, rec.Code)
+		var resp auditResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		return resp.Entries, rec.Body.String()
+	}
+
+	// 路径 :id 默认按调用方过滤：成功条目字段齐全。
+	entries, body := get("alpha", nil)
+	require.Len(t, entries, 1)
+	e := entries[0]
+	require.Equal(t, "alpha", e.Caller)
+	require.Equal(t, "bark", e.Target)
+	require.Equal(t, "bark.notify", e.Key)
+	require.Equal(t, "ok", e.Outcome)
+	require.NotEmpty(t, e.Time)
+	require.GreaterOrEqual(t, e.ElapsedMs, int64(0))
+	require.Equal(t, len(payload), e.PayloadBytes)
+	require.NotContains(t, body, secretToken, "载荷秘密串不得进审计响应")
+
+	// target 收窄。
+	entries, _ = get("alpha", url.Values{"target": []string{"bark"}})
+	require.Len(t, entries, 1)
+	entries, _ = get("alpha", url.Values{"target": []string{"ghost"}})
+	require.Empty(t, entries)
+
+	// caller 覆盖路径 id。
+	entries, _ = get("alpha", url.Values{"caller": []string{"ghost"}})
+	require.Empty(t, entries)
+	entries, _ = get("alpha", url.Values{"caller": []string{"alpha"}})
+	require.Len(t, entries, 1)
+
+	// limit 收窄。
+	entries, _ = get("alpha", url.Values{"limit": []string{"1"}})
+	require.Len(t, entries, 1)
+
+	// 未知插件 ⇒ 200 空数组（不回 null），对齐 net audit 口径。
+	entries, body = get("ghost", nil)
+	require.Empty(t, entries)
+	require.Contains(t, body, `"entries":[]`)
+}
+
+// TestPluginHandler_InteropAudit_Unavailable service 未实现审计查询 ⇒ 503（对齐 net audit）。
+func TestPluginHandler_InteropAudit_Unavailable(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	svc := mock.NewMockPluginService(ctrl)
+	h := handler.NewPluginHandler(svc)
+
+	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins/alpha/interop/audit", nil, "id")
+	c.SetParamValues("alpha")
+	require.NoError(t, h.PluginInteropAudit(c))
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}

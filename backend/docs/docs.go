@@ -3359,6 +3359,59 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/plugins/{id}/interop/audit": {
+            "get": {
+                "description": "内存里最近 200 条（新的在前）；outcome = ok | rejected | error。路径 :id 默认按调用方过滤，\ncaller 查询参数可覆盖路径 id，target 查询参数按目标插件收窄。只回结构化元数据，不含载荷内容。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "某插件最近的互调审计记录",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件 id（默认按调用方过滤）",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "按调用方插件 id 过滤（覆盖路径 id）",
+                        "name": "caller",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "按目标插件 id 过滤",
+                        "name": "target",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "最多几条（默认 50）",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginInteropAuditResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/{id}/net": {
             "post": {
                 "description": "只对声明了 network 权限的插件开放。目标必须过主机白名单、不是私网 / loopback，\n整体 15s 超时、响应体截断到 2 MiB、只回文本类（json/text/javascript）。\n安全红线：不把宿主 cookie / token 透传给外网；日志不打印敏感头。",
@@ -11324,6 +11377,17 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.pluginInteropAuditResponse": {
+            "type": "object",
+            "properties": {
+                "entries": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.InteropAuditEntry"
+                    }
+                }
+            }
+        },
         "internal_handler.pluginInvokeInteropRequest": {
             "type": "object",
             "properties": {
@@ -13021,6 +13085,38 @@ const docTemplate = `{
                 },
                 "total": {
                     "type": "integer"
+                }
+            }
+        },
+        "krss_backend_internal_service.InteropAuditEntry": {
+            "type": "object",
+            "properties": {
+                "caller": {
+                    "type": "string"
+                },
+                "depth": {
+                    "type": "integer"
+                },
+                "elapsedMs": {
+                    "type": "integer"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "outcome": {
+                    "type": "string"
+                },
+                "payloadBytes": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "target": {
+                    "type": "string"
+                },
+                "time": {
+                    "type": "string"
                 }
             }
         },

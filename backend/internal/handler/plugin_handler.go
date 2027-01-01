@@ -177,6 +177,8 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.POST("/plugins/:id/net", h.PluginNet)
 	// K0 · F2 代抓审计（最近的记录，给插件页排障用）。
 	g.GET("/plugins/:id/net/audit", h.PluginNetAudit)
+	// 插件间互调审计（最近的记录，给插件页排障用；口径同代抓审计）。
+	g.GET("/plugins/:id/interop/audit", h.PluginInteropAudit)
 	// 受控私网：用户显式新增的放行主机（完整 origin）。GET 读声明 + 用户主机；POST 新增；DELETE 删除。
 	g.GET("/plugins/:id/net/hosts", h.NetHosts)
 	g.POST("/plugins/:id/net/hosts", h.AddNetHost)
@@ -1255,6 +1257,51 @@ func (h *PluginHandler) PluginNetAudit(c echo.Context) error {
 		entries = []service.PluginNetAuditEntry{}
 	}
 	return c.JSON(http.StatusOK, pluginNetAuditResponse{Entries: entries})
+}
+
+// pluginInteropAuditor 互调审计。类型断言取，不往 PluginService 接口加方法（同 pluginNetAuditor）。
+type pluginInteropAuditor interface {
+	InteropAudit(callerID, targetID string, limit int) []service.InteropAuditEntry
+}
+
+type pluginInteropAuditResponse struct {
+	Entries []service.InteropAuditEntry `json:"entries"`
+}
+
+// PluginInteropAudit godoc
+// @Summary 某插件最近的互调审计记录
+// @Description 内存里最近 200 条（新的在前）；outcome = ok | rejected | error。路径 :id 默认按调用方过滤，
+// @Description caller 查询参数可覆盖路径 id，target 查询参数按目标插件收窄。只回结构化元数据，不含载荷内容。
+// @Tags plugins
+// @Produce json
+// @Param id path string true "插件 id（默认按调用方过滤）"
+// @Param caller query string false "按调用方插件 id 过滤（覆盖路径 id）"
+// @Param target query string false "按目标插件 id 过滤"
+// @Param limit query int false "最多几条（默认 50）"
+// @Success 200 {object} pluginInteropAuditResponse
+// @Failure 503 {object} errorResponse
+// @Router /api/plugins/{id}/interop/audit [get]
+func (h *PluginHandler) PluginInteropAudit(c echo.Context) error {
+	auditor, ok := h.service.(pluginInteropAuditor)
+	if !ok {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin interop audit is not available"})
+	}
+	limit := 50
+	if raw := strings.TrimSpace(c.QueryParam("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	caller := strings.TrimSpace(c.QueryParam("caller"))
+	if caller == "" {
+		caller = c.Param("id")
+	}
+	target := strings.TrimSpace(c.QueryParam("target"))
+	entries := auditor.InteropAudit(caller, target, limit)
+	if entries == nil {
+		entries = []service.InteropAuditEntry{}
+	}
+	return c.JSON(http.StatusOK, pluginInteropAuditResponse{Entries: entries})
 }
 
 // pluginNetHostsService 受控私网用户主机读写能力。类型断言取（同 PluginNet / PluginNetAudit），
