@@ -792,6 +792,14 @@ export function fetchPluginReadme(rawUrl: string): Promise<string> {
   return request<{ html: string }>(`/api/plugins/market/readme?url=${u}`).then((r) => r.html ?? "");
 }
 
+/** 把 README 的 Markdown 原文交给后端渲染成 HTML（历史清单 / 第三方来源只带原文时的后备）。 */
+export function renderPluginReadme(markdown: string): Promise<string> {
+  return request<{ html: string }>(`/api/plugins/market/readme/render`, {
+    method: "POST",
+    body: JSON.stringify({ markdown }),
+  }).then((r) => r.html ?? "");
+}
+
 export interface PluginMirrorSettings {
   enabled: boolean;
   prefixes: string[];

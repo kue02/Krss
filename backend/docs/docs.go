@@ -2196,6 +2196,46 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/plugins/market/readme/render": {
+            "post": {
+                "description": "详情弹窗的后备渲染入口：历史清单或第三方来源可能只带 Markdown 原文，\n前端把原文 POST 到这里，用与市场 README 相同的 goldmark 管线转成 HTML 后再展示，避免露出 md 源码。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "把插件 README 的 Markdown 原文渲染成 HTML",
+                "parameters": [
+                    {
+                        "description": "README 的 Markdown 原文",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginReadmeRenderRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginReadmeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "请求体不合法或超过大小限制",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/market/search": {
             "get": {
                 "description": "在市场清单（官方 / 配置源 + GitHub topic 社区仓）里按 id / 名称 / 描述过滤。",
@@ -12105,6 +12145,14 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "pluginId": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.pluginReadmeRenderRequest": {
+            "type": "object",
+            "properties": {
+                "markdown": {
                     "type": "string"
                 }
             }
