@@ -540,6 +540,11 @@ func TestEntryRepository_ListRecentFeedbackSamples_ImplicitSignalsAndTags(t *tes
 	_, err = db.ExecContext(ctx, `UPDATE entries SET read = 1 WHERE id = ?`, markedRead.ID)
 	require.NoError(t, err)
 
+	socialFeedID := testutil.SeedFeed(t, db, model.Feed{Title: "社交媒体", URL: "social", Type: "social"})
+	socialShown := newFeedbackEntry(t, entryRepo, socialFeedID, "社媒全文直读未点开", "https://example.com/s9")
+	require.NoError(t, recRepo.RecordImpressions(ctx, []int64{socialShown.ID}, now))
+	require.NoError(t, recRepo.RecordImpressions(ctx, []int64{socialShown.ID}, now))
+
 	samples, err := entryRepo.ListRecentFeedbackSamples(ctx, 20, 20)
 	require.NoError(t, err)
 	positives := map[int64]repository.FeedbackSample{}
@@ -565,6 +570,7 @@ func TestEntryRepository_ListRecentFeedbackSamples_ImplicitSignalsAndTags(t *tes
 	require.Equal(t, 2, negatives[ignored.ID].ShownCount)
 	require.NotContains(t, negatives, openedRepeat.ID, "打开过的条目不算曝光未点")
 	require.NotContains(t, negatives, markedRead.ID, "手动标已读的条目不算曝光未点")
+	require.NotContains(t, negatives, socialShown.ID, "社交媒体条目不算曝光未点负例（可展开全文直读）")
 	require.NotContains(t, negatives, shortDwell.ID)
 }
 
@@ -629,6 +635,17 @@ func TestEntryRepository_LatestFeedbackSignalAt_IncludesImplicitSignals(t *testi
 	require.NoError(t, err)
 	require.NotNil(t, latest)
 	require.True(t, latest.Equal(shownAt), "latest=%v want=%v", latest, shownAt)
+
+	// 社交媒体条目的多次曝光未打开不算负反馈信号，不触发画像重学。
+	socialFeedID := testutil.SeedFeed(t, db, model.Feed{Title: "社媒", URL: "social-latest", Type: "social"})
+	socialShown := newFeedbackEntry(t, entryRepo, socialFeedID, "社媒曝光", "https://example.com/latest-social-shown")
+	socialAt := shownAt.Add(time.Second)
+	require.NoError(t, recRepo.RecordImpressions(ctx, []int64{socialShown.ID}, socialAt))
+	require.NoError(t, recRepo.RecordImpressions(ctx, []int64{socialShown.ID}, socialAt))
+	latest, err = entryRepo.LatestFeedbackSignalAt(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, latest)
+	require.True(t, latest.Equal(shownAt), "social shown latest=%v want=%v", latest, shownAt)
 
 	// 单条新信号时间以最近一次为准；显式反馈即使没有隐式信号也进入结果（毫秒级归一）。
 	explicitAt := shownAt.Add(3 * time.Second)
