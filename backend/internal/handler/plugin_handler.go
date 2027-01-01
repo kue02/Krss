@@ -1246,11 +1246,11 @@ func (h *PluginHandler) PluginNetAudit(c echo.Context) error {
 	if !ok {
 		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin net audit is not available"})
 	}
-	const maxInteropAuditLimit = 200 // 与 service 审计环形缓冲容量一致
+	const maxPluginAuditLimit = 200 // 与 service 审计环形缓冲容量一致
 	limit := 50
 	if raw := strings.TrimSpace(c.QueryParam("limit")); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			limit = min(n, maxInteropAuditLimit)
+			limit = min(n, maxPluginAuditLimit)
 		}
 	}
 	entries := auditor.PluginNetAudit(c.Param("id"), limit)
@@ -1287,11 +1287,11 @@ func (h *PluginHandler) PluginInteropAudit(c echo.Context) error {
 	if !ok {
 		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin interop audit is not available"})
 	}
-	const maxInteropAuditLimit = 200 // 与 service 审计环形缓冲容量一致
+	const maxPluginAuditLimit = 200 // 与 service 审计环形缓冲容量一致
 	limit := 50
 	if raw := strings.TrimSpace(c.QueryParam("limit")); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			limit = min(n, maxInteropAuditLimit)
+			limit = min(n, maxPluginAuditLimit)
 		}
 	}
 	caller := strings.TrimSpace(c.QueryParam("caller"))

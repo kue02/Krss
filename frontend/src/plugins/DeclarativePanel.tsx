@@ -1238,6 +1238,7 @@ export function PluginDeclarativePanel({
           params,
           lang,
         });
+        dispatchPluginResultNavigate(result, plugin);
         const parsed =
           result.kind === "panel" ? parsePanelSpec(result.payload) : null;
         if (!parsed) {
