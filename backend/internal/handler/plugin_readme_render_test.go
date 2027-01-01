@@ -6,7 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
+
+	"krss/backend/internal/handler"
+	"krss/backend/internal/service"
 )
 
 // 插件详情 README 的后备渲染：历史/第三方来源只带 Markdown 原文时，前端把它交给这个接口，
@@ -66,4 +70,33 @@ func TestPluginHandler_RenderReadme_EscapesRawHTML(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	require.Contains(t, resp.HTML, "<strong>加粗</strong>")
 	require.NotContains(t, resp.HTML, "<script>")
+}
+
+// 部署未提供 README 渲染实现时返回 501 与可读中文说明，而不是 panic 或 500。
+type noReadmeRendererService struct {
+	service.PluginService
+}
+
+func TestPluginHandler_RenderReadme_NotImplemented(t *testing.T) {
+	e := echo.New()
+	handler.NewPluginHandler(noReadmeRendererService{}).RegisterRoutes(e.Group("/api"))
+
+	rec := doPOSTJSON(t, e, "/api/plugins/market/readme/render", `{"markdown":"# 标题"}`)
+	require.Equal(t, http.StatusNotImplemented, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "当前部署不支持渲染插件说明")
+}
+
+// 渲染接口需放行超过旧 1 MiB 限制的 README（市场内联/registry 上限更高，且预留 JSON 转义开销）。
+func TestPluginHandler_RenderReadme_AllowsMarkdownAboveFormerLimit(t *testing.T) {
+	e := newBundleHandlerServer(t)
+
+	body := `{"markdown":"` + strings.Repeat("a", (1<<20)+1024) + `"}`
+	rec := doPOSTJSON(t, e, "/api/plugins/market/readme/render", body)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String()[:200])
+	var resp struct {
+		HTML string `json:"html"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.True(t, strings.HasPrefix(resp.HTML, "<p>"))
+	require.True(t, strings.HasSuffix(resp.HTML, "</p>\n"))
 }

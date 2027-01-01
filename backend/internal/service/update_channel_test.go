@@ -1715,3 +1715,90 @@ func TestUpdateService_Check_StaticDev_ReportsDevManifestErrorWhenStableNotNewer
 	require.Error(t, err)
 	require.ErrorIs(t, err, service.ErrUpdateCheckFailed)
 }
+
+// TestUpdateService_Check_StaticDev_CurrentNewerThanBothCandidates：
+// 当前开发版比稳定版和 dev 候选都新时，不得误报更新或提供降级。
+func TestUpdateService_Check_StaticDev_CurrentNewerThanBothCandidates(t *testing.T) {
+	devVersion := "1.5.0-dev.30+def5678"
+	stableVersion := "1.5.0"
+	devAsset := "krss-" + devVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	stableAsset := "krss-" + stableVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	devPkg := buildUpdateTarball(t, fakeUpdateBinary(devVersion, "def5678", "2027-01-01T11:00:00Z", "dev", db.SchemaVersion))
+	stablePkg := buildUpdateTarball(t, fakeUpdateBinary(stableVersion, "stable150", "2027-01-01T12:00:00Z", "stable", db.SchemaVersion))
+	devManifest := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: devVersion, commit: "def5678",
+		builtAt: "2027-01-01T11:00:00Z", schema: db.SchemaVersion,
+		assetName: devAsset, pkg: devPkg,
+	})
+	stableManifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: stableVersion, commit: "stable150",
+		builtAt: "2027-01-01T12:00:00Z", schema: db.SchemaVersion,
+		assetName: stableAsset, pkg: stablePkg,
+	})
+	srv, _ := newStaticUpdateServer(t,
+		map[string][]byte{"/dev/manifest.json": devManifest, "/stable/manifest.json": stableManifest},
+		nil,
+	)
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateBaseURL(srv.URL),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion("1.6.0-dev.1+newer01"),
+		service.WithUpdateCurrentBuild("newer01", "2027-01-02T10:00:00Z", "dev"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "dev", info.Channel)
+	require.False(t, info.HasUpdate)
+	require.Equal(t, stableVersion, info.TargetVersion)
+	require.True(t, info.CurrentAheadOfChannel)
+	require.Empty(t, info.Releases)
+}
+
+// TestUpdateService_Check_StaticDev_StableManifestSameVersionNotUpdate：
+// 稳定版 manifest 与当前 dev 版本号相同（构建时间更晚）时，稳定版只比版本号，不算更新。
+func TestUpdateService_Check_StaticDev_StableManifestSameVersionNotUpdate(t *testing.T) {
+	currentVersion := "1.5.0-dev.20+abc1234"
+	devVersion := "1.5.0-dev.19+older01"
+	devAsset := "krss-" + devVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	stableAsset := "krss-current-linux-" + runtime.GOARCH + ".tar.gz"
+	devPkg := buildUpdateTarball(t, fakeUpdateBinary(devVersion, "older01", "2026-12-31T10:00:00Z", "dev", db.SchemaVersion))
+	stablePkg := buildUpdateTarball(t, fakeUpdateBinary(currentVersion, "abc1234", "2027-01-02T12:00:00Z", "stable", db.SchemaVersion))
+	devManifest := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: devVersion, commit: "older01",
+		builtAt: "2026-12-31T10:00:00Z", schema: db.SchemaVersion,
+		assetName: devAsset, pkg: devPkg,
+	})
+	// 故意构造 channel=stable 但与当前开发版同号的异常快照，验证版本号相等即不算更新。
+	stableManifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: currentVersion, commit: "abc1234",
+		builtAt: "2027-01-02T12:00:00Z", schema: db.SchemaVersion,
+		assetName: stableAsset, pkg: stablePkg,
+	})
+	srv, _ := newStaticUpdateServer(t,
+		map[string][]byte{"/dev/manifest.json": devManifest, "/stable/manifest.json": stableManifest},
+		nil,
+	)
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateBaseURL(srv.URL),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion(currentVersion),
+		service.WithUpdateCurrentBuild("abc1234", "2027-01-01T10:00:00Z", "dev"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.False(t, info.HasUpdate)
+	require.Equal(t, currentVersion, info.TargetVersion)
+	require.Empty(t, info.Releases)
+}

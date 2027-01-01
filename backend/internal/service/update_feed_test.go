@@ -584,3 +584,140 @@ func TestUpdateService_Check_FeedDev_FallsBackToStableWhenNewerDevIneligible(t *
 	require.Len(t, info.Releases, 1)
 	require.Equal(t, stableVersion, info.Releases[0].Version)
 }
+
+// TestUpdateService_Check_FeedDev_UsesMaxStableReleaseNotLatest：
+// stable feed 的 latest 可能因热修停在较低版本，开发通道比较稳定版时必须按 releases 取最大版本。
+func TestUpdateService_Check_FeedDev_UsesMaxStableReleaseNotLatest(t *testing.T) {
+	currentVersion := "1.5.0-dev.20+abc1234"
+	stableVersion := "1.5.0"
+	stableAsset := "krss-" + stableVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	devAsset := "krss-" + currentVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	stablePkg := buildUpdateTarball(t, fakeUpdateBinary(stableVersion, "stable150", "2027-01-01T12:00:00Z", "stable", db.SchemaVersion))
+	devPkg := buildUpdateTarball(t, fakeUpdateBinary(currentVersion, "abc1234", "2027-01-01T10:00:00Z", "dev", db.SchemaVersion))
+	stableManifestRaw := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: stableVersion, commit: "stable150",
+		builtAt: "2027-01-01T12:00:00Z", schema: db.SchemaVersion,
+		assetName: stableAsset, pkg: stablePkg,
+	})
+	devManifestRaw := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: currentVersion, commit: "abc1234",
+		builtAt: "2027-01-01T10:00:00Z", schema: db.SchemaVersion,
+		assetName: devAsset, pkg: devPkg,
+	})
+	var stableManifestMap, devManifestMap map[string]any
+	require.NoError(t, json.Unmarshal(stableManifestRaw, &stableManifestMap))
+	require.NoError(t, json.Unmarshal(devManifestRaw, &devManifestMap))
+
+	oldStable := feedReleaseJSON("1.4.9", "v1.4.9", "https://github.com/x/y/releases/tag/v1.4.9",
+		"<p>old stable</p>", nil, nil)
+	newStable := feedReleaseJSON(stableVersion, "v"+stableVersion, "https://github.com/x/y/releases/tag/v"+stableVersion,
+		"<p>stable 150</p>", stableManifestMap, []map[string]any{{
+			"name": stableAsset, "url": "/stable/" + stableAsset, "size": len(stablePkg), "arch": runtime.GOARCH,
+		}})
+	// latest 故意停在热修低版本 1.4.9，releases 里才有更高的稳定版 1.5.0。
+	stableFeed := feedDocumentJSON(t, "stable", oldStable, []map[string]any{oldStable, newStable})
+	devRelease := feedReleaseJSON(currentVersion, "v"+currentVersion, "https://github.com/x/y/releases/tag/v"+currentVersion,
+		"<p>dev</p>", devManifestMap, []map[string]any{{
+			"name": devAsset, "url": "/dev/" + devAsset, "size": len(devPkg), "arch": runtime.GOARCH,
+		}})
+	devFeed := feedDocumentJSON(t, "dev", devRelease, []map[string]any{devRelease})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/stable.json":
+			_, _ = w.Write(stableFeed)
+		case "/dev.json":
+			_, _ = w.Write(devFeed)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateFeedURL(srv.URL),
+		service.WithUpdateAPIBase(srv.URL),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion(currentVersion),
+		service.WithUpdateCurrentBuild("abc1234", "2027-01-01T10:00:00Z", "dev"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, stableVersion, info.LatestVersion)
+	require.Equal(t, stableVersion, info.TargetVersion)
+	require.Equal(t, "stable150", info.LatestCommit)
+}
+
+// TestUpdateService_Check_FeedDev_FallsBackToDevWhenStableSnapshotUnavailable：
+// 更高的稳定版快照缺 manifest 或校验失败时，回退 dev 快照而不是让开发通道报错。
+func TestUpdateService_Check_FeedDev_FallsBackToDevWhenStableSnapshotUnavailable(t *testing.T) {
+	currentVersion := "1.5.0-dev.20+abc1234"
+	stableVersion := "1.5.0"
+	devVersion := "1.5.0-dev.30+def5678"
+	devAsset := "krss-" + devVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	devPkg := buildUpdateTarball(t, fakeUpdateBinary(devVersion, "def5678", "2027-01-01T11:00:00Z", "dev", db.SchemaVersion))
+	devManifestRaw := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: devVersion, commit: "def5678",
+		builtAt: "2027-01-01T11:00:00Z", schema: db.SchemaVersion,
+		assetName: devAsset, pkg: devPkg,
+	})
+	var devManifestMap map[string]any
+	require.NoError(t, json.Unmarshal(devManifestRaw, &devManifestMap))
+	devRelease := feedReleaseJSON(devVersion, "v"+devVersion, "https://github.com/x/y/releases/tag/v"+devVersion,
+		"<p>dev notes</p>", devManifestMap, []map[string]any{{
+			"name": devAsset, "url": "/dev/" + devAsset, "size": len(devPkg), "arch": runtime.GOARCH,
+		}})
+	devFeed := feedDocumentJSON(t, "dev", devRelease, []map[string]any{devRelease})
+
+	for _, mode := range []string{"missing_manifest", "wrong_channel"} {
+		t.Run(mode, func(t *testing.T) {
+			var stableManifest map[string]any
+			if mode == "wrong_channel" {
+				// 把 channel=dev 的 manifest 塞进稳定版快照，candidateFromFeedRelease 会校验失败。
+				stableManifest = devManifestMap
+			}
+			stableRelease := feedReleaseJSON(stableVersion, "v"+stableVersion,
+				"https://github.com/x/y/releases/tag/v"+stableVersion, "<p>stable notes</p>", stableManifest, nil)
+			stableFeed := feedDocumentJSON(t, "stable", stableRelease, []map[string]any{stableRelease})
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/stable.json":
+					_, _ = w.Write(stableFeed)
+				case "/dev.json":
+					_, _ = w.Write(devFeed)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(srv.Close)
+
+			settings := newSettingsRepoStub()
+			require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+			svc := service.NewUpdateService(
+				network.NewClientFactoryForTest(srv.Client()),
+				service.WithUpdateFeedURL(srv.URL),
+				service.WithUpdateAPIBase(srv.URL),
+				service.WithUpdateSettingsRepo(settings),
+				service.WithUpdateMode("managed"),
+				service.WithUpdateArch(runtime.GOARCH),
+				service.WithUpdateCurrentVersion(currentVersion),
+				service.WithUpdateCurrentBuild("abc1234", "2027-01-01T10:00:00Z", "dev"),
+			)
+
+			info, err := svc.Check(context.Background())
+			require.NoError(t, err)
+			require.Equal(t, "dev", info.Channel)
+			require.True(t, info.HasUpdate)
+			require.Equal(t, devVersion, info.LatestVersion)
+			require.Equal(t, "def5678", info.LatestCommit)
+		})
+	}
+}

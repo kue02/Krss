@@ -1281,7 +1281,7 @@ describe("设置 → 插件（55-8）", () => {
     expect(screen.queryByText("plugins.detail_read_failed")).toBeNull();
   });
 
-  it("发现：Markdown 后备渲染失败时显示读取失败", async () => {
+  it("发现：Markdown 后备渲染失败时显示读取失败，同一内容可手动重试", async () => {
     mocks.fetchPlugins.mockResolvedValue([]);
     mocks.fetchPluginMarket.mockResolvedValue([
       {
@@ -1296,7 +1296,9 @@ describe("设置 → 插件（55-8）", () => {
         updateAvailable: false,
       },
     ]);
-    mocks.renderPluginReadme.mockRejectedValue(new Error("render failed"));
+    mocks.renderPluginReadme
+      .mockRejectedValueOnce(new Error("render failed"))
+      .mockResolvedValueOnce("<h1>重试成功</h1>");
 
     render(<PluginsSettings />);
     fireEvent.click(screen.getByText("plugins.tab_discover"));
@@ -1304,6 +1306,12 @@ describe("设置 → 插件（55-8）", () => {
     fireEvent.click(screen.getByTestId("plugin-market-item-legacy-fail"));
 
     expect(await screen.findByText("plugins.detail_read_failed")).toBeTruthy();
+    expect(mocks.renderPluginReadme).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText("actions.retry"));
+    expect(await screen.findByText("重试成功")).toBeTruthy();
+    expect(mocks.renderPluginReadme).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("plugins.detail_read_failed")).toBeNull();
   });
 
   it("已安装分组：默认全部折叠，卡头展示大小 / SDK / Krss 要求，展开后可见说明且保留开关", async () => {
@@ -1987,6 +1995,13 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
         "hidden",
       );
       expect(header.querySelector('[data-slot="plugin-row-kind"]')!.className).toContain(
+        "inline-flex",
+      );
+      // 插件包自己没版本号时版本槽位 hidden 不占位，避免在计数后产生多余尾部间隙
+      expect(header.querySelector('[data-slot="plugin-row-version"]')!.className).toContain(
+        "hidden",
+      );
+      expect(single.querySelector('[data-slot="plugin-row-version"]')!.className).toContain(
         "inline-flex",
       );
       for (const row of [member, single, header]) {

@@ -613,6 +613,7 @@ function PluginListRow({
   error?: ReactNode;
 }) {
   const hasKind = Boolean(kindBadge);
+  const hasVersion = Boolean(versionLabel && versionLabel.trim());
   const mainBody = (
     <>
       <span className="mt-0.5 flex w-8 shrink-0 justify-start">{icon}</span>
@@ -662,7 +663,8 @@ function PluginListRow({
           <span
             data-slot="plugin-row-version"
             className={cn(
-              "inline-flex shrink-0 items-center whitespace-nowrap tabular-nums leading-4 text-muted-foreground/75",
+              "shrink-0 items-center whitespace-nowrap tabular-nums leading-4 text-muted-foreground/75",
+              hasVersion ? "inline-flex" : "hidden",
               compact ? "text-[10.5px]" : "text-[11px]",
             )}
           >
@@ -1311,6 +1313,7 @@ function PluginReadme({
   const { t } = useTranslation();
   const [renderedHtml, setRenderedHtml] = useState<string | null>(null);
   const [renderFailed, setRenderFailed] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   useEffect(() => {
     if (!markdown) {
@@ -1336,7 +1339,7 @@ function PluginReadme({
     return () => {
       alive = false;
     };
-  }, [content, markdown]);
+  }, [content, markdown, retryNonce]);
 
   const html = markdown ? renderedHtml : content;
   const parsed = useMemo(() => {
@@ -1350,9 +1353,16 @@ function PluginReadme({
 
   if (markdown && renderFailed) {
     return (
-      <p className="text-sm text-muted-foreground">
-        {t("plugins.detail_read_failed")}
-      </p>
+      <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        <span>{t("plugins.detail_read_failed")}</span>
+        <Button
+          size="sm"
+          variant="outline"
+          onPress={() => setRetryNonce((n) => n + 1)}
+        >
+          {t("actions.retry")}
+        </Button>
+      </div>
     );
   }
   if (markdown && renderedHtml === null) {
