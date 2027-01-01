@@ -245,3 +245,65 @@ describe("syncEntriesHeadOnActivate", () => {
     unsubscribe();
   });
 });
+
+describe("syncEntriesHeadOnActivate —— 文章列表的整窗重取只跟在刷新之后", () => {
+  const articleParams: EntryListParams = { contentType: "article", limit: 50 };
+  const articleKey = ["entries", articleParams] as const;
+
+  it("刷新后切回文章列表：按整窗重取处理一次（不重拉第 0 页、不混排）", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    // 先把刷新戳推到 now（此时没有任何挂载中的列表）
+    await requestEntriesHeadSync(client);
+    client.setQueryData(
+      articleKey,
+      {
+        pages: [makeResponse(["30", "31"]), makeResponse(["32"])],
+        pageParams: [0, 2],
+      },
+      { updatedAt: Date.now() - 60_000 },
+    );
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const observer = new QueryObserver(client, {
+      queryKey: articleKey,
+      staleTime: Infinity,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+
+    const summary = await syncEntriesHeadOnActivate(client);
+
+    expect(summary).toEqual({ queries: 0, added: 0, reloads: 1 });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: articleKey });
+    expect(mockedListEntries).not.toHaveBeenCalled();
+
+    // 同一刷新戳下再次激活不重复重取
+    const second = await syncEntriesHeadOnActivate(client);
+    expect(second).toEqual({ queries: 0, added: 0, reloads: 0 });
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
+  it("文章缓存比刷新戳新（刷新时就在前台或缓存重建过）：不触发重取", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    await requestEntriesHeadSync(client);
+    client.setQueryData(articleKey, {
+      pages: [makeResponse(["30", "31"])],
+      pageParams: [0],
+    });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const observer = new QueryObserver(client, {
+      queryKey: articleKey,
+      staleTime: Infinity,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+
+    const summary = await syncEntriesHeadOnActivate(client);
+
+    expect(summary).toEqual({ queries: 0, added: 0, reloads: 0 });
+    expect(invalidateSpy).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+});

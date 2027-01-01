@@ -26,6 +26,9 @@ import {
   type SelectionType,
 } from "@/hooks/useSelection";
 import { flattenUniqueEntries } from "@/lib/entry-pagination";
+import { entriesFirstPageSize, entriesInfiniteQueryKey } from "@/lib/entries-query-key";
+import { syncEntriesHeadOnActivate } from "@/lib/entries-head-sync";
+import { queryClient } from "@/lib/queryClient";
 import { computeFolderSubtreeUnread } from "@/lib/folder-tree";
 import { cn } from "@/lib/utils";
 import { useImageDimensionsStore } from "@/stores/image-dimensions-store";
@@ -312,8 +315,17 @@ export function PictureMasonry({
     hasThumbnail: true,
     ...(starred ? { includeMuted: true } : {}),
   };
+  const entriesListKey = JSON.stringify(
+    entriesInfiniteQueryKey(entriesListParams),
+  );
+  // 切回缓存的列表时（staleTime 内不会自动重拉）补一次刷新后的头部同步
+  useEffect(() => {
+    void syncEntriesHeadOnActivate(queryClient);
+  }, [entriesListKey]);
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
-    useEntriesInfinite(entriesListParams);
+    useEntriesInfinite(entriesListParams, true, {
+      firstPageSize: entriesFirstPageSize(contentType),
+    });
   useRegisterMobileEntryList(entriesListParams);
   // 星标态未读数：按当前星标列表口径取（全局全部星标不带范围），不能拿订阅未读之和。
   const { data: starredUnreadCountData } = useEntryCount(

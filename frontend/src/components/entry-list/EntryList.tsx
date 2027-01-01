@@ -33,6 +33,7 @@ import {
   requestEntriesHeadSync,
   syncEntriesHeadOnActivate,
 } from "@/lib/entries-head-sync";
+import { entriesFirstPageSize } from "@/lib/entries-query-key";
 import { getRefreshStatus, isRefreshInProgress, listEntries, refreshAllFeeds, refreshFeeds } from "@/api";
 import { getEntryCardDecorationState } from "@/plugins/entry-card-decorations";
 import { showToast, showKeyedToast } from "@/stores/toast-store";
@@ -265,6 +266,8 @@ function EntryListInner({
     contentType === "recommended" || contentType === "allview"
       ? "article"
       : contentType;
+  /** 文章视图排布档：同时决定首屏小页的行高估算（见 entriesFirstPageSize） */
+  const articleLayout = useUISettingKey("articleLayout");
   /**
    * 「已静音」是独立的回看态（2026-09-17 起入口在 设置 → 自动化）。
    *
@@ -469,7 +472,9 @@ function EntryListInner({
   useRecommendationImpressions(containerRef, isRecommendedFeed && isActive);
 
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
-    useEntriesInfinite(entriesListParams);
+    useEntriesInfinite(entriesListParams, true, {
+      firstPageSize: entriesFirstPageSize(contentType, { articleLayout }),
+    });
   const handleRefreshRanking = useCallback(async () => {
     // refresh=true 让后端跳过会话稳定缓存并重建推荐顺序，随后刷新普通列表取新排序。
     await listEntries({ ...entriesListParams, limit: 50, refresh: true }).catch(
@@ -606,7 +611,6 @@ function EntryListInner({
    * 设置里能调的只有粒度与折叠行数（15-5）。
    */
   const isNotificationTimeline = contentType === "notification";
-  const articleLayout = useUISettingKey("articleLayout");
   /** 通知视图排布档：timeline（时间轴，默认）/ cards（卡片流） */
   const notificationLayout = useUISettingKey("notificationLayout") ?? "timeline";
   const notificationLayoutOrder: Array<"timeline" | "cards"> = [

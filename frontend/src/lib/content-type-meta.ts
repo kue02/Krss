@@ -8,7 +8,30 @@ import {
   VideoIcon,
 } from "@/components/ui/icons";
 import { Layers } from "lucide-react";
-import type { AllViewType, ContentType, RecommendedType } from "@/types/api";
+import type {
+  AllViewType,
+  ContentType,
+  ListViewType,
+  RecommendedType,
+} from "@/types/api";
+
+/** 全部内置条目列表视图（不含收藏 / 插件视图），供切换器预载等按字符串判定使用。 */
+export const LIST_VIEW_TYPES: readonly ListViewType[] = [
+  "article",
+  "picture",
+  "notification",
+  "social",
+  "video",
+  "podcast",
+  "recommended",
+  "allview",
+];
+
+const LIST_VIEW_TYPE_SET: ReadonlySet<string> = new Set(LIST_VIEW_TYPES);
+
+export function isListViewType(value: string): value is ListViewType {
+  return LIST_VIEW_TYPE_SET.has(value);
+}
 
 /**
  * 内容类型 → 图标 + 文案键。

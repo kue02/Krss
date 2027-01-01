@@ -7,7 +7,6 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import {
-  listEntries,
   countEntries,
   getEntry,
   updateEntryReadStatus,
@@ -19,8 +18,11 @@ import {
   setEntryInterested,
   setEntryMoreLike,
 } from "@/api";
-import { countLoadedEntriesMatchingFilter } from "@/lib/entry-pagination";
-import { entriesInfiniteQueryKey } from "@/lib/entries-query-key";
+import { ENTRIES_LIST_STALE_MS } from "@/lib/entries-query-key";
+import {
+  entriesInfiniteQueryOptions,
+  type EntriesInfiniteQueryOptions,
+} from "@/lib/entries-query";
 import {
   deferUnreadRemovals,
   deferStarredRemovals,
@@ -313,22 +315,25 @@ function uniqueStrings(values: string[]): string[] {
 export function useEntriesInfinite(
   params: Omit<EntryListParams, "offset">,
   enabled = true,
+  options: EntriesInfiniteQueryOptions = {},
 ) {
-  const pageSize = params.limit ?? 50;
-
   return useInfiniteQuery({
-    queryKey: entriesInfiniteQueryKey(params),
+    ...entriesInfiniteQueryOptions(params, options),
     enabled,
-    queryFn: ({ pageParam = 0, signal }) =>
-      listEntries({ ...params, limit: pageSize, offset: pageParam }, signal),
-    getNextPageParam: (lastPage, allPages) => {
-      if (!lastPage.hasMore) return undefined;
-      return countLoadedEntriesMatchingFilter(allPages, {
-        unreadOnly: params.unreadOnly,
-        starredOnly: params.starredOnly,
-      });
+    // 视图切换优先复用缓存：5 分钟内切回不重拉；新鲜度靠刷新后的头部同步 /
+    // 激活同步与显式 invalidate，不靠 30s 一次的整窗重取（见 ENTRIES_LIST_STALE_MS）。
+    staleTime: ENTRIES_LIST_STALE_MS,
+    // 多页已加载的列表 stale 后挂载不再整窗重拉（已加载的每一页都会串行重取）。
+    // 只放开「单页（重拉成本低）」与「被显式失效（编辑订阅 / 插件动作等）」的查询。
+    refetchOnMount: (query) => {
+      if (query.state.isInvalidated) return true;
+      const data = query.state.data as { pages?: unknown[] } | undefined;
+      const pageCount = Array.isArray(data?.pages) ? data.pages.length : 0;
+      return pageCount <= 1;
     },
-    initialPageParam: 0,
+    // 窗口重新聚焦 / 网络重连不顺手重拉已加载窗口（刷新状态轮询与头部同步会处理新条目）
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 }
 

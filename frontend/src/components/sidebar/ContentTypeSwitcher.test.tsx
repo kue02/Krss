@@ -786,3 +786,64 @@ describe("ContentTypeSwitcher · 全部视图（allview）", () => {
     expect(allviewItem.getAttribute("aria-pressed")).toBe("false");
   });
 });
+
+describe("ContentTypeSwitcher · 悬停/聚焦预载首屏", () => {
+  it("经典样式：指针扫过 / 聚焦视图项时按 data-type 回调 onPrefetchView，收藏不触发", () => {
+    uiState.viewSwitcherStyle = "classic";
+    const onPrefetchView = vi.fn();
+    render(
+      <ContentTypeSwitcher
+        contentType="article"
+        counts={counts}
+        recommendedCount={77}
+        onSelect={() => undefined}
+        onPrefetchView={onPrefetchView}
+        visibleViewTypes={["article", "video", "favorites"]}
+        favoritesActive={false}
+        favoritesCount={19}
+        onSelectFavorites={() => undefined}
+      />,
+    );
+    const classic = screen.getByTestId("view-switcher-classic");
+    const video = within(classic)
+      .getAllByRole("radio")
+      .find((el) => el.getAttribute("data-type") === "video")!;
+    fireEvent.pointerOver(video);
+    expect(onPrefetchView).toHaveBeenCalledWith("video");
+
+    onPrefetchView.mockClear();
+    fireEvent.focus(video);
+    expect(onPrefetchView).toHaveBeenCalledWith("video");
+
+    onPrefetchView.mockClear();
+    const favorite = within(classic).getByTestId("view-switcher-favorites");
+    fireEvent.pointerOver(favorite);
+    fireEvent.focus(favorite);
+    expect(onPrefetchView).not.toHaveBeenCalled();
+  });
+
+  it("视图面板样式：指针移到面板里的视图项上同样预载", async () => {
+    uiState.viewSwitcherStyle = "panel";
+    const onPrefetchView = vi.fn();
+    render(
+      <ContentTypeSwitcher
+        contentType="article"
+        counts={counts}
+        recommendedCount={77}
+        onSelect={() => undefined}
+        onPrefetchView={onPrefetchView}
+        visibleViewTypes={["article", "social", "favorites"]}
+        favoritesActive={false}
+        favoritesCount={19}
+        onSelectFavorites={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("view-switcher-trigger"));
+    const board = await screen.findByTestId("view-switcher-board");
+    const social = within(board)
+      .getAllByTestId("view-switcher-board-item")
+      .find((el) => el.getAttribute("data-type") === "social")!;
+    fireEvent.pointerOver(social);
+    expect(onPrefetchView).toHaveBeenCalledWith("social");
+  });
+});
