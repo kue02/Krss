@@ -15,6 +15,7 @@ import {
   Globe,
   Link2,
   Star,
+  ThumbsUp,
 } from "lucide-react";
 import { BellOff, ShieldOff, Sparkles, Wand2 } from "lucide-react";
 import { Ripple } from "m3-ripple";
@@ -48,6 +49,7 @@ import {
 import {
   useMarkAsRead,
   useMarkAsStarred,
+  useMoreLikeEntry,
 } from "@/hooks/useEntries";
 import { readToggleAction } from "@/components/entry-list/read-toggle-action";
 import {
@@ -235,6 +237,7 @@ export function EntryContextMenuContent({
   const exception = useCreateFilterException();
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
+  const moreLike = useMoreLikeEntry();
   const readAction = readToggleAction(!entry.read);
   /**
    * 56-16：这个菜单上的可改控件。宿主登记了 `entry.mark_read` 允许**隐藏**
@@ -267,6 +270,26 @@ export function EntryContextMenuContent({
           )}
         />
         {t(entry.starred ? "entry.unstar" : "entry.star")}
+      </ContextMenuItem>
+      <ContextMenuItem
+        disabled={moreLike.isPending}
+        onClick={() =>
+          moreLike.mutate(
+            { id: entry.id, value: !entry.moreLike },
+            {
+              onSuccess: () => showToast(t("entry.more_like_success")),
+              onError: () => showToast(t("entry.more_like_failed")),
+            },
+          )
+        }
+      >
+        <ThumbsUp
+          className={cn(
+            "size-4 shrink-0 text-muted-foreground",
+            entry.moreLike ? "fill-amber-500 text-amber-500" : undefined,
+          )}
+        />
+        {t(entry.moreLike ? "entry.more_like_off" : "entry.more_like")}
       </ContextMenuItem>
       {onMarkAbove && (
         <ContextMenuItem onClick={onMarkAbove}>

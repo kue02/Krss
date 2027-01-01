@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -50,6 +51,15 @@ type aiSettingsResponse struct {
 	SceneRecommendProfile string `json:"sceneRecommendProfile"`
 	// SceneRecommendJudge：推荐 · 阅读判定场景。仅 TypeSafe（jev）；空 = 不判定。
 	SceneRecommendJudge string `json:"sceneRecommendJudge"`
+	SceneEmbedding      string `json:"sceneEmbedding"`
+
+	EmbeddingScopeDays     int     `json:"embeddingScopeDays"`
+	EmbeddingMaxEntries    int     `json:"embeddingMaxEntries"`
+	EmbeddingBatchSize     int     `json:"embeddingBatchSize"`
+	EmbeddingTextChars     int     `json:"embeddingTextChars"`
+	EmbeddingQueryPrefix   string  `json:"embeddingQueryPrefix"`
+	EmbeddingDocPrefix     string  `json:"embeddingDocPrefix"`
+	EmbeddingMinSimilarity float64 `json:"embeddingMinSimilarity"`
 	// QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。
 	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
@@ -87,6 +97,15 @@ type aiSettingsRequest struct {
 	SceneRecommendProfile string `json:"sceneRecommendProfile"`
 	// SceneRecommendJudge：推荐 · 阅读判定场景（仅 TypeSafe）；空 = 不判定。
 	SceneRecommendJudge string `json:"sceneRecommendJudge"`
+	SceneEmbedding      string `json:"sceneEmbedding"`
+
+	EmbeddingScopeDays     *int     `json:"embeddingScopeDays"`
+	EmbeddingMaxEntries    *int     `json:"embeddingMaxEntries"`
+	EmbeddingBatchSize     *int     `json:"embeddingBatchSize"`
+	EmbeddingTextChars     *int     `json:"embeddingTextChars"`
+	EmbeddingQueryPrefix   string   `json:"embeddingQueryPrefix"`
+	EmbeddingDocPrefix     string   `json:"embeddingDocPrefix"`
+	EmbeddingMinSimilarity *float64 `json:"embeddingMinSimilarity"`
 	// QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。
 	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
@@ -271,6 +290,9 @@ func (h *SettingsHandler) RegisterRoutes(g *echo.Group) {
 	g.POST("/settings/network/test", h.TestNetworkProxy)
 	g.GET("/settings/appearance", h.GetAppearanceSettings)
 	g.PUT("/settings/appearance", h.UpdateAppearanceSettings)
+	// 推荐视图设置（迁移 95）：主题/订阅档位、探索槽、新源试用、回访槽、高产源上限、会话稳定时长。
+	g.GET("/settings/recommend", h.GetRecommendPreferences)
+	g.PUT("/settings/recommend", h.UpdateRecommendPreferences)
 	// 界面设置整包（21 批）：跨设备/换浏览器/清缓存都不丢
 	g.GET("/settings/ui", h.GetUISettings)
 	g.PUT("/settings/ui", h.UpdateUISettings)
@@ -321,6 +343,15 @@ func (h *SettingsHandler) GetAISettings(c echo.Context) error {
 		SceneQuality:          settings.SceneQuality,
 		SceneRecommendProfile: settings.SceneRecommendProfile,
 		SceneRecommendJudge:   settings.SceneRecommendJudge,
+		SceneEmbedding:        settings.SceneEmbedding,
+
+		EmbeddingScopeDays:     settings.EmbeddingScopeDays,
+		EmbeddingMaxEntries:    settings.EmbeddingMaxEntries,
+		EmbeddingBatchSize:     settings.EmbeddingBatchSize,
+		EmbeddingTextChars:     settings.EmbeddingTextChars,
+		EmbeddingQueryPrefix:   settings.EmbeddingQueryPrefix,
+		EmbeddingDocPrefix:     settings.EmbeddingDocPrefix,
+		EmbeddingMinSimilarity: settings.EmbeddingMinSimilarity,
 
 		QualityRescoreOnFullText: settings.QualityRescoreOnFullText,
 	})
@@ -382,28 +413,41 @@ func (h *SettingsHandler) UpdateAISettings(c echo.Context) error {
 	}
 
 	settings := &service.AISettings{
-		Provider:                 req.Provider,
-		APIKey:                   req.APIKey,
-		BaseURL:                  req.BaseURL,
-		Model:                    req.Model,
-		RequestOptions:           req.RequestOptions,
-		SummaryLanguage:          req.SummaryLanguage,
-		AutoTranslate:            req.AutoTranslate,
-		AutoSummary:              req.AutoSummary,
-		EntryBriefEnabled:        req.EntryBriefEnabled,
-		RateLimit:                req.RateLimit,
-		TranslateChannel:         req.TranslateChannel,
-		TranslateChannels:        req.TranslateChannels,
-		TranslationDisplayMode:   req.TranslationDisplayMode,
-		SceneTranslate:           req.SceneTranslate,
-		SceneSummary:             req.SceneSummary,
-		SceneAutomation:          req.SceneAutomation,
-		SceneQuality:             req.SceneQuality,
-		SceneRecommendProfile:    req.SceneRecommendProfile,
-		SceneRecommendJudge:      req.SceneRecommendJudge,
-		QualityRescoreOnFullText: req.QualityRescoreOnFullText,
-		FallbackToModel:          req.FallbackToModel,
-		UseProxy:                 useProxy,
+		EmbeddingScopeDays:        intPtrValue(req.EmbeddingScopeDays),
+		EmbeddingMaxEntries:       intPtrValue(req.EmbeddingMaxEntries),
+		EmbeddingBatchSize:        intPtrValue(req.EmbeddingBatchSize),
+		EmbeddingTextChars:        intPtrValue(req.EmbeddingTextChars),
+		EmbeddingMinSimilarity:    floatPtrValue(req.EmbeddingMinSimilarity),
+		Provider:                  req.Provider,
+		APIKey:                    req.APIKey,
+		BaseURL:                   req.BaseURL,
+		Model:                     req.Model,
+		RequestOptions:            req.RequestOptions,
+		SummaryLanguage:           req.SummaryLanguage,
+		AutoTranslate:             req.AutoTranslate,
+		AutoSummary:               req.AutoSummary,
+		EntryBriefEnabled:         req.EntryBriefEnabled,
+		RateLimit:                 req.RateLimit,
+		TranslateChannel:          req.TranslateChannel,
+		TranslateChannels:         req.TranslateChannels,
+		TranslationDisplayMode:    req.TranslationDisplayMode,
+		SceneTranslate:            req.SceneTranslate,
+		SceneSummary:              req.SceneSummary,
+		SceneAutomation:           req.SceneAutomation,
+		SceneQuality:              req.SceneQuality,
+		SceneRecommendProfile:     req.SceneRecommendProfile,
+		SceneRecommendJudge:       req.SceneRecommendJudge,
+		SceneEmbedding:            req.SceneEmbedding,
+		EmbeddingScopeDaysSet:     req.EmbeddingScopeDays != nil,
+		EmbeddingMaxEntriesSet:    req.EmbeddingMaxEntries != nil,
+		EmbeddingBatchSizeSet:     req.EmbeddingBatchSize != nil,
+		EmbeddingTextCharsSet:     req.EmbeddingTextChars != nil,
+		EmbeddingMinSimilaritySet: req.EmbeddingMinSimilarity != nil,
+		EmbeddingQueryPrefix:      req.EmbeddingQueryPrefix,
+		EmbeddingDocPrefix:        req.EmbeddingDocPrefix,
+		QualityRescoreOnFullText:  req.QualityRescoreOnFullText,
+		FallbackToModel:           req.FallbackToModel,
+		UseProxy:                  useProxy,
 
 		Providers:        req.Providers,
 		ActiveProviderID: req.ActiveProviderID,
@@ -1072,4 +1116,120 @@ func uiSettingsToResponse(settings *service.UISettings) uiSettingsResponse {
 
 func itoa(i int) string {
 	return strconv.Itoa(i)
+}
+
+func intPtrValue(v *int) int {
+	if v == nil {
+		return 0
+	}
+	return *v
+}
+
+func floatPtrValue(v *float64) float64 {
+	if v == nil {
+		return 0
+	}
+	return *v
+}
+
+type recommendPreferencesRequest struct {
+	TopicLevels         map[string]string `json:"topicLevels"`
+	FeedLevels          map[string]string `json:"feedLevels"`
+	AuthorLevels        map[string]string `json:"authorLevels"`
+	DailySourceCap      *int              `json:"dailySourceCap"`
+	ExplorationEnabled  *bool             `json:"explorationEnabled"`
+	NewSourceEnabled    *bool             `json:"newSourceEnabled"`
+	RevisitEnabled      *bool             `json:"revisitEnabled"`
+	SessionStableMinute *int              `json:"sessionStableMinutes"`
+	ExplorationLevel    *string           `json:"explorationLevel"`
+}
+
+// GetRecommendPreferences 返回推荐设置（未配置时返回默认值）。
+func (h *SettingsHandler) GetRecommendPreferences(c echo.Context) error {
+	prefs, err := h.service.GetRecommendPreferences(c.Request().Context())
+	if err != nil {
+		logger.Error("recommend preferences get failed", "module", "handler", "action", "get", "resource", "settings", "result", "failed", "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "failed to get recommend preferences"})
+	}
+	return c.JSON(http.StatusOK, prefs)
+}
+
+// UpdateRecommendPreferences 校验并保存推荐设置；未传的字段保留当前已保存值（首次配置时用默认值）。
+func (h *SettingsHandler) UpdateRecommendPreferences(c echo.Context) error {
+	var req recommendPreferencesRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request body"})
+	}
+	current, err := h.service.GetRecommendPreferences(c.Request().Context())
+	if err != nil {
+		logger.Error("recommend preferences get failed", "module", "handler", "action", "update", "resource", "settings", "result", "failed", "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "failed to get recommend preferences"})
+	}
+	prefs := &service.RecommendPreferences{
+		TopicLevels:         map[string]string{},
+		FeedLevels:          map[string]string{},
+		AuthorLevels:        map[string]string{},
+		DailySourceCap:      5,
+		ExplorationEnabled:  true,
+		NewSourceEnabled:    true,
+		RevisitEnabled:      true,
+		SessionStableMinute: 30,
+		ExplorationLevel:    service.ExplorationLevelStandard,
+	}
+	if current != nil {
+		for k, v := range current.TopicLevels {
+			prefs.TopicLevels[k] = v
+		}
+		for k, v := range current.FeedLevels {
+			prefs.FeedLevels[k] = v
+		}
+		for k, v := range current.AuthorLevels {
+			prefs.AuthorLevels[k] = v
+		}
+		prefs.DailySourceCap = current.DailySourceCap
+		prefs.ExplorationEnabled = current.ExplorationEnabled
+		prefs.NewSourceEnabled = current.NewSourceEnabled
+		prefs.RevisitEnabled = current.RevisitEnabled
+		prefs.SessionStableMinute = current.SessionStableMinute
+		prefs.ExplorationLevel = current.ExplorationLevel
+	}
+	if req.TopicLevels != nil {
+		prefs.TopicLevels = req.TopicLevels
+	}
+	if req.FeedLevels != nil {
+		prefs.FeedLevels = req.FeedLevels
+	}
+	if req.AuthorLevels != nil {
+		prefs.AuthorLevels = req.AuthorLevels
+	}
+	if req.DailySourceCap != nil {
+		prefs.DailySourceCap = *req.DailySourceCap
+	}
+	if req.ExplorationEnabled != nil {
+		prefs.ExplorationEnabled = *req.ExplorationEnabled
+	}
+	if req.NewSourceEnabled != nil {
+		prefs.NewSourceEnabled = *req.NewSourceEnabled
+	}
+	if req.RevisitEnabled != nil {
+		prefs.RevisitEnabled = *req.RevisitEnabled
+	}
+	if req.SessionStableMinute != nil {
+		prefs.SessionStableMinute = *req.SessionStableMinute
+	}
+	if req.ExplorationLevel != nil && strings.TrimSpace(*req.ExplorationLevel) != "" {
+		prefs.ExplorationLevel = *req.ExplorationLevel
+	}
+	if err := h.service.SetRecommendPreferences(c.Request().Context(), prefs); err != nil {
+		if errors.Is(err, service.ErrInvalid) {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
+		}
+		logger.Error("recommend preferences update failed", "module", "handler", "action", "update", "resource", "settings", "result", "failed", "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "failed to update recommend preferences"})
+	}
+	saved, err := h.service.GetRecommendPreferences(c.Request().Context())
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "failed to get recommend preferences"})
+	}
+	return c.JSON(http.StatusOK, saved)
 }

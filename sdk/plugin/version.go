@@ -15,7 +15,11 @@ package plugin
 //     FavoritePublicAccountProvider（公开主页账号解析/刷新/拉取）；NewCapabilityHost 为 FavoriteSourceProvider
 //     自动注册 favorites.sync / favorites.write 能力 handler；/meta capabilities 自动补 favorite-source；
 //   - Host 新增 CredentialAccounts / CredentialsForAccount（多账号凭证库）与 RSSHubConfig（宿主 RSSHub 配置）；
-//   - network.requestHeaders 允许显式声明 authorization（插件向第三方 API 出示自己的凭证，宿主不注入自身身份；未声明仍丢弃）。
+//   - network.requestHeaders 允许显式声明 authorization（插件向第三方 API 出示自己的凭证，宿主不注入自身身份；未声明仍丢弃）；
+//   - embedding 语义检索：embedding.generate 权限词与 ProviderKindEmbedding（EmbeddingRequest / EmbeddingResponse）；
+//   - 宿主只读数据新增 HostSemanticSearch / HostSimilarEntries / HostEmbeddingStatus
+//     与 HostSemanticSearchResponse / HostSimilarResponse / HostEmbeddingStatus 类型（均需 entries:read）；
+//   - 外部记忆：memory.context 权限词与 ProviderKindMemory（MemoryRequest / MemoryResponse），宿主可接入只读外部记忆。
 //
 // 0.1.8：
 //   - 新增 entry.card.decorate 权限词 / 能力词与条目卡片装饰契约（entry_card.go）：

@@ -1760,6 +1760,120 @@ func migrateFavoriteSourceRekey(db *sql.DB) error {
 			return err
 		}
 	}
+	// Migration 98: 语义检索（issue #23）的普通状态表 entry_embeddings。
+	// 向量本体存在 vec0 虚拟表 vec_entries（列维度是 DDL 的一部分，只能按当前模型维度在运行时建/重建，
+	// 所以不在这里建；见 repository/embedding_repository.go）；本表只记模型 / 维度 / 内容哈希 / 状态。
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS entry_embeddings (
+		entry_id     INTEGER PRIMARY KEY,
+		model        TEXT NOT NULL,
+		dim          INTEGER NOT NULL,
+		content_hash TEXT NOT NULL DEFAULT '',
+		status       TEXT NOT NULL DEFAULT 'ok',
+		error        TEXT NOT NULL DEFAULT '',
+		updated_at   TEXT NOT NULL
+	)`); err != nil {
+		return fmt.Errorf("create entry_embeddings table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_entry_embeddings_status ON entry_embeddings(status)`); err != nil {
+		return fmt.Errorf("create entry_embeddings status index: %w", err)
+	}
+
+	// Migration 99: 推荐反馈信号与 Jev 受控标签库（借鉴 NewsNest / Syntopica / Horizon）。
+	//   entry_signals —— 推荐曝光与停留时长，独立表避免给 entries 的每一条 SELECT 加列；
+	//   tags / entry_tags —— 受控标签资产（candidate → active 门槛、别名、合并归档）。
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS entry_signals (
+		entry_id      INTEGER PRIMARY KEY,
+		shown_count   INTEGER NOT NULL DEFAULT 0,
+		last_shown_at TEXT,
+		dwell_ms      INTEGER NOT NULL DEFAULT 0,
+		FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+	)`); err != nil {
+		return fmt.Errorf("create entry_signals table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_entry_signals_last_shown ON entry_signals(last_shown_at)`); err != nil {
+		return fmt.Errorf("create entry_signals last shown index: %w", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS tags (
+		id            INTEGER PRIMARY KEY,
+		name          TEXT NOT NULL,
+		slug          TEXT NOT NULL UNIQUE,
+		type          TEXT NOT NULL DEFAULT 'topic',
+		aliases       TEXT NOT NULL DEFAULT '[]',
+		description   TEXT NOT NULL DEFAULT '',
+		ref_count     INTEGER NOT NULL DEFAULT 0,
+		status        TEXT NOT NULL DEFAULT 'candidate',
+		merged_into   INTEGER,
+		preference    TEXT NOT NULL DEFAULT '',
+		first_seen_at TEXT NOT NULL,
+		created_at    TEXT NOT NULL,
+		updated_at    TEXT NOT NULL
+	)`); err != nil {
+		return fmt.Errorf("create tags table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_tags_status ON tags(status)`); err != nil {
+		return fmt.Errorf("create tags status index: %w", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS entry_tags (
+		entry_id   INTEGER NOT NULL,
+		tag_id     INTEGER NOT NULL,
+		source     TEXT NOT NULL DEFAULT 'jev',
+		confidence REAL NOT NULL DEFAULT 1,
+		created_at TEXT NOT NULL,
+		PRIMARY KEY (entry_id, tag_id),
+		FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE,
+		FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
+	)`); err != nil {
+		return fmt.Errorf("create entry_tags table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_entry_tags_tag ON entry_tags(tag_id)`); err != nil {
+		return fmt.Errorf("create entry_tags tag index: %w", err)
+	}
+
+	// Migration 100: 阅读画像学习补齐隐式信号时间——停留更新时间 last_dwell_at 让
+	// 「24h 且有新信号才重学」能感知长停留；不加 entries 列，避免每条条目 SELECT 变宽。
+	if err := addColumnIfMissing(db, "entry_signals", "last_dwell_at", `ALTER TABLE entry_signals ADD COLUMN last_dwell_at TEXT`); err != nil {
+		return err
+	}
+
+	// Migration 101: 统一推荐策略配套持久化（不新增平行规则表）。
+	//   profile_learn_runs —— 画像学习快照（长期画像 / 短期变化 / 样本与漂移报告），用于历史与回滚；
+	//   recommend_constraints —— 少看约束（tag / author / feed 三维度，软降权 ×0.5，替代旧手动档位与自动强负传播）。
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS profile_learn_runs (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		ran_at     TEXT NOT NULL,
+		trigger    TEXT NOT NULL DEFAULT 'auto',
+		learned    TEXT NOT NULL DEFAULT '',
+		short_term TEXT NOT NULL DEFAULT '',
+		report     TEXT NOT NULL DEFAULT '{}',
+		created_at TEXT NOT NULL
+	)`); err != nil {
+		return fmt.Errorf("create profile_learn_runs table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_profile_learn_runs_ran_at ON profile_learn_runs(ran_at DESC, id DESC)`); err != nil {
+		return fmt.Errorf("create profile_learn_runs index: %w", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS recommend_constraints (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		dimension  TEXT NOT NULL,
+		value      TEXT NOT NULL,
+		label      TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL,
+		expires_at TEXT NOT NULL,
+		revoked_at TEXT
+	)`); err != nil {
+		return fmt.Errorf("create recommend_constraints table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_recommend_constraints_dim_value ON recommend_constraints(dimension, value)`); err != nil {
+		return fmt.Errorf("create recommend_constraints index: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_recommend_constraints_expires ON recommend_constraints(expires_at)`); err != nil {
+		return fmt.Errorf("create recommend_constraints expires index: %w", err)
+	}
+	// entries.more_like：显式正向事件（卡片「更多 → 多看这类」）；置真时 read=1、清 not_interested/interested。
+	if err := addColumnIfMissing(db, "entries", "more_like", `ALTER TABLE entries ADD COLUMN more_like INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+
 	return nil
 }
 

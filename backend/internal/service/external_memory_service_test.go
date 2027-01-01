@@ -1,0 +1,273 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kue02/krss/sdk/model"
+	"github.com/kue02/krss/sdk/plugin"
+	"github.com/stretchr/testify/require"
+	"krss/backend/internal/repository/testutil"
+)
+
+// fakeMemorySource 替身：按当前是否有选中 Provider 返回引用（契约 §7）。
+type fakeMemorySource struct {
+	ref *plugin.ProviderRef
+	err error
+}
+
+func (f *fakeMemorySource) SelectedProvider(_ context.Context, _ string) (*plugin.ProviderRef, error) {
+	return f.ref, f.err
+}
+
+// fakeInvoker 替身：记录每次派发的类别与请求，可配置返回结果 / 错误。
+type fakeMemoryInvoker struct {
+	mu      sync.Mutex
+	calls   int
+	hitKind string
+	lastReq plugin.MemoryRequest
+	result  plugin.CapabilityResult
+	err     error
+}
+
+func (f *fakeMemoryInvoker) Invoke(_ context.Context, kind string, payload any) (plugin.CapabilityResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	f.hitKind = kind
+	if req, ok := payload.(plugin.MemoryRequest); ok {
+		f.lastReq = req
+	}
+	if f.err != nil {
+		return plugin.CapabilityResult{}, f.err
+	}
+	return f.result, nil
+}
+
+func (f *fakeMemoryInvoker) HasSelected(_ context.Context, _ string) bool { return true }
+
+func (f *fakeMemoryInvoker) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+func memCapabilityResult(mem plugin.MemoryResponse) plugin.CapabilityResult {
+	b, _ := json.Marshal(mem)
+	return plugin.CapabilityResult{Payload: b}
+}
+
+func newMemorySvc(source *fakeMemorySource, invoker *fakeMemoryInvoker) *externalMemoryService {
+	return NewExternalMemoryService(source).(*externalMemoryService).WithInvoker(invoker).(*externalMemoryService)
+}
+
+// 选中 memory Provider 时：派发类别为 memory，请求含 ProviderID / Limit=20 / Context.view=recommend。
+func TestExternalMemory_InvokeRequestShape(t *testing.T) {
+	source := &fakeMemorySource{ref: &plugin.ProviderRef{Kind: plugin.ProviderKindMemory, PluginID: "nowledge", ID: "default"}}
+	invoker := &fakeMemoryInvoker{result: memCapabilityResult(plugin.MemoryResponse{
+		Items: []plugin.MemoryItem{{ID: "m1", Title: "量子计算综述", Keywords: []string{"量子"}}},
+	})}
+	svc := newMemorySvc(source, invoker)
+
+	snap := svc.Recall(context.Background())
+	require.True(t, snap.Connected)
+	require.Equal(t, 1, invoker.callCount())
+	require.Equal(t, plugin.ProviderKindMemory, invoker.hitKind)
+	require.Equal(t, "default", invoker.lastReq.ProviderID)
+	require.Equal(t, 20, invoker.lastReq.Limit)
+	require.Equal(t, "recommend", invoker.lastReq.Context["view"])
+	require.Len(t, snap.Items, 1)
+
+	entry := model.Entry{ID: 1, Title: strPtrMem("量子计算最新进展")}
+	hit := svc.BonusFor(entry, nil, snap)
+	require.Greater(t, hit.Bonus, 0.0)
+	require.Equal(t, "量子计算综述", hit.Label)
+}
+
+// TTL 缓存：有效期内重复 Recall 只派发一次；Refresh 强制重新派发。
+func TestExternalMemory_TTLCacheReuse(t *testing.T) {
+	source := &fakeMemorySource{ref: &plugin.ProviderRef{PluginID: "nowledge", ID: "default"}}
+	invoker := &fakeMemoryInvoker{result: memCapabilityResult(plugin.MemoryResponse{Items: []plugin.MemoryItem{{ID: "m1", Title: "量子"}}})}
+	svc := newMemorySvc(source, invoker)
+
+	_ = svc.Recall(context.Background())
+	_ = svc.Recall(context.Background())
+	require.Equal(t, 1, invoker.callCount(), "缓存命中不应重复派发")
+
+	_ = svc.Refresh(context.Background())
+	require.Equal(t, 2, invoker.callCount(), "Refresh 应绕过缓存重新派发")
+}
+
+// Invoke 返回错误 → 静默降级：Connected=false、记录 lastError、空条目，不影响推荐。
+func TestExternalMemory_InvokeErrorDegrade(t *testing.T) {
+	source := &fakeMemorySource{ref: &plugin.ProviderRef{PluginID: "nowledge", ID: "default"}}
+	invoker := &fakeMemoryInvoker{err: errors.New("timeout")}
+	svc := newMemorySvc(source, invoker)
+
+	snap := svc.Recall(context.Background())
+	require.False(t, snap.Connected)
+	require.Empty(t, snap.Items)
+	require.NotEmpty(t, snap.LastError)
+
+	// 降级后再次召回仍走缓存（失败快照也缓存），不 panic。
+	snap2 := svc.Recall(context.Background())
+	require.False(t, snap2.Connected)
+}
+
+// 响应 Error 字段非空 → 同样静默降级。
+func TestExternalMemory_ResponseErrorDegrade(t *testing.T) {
+	source := &fakeMemorySource{ref: &plugin.ProviderRef{PluginID: "nowledge", ID: "default"}}
+	invoker := &fakeMemoryInvoker{result: memCapabilityResult(plugin.MemoryResponse{Error: "provider unavailable"})}
+	svc := newMemorySvc(source, invoker)
+
+	snap := svc.Recall(context.Background())
+	require.False(t, snap.Connected)
+	require.Empty(t, snap.Items)
+	require.Equal(t, "provider unavailable", snap.LastError)
+}
+
+// CacheTTLSeconds clamp 到 30–3600 秒。
+func TestExternalMemory_TTLClamp(t *testing.T) {
+	cases := []struct {
+		ttl    int
+		expect time.Duration
+	}{
+		{ttl: 5, expect: 30 * time.Second},
+		{ttl: 0, expect: 300 * time.Second},
+		{ttl: 999999, expect: 3600 * time.Second},
+	}
+	for _, tc := range cases {
+		source := &fakeMemorySource{ref: &plugin.ProviderRef{PluginID: "p", ID: "d"}}
+		invoker := &fakeMemoryInvoker{result: memCapabilityResult(plugin.MemoryResponse{CacheTTLSeconds: tc.ttl})}
+		svc := newMemorySvc(source, invoker)
+		snap := svc.Recall(context.Background())
+		ttl := snap.ExpiresAt.Sub(snap.FetchedAt)
+		require.InDelta(t, tc.expect.Seconds(), ttl.Seconds(), 1.0)
+	}
+}
+
+// 未选中 Provider → 不派发，空快照。
+func TestExternalMemory_NoSelectedNoInvoke(t *testing.T) {
+	source := &fakeMemorySource{ref: nil}
+	invoker := &fakeMemoryInvoker{}
+	svc := newMemorySvc(source, invoker)
+
+	snap := svc.Recall(context.Background())
+	require.Equal(t, 0, invoker.callCount())
+	require.False(t, snap.Connected)
+	require.Empty(t, snap.Items)
+}
+
+// 清除 Provider 后：source 不再返回引用，后续召回不派发。
+func TestExternalMemory_ClearProviderNoInvoke(t *testing.T) {
+	source := &fakeMemorySource{ref: &plugin.ProviderRef{PluginID: "nowledge", ID: "default"}}
+	invoker := &fakeMemoryInvoker{result: memCapabilityResult(plugin.MemoryResponse{Items: []plugin.MemoryItem{{ID: "m1", Title: "量子"}}})}
+	svc := newMemorySvc(source, invoker)
+
+	_ = svc.Recall(context.Background())
+	require.Equal(t, 1, invoker.callCount())
+
+	// 清除 Provider：SelectedProvider 回落 nil → 立即失效进程内陈旧快照，不能在 TTL 内继续返回旧记忆。
+	source.ref = nil
+	peek := svc.Peek(context.Background())
+	require.Empty(t, peek.Items, "清除 Provider 后 Peek 不应返回陈旧记忆")
+	recalled := svc.Recall(context.Background())
+	require.Empty(t, recalled.Items, "清除 Provider 后 Recall 不应返回陈旧记忆")
+	require.False(t, recalled.Connected)
+	require.Equal(t, 1, invoker.callCount(), "清除 Provider 后不应再派发")
+	status := svc.Status(context.Background())
+	require.False(t, status.Configured)
+	require.Equal(t, 0, status.ItemCount, "清除 Provider 后状态条目数应为 0")
+	require.Equal(t, 1, invoker.callCount(), "Status 不应派发")
+
+	// 重新选中同一 Provider 应重新派发，而不是复用之前被清掉的快照。
+	source.ref = &plugin.ProviderRef{PluginID: "nowledge", ID: "default"}
+	fresh := svc.Recall(context.Background())
+	require.Len(t, fresh.Items, 1)
+	require.Equal(t, 2, invoker.callCount())
+}
+
+// 切换 Provider：ProviderID 变化时旧快照失效，重新派发。
+func TestExternalMemory_SwitchProviderInvalidatesSnapshot(t *testing.T) {
+	source := &fakeMemorySource{ref: &plugin.ProviderRef{PluginID: "p1", ID: "a"}}
+	invoker := &fakeMemoryInvoker{result: memCapabilityResult(plugin.MemoryResponse{Items: []plugin.MemoryItem{{ID: "old", Title: "旧记忆"}}})}
+	svc := newMemorySvc(source, invoker)
+
+	snap := svc.Recall(context.Background())
+	require.Equal(t, "a", snap.ProviderID)
+	require.Equal(t, 1, invoker.callCount())
+
+	source.ref = &plugin.ProviderRef{PluginID: "p2", ID: "b"}
+	invoker.result = memCapabilityResult(plugin.MemoryResponse{Items: []plugin.MemoryItem{{ID: "new", Title: "新记忆"}}})
+	snap = svc.Recall(context.Background())
+	require.Equal(t, "b", snap.ProviderID)
+	require.Len(t, snap.Items, 1)
+	require.Equal(t, "new", snap.Items[0].ID)
+	require.Equal(t, 2, invoker.callCount())
+}
+
+// 诊断只读快照：Peek 不触发 Provider、不写缓存；即使缓存为空也不派发。
+func TestExternalMemory_PeekReadOnlyNoInvoke(t *testing.T) {
+	source := &fakeMemorySource{ref: &plugin.ProviderRef{PluginID: "nowledge", ID: "default"}}
+	invoker := &fakeMemoryInvoker{result: memCapabilityResult(plugin.MemoryResponse{Items: []plugin.MemoryItem{{ID: "m1", Title: "量子"}}})}
+	svc := newMemorySvc(source, invoker)
+
+	peek := svc.Peek(context.Background())
+	require.Empty(t, peek.Items)
+	require.Equal(t, 0, invoker.callCount(), "Peek 不应派发 Provider")
+
+	_ = svc.Recall(context.Background())
+	require.Equal(t, 1, invoker.callCount())
+	peek = svc.Peek(context.Background())
+	require.Len(t, peek.Items, 1)
+	require.Equal(t, 1, invoker.callCount(), "Peek 读取缓存不派发")
+}
+
+// 诊断只读：不触发写缓存。Status 读取已有缓存；诊断路径不 Refresh。
+func TestExternalMemory_StatusReadOnly(t *testing.T) {
+	source := &fakeMemorySource{ref: &plugin.ProviderRef{PluginID: "nowledge", ID: "default"}}
+	invoker := &fakeMemoryInvoker{result: memCapabilityResult(plugin.MemoryResponse{Items: []plugin.MemoryItem{{ID: "m1", Title: "量子"}}})}
+	svc := newMemorySvc(source, invoker)
+
+	_ = svc.Recall(context.Background())
+	require.Equal(t, 1, invoker.callCount())
+
+	status := svc.Status(context.Background())
+	require.True(t, status.Configured)
+	require.Equal(t, 1, status.ItemCount)
+	require.Equal(t, 1, invoker.callCount(), "Status 只读已有缓存，不应再派发")
+}
+
+// 外部记忆只读不写回：召回 / Peek / Refresh / Status 前后 DB 行数与内容完全不变（settings/entries/constraints/profile 等）。
+func TestExternalMemory_ReadOnlyNoWrites(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	source := &fakeMemorySource{ref: &plugin.ProviderRef{PluginID: "nowledge", ID: "default"}}
+	invoker := &fakeMemoryInvoker{result: memCapabilityResult(plugin.MemoryResponse{
+		Items: []plugin.MemoryItem{{ID: "m1", Title: "量子计算综述", Keywords: []string{"量子"}}},
+	})}
+	svc := newMemorySvc(source, invoker)
+
+	snapshotTables := func() map[string]int {
+		out := map[string]int{}
+		for _, table := range []string{"settings", "entries", "recommend_constraints", "profile_learn_runs", "entry_signals", "feeds", "tags", "entry_tags"} {
+			var n int
+			require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&n))
+			out[table] = n
+		}
+		return out
+	}
+	before := snapshotTables()
+	_ = svc.Peek(ctx)
+	_ = svc.Recall(ctx)
+	_ = svc.Status(ctx)
+	_ = svc.Refresh(ctx)
+	entry := model.Entry{ID: 1, Title: strPtrMem("量子计算最新进展")}
+	_ = svc.BonusFor(entry, nil, svc.Recall(ctx))
+	after := snapshotTables()
+	require.Equal(t, before, after, "外部记忆服务不得写回任何 DB 表")
+}

@@ -826,3 +826,75 @@ func TestSettingsService_TestAIAndListModels_FollowUseProxy(t *testing.T) {
 	require.Equal(t, []string{"gpt-4"}, models)
 	require.Greater(t, atomic.LoadInt32(hits), int32(0), "开启后 ListAIModels 应走代理客户端")
 }
+
+func TestSettingsService_SetAISettings_EmbeddingExplicitZeroHonored(t *testing.T) {
+	repo := newSettingsRepoStub()
+	svc := service.NewSettingsService(repo, ai.NewRateLimiter(0))
+	ctx := context.Background()
+
+	// 显式传 0：scope_days=0（不限时间）与 min_similarity=0（不过滤）必须落库为 0，而不是回落默认 90 / 0.30。
+	err := svc.SetAISettings(ctx, &service.AISettings{
+		Provider:                  ai.ProviderOpenAI,
+		BaseURL:                   "https://api.example.com",
+		Model:                     "embed-1",
+		SceneEmbedding:            "provider:p1#embed-1",
+		Providers:                 []service.AIProviderConfig{{ID: "p1", Provider: ai.ProviderOpenAI, BaseURL: "https://api.example.com", Model: "embed-1"}},
+		EmbeddingScopeDaysSet:     true,
+		EmbeddingScopeDays:        0,
+		EmbeddingMinSimilaritySet: true,
+		EmbeddingMinSimilarity:    0,
+	})
+	require.NoError(t, err)
+	got, err := svc.GetAISettings(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 0, got.EmbeddingScopeDays)
+	require.Equal(t, 0.0, got.EmbeddingMinSimilarity)
+	// 未传的其它参数仍用默认值。
+	require.Equal(t, service.DefaultEmbeddingMaxEntries, got.EmbeddingMaxEntries)
+	require.Equal(t, service.DefaultEmbeddingBatchSize, got.EmbeddingBatchSize)
+	require.Equal(t, service.DefaultEmbeddingTextChars, got.EmbeddingTextChars)
+
+	// 负值仍夹回默认 / 0；不传整组仍回到全套默认。
+	err = svc.SetAISettings(ctx, &service.AISettings{Provider: ai.ProviderOpenAI, Model: "gpt-4"})
+	require.NoError(t, err)
+	got, err = svc.GetAISettings(ctx)
+	require.NoError(t, err)
+	require.Equal(t, service.DefaultEmbeddingScopeDays, got.EmbeddingScopeDays)
+	require.Equal(t, service.DefaultEmbeddingMinSimilarity, got.EmbeddingMinSimilarity)
+}
+
+func TestSettingsService_ExplorationLevelPersistence(t *testing.T) {
+	repo := newSettingsRepoStub()
+	svc := service.NewSettingsService(repo, ai.NewRateLimiter(0))
+	ctx := context.Background()
+
+	def, err := svc.GetRecommendPreferences(ctx)
+	require.NoError(t, err)
+	require.Equal(t, service.ExplorationLevelStandard, def.ExplorationLevel)
+
+	require.NoError(t, svc.SetRecommendPreferences(ctx, &service.RecommendPreferences{ExplorationLevel: service.ExplorationLevelMore}))
+	got, err := svc.GetRecommendPreferences(ctx)
+	require.NoError(t, err)
+	require.Equal(t, service.ExplorationLevelMore, got.ExplorationLevel)
+
+	require.NoError(t, svc.SetRecommendPreferences(ctx, &service.RecommendPreferences{ExplorationLevel: service.ExplorationLevelLess}))
+	got, err = svc.GetRecommendPreferences(ctx)
+	require.NoError(t, err)
+	require.Equal(t, service.ExplorationLevelLess, got.ExplorationLevel)
+
+	// 只改其它字段不丢探索程度。
+	require.NoError(t, svc.SetRecommendPreferences(ctx, &service.RecommendPreferences{
+		ExplorationLevel: got.ExplorationLevel,
+		DailySourceCap:   12,
+	}))
+	got, err = svc.GetRecommendPreferences(ctx)
+	require.NoError(t, err)
+	require.Equal(t, service.ExplorationLevelLess, got.ExplorationLevel)
+	require.Equal(t, 12, got.DailySourceCap)
+
+	// 非法值回落 standard。
+	require.NoError(t, svc.SetRecommendPreferences(ctx, &service.RecommendPreferences{ExplorationLevel: "bogus"}))
+	got, err = svc.GetRecommendPreferences(ctx)
+	require.NoError(t, err)
+	require.Equal(t, service.ExplorationLevelStandard, got.ExplorationLevel)
+}

@@ -22,6 +22,7 @@ import { AlertDialog, Button } from "@heroui/react";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useGeneralSettings } from "@/hooks/useGeneralSettings";
 import { useEntryPrefetch } from "@/hooks/useEntryPrefetch";
+import { useRecommendationImpressions } from "@/hooks/useRecommendationImpressions";
 import { useListTranslations } from "@/hooks/useListTranslations";
 import { useListSummaryStatuses } from "@/hooks/useListSummaryStatuses";
 import { useListBriefs } from "@/hooks/useListBriefs";
@@ -32,7 +33,7 @@ import {
   requestEntriesHeadSync,
   syncEntriesHeadOnActivate,
 } from "@/lib/entries-head-sync";
-import { getRefreshStatus, isRefreshInProgress, refreshAllFeeds, refreshFeeds } from "@/api";
+import { getRefreshStatus, isRefreshInProgress, listEntries, refreshAllFeeds, refreshFeeds } from "@/api";
 import { getEntryCardDecorationState } from "@/plugins/entry-card-decorations";
 import { showToast, showKeyedToast } from "@/stores/toast-store";
 import { REFRESH_TOAST_KEY } from "@/stores/refresh-report-store";
@@ -66,6 +67,8 @@ import {
   EntryRowErrorFallback,
 } from "@/components/error-boundary";
 import { EntryListHeader } from "./EntryListHeader";
+import { SimilarEntriesPane } from "./SimilarEntriesPane";
+import { useSimilarViewStore } from "@/stores/similar-view-store";
 import { useRecommendationAuto } from "./useRecommendationAuto";
 import { needsListTranslation as needsListTranslationAsync } from "@/lib/language-detect-async";
 import {
@@ -213,7 +216,25 @@ interface EntryListProps {
   ) => ReactNode;
 }
 
-export function EntryList({
+export function EntryList(props: EntryListProps) {
+  const similarActive = useSimilarViewStore((state) => state.active);
+  if (similarActive) {
+    return (
+      <SimilarEntriesPane
+        selection={props.selection}
+        selectedEntryId={props.selectedEntryId}
+        onSelectEntry={props.onSelectEntry}
+        contentType={props.contentType}
+        isMobile={props.isMobile}
+        unreadOnly={props.unreadOnly}
+        renderInlineContent={props.renderInlineContent}
+      />
+    );
+  }
+  return <EntryListInner {...props} />;
+}
+
+function EntryListInner({
   selection,
   selectedEntryId,
   onSelectEntry,
@@ -444,8 +465,18 @@ export function EntryList({
     [foldedData],
   );
 
+  // 推荐视图曝光：卡片露出一半即批量上报（一屏一次）；普通视图不启用。
+  useRecommendationImpressions(containerRef, isRecommendedFeed && isActive);
+
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
     useEntriesInfinite(entriesListParams);
+  const handleRefreshRanking = useCallback(async () => {
+    // refresh=true 让后端跳过会话稳定缓存并重建推荐顺序，随后刷新普通列表取新排序。
+    await listEntries({ ...entriesListParams, limit: 50, refresh: true }).catch(
+      () => undefined,
+    );
+    await queryClient.invalidateQueries({ queryKey: ["entries"] });
+  }, [entriesListParams, queryClient]);
   // 移动端切上下篇严格跟随当前主列表：折叠查询（foldedOnly）不注册，只注册这一份。
   useRegisterMobileEntryList(entriesListParams);
   // 推荐视图元信息（已判定 / 候选总数 / 画像是否为空等）；普通视图没有这个字段。
@@ -2275,6 +2306,9 @@ export function EntryList({
           onMarkAboveVisibleRead={handleMarkAboveVisibleRead}
           markReadAction={markReadAction}
           onRefresh={handleRefresh}
+          onRefreshRanking={
+            isRecommendedFeed ? handleRefreshRanking : undefined
+          }
           onForceRefresh={() => void handleRefresh(true)}
           starredViewOnly={starred ? !starredAll : undefined}
           onToggleStarredViewOnly={

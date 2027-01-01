@@ -763,6 +763,8 @@ func (s *aiService) SaveSummary(ctx context.Context, entryID int64, isReadabilit
 		return err
 	}
 	logger.Info("ai summary saved", "module", "service", "action", "save", "resource", "ai", "result", "ok", "entry_id", entryID, "readability", isReadability)
+	// 语义检索（issue #23）：摘要落库后通知向量化重算（未装配时零回归）。
+	notifyEntryContentChanged(ctx, entryID)
 	return nil
 }
 
@@ -1240,6 +1242,18 @@ func (s *aiService) aiHTTPClient(ctx context.Context, target *url.URL, timeout t
 //  2. 域名规则显式直连 → 显式直连（压过全局 / ai.use_proxy）；
 //  3. 目标域未知（免费翻译多主机、provider 默认基址）→ 用工厂的按域路由 transport 逐请求解析；
 //  4. 其余（无规则 / 未配 routeResolver）→ 旧逻辑：ai.use_proxy 开且工厂在则走工厂，否则默认直连。
+//
+// EmbeddingHTTPClient 语义检索（issue #23）调 /embeddings 时复用 AI 出网策略
+// （ai.use_proxy / 直连路由判定 / SmartTransport），与聊天补全走同一套代理口径。
+func (s *aiService) EmbeddingHTTPClient(ctx context.Context, baseURL string) *http.Client {
+	var target *url.URL
+	if parsed, err := url.Parse(strings.TrimSpace(baseURL)); err == nil {
+		target = parsed
+	}
+	client, _ := s.aiHTTPClientFor(ctx, target, 0, 0)
+	return client
+}
+
 func (s *aiService) aiHTTPClientFor(ctx context.Context, target *url.URL, feedID int64, timeout time.Duration) (*http.Client, string) {
 	host := ""
 	if target != nil {
@@ -1415,6 +1429,9 @@ const (
 	// SceneRecommendJudge 推荐 · 阅读判定：按画像给条目判 want/skip，只接受 TypeSafe（jev）。
 	// 与「质量打分」彻底解耦，空 = 不判定（不跟随当前使用）。
 	SceneRecommendJudge AIScene = "recommend_judge"
+	// SceneEmbedding 语义检索 · 向量化（issue #23）：只接受 openai / compatible 提供商，
+	// 空 = 不启用语义检索（不跟随当前使用，避免把聊天模型发去 /embeddings）。
+	SceneEmbedding AIScene = "embedding"
 )
 
 // sceneSettingKey 场景 → settings KV 键。
@@ -1432,6 +1449,8 @@ func sceneSettingKey(scene AIScene) string {
 		return "ai.scene_recommend_profile"
 	case SceneRecommendJudge:
 		return "ai.scene_recommend_judge"
+	case SceneEmbedding:
+		return "ai.scene_embedding"
 	default:
 		return ""
 	}

@@ -34,6 +34,8 @@ type hostWriteService interface {
 	PluginHostCredentials(ctx context.Context, pluginID, site string) (map[string]string, error)
 	PluginHostSaveCredentials(ctx context.Context, pluginID, site string, values map[string]string) error
 	PluginHostRSSHub(ctx context.Context, pluginID string) (plugin.RSSHubConfig, error)
+	PluginHostRecordImpressions(ctx context.Context, pluginID string, entryIDs []string) (int, error)
+	PluginHostRecordDwell(ctx context.Context, pluginID, entryID string, dwellMs int64) error
 }
 
 type hostWriteFixture struct {
@@ -106,6 +108,10 @@ func TestPluginHostWrite_PermissionGates(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
 	err = f.svc.PluginHostEntrySetRead(ctx, hostWritePluginID, "1", true)
 	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
+	_, err = f.svc.PluginHostRecordImpressions(ctx, hostWritePluginID, []string{"1"})
+	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
+	err = f.svc.PluginHostRecordDwell(ctx, hostWritePluginID, "1", 3000)
+	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
 
 	// 未知插件。
 	_, err = f.svc.PluginHostCreateFeed(ctx, "ghost", plugin.HostFeedInput{URL: "https://x.example/rss"})
@@ -121,6 +127,10 @@ func TestPluginHostWrite_PermissionGates(t *testing.T) {
 	// 停用后拒绝。
 	require.True(t, f.reg.SetEnabled(hostWritePluginID, false))
 	err = f.svc.PluginHostEntrySetRead(ctx, hostWritePluginID, "7", true)
+	require.ErrorIs(t, err, service.ErrPluginDisabled)
+	_, err = f.svc.PluginHostRecordImpressions(ctx, hostWritePluginID, []string{"7"})
+	require.ErrorIs(t, err, service.ErrPluginDisabled)
+	err = f.svc.PluginHostRecordDwell(ctx, hostWritePluginID, "7", 3000)
 	require.ErrorIs(t, err, service.ErrPluginDisabled)
 }
 

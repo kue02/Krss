@@ -843,3 +843,42 @@ func TestSettingsHandler_RecommendAIScenesRoundTrip(t *testing.T) {
 	var updated handler.AISettingsResponse
 	assertJSONResponse(t, recPut, http.StatusOK, &updated)
 }
+
+func TestSettingsHandler_UpdateAISettings_EmbeddingExplicitZero(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockService := mock.NewMockSettingsService(ctrl)
+	h := handler.NewSettingsHandlerHelper(mockService, nil)
+
+	e := newTestEcho()
+	reqBody := map[string]interface{}{
+		"provider":               "openai",
+		"baseUrl":                "https://api.openai.com/v1",
+		"model":                  "gpt-4",
+		"useProxy":               true,
+		"embeddingScopeDays":     0,
+		"embeddingMinSimilarity": 0,
+	}
+	req := newJSONRequest(http.MethodPut, "/settings/ai", reqBody)
+	c, rec := newTestContext(e, req)
+
+	mockService.EXPECT().
+		SetAISettings(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, settings *service.AISettings) error {
+			require.True(t, settings.EmbeddingScopeDaysSet)
+			require.Equal(t, 0, settings.EmbeddingScopeDays)
+			require.True(t, settings.EmbeddingMinSimilaritySet)
+			require.Equal(t, 0.0, settings.EmbeddingMinSimilarity)
+			// handler 指针字段：请求里没带 embeddingMaxEntries / batchSize / textChars → 未设置标记
+			require.False(t, settings.EmbeddingMaxEntriesSet)
+			require.False(t, settings.EmbeddingBatchSizeSet)
+			require.False(t, settings.EmbeddingTextCharsSet)
+			return nil
+		})
+	mockService.EXPECT().GetAISettings(gomock.Any()).Return(&service.AISettings{Provider: "openai", BaseURL: "https://api.openai.com/v1", Model: "gpt-4"}, nil)
+
+	err := h.UpdateAISettings(c)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, rec.Code)
+}

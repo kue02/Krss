@@ -52,6 +52,8 @@ var capabilityWords = map[string]bool{
 	PermissionClassifyTag:       true,
 	PermissionASRTranscribe:     true,
 	PermissionNotifySend:        true,
+	PermissionEmbeddingGenerate: true,
+	PermissionMemoryContext:     true,
 	PermissionFavoritesSync:     true,
 	PermissionFavoritesWrite:    true,
 	PermissionMCPTool:           true,

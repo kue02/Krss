@@ -184,6 +184,25 @@ readAndStarred, _ := host.HostEntryIDs(ctx, plugin.HostEntryIDsQuery{ // 按条�
 })
 ```
 
+语义检索（issue #23；均需 `entries:read`，只读，不暴露重建 / 回填等写操作）：
+
+```go
+// 语义搜索：未配置 / 未就绪 / 调用失败自动回退关键词；回退时 Mode="keyword"、Fallback="keyword"、
+// FallbackReason 为原因码（not_configured / empty / stale / invalid_config / error / unavailable）。
+found, _ := host.HostSemanticSearch(ctx, plugin.HostSemanticSearchQuery{
+    Query: "猫咪零食", Limit: 20, Offset: 0,
+    FeedID: "", UnreadOnly: true, StarredOnly: false,
+})
+// found.Mode: "semantic" | "keyword"；found.Hits[].Similarity 为 0–1 相似度（关键词回退时为 0）
+
+// 找相似：语义检索未配置 / 不可用时返回错误（错误信息含「语义检索不可用」）；目标条目未嵌入时宿主按需现算。
+similar, _ := host.HostSimilarEntries(ctx, plugin.HostSimilarQuery{EntryID: "42", Limit: 10})
+
+// 索引状态（只读）：调用前可先判断是否就绪，避免无谓触发关键词回退。
+st, _ := host.HostEmbeddingStatus(ctx)
+// st.Configured / st.Ready / st.Source("ai"|"plugin") / st.Model / st.Dim / st.Embedded / st.Pending / st.Reason...
+```
+
 站点凭证（`credentials` 权限；站点须在 manifest `credentialSites` 内）：
 
 ```go
@@ -430,6 +449,7 @@ type Invoker      interface { Invoke(ctx context.Context, req InvokeRequest) (In
 | `ProviderKindASR` | `asr.transcribe` | `ASRRequest` / `ASRResponse` | 播客字幕生成：下载音频前先问选中插件，返回文本即落库；未选 / 失败回落既有云端 / 本机识别 |
 | `ProviderKindTheme` | `theme.write`（既有） | `ThemeRequest` / `ThemeResponse` | Provider 通道形态的主题供给；既有插件动作 `hostEffects` 主题落库路径不变 |
 | `ProviderKindNotify` | `notify.send` | `NotifyRequest` / `NotifyResponse` | 过滤规则命中条目后转发给选中通知通道；未选 / 失败只记日志，既有 webhook 与插件动作路径不变 |
+| `ProviderKindEmbedding` | `embedding.generate` | `EmbeddingRequest` / `EmbeddingResponse` | 语义检索（issue #23）：AI 设置未单独指定 embedding 模型时，回退使用选中 embedding Provider 生成条目 / 查询向量 |
 
 请求载荷经 `CapabilityRequest.Payload`（JSON）派发；响应 `Payload` 反序列化对应类型。`QualityResponse.Score` 兼容 0–1 与 0–100 口径。读路径单调用超时 3s，通知 10s，转写 30s；插件 panic / 超时 / 报文坏由宿主隔离记日志，不中断主流程。
 
@@ -594,6 +614,23 @@ func (h *Host) HostDeleteTheme(ctx, themeID string) error              // 删除
 
 - 只读（列 / 读）需 `theme:read`；删除需 `theme.write`。内置主题（light / stone / leaf / dark / nord-dark）不可删；删除不存在的条目返回 404。
 - 类型见 SDK `sdk/plugin/theme_host.go`。
+
+## 宿主推荐与 Jev 标签 Host 方法
+
+插件凭自身 token 经 SDK `Host` 读取推荐设置与受控标签库，也能为自绘推荐界面补报曝光/停留信号：
+
+```go
+func (h *Host) HostTags(ctx, includeCandidates bool) ([]plugin.HostTag, error)                 // entries:read
+func (h *Host) HostEntryTags(ctx, entryID string) ([]plugin.HostEntryTag, error)              // entries:read
+func (h *Host) HostRecommendPreferences(ctx) (plugin.HostRecommendPreferences, error)         // entries:read（只读）
+func (h *Host) HostRecordImpressions(ctx, entryIDs []string) (int, error)                     // entries:write，单次最多 200 条
+func (h *Host) HostRecordDwell(ctx, entryID string, dwellMs int64) error                      // entries:write，上限 10 分钟
+```
+
+- HTTP 端点：`GET /api/plugins/:id/host/tags?includeCandidates=true`、`GET /api/plugins/:id/host/entries/:entryId/tags`、`GET /api/plugins/:id/host/recommend-preferences`、`POST /api/plugins/:id/host/entries/impressions`（`{entryIds}`）、`POST /api/plugins/:id/host/entries/:entryId/dwell`（`{dwellMs}`）。
+- 读接口需要 `entries:read`：可读取全局受控标签库（含候选标签、偏好）与只读推荐偏好快照；写接口需要 `entries:write`。
+- 曝光/停留写入与宿主前端埋点共用同一份推荐信号（`entry_signals`），超过 200 条的曝光会截断，dwellMs 非法或超上限返回 400。
+- 类型见 SDK `sdk/plugin/hostdata.go`（`HostTag`、`HostEntryTag`、`HostRecommendPreferences`）。
 
 ## 错误约定
 

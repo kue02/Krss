@@ -19,6 +19,7 @@ import { AutomationSettings } from "./tabs/AutomationSettings";
 import { CredentialsSettings } from "./tabs/CredentialsSettings";
 import { NetworkSettings } from "./tabs/NetworkSettings";
 import { AdvancedSettings } from "./tabs/AdvancedSettings";
+import { RecommendSettings } from "./tabs/RecommendSettings";
 import { cn } from "@/lib/utils";
 import { HostSelect } from "@/plugins/HostSelect";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -39,7 +40,8 @@ export type SettingsTab =
   | "feeds-folders"
   | "automation"
   | "credentials"
-  | "advanced";
+  | "advanced"
+  | "recommend-tags";
 
 /** 「订阅与文件夹」合并页的两个分段 */
 export type FeedsFoldersSegment = "feeds" | "folders";
@@ -82,7 +84,7 @@ export const SETTINGS_TAB_GROUPS: SettingsTabGroup[] = [
   {
     id: "content",
     labelKey: "settings.nav_group_content",
-    tabs: ["feeds-folders", "automation", "plugins", "credentials"],
+    tabs: ["feeds-folders", "recommend-tags", "automation", "plugins", "credentials"],
   },
   {
     id: "system",
@@ -111,6 +113,7 @@ export const SETTINGS_TAB_LABEL_KEYS: Record<SettingsTab, string> = {
   "feeds-folders": "settings.subscriptions_and_folders",
   automation: "automation.title",
   advanced: "settings.advanced",
+  "recommend-tags": "settings.recommend_tags",
 };
 
 interface SettingsModalProps {
@@ -314,6 +317,8 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
         );
       case "advanced":
         return <AdvancedSettings />;
+      case "recommend-tags":
+        return <RecommendSettings />;
       default:
         return null;
     }
@@ -341,6 +346,8 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
         return t("settings.subscriptions_and_folders");
       case "advanced":
         return t("settings.advanced");
+      case "recommend-tags":
+        return t("settings.recommend_tags");
       default:
         return t("settings.title");
     }
