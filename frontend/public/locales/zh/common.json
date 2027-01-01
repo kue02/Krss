@@ -3262,12 +3262,10 @@
     "error_not_found": "找不到这篇条目"
   },
   "recommend_settings": {
-    "exploration_title": "探索程度",
     "exploration_desc": "控制推荐流的整体多样度：少看更贴近你已读兴趣，多看更愿意尝试新主题。",
     "exploration_label": "探索程度预设",
     "exploration_standard": "标准",
-    "profile_title": "它最近记住了什么",
-    "profile_desc": "根据阅读记录归纳的长期画像与近期短期变化，只读；可手动重建或清空。",
+    "profile_desc": "根据阅读记录自动归纳的长期画像与近期短期变化，只读；顶部显示生效场景，可手动重建或清空。",
     "profile_loading": "画像加载中…",
     "profile_rebuild": "重建画像",
     "profile_clear": "清空画像",
@@ -3308,7 +3306,7 @@
     "diagnosis_memory_hit": "外部记忆命中",
     "diagnosis_skip_reasons": "跳过原因",
     "diagnosis_breakdown": "打分拆解",
-    "memory_title": "外部记忆",
+    "memory_title": "外部记忆（可选）",
     "memory_desc": "选择用于推荐召回的外部记忆 Provider；状态展示是否已配置、是否已连接、上次召回与缓存。",
     "memory_provider": "记忆提供方",
     "memory_none": "未配置",
@@ -3336,7 +3334,6 @@
     "profile_effective_hint": "由 AI 设置里「分场景模型」的两个推荐场景决定",
     "profile_effective_go_scenes": "去设置场景",
     "quality_preview_title": "质量打分预览",
-    "quality_preview_desc": "质量分 0-100，越高越值得读；分类 / 是否推广 / 是否标题党由模型判断",
     "quality_score_recent": "给最近 5 篇打分",
     "quality_history_loading": "正在读取已打过分的历史记录…",
     "quality_empty": "还没有打分记录，点右上角「给最近 5 篇打分」；开启自动质量打分的订阅在刷新后也会自动出现在这里",
@@ -3359,7 +3356,12 @@
     "quality_rescore_on_full_text_hint": "获取到全文后，用完整正文重新计算质量分",
     "profile_effective_load_failed": "读取画像场景配置失败",
     "rescore_load_failed": "读取打分设置失败",
-    "rescore_save_failed": "保存打分开关失败"
+    "rescore_save_failed": "保存打分开关失败",
+    "group_explore_title": "排序与探索",
+    "group_quality_title": "内容质量",
+    "group_quality_desc": "给最近条目重新打分并查看历史质量记录；可选择抓取全文后重新打分。",
+    "quality_history_title": "最近打分记录",
+    "quality_history_count": "{{count}} 条"
   },
   "feedback": {
     "negative_banner": "已减少这篇",

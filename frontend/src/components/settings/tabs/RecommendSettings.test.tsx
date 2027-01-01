@@ -5,9 +5,9 @@ import { RecommendSettings } from "./RecommendSettings";
 import {
   EntryDiagnosisSection,
   MemoryProviderSection,
-  ProfileEffectiveCard,
-  QualityPreviewCard,
-  RescoreSwitchCard,
+  ProfileEffectiveInfo,
+  QualitySection,
+  RescoreSettingRow,
 } from "./RecommendAdvancedSections";
 import type { MemoryStatus } from "@/types/api";
 import type { QualityHistoryResponse } from "@/types/settings";
@@ -149,6 +149,14 @@ function renderWithProvider(node: React.ReactElement) {
   );
 }
 
+const CARD_TEST_IDS = [
+  "recommend-card-explore",
+  "recommend-card-profile",
+  "recommend-card-constraints",
+  "recommend-card-quality",
+  "recommend-card-memory",
+] as const;
+
 beforeEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -156,6 +164,34 @@ beforeEach(() => {
 });
 
 describe("RecommendSettings 推荐设置页", () => {
+  it("五张标准卡片按固定顺序排列，标题均为 h2，卡片内无嵌套 section、无裸 h3", async () => {
+    renderWithProvider(<RecommendSettings />);
+    await waitFor(() =>
+      expect(screen.getByText("recommend_settings.constraints_title")).toBeTruthy(),
+    );
+
+    const headings = Array.from(document.querySelectorAll("h2")).map((h) => h.textContent);
+    expect(headings).toEqual([
+      "recommend_settings.group_explore_title",
+      "recommend_settings.profile_section",
+      "recommend_settings.constraints_title",
+      "recommend_settings.group_quality_title",
+      "recommend_settings.memory_title",
+    ]);
+
+    for (const testId of CARD_TEST_IDS) {
+      const card = document.querySelector(`[data-testid="${testId}"]`);
+      expect(card, testId).toBeTruthy();
+      expect(card!.tagName).toBe("SECTION");
+      expect(card!.className).toContain("rounded-2xl");
+      expect(card!.className).toContain("border");
+      // 卡片内不得再嵌套 section（无 Card 套 Card）
+      expect(card!.querySelectorAll("section")).toHaveLength(0);
+    }
+    // 页面不再出现裸 h3
+    expect(document.querySelectorAll("h3")).toHaveLength(0);
+  });
+
   it("只读展示长期画像与短期变化，并列出已减少的约束", async () => {
     renderWithProvider(<RecommendSettings />);
     await waitFor(() =>
@@ -204,6 +240,48 @@ describe("RecommendSettings 推荐设置页", () => {
     );
     expect(screen.queryByTestId("reading-profile-learned")).toBeNull();
   });
+
+  it("画像生效场景、长期画像与重建/清空按钮同在阅读画像卡内，画像正文只出现一次", async () => {
+    renderWithProvider(<RecommendSettings />);
+    await waitFor(() =>
+      expect(screen.getByTestId("reading-profile-learned")).toBeTruthy(),
+    );
+
+    const card = document.querySelector('[data-testid="recommend-card-profile"]')!;
+    expect(card.querySelector('[data-testid="reading-profile-scenes"]')).toBeTruthy();
+    expect(card.querySelector('[data-testid="reading-profile-learned"]')).toBeTruthy();
+    expect(card.querySelectorAll('[data-testid="reading-profile-learned"]')).toHaveLength(1);
+    expect(card.querySelector('[data-testid="reading-profile-generate-provider"]')).toBeTruthy();
+    expect(card.querySelector('[data-testid="reading-profile-judge-provider"]')).toBeTruthy();
+    expect(card.querySelector('[data-testid="reading-profile-go-scenes"]')).toBeTruthy();
+    expect(card.textContent).toContain("recommend_settings.profile_rebuild");
+    expect(card.textContent).toContain("recommend_settings.profile_clear");
+  });
+
+  it("内容质量卡内含重打分开关与打分按钮", async () => {
+    renderWithProvider(<RecommendSettings />);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", {
+          name: "recommend_settings.quality_score_recent",
+        }),
+      ).toBeTruthy(),
+    );
+    const card = document.querySelector('[data-testid="recommend-card-quality"]')!;
+    expect(card.querySelector('[role="switch"]')).toBeTruthy();
+    expect(
+      card.querySelector('[aria-label="recommend_settings.quality_rescore_on_full_text"]'),
+    ).toBeTruthy();
+  });
+
+  it("外部记忆卡标题为「外部记忆（可选）」并展示已连接状态", async () => {
+    renderWithProvider(<RecommendSettings />);
+    await waitFor(() =>
+      expect(screen.getByText("recommend_settings.memory_connected")).toBeTruthy(),
+    );
+    const card = document.querySelector('[data-testid="recommend-card-memory"]')!;
+    expect(card.querySelector("h2")!.textContent).toBe("recommend_settings.memory_title");
+  });
 });
 
 describe("EntryDiagnosisSection 条目诊断", () => {
@@ -217,20 +295,14 @@ describe("EntryDiagnosisSection 条目诊断", () => {
     await waitFor(() => expect(hoisted.diagnoseRecommendEntry).toHaveBeenCalledWith("e1"));
 
     await waitFor(() => expect(screen.getByText("某篇文章")).toBeTruthy());
-    // 作者行（带插值参数）
     expect(
       screen.getByText((content) => content.includes("某作者")),
     ).toBeTruthy();
-    // 标签 chips
     expect(screen.getByText("独立游戏")).toBeTruthy();
     expect(screen.getByText("测评")).toBeTruthy();
-    // trace 拆解项
     expect(screen.getByText("兴趣分")).toBeTruthy();
-    // recommended=false → 未进入
     expect(screen.getByText("recommend_settings.diagnosis_out")).toBeTruthy();
-    // 跳过原因
     expect(screen.getByText("low_score")).toBeTruthy();
-    // 命中约束标签 + 外部记忆片段
     expect(screen.getByText("营销推广")).toBeTruthy();
     expect(screen.getByText("外部记忆片段")).toBeTruthy();
   });
@@ -284,43 +356,13 @@ describe("MemoryProviderSection 外部记忆", () => {
     await waitFor(() =>
       expect(screen.getByText("recommend_settings.memory_not_configured")).toBeTruthy(),
     );
-    // 不应出现已连接 / 错误文案
     expect(screen.queryByText("recommend_settings.memory_connected")).toBeNull();
   });
 });
 
-describe("RecommendSettings 页面区块顺序", () => {
-  it("探索程度 → 阅读画像 → 质量打分 → 外部记忆 → 全文重打分 → 它最近记住了什么 → 已减少的", async () => {
-    renderWithProvider(<RecommendSettings />);
-    const titles = [
-      "recommend_settings.exploration_title",
-      "recommend_settings.profile_section",
-      "recommend_settings.quality_preview_title",
-      "recommend_settings.memory_title",
-      "recommend_settings.quality_rescore_on_full_text",
-      "recommend_settings.profile_title",
-      "recommend_settings.constraints_title",
-    ];
-    await waitFor(() =>
-      expect(screen.getByText("recommend_settings.constraints_title")).toBeTruthy(),
-    );
-    const headings = Array.from(document.querySelectorAll("h2"));
-    const nodes = titles.map((k) =>
-      headings.find((h) => h.textContent === k),
-    );
-    for (const node of nodes) expect(node).toBeTruthy();
-    for (let i = 0; i < nodes.length - 1; i += 1) {
-      expect(
-        nodes[i]!.compareDocumentPosition(nodes[i + 1]!) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-    }
-  });
-});
-
-describe("ProfileEffectiveCard 阅读画像生效场景", () => {
+describe("ProfileEffectiveInfo 阅读画像生效场景", () => {
   it("未配置时展示两条未配置提示，点「去设置场景」跳 AI 设置页", async () => {
-    renderWithProvider(<ProfileEffectiveCard />);
+    renderWithProvider(<ProfileEffectiveInfo />);
     await waitFor(() =>
       expect(
         screen.getByTestId("reading-profile-generate-provider"),
@@ -339,7 +381,7 @@ describe("ProfileEffectiveCard 阅读画像生效场景", () => {
 
   it("拉取失败时展示错误提示，不崩溃", async () => {
     hoisted.getAISettings.mockRejectedValueOnce(new Error("boom"));
-    renderWithProvider(<ProfileEffectiveCard />);
+    renderWithProvider(<ProfileEffectiveInfo />);
     await waitFor(() =>
       expect(
         screen.getByText("recommend_settings.profile_effective_load_failed"),
@@ -348,9 +390,29 @@ describe("ProfileEffectiveCard 阅读画像生效场景", () => {
   });
 });
 
-describe("QualityPreviewCard 质量打分预览", () => {
+describe("QualitySection 内容质量", () => {
+  function makeRows(length: number) {
+    return Array.from({ length }, (_, i) => ({
+      entryId: String(i + 1),
+      feed: "测试订阅",
+      scoredAt: "2027-01-01T00:00:00Z",
+      entry: {
+        title: `测试条目 ${i + 1}`,
+        quality: 80,
+        category: "article",
+        isAd: false,
+        adProb: 0,
+        isClickbait: false,
+        clickbaitProb: 0,
+        confidence: 0.9,
+        model: "test-model",
+        providerName: "test",
+      },
+    }));
+  }
+
   it("挂载拉取历史记录，空态展示；点打分按钮调用 scoreRecentQuality", async () => {
-    renderWithProvider(<QualityPreviewCard />);
+    renderWithProvider(<QualitySection />);
     await waitFor(() => expect(hoisted.getQualityHistory).toHaveBeenCalled());
     await waitFor(() =>
       expect(screen.getByText("recommend_settings.quality_empty")).toBeTruthy(),
@@ -368,7 +430,7 @@ describe("QualityPreviewCard 质量打分预览", () => {
 
   it("打分失败时展示错误提示", async () => {
     hoisted.scoreRecentQuality.mockRejectedValueOnce(new Error("boom"));
-    renderWithProvider(<QualityPreviewCard />);
+    renderWithProvider(<QualitySection />);
     await waitFor(() =>
       expect(screen.getByText("recommend_settings.quality_empty")).toBeTruthy(),
     );
@@ -384,44 +446,62 @@ describe("QualityPreviewCard 质量打分预览", () => {
     );
   });
 
-  it("有历史记录时渲染表格与分页摘要；点「显示更多」按 +20 请求", async () => {
-    const rows = Array.from({ length: 22 }, (_, i) => ({
-      entryId: String(i + 1),
-      feed: "测试订阅",
-      scoredAt: "2027-01-01T00:00:00Z",
-      entry: {
-        title: `测试条目 ${i + 1}`,
-        quality: 80,
-        category: "article",
-        isAd: false,
-        adProb: 0,
-        isClickbait: false,
-        clickbaitProb: 0,
-        confidence: 0.9,
-        model: "test-model",
-        providerName: "test",
-      },
-    }));
+  it("历史默认折叠：表格/分页初始不挂载，展开后显示首页行与分页摘要，显示更多按 +20 请求", async () => {
+    const rows = makeRows(22);
     hoisted.getQualityHistory.mockResolvedValueOnce({ scored: rows });
     hoisted.getQualityHistory.mockResolvedValueOnce({ scored: rows });
-    renderWithProvider(<QualityPreviewCard />);
+    renderWithProvider(<QualitySection />);
+
     await waitFor(() =>
-      expect(screen.getByText("测试条目 1")).toBeTruthy(),
+      expect(screen.getByTestId("quality-history-toggle")).toBeTruthy(),
     );
+    const toggle = screen.getByTestId("quality-history-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-controls")).toBe("quality-history-body");
+    expect(document.querySelector("#quality-history-body")).toBeNull();
+    expect(screen.queryByText("测试条目 1")).toBeNull();
+    expect(screen.queryByText("测试条目 11")).toBeNull();
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(screen.getByText("测试条目 1")).toBeTruthy());
+    expect(document.querySelector("#quality-history-body")).toBeTruthy();
     expect(screen.queryByText("测试条目 11")).toBeNull();
     expect(
       screen.getByText((content) => content.includes("quality_history_summary")),
     ).toBeTruthy();
+
     fireEvent.click(screen.getByText("recommend_settings.quality_history_more"));
     await waitFor(() =>
       expect(hoisted.getQualityHistory).toHaveBeenCalledWith(40),
     );
   });
+
+  it("打分成功后历史自动展开并回第一页", async () => {
+    const rows = makeRows(22);
+    hoisted.getQualityHistory.mockResolvedValueOnce({ scored: rows });
+    hoisted.getQualityHistory.mockResolvedValueOnce({ scored: rows });
+    renderWithProvider(<QualitySection />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("quality-history-toggle")).toBeTruthy(),
+    );
+    expect(document.querySelector("#quality-history-body")).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "recommend_settings.quality_score_recent",
+      }),
+    );
+    await waitFor(() =>
+      expect(document.querySelector("#quality-history-body")).toBeTruthy(),
+    );
+    expect(screen.getByText("测试条目 1")).toBeTruthy();
+  });
 });
 
-describe("RescoreSwitchCard 全文后重打分", () => {
+describe("RescoreSettingRow 全文后重打分", () => {
   async function renderEnabledSwitch() {
-    renderWithProvider(<RescoreSwitchCard />);
+    renderWithProvider(<RescoreSettingRow />);
     await waitFor(() => expect(screen.getByRole("switch")).toBeTruthy());
     const toggle = screen.getByRole("switch") as HTMLButtonElement;
     await waitFor(() => expect(toggle.disabled).toBe(false));

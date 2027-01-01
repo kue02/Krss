@@ -5,7 +5,7 @@ import {
   Button,
   Spinner,
 } from "@heroui/react";
-import { Blend, Sparkles, CircleX } from "lucide-react";
+import { Compass, Sparkles, CircleX } from "lucide-react";
 import {
   clearReadingProfileLearned,
   getRecommendPreferences,
@@ -26,9 +26,8 @@ import { SectionCard, SettingRow } from "@/components/settings/settings-primitiv
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   MemoryProviderSection,
-  ProfileEffectiveCard,
-  QualityPreviewCard,
-  RescoreSwitchCard,
+  ProfileEffectiveInfo,
+  QualitySection,
 } from "@/components/settings/tabs/RecommendAdvancedSections";
 import { showToast } from "@/stores/toast-store";
 import { formatDateTime } from "@/lib/table-utils";
@@ -62,11 +61,7 @@ function invalidateRecommendedQueries() {
 }
 
 /**
- * 推荐设置页（极简化后唯一配置面）：
- *   1. 探索程度预设（少 / 标准 / 多）；
- *   2. 它最近记住了什么（只读长期画像 + 短期变化，含清空 / 重建）；
- *   3. 已减少的（少看约束列表，可撤销）。
- *
+ * 推荐设置页：五张标准设置卡，依次为排序与探索、阅读画像、已减少的、内容质量、外部记忆。
  * 旧的规则与实验、简报、影子规则、规则建议、手动档位、标签管理、自定义画像提示词均已移除。
  */
 export function RecommendSettings() {
@@ -185,10 +180,11 @@ export function RecommendSettings() {
 
   return (
     <div className="space-y-4 px-6 pb-4 pt-5 max-sm:px-4 max-sm:pt-3">
-      {/* 探索程度预设 */}
+      {/* 排序与探索 */}
       <SectionCard
-        icon={<Blend className="size-4" aria-hidden="true" />}
-        title={t("recommend_settings.exploration_title")}
+        dataTestId="recommend-card-explore"
+        icon={<Compass className="size-4" aria-hidden="true" />}
+        title={t("recommend_settings.group_explore_title")}
         description={t("recommend_settings.exploration_desc")}
       >
         <SettingRow label={t("recommend_settings.exploration_label")}>
@@ -205,22 +201,11 @@ export function RecommendSettings() {
         </SettingRow>
       </SectionCard>
 
-      {/* 阅读画像：画像生成 / 阅读判定生效场景（只读，跳转 AI 页配置） */}
-      <ProfileEffectiveCard />
-
-      {/* 质量打分预览：给最近 5 条打分 + 历史记录 */}
-      <QualityPreviewCard />
-
-      {/* 外部记忆：选择 / 清除 memory Provider，展示状态与上次召回 */}
-      <MemoryProviderSection />
-
-      {/* 获取全文后重新打分 */}
-      <RescoreSwitchCard />
-
-      {/* 它最近记住了什么（只读画像 + 短期变化） */}
+      {/* 阅读画像：生效场景 + 长期画像 + 短期变化 */}
       <SectionCard
+        dataTestId="recommend-card-profile"
         icon={<Sparkles className="size-4" aria-hidden="true" />}
-        title={t("recommend_settings.profile_title")}
+        title={t("recommend_settings.profile_section")}
         description={t("recommend_settings.profile_desc")}
         action={
           <div className="flex flex-wrap items-center gap-2">
@@ -244,67 +229,72 @@ export function RecommendSettings() {
           </div>
         }
       >
-        {profileLoading ? (
-          <div className="flex items-center gap-2 py-3 text-xs text-muted-foreground">
-            <Spinner size="sm" />
-            {t("recommend_settings.profile_loading")}
-          </div>
-        ) : (
-          <div className="space-y-2.5 py-1">
-            {profile?.learned ? (
-              <div>
-                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                  <span className="text-xs font-medium text-foreground">
-                    {t("recommend_settings.profile_learned_label")}
-                  </span>
-                  {profile.learnedAt && (
-                    <span className="text-[11px] text-muted-foreground">
-                      {t("recommend_settings.profile_updated_at", {
-                        time: formatDateTime(profile.learnedAt),
-                      })}
+        <div className="space-y-3 px-1 py-2.5">
+          <ProfileEffectiveInfo />
+
+          {profileLoading ? (
+            <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
+              <Spinner size="sm" />
+              {t("recommend_settings.profile_loading")}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {profile?.learned ? (
+                <div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                    <span className="text-xs font-medium text-foreground">
+                      {t("recommend_settings.profile_learned_label")}
                     </span>
-                  )}
+                    {profile.learnedAt && (
+                      <span className="text-[11px] text-muted-foreground">
+                        {t("recommend_settings.profile_updated_at", {
+                          time: formatDateTime(profile.learnedAt),
+                        })}
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    data-testid="reading-profile-learned"
+                    className="mt-1.5 max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-field bg-secondary/30 px-3 py-2.5 text-sm leading-relaxed text-foreground/90"
+                  >
+                    {profile.learned}
+                  </div>
                 </div>
-                <div
-                  data-testid="reading-profile-learned"
-                  className="mt-1.5 whitespace-pre-wrap break-words rounded-field border border-border/60 bg-secondary/30 px-3 py-2.5 text-sm leading-relaxed text-foreground/90"
-                >
-                  {profile.learned}
-                </div>
-              </div>
-            ) : (
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {t("recommend_settings.profile_learned_empty")}
-              </p>
-            )}
-            {profile?.shortTerm ? (
-              <div className="rounded-field border border-border/60 bg-secondary/20 px-3 py-2">
-                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                  <span className="text-xs font-medium text-foreground">
-                    {t("recommend_settings.profile_short_term_label")}
-                  </span>
-                  {profile.shortTermAt && (
-                    <span className="text-[11px] text-muted-foreground">
-                      {formatDateTime(profile.shortTermAt)}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground/85">
-                  {profile.shortTerm}
+              ) : (
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {t("recommend_settings.profile_learned_empty")}
                 </p>
-              </div>
-            ) : null}
-            {profileError ? (
-              <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                {profileError}
-              </p>
-            ) : null}
-          </div>
-        )}
+              )}
+              {profile?.shortTerm ? (
+                <div className="rounded-field bg-secondary/20 px-3 py-2">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                    <span className="text-xs font-medium text-foreground">
+                      {t("recommend_settings.profile_short_term_label")}
+                    </span>
+                    {profile.shortTermAt && (
+                      <span className="text-[11px] text-muted-foreground">
+                        {formatDateTime(profile.shortTermAt)}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground/85">
+                    {profile.shortTerm}
+                  </p>
+                </div>
+              ) : null}
+              {profileError ? (
+                <p className="rounded-field bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                  {profileError}
+                </p>
+              ) : null}
+            </div>
+          )}
+        </div>
       </SectionCard>
 
       {/* 已减少的（少看约束，可撤销） */}
       <SectionCard
+        dataTestId="recommend-card-constraints"
         icon={<CircleX className="size-4" aria-hidden="true" />}
         title={t("recommend_settings.constraints_title")}
         description={t("recommend_settings.constraints_desc")}
@@ -355,6 +345,12 @@ export function RecommendSettings() {
           </ul>
         )}
       </SectionCard>
+
+      {/* 内容质量：全文重打分 + 历史质量记录 */}
+      <QualitySection />
+
+      {/* 外部记忆（可选） */}
+      <MemoryProviderSection />
 
       {/* 清空画像二次确认 */}
       <AlertDialog>

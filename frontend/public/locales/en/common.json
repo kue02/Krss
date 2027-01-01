@@ -3262,12 +3262,10 @@
     "error_not_found": "Article not found"
   },
   "recommend_settings": {
-    "exploration_title": "Exploration",
     "exploration_desc": "Overall diversity of the recommendations: fewer keeps close to your known interests, more tries new topics.",
     "exploration_label": "Exploration level",
     "exploration_standard": "Standard",
-    "profile_title": "What it remembers",
-    "profile_desc": "Long-term profile and recent short-term changes inferred from your reading history. Read-only; rebuild or clear manually.",
+    "profile_desc": "Long-term profile and recent short-term shifts learned from your reading history; the active provider scenes are shown at the top. Read-only; rebuild or clear manually.",
     "profile_loading": "Loading profile…",
     "profile_rebuild": "Rebuild profile",
     "profile_clear": "Clear profile",
@@ -3308,7 +3306,7 @@
     "diagnosis_memory_hit": "Memory hit",
     "diagnosis_skip_reasons": "Skip reasons",
     "diagnosis_breakdown": "Score breakdown",
-    "memory_title": "External memory",
+    "memory_title": "External memory (optional)",
     "memory_desc": "Pick the memory provider used for recommendation recall. Status shows whether it is configured, connected, last used, and cached.",
     "memory_provider": "Memory provider",
     "memory_none": "Not configured",
@@ -3336,7 +3334,6 @@
     "profile_effective_hint": "Set by the two recommended scenes in Per-scene models under AI settings",
     "profile_effective_go_scenes": "Set scenes",
     "quality_preview_title": "Quality scoring preview",
-    "quality_preview_desc": "Quality 0-100, higher is more worth reading; category / ad / clickbait are judged by the model",
     "quality_score_recent": "Score latest 5",
     "quality_history_loading": "Loading previously scored entries…",
     "quality_empty": "No scores yet — click “Score latest 5” at the top right. Subscriptions with automatic quality scoring will also show up here once refreshed.",
@@ -3359,7 +3356,12 @@
     "quality_rescore_on_full_text_hint": "Recompute the quality score from the full text after it is fetched.",
     "profile_effective_load_failed": "Failed to load profile scene configuration",
     "rescore_load_failed": "Failed to load scoring settings",
-    "rescore_save_failed": "Failed to save the scoring switch"
+    "rescore_save_failed": "Failed to save the scoring switch",
+    "group_explore_title": "Ranking & exploration",
+    "group_quality_title": "Content quality",
+    "group_quality_desc": "Re-score recent entries and review past quality records; choose whether to re-score after fetching the full text.",
+    "quality_history_title": "Recent scores",
+    "quality_history_count": "{{count}} entries"
   },
   "feedback": {
     "negative_banner": "Reduced this entry",
