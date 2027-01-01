@@ -3,6 +3,8 @@ import { showToast } from "@/stores/toast-store";
 import { invalidateEntryCardDecorations } from "./entry-card-decorations";
 import { exportPluginFiles, invokePluginAction } from "./api";
 import { openAreaView } from "./areaHostStore";
+import { parsePluginNavigateTarget } from "./plugin-navigate";
+import { requestPluginNavigate } from "./plugin-navigate-host";
 import type { PageModalSpec } from "./areas";
 import { parseFormModalSpec, parseLinkResultSpec } from "./declarative";
 import { parseActionResult } from "./action-result";
@@ -89,6 +91,9 @@ export function useInvokePluginAction(contribution: PluginContribution) {
     mutationFn: ({ selection, config, params, query, payload }) =>
       invokePluginAction(plugin, action, { surface, selection, config, params, query, payload }),
     onSuccess: (result, { selection }) => {
+      // 声明式动作回执里的宿主跳转：与视觉分派独立，先交给注册的宿主处理器（补 owner / 校验归属）。
+      const navigate = parsePluginNavigateTarget(result.navigate);
+      if (navigate) requestPluginNavigate(navigate, plugin);
       const hostErrors = hostOpsErrors(result);
       const message = result.message ?? "";
       // hostOps 失败时后端回执里带逐条 errors；优先播报失败原因，避免同时弹插件成功文案。

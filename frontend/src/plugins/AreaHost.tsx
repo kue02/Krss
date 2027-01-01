@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, EmptyState, Input, SearchField, Skeleton, Spinner } from "@heroui/react";
 import { ArrowRight } from "lucide-react";
 import { ContextMenuItem } from "@/components/ui/context-menu";
+import { MobileActionSheetItem } from "@/components/mobile/MobileActionSheet";
 import { showToast } from "@/stores/toast-store";
 import { cn } from "@/lib/utils";
 import { invokePluginAction } from "./api";
@@ -65,7 +66,8 @@ import {
   useAreaHostStore,
   type AreaView,
 } from "./areaHostStore";
-import { createPluginNavigate } from "./plugin-navigate";
+import { createPluginNavigate, parsePluginNavigateTarget } from "./plugin-navigate";
+import { requestPluginNavigate } from "./plugin-navigate-host";
 import {
   REFRESH_QUERY_KEYS,
   writeOrDownload,
@@ -74,6 +76,7 @@ import { useAreaContributions, usePluginText } from "./useAreas";
 import type {
   PluginField,
   PluginInvokeResult,
+  PluginNavigateTarget,
   PluginSelection,
 } from "./types";
 
@@ -102,7 +105,9 @@ export type AreaEntryVariant =
   /** 设置页里的一行：标题 + 说明 + 右侧按钮 */
   | "settings"
   /** 详情页脚的一块：标题 + 说明 + 按钮 */
-  | "block";
+  | "block"
+  /** 移动端长按操作面板里的一行（52px 触控行） */
+  | "sheet";
 
 export interface AreaEntryProps {
   contribution: AreaContribution;
@@ -123,12 +128,18 @@ interface AreaInvokeInput {
 }
 
 interface AreaRunner {
-  invoke: (input: AreaInvokeInput) => Promise<{ result: PluginInvokeResult; outcome: AreaOutcome }>;
+  invoke: (input: AreaInvokeInput) => Promise<{
+    result: PluginInvokeResult;
+    outcome: AreaOutcome;
+    /** 回执里带的宿主跳转目标（已过类型边界）；没有则 null */
+    navigate: PluginNavigateTarget | null;
+  }>;
   /**
    * 分派一次结果。`hostEffects` 分支返回执行宿主效果的 Promise：行内动作要等它跑完才收 pending
    * （否则写库还没完成按钮就恢复可点，连点会重复打外网）；其余分支同步返回 `undefined`。
+   * `navigate` 与结果怎么画无关：先请求宿主跳转，再按 outcome 画提示 / 模态框。
    */
-  present: (outcome: AreaOutcome) => void | Promise<void>;
+  present: (outcome: AreaOutcome, navigate?: PluginNavigateTarget | null) => void | Promise<void>;
   /** 执行一批宿主效果（结果 kind = `hostEffects`）：注册表 → 授权门 → 执行器 → toast → 写后偏好 */
   runEffects: (effects: readonly HostEffect[]) => Promise<void>;
 }
@@ -207,7 +218,14 @@ function useAreaPresenter(plugin: string) {
   );
 
   const present = useCallback(
-    (outcome: AreaOutcome, origin?: OutcomeOrigin) => {
+    (
+      outcome: AreaOutcome,
+      origin?: OutcomeOrigin,
+      navigate?: PluginNavigateTarget | null,
+    ) => {
+      // 导航与视觉分派互相独立：先把跳转请求交给宿主（注册方补 owner 前缀 / 校验归属），
+      // 再按 outcome 画提示 / 模态框；没注册宿主依赖时静默忽略。
+      if (navigate) requestPluginNavigate(navigate, plugin);
       switch (outcome.type) {
         case "none":
           return;
@@ -304,22 +322,30 @@ function useAreaRunner(contribution: AreaContribution, selection: PluginSelectio
         payload: input.payload,
         lang,
       });
-      // 副作用（与结果怎么画无关）：文件落盘 / 失效缓存
+      // 副作用（与结果怎么画无关）：文件落盘 / 失效缓存 / 宿主跳转
       if (result.files && result.files.length > 0) void writeOrDownload(result.files);
       applyRefresh(result.refresh ?? contribution.refresh ?? []);
-      return { result, outcome: classifyAreaResult(result) };
+      return {
+        result,
+        outcome: classifyAreaResult(result),
+        navigate: parsePluginNavigateTarget(result.navigate),
+      };
     },
     [applyRefresh, contribution.area, contribution.plugin, contribution.refresh, lang, selection],
   );
 
   const present = useCallback(
-    (outcome: AreaOutcome) =>
-      presentOutcome(outcome, {
-        surface: contribution.area,
-        selection,
-        action: contribution.action,
-        permissions: contribution.permissions,
-      }),
+    (outcome: AreaOutcome, navigate?: PluginNavigateTarget | null) =>
+      presentOutcome(
+        outcome,
+        {
+          surface: contribution.area,
+          selection,
+          action: contribution.action,
+          permissions: contribution.permissions,
+        },
+        navigate,
+      ),
     [contribution.action, contribution.area, contribution.permissions, presentOutcome, selection],
   );
 
@@ -368,8 +394,8 @@ export function AreaEntry({ contribution, selection, variant, className }: AreaE
       if (!action) return;
       setBusy(true);
       try {
-        const { outcome } = await invoke({ action, config });
-        void present(outcome);
+        const { outcome, navigate } = await invoke({ action, config });
+        void present(outcome, navigate);
       } catch (error) {
         reportInvokeError(error, t);
       } finally {
@@ -453,6 +479,17 @@ export function AreaEntry({ contribution, selection, variant, className }: AreaE
         {icon}
         {title}
       </ContextMenuItem>
+    );
+  }
+
+  if (variant === "sheet") {
+    return (
+      <MobileActionSheetItem
+        icon={icon}
+        label={title}
+        disabled={busy}
+        onClick={open}
+      />
     );
   }
 
@@ -858,11 +895,12 @@ function AreaQueryPanelBody({
       }
       setRowError(null);
       try {
-        const { outcome } = await invoke({
+        const { outcome, navigate } = await invoke({
           action: source.action,
           params: buildParams(options?.cursor),
           query,
         });
+        if (navigate) requestPluginNavigate(navigate, contribution.plugin);
         if (outcome.type === "data") {
           const payload = outcome.payload;
           const nextItems = append ? [...itemsRef.current, ...payload.items] : payload.items;
@@ -888,7 +926,7 @@ function AreaQueryPanelBody({
           return;
         }
         // 插件没按数据源该有的样子回答：照常分派（toast / 模态框 / 错误态），列表保持原样
-        void present(outcome);
+        void present(outcome, navigate);
         setStatus(itemsRef.current.length > 0 ? "ready" : "empty");
       } catch (caught) {
         if (append) {
@@ -1004,12 +1042,13 @@ function AreaQueryPanelBody({
       setPendingRow(`${item.key}\u0000${action.id}`);
       setRowError(null);
       try {
-        const { outcome } = await invoke({
+        const { outcome, navigate } = await invoke({
           action: action.id,
           params: source.params,
           query: input,
           payload: item.props ? { key: item.key, props: item.props } : { key: item.key },
         });
+        if (navigate) requestPluginNavigate(navigate, contribution.plugin);
         if (outcome.type === "data") {
           // 动作带回了新数据：刷新当前列表
           await runQuery(queriedRef.current);
@@ -1017,14 +1056,14 @@ function AreaQueryPanelBody({
         }
         if (outcome.type === "none") return;
         // 宿主效果要等执行完：写库没完成前这一行保持 pending，避免连点重复下载
-        await present(outcome);
+        await present(outcome, navigate);
       } catch (caught) {
         setRowError(describeInvokeError(caught, t));
       } finally {
         setPendingRow(null);
       }
     },
-    [input, invoke, present, runQuery, source.params, t],
+    [contribution.plugin, input, invoke, present, runQuery, source.params, t],
   );
 
   const onRowAction = useCallback(
@@ -1049,20 +1088,21 @@ function AreaQueryPanelBody({
       if (!detail) return;
       setRowError(null);
       try {
-        const { outcome } = await invoke({
+        const { outcome, navigate } = await invoke({
           action: detail.action,
           // 详情动作同样带上当前筛选与排序（与列表查询同形的 filters / sort，不带游标）；行数据字段留在 payload，不冲突。
           params: buildParams(),
           query: input,
           payload: item.props ? { key: item.key, props: item.props } : { key: item.key },
         });
+        if (navigate) requestPluginNavigate(navigate, contribution.plugin);
         if (outcome.type === "none") return;
-        await present(outcome);
+        await present(outcome, navigate);
       } catch (caught) {
         setRowError(describeInvokeError(caught, t));
       }
     },
-    [buildParams, input, invoke, present, source.detail, t],
+    [buildParams, contribution.plugin, input, invoke, present, source.detail, t],
   );
 
   const rows = useMemo(
@@ -1790,9 +1830,9 @@ function AreaFormView({ view }: { view: FormView }) {
     }
     setBusy(true);
     try {
-      const { outcome } = await invoke({ action, config: values });
+      const { outcome, navigate } = await invoke({ action, config: values });
       close();
-      void present(outcome);
+      void present(outcome, navigate);
     } catch (error) {
       close();
       reportInvokeError(error, t);
@@ -1879,14 +1919,19 @@ function AreaFormModalView({ view }: { view: FormModalView }) {
       if (result.files && result.files.length > 0) void writeOrDownload(result.files);
       presenter.applyRefresh(result.refresh ?? []);
       const outcome = classifyAreaResult(result);
+      const navigate = parsePluginNavigateTarget(result.navigate);
       setBusy(false);
       close();
-      void presenter.present(outcome, {
-        surface,
-        selection,
-        action: submitSpec.action,
-        permissions: view.permissions,
-      });
+      void presenter.present(
+        outcome,
+        {
+          surface,
+          selection,
+          action: submitSpec.action,
+          permissions: view.permissions,
+        },
+        navigate,
+      );
     } catch (error) {
       setBusy(false);
       setSubmitError(

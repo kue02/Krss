@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createPluginNavigate } from "./plugin-navigate";
+import { createPluginNavigate, parsePluginNavigateTarget } from "./plugin-navigate";
 import { useSettingsModalStore } from "@/stores/settings-modal-store";
 
 /**
@@ -57,5 +57,26 @@ describe("createPluginNavigate", () => {
 
     navigate({ settings: true });
     expect(useSettingsModalStore.getState().open).toBe(true);
+  });
+});
+
+describe("parsePluginNavigateTarget", () => {
+  it("只认 viewId / entryId / settings，去空白、丢空串", () => {
+    expect(parsePluginNavigateTarget({ viewId: "  stats ", entryId: "", settings: true })).toEqual({
+      viewId: "stats",
+      settings: true,
+    });
+    expect(parsePluginNavigateTarget({ entryId: "1024" })).toEqual({ entryId: "1024" });
+  });
+
+  it("非对象 / 三类全空 / 坏类型 ⇒ null，不进导航工厂", () => {
+    expect(parsePluginNavigateTarget(null)).toBeNull();
+    expect(parsePluginNavigateTarget("stats")).toBeNull();
+    expect(parsePluginNavigateTarget({})).toBeNull();
+    expect(parsePluginNavigateTarget({ viewId: "   ", entryId: 42, settings: 1 })).toBeNull();
+    // 未知键（url / href 等）不被带入目标
+    const target = parsePluginNavigateTarget({ entryId: "7", url: "https://evil.example" });
+    expect(target).toEqual({ entryId: "7" });
+    expect(target).not.toHaveProperty("url");
   });
 });

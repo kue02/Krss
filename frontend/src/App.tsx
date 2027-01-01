@@ -74,7 +74,9 @@ import { AreaHostDialog } from "@/plugins/AreaHost";
 import { EntryViewOptionsPanel } from "@/components/entry-list/EntryViewOptions";
 import { PluginViewOutlet } from "@/plugins/PluginViewPane";
 import { createPluginNavigate } from "@/plugins/plugin-navigate";
+import { registerPluginHostNavigate } from "@/plugins/plugin-navigate-host";
 import { usePluginViewRoute } from "@/plugins/usePluginViewRoute";
+import { pluginViewKey } from "@/plugins/usePluginViews";
 import { SettingsModal, ProfileModal } from "@/components/settings";
 import { EditFeedDialog } from "@/components/settings/tabs/EditFeedDialog";
 import { useEditingFeedStore } from "@/stores/editing-feed-store";
@@ -272,6 +274,28 @@ function AuthenticatedApp() {
    * 放在这里而不是靠后的布局分支里 —— 它是钩子，必须在所有 early return 之前。
    */
   const pluginViewRoute = usePluginViewRoute();
+
+  // 声明式动作回执（`result.navigate`）的宿主跳转：注册一次。openView 按贡献归属插件补
+  // owner 前缀，并在已注册视图清单里校验归属；越权 / 未知视图不进宿主路由。
+  const { openView: openPluginView, views: pluginViews, resolution: pluginResolution } = pluginViewRoute;
+  useEffect(() => {
+    registerPluginHostNavigate((target, ownerPluginId) => {
+      const navigate = createPluginNavigate({
+        selectEntry,
+        openView: (viewId) => {
+          const owner =
+            ownerPluginId ??
+            (pluginResolution.status === "resolved" ? pluginResolution.view.plugin : "");
+          if (!owner) return;
+          const key = `${owner}:${viewId}`;
+          const owned = pluginViews.some((view) => pluginViewKey(view) === key);
+          if (owned) openPluginView(key);
+        },
+      });
+      navigate(target);
+    });
+    return () => registerPluginHostNavigate(null);
+  }, [openPluginView, pluginResolution, pluginViews, selectEntry]);
 
   /**
    * 页面内选条目模式：从预览页「选择条目…」进入后，收起设置弹窗 / 侧栏 Sheet / 移动端详情，
