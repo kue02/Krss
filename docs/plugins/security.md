@@ -110,7 +110,7 @@
   - `GET/PUT/DELETE /api/plugins/<自己>/data/...`（插件专属 KV）
   - `POST /api/plugins/<自己>/net`（宿主代抓出网）
   - `/api/plugins/<自己>/host/{feeds,folders,filters,entries,credentials,themes}...`（宿主数据 / 凭证 / 写 API / 主题库；首段为这六类及其子路径，且按插件启用状态 + 用户已授予的对应权限逐项门禁：只读 `feeds:read` / `filters:read` / `entries:read` / `entries:full` / `theme:read`，写 `entries:write` / `feeds:write` / `folders:write` / `filters:write`，凭证 `credentials`，主题删除 `theme.write`（内置主题不可删）；不返回凭证 / 代理配置）
-- 其余路由（`/settings`、`/net/audit`、`/net/hosts`、`/entries`、市场 / 授权 / 前端登录态凭证接口 `/api/plugins/:id/credentials` 等）一律要登录态 JWT，插件 token 不认。
+- 其余路由（`/settings`、`/net/audit`、`/interop/audit`、`/net/hosts`、`/entries`、市场 / 授权 / 前端登录态凭证接口 `/api/plugins/:id/credentials` 等）一律要登录态 JWT，插件 token 不认。
 - 宿主写 API（条目状态、订阅 / 文件夹 / 规则增删改移）与插件 token 凭证读写走同一套启用 + 权限门禁：未声明或未授予对应权限返回 403，目标实体不存在返回 404；插件进程不会改动未授权的宿主数据。
 - 用户显式放行主机的读写接口 `GET/POST/DELETE /api/plugins/:id/net/hosts` 挂在 JWT 登录态组里，只能由本机用户在插件页操作；插件进程自己不能调。
 - socket 上每个请求都校验 `X-Krss-Plugin-Token`；token 每次 spawn 重新生成，停用 / 崩溃后旧 token 失效。
@@ -148,7 +148,8 @@
 - **链路上限**：最多 5 跳、成环（含自调用）即拒（409）；单跳 15s 超时；目标不可达 502；错误链原样回传。
 - **互调审计（已落地）**：每跳互调记录一条审计，字段 `time` / `caller` / `target` / `key` / `depth` / `outcome`（`ok` / `rejected` / `error`）/ `reason?` / `payloadBytes?` / `elapsedMs`。审计先入内存环缓冲（最近 200 条，重启清空），再打结构化 slog 到 stdout；**不进 DB 表**。
 - **脱敏口径**：审计不落 payload 内容、headers、token、设置值；错误摘要只取按哨兵归类的稳定原因码（`caller_not_found` / `caller_disabled` / `caller_forbidden` / `depth_exceeded` / `cycle` / `target_not_found` / `target_disabled` / `capability_unknown` / `capability_undeclared` / `target_not_granted` / `unreachable` / `timeout` / `canceled` / `target_error`），不读取插件回传的原始错误消息文本，避免夹带请求 / 载荷里的敏感串。
-- **残留边界**：审计目前无对外 HTTP 查询端点（宿主仅 net 审计 `/net/audit` 挂了 GET 路由）；环缓冲重启即失；互调发生在已授权插件之间，宿主不区分调用方与目标的信任层级。
+- **查询端点**：`GET /api/plugins/:id/interop/audit`（登录态 JWT，鉴权同 `/net/audit`）；可选 `caller`（缺省取路径 `:id`，即本插件作为调用方）、`target`、`limit`（默认 50，受环缓冲 200 条封顶）；响应 `200 {"entries": [...]}`，空集为 `[]`，未知插件返回空数组，service 不支持审计查询时 503。只回结构化元数据，仍不落 payload / headers / token / 设置值。
+- **残留边界**：环缓冲重启即失；互调发生在已授权插件之间，宿主不区分调用方与目标的信任层级。
 
 ### 2.6 包签名与本地上传确认
 
@@ -197,11 +198,12 @@ cli-json 插件不起常驻进程，宿主每次调用短生命周期拉起外�
 
 - **无 shell 拼接**：命令与参数经 `exec.CommandContext` 逐元素传入 argv，参数数组里的空格 / 引号 / `;` / `|` 一律作为普通字符，不被二次解释；不做 shell 解析。
 - **命令位置与解释器**：`command` 限定在插件安装目录内（相对路径）；拒绝绝对路径、`..` 穿越、`~` 开头、反斜杠分隔符与目录外路径；先 `lstat` 拒绝符号链接，再 `EvalSymlinks` 解析真实路径，真实路径必须仍落在插件目录内，且必须是普通文件；工作目录 = 插件目录。`interpreter` 白名单仅限 `python3` / `node` / `nodejs`（刻意不收录 bash / sh / zsh 等 shell）；缺省解释器时 `command` 为可执行文件本体（保留可执行位校验），声明解释器后 `command` 为脚本文件（普通文件、非 symlink，不强求可执行位）。
-- **解释器解析的信任边界**：解释器名经 `exec.LookPath` 沿宿主 `PATH` 解析成绝对路径；白名单只约束解释器名，实际取到哪个解释器二进制受部署环境 `PATH` 影响（`PATH` 也在子进程环境白名单内），**不等于完全隔离**。脚本 / 命令本体仍限插件目录、普通文件、非 symlink、无 shell、argv 逐元素传入。
+- **解释器解析的信任边界**：解释器名经 `exec.LookPath` 沿宿主 `PATH` 解析成绝对路径；白名单只约束解释器名，实际取到哪个解释器二进制受部署环境 `PATH` 影响（`PATH` 也在子进程环境白名单内），**不等于完全隔离**。解析后的解释器路径不回传插件；脚本 / 命令本体仍限插件目录、普通文件、非 symlink、无 shell、argv 逐元素传入。
 - **环境变量**：最小白名单（`PATH` / `LANG` / `LC_ALL` / `TZ` / `SSL_CERT_*` / 代理系列），`HOME` / `TMPDIR` / `TMP` / `TEMP` / `XDG_*` 指到插件目录内专属子目录；不透传宿主 token、凭证与敏感 env；持久数据目录经 `KRSS_PLUGIN_DATA_DIR` 注入。
 - **资源与回收**：stdout 上限 `maxOutputBytes`（缺省 256KiB，1KiB–10MiB）；stderr 保留前 4KiB 进错误信息；超时（缺省 8s，100–30000ms）按整棵进程组回收，避免派生孙进程残留。
 - **错误文本脱敏（兜底，非完整扫描）**：stderr / stdout 错误文本只保留首个非空行、去除控制字符，对 `Authorization: Bearer/Basic`、`api_key`、`access_token`、`secret`、`token`、`password` 等常见形态把取值替换为 `<redacted>`，截断 512 rune；诊断 `LastError` 与回传错误同源脱敏。**这是尽力减少外泄面的兜底，不是完整凭证扫描**：命令把敏感信息拼进普通错误短语（如「登录用户 alice 的口令已失效」）不在覆盖范围内；命令不得在 stderr / stdout 回显凭证。
 - **错误码边界**：stdout 报文的 `errorCode` 经 `plugin.ValidErrorCode` 校验后包装成结构化错误 `cliJSONError{Code, Message}`（宿主侧可 `errors.As` 识别；非法 / 空 code 不落 Code，退化为纯文本）。四码同时挂到 `CapabilityResult.ErrorCode` 随派发结果返回，作为派发链上的附加引导码，不替代契约自身的错误对象：`TranslateResponse` 无错误码字段，`FavoriteError` / `SyncError` 自带 Code。现有消费方不读取派发层 `ErrorCode`，**不经过 `InvokeResult.errorCode`**，前端四码引导（ActionErrorBanner）对该通道不适用。
+- **收藏错误码白名单**：`FavoriteError.Code` 合法集合为 `login_required` / `risk_control` / `rate_limited` / `not_found` / `other`（SDK `plugin.FavoriteErrorCodes` / `ValidFavoriteErrorCode`）；cli-json 外部轨命令自报的未知 / 非法 code 经白名单校验不通过时统一归一为 `other`，不冒充合法引导码。动作派发四码（`not_configured` / `auth_expired` / `rate_limited` / `upstream_error`）与收藏五码是两套互不混用的名单。
 - **出网：声明 + 提示，不拦截**：CLI 自己发起的出网连接宿主拦不住（不经过代抓守卫）；`network` 权限与 `network.hosts` 只是声明与授权口径，宿主无法阻止子进程自行连接。诊断 `permission.cli_child_unmanaged`（info，仅 cli-json 轨）如实提示这一残留边界；声明了 `network` 却无 `network.hosts` 记 `permission.network_without_hosts`（warning）。
 - **残留 / 未做项（如实记录）**：
   - 前端四码引导对 cli-json 通道仍不适用（错误码不透传到 ActionErrorBanner，见上）。

@@ -79,7 +79,7 @@ issue code 表：
 | `manifest.capabilities` | 文档标注「宿主不读」，易被误以为生效 | 明确废弃、不参与派发；不一致列诊断 issue |
 | 诊断响应 | 版本 / 兼容性 / 权限 / 依赖 / 占用 / 日志尾部 | 另增 `issues` 数组（不含敏感值） |
 | 动作结果 | `message` / `level` 文案 | 另增可选 `errorCode` 标准码与恢复引导 |
-| 事件 | 17 类，批量路径不逐条发事件 | 增 `entries.bulk_changed`（OPML 导入 / 备份恢复 / 同步源拉取） |
+| 事件 | 18 类，批量路径不逐条发事件 | 增 `entries.bulk_changed`（OPML 导入 / 备份恢复 / 同步源拉取） |
 | 运行时 | 常驻 Go 二进制 + Unix socket HTTP | 新增 `cli-json` 外部 CLI 运行时（`translate` / `favorite` / `sync` 三契约） |
 | 能力派发 | 只认内置能力词；插件不能互调 | 支持 `<pluginId>.<name>` 自定义 key 与 `/host/invoke` 互调通道 |
 | 声明式数据 | 既有 query / 行动作 / 三态 | 增 filters / sortOptions / pageSize / 按需详情 / 禁用态 / 加载更多 |
@@ -101,8 +101,8 @@ issue code 表：
 - `transport: "cli-json"` + manifest `cli` 段：`contract` / `command` / `interpreter` / `args`（占位符 `{{targetLang}}` `{{sourceLang}}` `{{providerId}}` `{{text}}` `{{texts}}` `{{request}}`）/ `timeoutMs`（100–30000，缺省 8000）/ `maxOutputBytes`（1KiB–10MiB，缺省 256KiB）/ `provider`。
 - 契约 ↔ 权限词同源：`translate` → `translate.text`；`favorite` → `favorites.sync` + `favorites.write`；`sync` → `sync.source`（`plugin.CliJSONContractPermissions`）。
 - stdin 信封 `{request, settings}`；stdout 成功按契约映射 `TranslateResponse` / 收藏列表或空对象 / `SyncResponse`，失败为各契约自有错误形状；每次调用短生命周期拉起、非 shell argv、命令限插件目录内普通文件（非 symlink、真实路径仍在目录内）、最小环境变量、超时 kill 进程组、stderr 截断 4KiB。
-- 解释器白名单已落地：`python3` / `node` / `nodejs`，刻意不含 bash / sh / zsh 等 shell；缺省 `command` 为可执行文件本体（保留可执行位校验），声明解释器后 `command` 为脚本文件（不强求可执行位）。
-- 错误码：stdout `errorCode` 经 `plugin.ValidErrorCode` 校验后包装为宿主侧结构化错误 `cliJSONError{Code, Message}`（可 `errors.As`；非法 / 空 code 不落 Code，退化为纯文本）；四码同时挂到 `CapabilityResult.ErrorCode` 作为派发链附加引导码，不替代契约自身错误对象（`TranslateResponse` 无错误码字段，`FavoriteError` / `SyncError` 自带 Code）。cli-json **不经过 `InvokeResult.errorCode`**，前端四码引导对该通道不适用。
+- 解释器白名单已落地：`python3` / `node` / `nodejs`，刻意不含 bash / sh / zsh 等 shell；解释器名经 `exec.LookPath` 沿宿主 `PATH` 解析，白名单只约束名字，实际二进制受部署环境 `PATH` 影响（不等于完全隔离，解析路径不回传插件）；缺省 `command` 为可执行文件本体（保留可执行位校验），声明解释器后 `command` 为脚本文件（普通文件、非 symlink，不强求可执行位）。
+- 错误码：stdout `errorCode` 经 `plugin.ValidErrorCode` 校验后包装为宿主侧结构化错误 `cliJSONError{Code, Message}`（可 `errors.As`；非法 / 空 code 不落 Code，退化为纯文本）；动作四码同时挂到 `CapabilityResult.ErrorCode` 作为派发链附加引导码，不替代契约自身错误对象（`TranslateResponse` 无错误码字段，`FavoriteError` / `SyncError` 自带 Code）。收藏五码（`login_required` / `risk_control` / `rate_limited` / `not_found` / `other`，SDK `plugin.FavoriteErrorCodes` / `ValidFavoriteErrorCode`）是另一套名单，外部轨自报未知 / 非法收藏码归一 `other`，不冒充动作四码。cli-json **不经过 `InvokeResult.errorCode`**，前端四码引导对该通道不适用。
 - 错误文本脱敏（兜底非完整扫描）：只留首个非空行、去控制字符、对 Bearer/Basic、api_key、access_token、secret、token、password 等形态替换 `<redacted>`，截断 512 rune；诊断 `lastError` 同源脱敏；命令不得在 stderr / stdout 回显凭证。
 - 诊断字段 `runtime.cliJson = {contract, command, lastOk, lastError, lastInvokedAt}`；conformance 校验 cli 段合法与所需权限词。示例 `examples/cli-translate-demo/`（翻译，`--texts {{texts}}` 按输入条数逐条返回；逗号计数文本条数属示例局限）、`examples/cli-sync-demo/`（同步源 `feeds` 快照，含成功 / 失败报文形状）。
 - **未做 / 残留**：
@@ -119,7 +119,8 @@ issue code 表：
 - 链状态跨跳传递：请求体可选 `chain: {depth, seen}`（SDK `plugin.InteropChain`；socket 派发随 `CapabilityRequest.Chain` 同构透传），深度与成环检测在整条链上累积。宿主 handler `InteropChainContext` 校验：depth 0–5；seen 每项 trim 非空 ≤64 字符且匹配插件 id 语法，去重后 ≤6 条；伪造 / 非法链 400；旧插件不带 chain 按单跳处理。
 - 门禁与限制：调用方需启用并声明 / 授权 `plugin.invoke`；目标存在且启用、key 在目标 `provides`（兜底 `/meta`）；目标复用既有全部门禁；链 ≤ 5 跳（第 6 跳 `ErrPluginInteropDepthExceeded`）、成环含自调用（`ErrPluginInteropCycle`）409；单跳 15s 超时；错误链保留；不可达 502。旧插件零改动。
 - **互调审计（已落地）**：每跳记录一条审计，字段 `time` / `caller` / `target` / `key` / `depth` / `outcome`（`ok` / `rejected` / `error`）/ `reason?` / `payloadBytes?` / `elapsedMs`；内存环缓冲最近 200 条（重启清空）+ 结构化 slog 落 stdout，不进 DB 表。脱敏口径：不落 payload 内容、headers、token、设置值；错误摘要只取稳定原因码（哨兵归类，不读插件原始错误消息文本）。
-- **残留**：审计暂无对外 HTTP 查询端点（宿主仅 net 审计 `/net/audit` 挂 GET 路由）；环缓冲重启即失；互调发生在已授权插件之间，宿主不区分调用方与目标的信任层级。
+- **查询端点（已落地）**：`GET /api/plugins/:id/interop/audit`（登录态 JWT，鉴权同 `/net/audit`）；可选 `caller`（缺省取路径 `:id`，即本插件作为调用方）、`target`、`limit`（默认 50，受环缓冲 200 条封顶）；`200 {"entries": [...]}`，空集为 `[]`，未知插件返回空数组，service 不支持审计查询时 503。只回结构化元数据，仍不落 payload / headers / token / 设置值。
+- **残留**：环缓冲重启即失；互调发生在已授权插件之间，宿主不区分调用方与目标的信任层级。
 
 ### I. 声明式数据契约加宽（已实现，navigate 回执通道已落地）
 
@@ -140,7 +141,7 @@ issue code 表：
 
 - 结论：授权行 / 同意快照 / 受控私网放行主机 / 撤销标记的清理与同步裁剪已落地，覆盖卸载清理、升级掉项裁剪与停用壳 Meta 刷新；测试含后端 service / repository / handler 与前端授权面板。
 - 已修项：
-  - **K1 卸载清理 + 升级掉项裁剪**：卸载删授权行与同意快照（`grants.DeleteAll`）、用户放行主机、撤销标记、异步任务记录与插件数据；升级 / 重装时授权行按当前 manifest 声明同步裁剪（`syncGrantsTx` 删掉不在声明里的旧行），声明掉项不再残留旧授权。
+  - **K1 卸载清理 + 升级掉项对账裁剪**：卸载删授权行与同意快照（`grants.DeleteAll`）、用户放行主机、撤销标记、异步任务记录与插件数据。安装 / 更新落位后由 `ReconcileDeclaredGrants` 对账：保留仍在新版声明内的能力词 / hosts / replaces 授权行，裁掉新版已删除声明项的残留行；同意快照与新声明取交集；单事务 `SyncWithConsent` 落库；不自动补授新声明项（市场更新不自动放权）；读不到声明 / 内置插件不动；对账失败仅 `slog.Warn` 不阻断安装。安装 / 迁移补授走 `grantDeclaredPluginGrants`（保留已授权、跳过用户撤销项）；面板保存走 `Sync`，卸载 `DeleteAll`；读路径门禁按当前声明 ∩ 已授权，不做事前裁剪。
   - **K2 停用壳 Meta 刷新**：停用占位壳在 Ensure 时按磁盘新 manifest 重刷注册表 Meta（版本 / 权限 / 域名 / 替换声明）；在跑的进程适配器、cli-json 适配器与判死占位保持不动。
   - **K3 事务一致性**：`SyncWithConsent` 在同一 SQLite 事务里同步授权行并写同意快照；`SetPluginGrants` 与旧内置插件播种两条写入路径都走原子方法，消除「授权已写、同意态未写」的中间态。
   - **K4 handler 测试**：GET/PUT grants 9 例行为测试（GET 成功 / 404 / 仓储不可用；PUT 成功 / 坏 JSON 400 / 越界 400 / 404 / 仓储失败 500 / 能力缺失 503），另有 repository / service 层回归测试。
@@ -152,8 +153,8 @@ issue code 表：
 
 ## 5. 后续路线（未实现 / 待拍板）
 
-- **cli-json 扩展**：`favorite` 可选 op（范围分页 / 正文解析 / 公开账号刷新与拉取）；stdout `errorCode` 映射到 `InvokeResult.errorCode` 并接通前端四码引导；审计记录对外查询端点。
-- **能力与互调深化**：互调审计对外查询端点；bridge 层跨插件调用；自定义 key 的更细授权粒度。
+- **cli-json 扩展**：`favorite` 可选 op（范围分页 / 正文解析 / 公开账号刷新与拉取）；stdout `errorCode` 映射到 `InvokeResult.errorCode` 并接通前端四码引导。
+- **能力与互调深化**：bridge 层跨插件调用；自定义 key 的更细授权粒度。
 - **声明式数据**：按需详情的更多形态；筛选 / 排序 / 分页在更多组件上复用。
 - **沙箱逃生舱**：bridge 补齐条目批量写、订阅 / 文件夹写通道；selection 等宿主主动事件落地。
 - **工具链**：`pack` / 发布辅助；更多脚手架模板；validate 规则与 conformance 的进一步对齐。

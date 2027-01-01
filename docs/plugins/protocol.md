@@ -119,7 +119,8 @@ POST /api/plugins/<self>/host/invoke
   - 旧插件不带 `chain`：按零值（单跳）处理，向后兼容。
 - **调用链限制**：链最多 5 跳（第 6 跳 `ErrPluginInteropDepthExceeded`，409）；链路上已出现过的插件再被调判成环（`ErrPluginInteropCycle`，含 A 调 A 自调用，409）；单跳超时 15s；错误链原样保留回传调用方；目标不可达 / 超时 502。
 - **SDK**：外部插件经 `Host.InvokePluginCapability(ctx, targetPluginID, key, payload)` 发起（见 [go-api.md](go-api.md#宿主只读数据--凭证--写操作sdkhost)）；链状态从 ctx 读取并随请求体带上；内置插件不走本通道，直接调宿主 service 层同名方法。
-- **审计**：每跳互调记一条审计，字段 `time` / `caller` / `target` / `key` / `depth` / `outcome`（`ok` / `rejected` / `error`）/ `reason?` / `payloadBytes?` / `elapsedMs`；内存环缓冲最近 200 条（重启清空）+ 结构化 slog 落 stdout，不进 DB 表。审计不落 payload 内容、headers、token、设置值；错误摘要只取稳定原因码（哨兵归类，不读插件原始错误消息文本）。目前审计暂无对外 HTTP 查询端点。
+- **审计**：每跳互调记一条审计，字段 `time` / `caller` / `target` / `key` / `depth` / `outcome`（`ok` / `rejected` / `error`）/ `reason?` / `payloadBytes?` / `elapsedMs`；内存环缓冲最近 200 条（重启清空）+ 结构化 slog 落 stdout，不进 DB 表。审计不落 payload 内容、headers、token、设置值；错误摘要只取稳定原因码（哨兵归类，不读插件原始错误消息文本）。
+- **查询端点**：`GET /api/plugins/:id/interop/audit`（登录态 JWT，鉴权同 `/net/audit`）。可选查询参数：`caller`（缺省取路径 `:id`，即本插件作为调用方）、`target`、`limit`（默认 50，条数受环形缓冲 200 条封顶）。响应 `200 {"entries": [InteropAuditEntry...]}`，空集为 `[]`；未知插件返回空数组；service 不支持审计查询时 503。只回结构化元数据，仍不落 payload / headers / token / 设置值。
 - **边界**：旧插件零改动，不实现 `plugin.invoke` 就与该通道完全无关。
 
 ## 设置

@@ -417,7 +417,7 @@ type Invoker      interface { Invoke(ctx context.Context, req InvokeRequest) (In
 - `CliJSONPlaceholders`：参数占位符名单（`targetLang` / `sourceLang` / `providerId` / `text` / `texts` / `request`）；`CliJSONPlaceholderValues` 为一次调用的取值表；`ResolveCliJSONArgs` 逐个替换占位符（解析后仍是单独 argv 元素）。
 - `CliJSONEnvelope`：stdin 报文 `{Request, Settings}`，不含宿主凭证 / token。
 - `NormalizeCliJSONSpec(spec)`：校验并归一化 `cli` 段（填缺省值、裁空白、拒绝非法形状）；conformance / 上传校验复用。
-- 错误处理：stdout `errorCode` 经 `plugin.ValidErrorCode` 校验后包装为宿主侧结构化错误 `cliJSONError{Code, Message}`（可 `errors.As` 识别；非法 / 空 code 不落 Code，退化为纯文本）；错误文本经兜底脱敏（首行、去控制字符、常见凭证形态替换 `<redacted>`、512 rune 截断）。四码同时挂到 `CapabilityResult.ErrorCode`，但不替代契约自身错误对象；cli-json **不经过 `InvokeResult.errorCode`**，前端四码引导对该通道不适用。
+- 错误处理：stdout `errorCode` 经 `plugin.ValidErrorCode` 校验后包装为宿主侧结构化错误 `cliJSONError{Code, Message}`（可 `errors.As` 识别；非法 / 空 code 不落 Code，退化为纯文本）；错误文本经兜底脱敏（首行、去控制字符、常见凭证形态替换 `<redacted>`、512 rune 截断）。四码同时挂到 `CapabilityResult.ErrorCode`，但不替代契约自身错误对象；cli-json **不经过 `InvokeResult.errorCode`**，前端四码引导对该通道不适用。收藏契约的 `FavoriteError.Code` 走五码白名单（`plugin.FavoriteErrorCodes` / `ValidFavoriteErrorCode`），外部轨自报未知 / 非法码归一 `other`，不冒充动作四码。
 - 契约回执：`translate` → `TranslateResponse`；`favorite` 仅实现基础 `pull` / `remove`（范围分页 / 正文解析 / 公开账号等可选 op 未实现），失败 `FavoriteError`；`sync` → `SyncResponse`（含 `SyncError`）。进程边界与出网残留警示见 [security.md](security.md#272-cli-json-子进程边界transport-cli-json)。示例插件：`examples/cli-translate-demo/`（翻译）、`examples/cli-sync-demo/`（同步源 `feeds` 快照）。
 
 ## 流水线阶段 PipelineStage
@@ -510,7 +510,7 @@ type FavoriteSourceProvider interface {
 - `PullFavorites(ctx, FavoritePullRequest{SourceID, AccountID, Cursor})` 分页拉取：`Cursor` 为空 = 第一页；返回 `FavoriteList{Items, NextCursor, Done, Truncated, Warnings}`。宿主只在本轮成功拉完后清理上次未返回的条目；`Truncated=true` 时保留未返回条目。
 - `FavoriteItem` 字段：`ID / Title / URL / Author / AuthorURL / FeedTitle / PublishedAt / SavedAt / Kind / Summary / ImageURL / Content / Meta / Stats`；`Meta` 落 `favorites.source_meta` 原样回传给 `FavoriteRef.Meta`；`SavedAt`（RFC3339，可选）为收藏时间，插件不提供时宿主保留已有值、新条目按同步时间递减兜底；`Kind`（可选）为插件声明的条目内容形态，取值 `video / article / picture / podcast / notification / social / other`（空或 `auto` = 宿主自动分类，非法值忽略并回退自动分类；用户手动标注仍优先且不被同步覆盖，可用 `model.FavoriteKindArticle` 等常量）；`Stats *FavoriteStats` 为展示元数据（语言 / 星标 / 协议 / 更新时间 / 最新版本 / `Platforms []string` 支持平台标识，按确定性顺序如 `macos/windows/linux/ios/android/docker/web/cli`）。
 - `RemoveFavorite` 取消收藏：`ref` 带 `SourceID / ItemID / URL / AccountID / Meta`；成功后宿主删除本地记录。
-- 结构化错误：返回 `*plugin.FavoriteError{Code, Message, RetryAfterSeconds}`（`login_required` / `risk_control` / `rate_limited` / `not_found` / `other`），宿主据此写冷却 / 登录提示。
+- 结构化错误：返回 `*plugin.FavoriteError{Code, Message, RetryAfterSeconds}`（`login_required` / `risk_control` / `rate_limited` / `not_found` / `other`，SDK `plugin.FavoriteErrorCodes` / `ValidFavoriteErrorCode`；空码或非法码归一 `other`），宿主据此写冷却 / 登录提示。收藏五码与动作派发四码（`not_configured` / `auth_expired` / `rate_limited` / `upstream_error`）是两套互不混用的名单。
 - 能力派发由 SDK 生成：`NewCapabilityHost` 自动为 `FavoriteSourceProvider` 注册 `favorites.sync`（`pull` / `scopes` / `scope_page` / `content` / `refresh_public_account` / `fetch_public_account`）与 `favorites.write`（`remove` / `parse_public_account`），插件无需手写 `CapabilityProvider`；失败写 `payload.error`。
 - 可选扩展点：
   - `FavoriteScopeProvider`（`SupportsScopes=true`）：`FavoriteScopes(ctx, FavoriteScopeRequest) (FavoriteScopeList, error)` / `PullFavoriteScope(ctx, FavoriteScopePullRequest) (FavoriteScopePage, error)`，收藏夹 / 列表维度分页（`ScopeKey` / `Kind` / `Folder` / `Title` / `Total` / `HasMore` / `NextCursor` / `Meta`）。

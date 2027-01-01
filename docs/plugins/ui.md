@@ -369,7 +369,7 @@
 | --- | --- | --- | --- |
 | `krss.toast(message)` | `message` 任意值，转字符串 | — | 无 |
 | `krss.confirm(title, body?)` | `title`, `body` 转字符串 | `Promise<boolean>`（宿主没接确认能力时一律回 `false`） | 无 |
-| `krss.navigate({viewId?, entryId?, settings?})` | `viewId` / `entryId` / `settings:true` 三选一，均转字符串；bridge 通道优先级 viewId → entryId → settings | — | 无；只允许「切视图 / 打开条目 / 打开宿主设置弹窗插件标签页」，其余键丢掉（沙箱不能揣任意 URL 进宿主路由）。custom 视图、`PluginPanel` 富面板、`pageModal` 页面模态框均已透传导航；设置页插件面板（`PluginsSettings`）、订阅编辑弹窗（`EditFeedDialog`）内嵌沙箱也接入 `onNavigate`（`createPluginNavigate({})`，仅 `settings:true` 生效，`entryId` / `viewId` 静默忽略）；`entryId` / `viewId` 在无列表 / 视图上下文的入口静默忽略。原生声明式 `modal` 弹框无 iframe，不走 bridge 导航。 |
+| `krss.navigate({viewId?, entryId?, settings?})` | `viewId` / `entryId` / `settings:true` 三选一，均转字符串；bridge 通道优先级 viewId → entryId → settings | — | 无；只允许「切视图 / 打开条目 / 打开宿主设置弹窗插件标签页」，其余键丢掉（沙箱不能揣任意 URL 进宿主路由）。custom 视图、`PluginPanel` 富面板、`pageModal` 页面模态框均已透传导航；设置页插件面板（`PluginsSettings`）、订阅编辑弹窗（`EditFeedDialog`）内嵌沙箱也接入 `onNavigate`（`createPluginNavigate({})`，仅 `settings:true` 生效，`entryId` / `viewId` 在无列表 / 视图上下文时静默忽略）。原生声明式 `modal` 弹框无 iframe，不走 bridge 导航。 |
 
 导航有两条通道，形状同为 `{viewId, entryId, settings}`：
 
