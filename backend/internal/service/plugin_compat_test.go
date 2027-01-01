@@ -43,18 +43,27 @@ func TestCheckPluginCompat_MinHostVersion(t *testing.T) {
 	require.Contains(t, err.Error(), config.AppVersion)
 }
 
+
+func TestSDKMinCompatibleVersionBaseline(t *testing.T) {
+	// 兼容窗口基线必须等于已发布官方插件历史最低 sdkVersion（0.1.3），
+	// 不能因新 SDK 版本提前抬高，否则旧插件会被误判不兼容；调整基线需先评估存量插件。
+	require.Equal(t, "0.1.3", plugin.SDKMinCompatibleVersion)
+}
+
 func TestCheckSDKCompat(t *testing.T) {
 	host := plugin.SDKVersion
 	t.Run("相同版本放行", func(t *testing.T) {
 		require.NoError(t, checkSDKCompat(host))
 	})
 	t.Run("0.x 兼容窗口内放行", func(t *testing.T) {
-		// 基线 SDKMinCompatibleVersion 与窗口内的 patch 版本都兼容。
+		// 基线、历史官方插件声明与当前宿主版本都兼容。
 		require.NoError(t, checkSDKCompat(plugin.SDKMinCompatibleVersion))
-		require.NoError(t, checkSDKCompat("0.1.9"))
+		require.NoError(t, checkSDKCompat("0.1.3"))
+		require.NoError(t, checkSDKCompat("0.1.7"))
+		require.NoError(t, checkSDKCompat(plugin.SDKVersion))
 	})
 	t.Run("低于基线的 0.x 按 minor 拦截", func(t *testing.T) {
-		err := checkSDKCompat("0.1.0")
+		err := checkSDKCompat("0.1.2")
 		require.ErrorIs(t, err, ErrPluginIncompatibleSDK)
 		require.Contains(t, err.Error(), "minor")
 		// 插件基于更旧的 0.0.x 编译，同样低于基线，拦截。
@@ -63,7 +72,7 @@ func TestCheckSDKCompat(t *testing.T) {
 		require.Contains(t, err.Error(), "minor")
 	})
 	t.Run("要求版本高于宿主按 too_old 拦截", func(t *testing.T) {
-		err := checkSDKCompat("0.2.1")
+		err := checkSDKCompat("0.1.9")
 		require.ErrorIs(t, err, ErrPluginIncompatibleSDK)
 		require.True(t, errors.Is(err, ErrPluginIncompatibleSDK))
 	})
@@ -96,22 +105,26 @@ func TestCheckPluginCompatibility(t *testing.T) {
 		require.True(t, compat.Compatible)
 		require.Empty(t, compat.Issues)
 
-		compat = CheckPluginCompatibility("0.1.9", "")
+		compat = CheckPluginCompatibility("0.1.3", "")
+		require.True(t, compat.Compatible)
+		require.Empty(t, compat.Issues)
+
+		compat = CheckPluginCompatibility("0.1.7", "")
 		require.True(t, compat.Compatible)
 		require.Empty(t, compat.Issues)
 	})
 
 	t.Run("SDK 低于基线带结构化原因", func(t *testing.T) {
-		compat := CheckPluginCompatibility("0.1.0", "")
+		compat := CheckPluginCompatibility("0.1.2", "")
 		require.False(t, compat.Compatible)
 		require.Len(t, compat.Issues, 1)
 		require.Equal(t, PluginCompatSDKMinor, compat.Issues[0].Code)
-		require.Equal(t, "0.1.0", compat.Issues[0].RequiredVersion)
+		require.Equal(t, "0.1.2", compat.Issues[0].RequiredVersion)
 		require.Equal(t, plugin.SDKVersion, compat.Issues[0].CurrentVersion)
 	})
 
 	t.Run("SDK 要求版本高于宿主", func(t *testing.T) {
-		compat := CheckPluginCompatibility("0.2.1", "")
+		compat := CheckPluginCompatibility("0.1.9", "")
 		require.False(t, compat.Compatible)
 		require.Len(t, compat.Issues, 1)
 		require.Equal(t, PluginCompatSDKTooOld, compat.Issues[0].Code)

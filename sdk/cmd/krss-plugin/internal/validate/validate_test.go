@@ -13,7 +13,7 @@ const validManifest = `{
   "version": "0.0.1",
   "transport": "http",
   "entrypoint": "./demo-valid",
-  "sdkVersion": "0.2.0",
+  "sdkVersion": "0.1.8",
   "permissions": ["entries:read"],
   "contributions": [
     {"id": "hi", "surface": "entry.contextmenu", "action": "hi", "label": "打招呼", "selection": "single"}
