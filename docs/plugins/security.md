@@ -109,7 +109,7 @@
 - 中间件只在以下三条路径放行插件 token，且 token 换回的插件 id **必须等于路径里的 id**（一枚 token 只能碰自己）：
   - `GET/PUT/DELETE /api/plugins/<自己>/data/...`（插件专属 KV）
   - `POST /api/plugins/<自己>/net`（宿主代抓出网）
-  - `/api/plugins/<自己>/host/{feeds,folders,filters,entries,credentials,themes}...`（宿主数据 / 凭证 / 写 API / 主题库；首段为这六类及其子路径，且按插件启用状态 + 用户已授予的对应权限逐项门禁：只读 `feeds:read` / `filters:read` / `entries:read` / `entries:full` / `theme:read`，写 `entries:write` / `feeds:write` / `folders:write` / `filters:write`，凭证 `credentials`，主题删除 `theme.write`（内置主题不可删）；不返回凭证 / 代理配置）
+  - `/api/plugins/<自己>/host/{feeds,folders,filters,entries,credentials,themes,semantic-search,embedding-status}...`（宿主数据 / 凭证 / 写 API / 主题库 / 语义检索；首段为这些类别及其子路径，且按插件启用状态 + 用户已授予的对应权限逐项门禁：只读 `feeds:read` / `filters:read` / `entries:read` / `entries:full` / `theme:read`，写 `entries:write` / `feeds:write` / `folders:write` / `filters:write`，凭证 `credentials`，主题删除 `theme.write`（内置主题不可删）；不返回凭证 / 代理配置）
 - 其余路由（`/settings`、`/net/audit`、`/interop/audit`、`/net/hosts`、`/entries`、市场 / 授权 / 前端登录态凭证接口 `/api/plugins/:id/credentials` 等）一律要登录态 JWT，插件 token 不认。
 - 宿主写 API（条目状态、订阅 / 文件夹 / 规则增删改移）与插件 token 凭证读写走同一套启用 + 权限门禁：未声明或未授予对应权限返回 403，目标实体不存在返回 404；插件进程不会改动未授权的宿主数据。
 - 用户显式放行主机的读写接口 `GET/POST/DELETE /api/plugins/:id/net/hosts` 挂在 JWT 登录态组里，只能由本机用户在插件页操作；插件进程自己不能调。
@@ -225,7 +225,7 @@ cli-json 插件不起常驻进程，宿主每次调用短生命周期拉起外�
 
 | 方案 | 现状 | 本批决定 |
 | --- | --- | --- |
-| macOS `sandbox-exec`（seatbelt） | 本机 `/usr/bin/sandbox-exec` 存在且可执行。宿主在 spawn 时外层套受限 profile：`allow default` 打底（保证 Go / Node 运行库、动态链接器、证书读取不被误伤），再 deny 宿主数据目录（数据库 / 配置 / 其它插件目录）与**整个用户家目录**（`~/Library`、`~/Documents`、`~/Downloads`、`~/Desktop`、`~/Pictures` 等全部内容读写），最后 re-allow 插件自身目录；同时 `(deny network-outbound (remote ip "localhost:*"))` 封回环出站，但**普通插件精确放行宿主自身 HTTP API 的回环端口**（由 `KRSS_PLUGIN_API` 推导，仅 1–65535 数字端口，用于插件回调宿主 `/data`、`/net`，token 限制只能访问自己）；`(deny network-inbound)` 封 TCP 入站（只对插件自身 `plugin.sock` 一条 Unix socket 放行入站/出站）、`(deny process-fork)` 封子进程派生。公网直连保留：官方 bark 推送、B 站/知乎扫码登录直接用 `net/http`，不走宿主 `/net`；非回环私网地址的出站无法用 seatbelt 按网段过滤，是已承认的残留（见 §4）。路径经 `EvalSymlinks` 解析真实路径（`/tmp`→`/private/tmp`，否则 deny 不命中）；对数据目录与家目录放行 `file-read-metadata`（stat / 遍历），仅拒绝内容读写，避免 `getcwd` 解析父链 EPERM 导致脚本起不来。**远程访问插件例外**：声明 `remote.access` 且已授权的隧道插件，在文件隔离与 `(deny process-fork)` 全部保留的前提下，额外放行回环出站（连 `KRSS_PLUGIN_API` 与本地 metrics 监听）、回环网络入站与本地地址绑定（`network-inbound` / `network-bind`，`localhost:*`）；公网出站仍走 `allow default`，不额外放开。未授权 / 未启用的 `remote.access` 插件仍按普通插件严格 profile 启动 | **已启用（best-effort）**：`sandbox-exec` 不存在 / profile 生成失败时退回 §2.3 环境隔离 + 无 OS 文件沙箱直启，记 warn，不阻断启动 |
+| macOS `sandbox-exec`（seatbelt） | 本机 `/usr/bin/sandbox-exec` 存在且可执行。宿主在 spawn 时外层套受限 profile：`allow default` 打底（保证 Go / Node 运行库、动态链接器、证书读取不被误伤），再 deny 宿主数据目录（数据库 / 配置 / 其它插件目录）与**整个用户家目录**（`~/Library`、`~/Documents`、`~/Downloads`、`~/Desktop`、`~/Pictures` 等全部内容读写），最后 re-allow 插件自身目录；同时 `(deny network-outbound (remote ip "localhost:*"))` 封回环出站，但**普通插件精确放行宿主自身 HTTP API 的回环端口**（由 `KRSS_PLUGIN_API` 推导，仅 1–65535 数字端口，用于插件回调宿主 `/data`、`/net`，token 限制只能访问自己）；`(deny network-inbound)` 封 TCP 入站（只对插件自身 `plugin.sock` 一条 Unix socket 放行入站/出站）、`(deny process-fork)` 封子进程派生。公网直连保留：官方 bark 推送、B 站/知乎扫码登录直接用 `net/http`，不走宿主 `/net`；非回环私网地址的出站无法用 seatbelt 按网段过滤，是已承认的残留（见 §4）。路径经 `EvalSymlinks` 解析真实路径（`/tmp`→`/private/tmp`，否则 deny 不命中）；对数据目录与家目录放行 `file-read-metadata`（stat / 遍历），仅拒绝内容读写，避免 `getcwd` 解析父链 EPERM 导致脚本起不来。**远程访问插件例外**：声明 `remote.access` 且已授权的隧道插件，在文件隔离与 `(deny process-fork)` 全部保留的前提下，额外放行回环出站（连 `KRSS_PLUGIN_API` 与本地 metrics 监听）、回环网络入站与本地地址绑定（`network-inbound` / `network-bind`，`localhost:*`）；公网出站仍走 `allow default`，不额外放开。**本机服务插件例外**：声明 `local.network` 且已授权的外部插件仅额外放行回环出站（`(allow network-outbound (remote ip "localhost:*"))`），用于访问本机回环服务（如 Nowledge Mem、本地模型）；回环入站 / 绑定与 `(deny process-fork)` 仍按普通插件拒绝。未授权 / 未启用的 `remote.access`、`local.network` 插件仍按普通插件严格 profile 启动 | **已启用（best-effort）**：`sandbox-exec` 不存在 / profile 生成失败时退回 §2.3 环境隔离 + 无 OS 文件沙箱直启，记 warn，不阻断启动 |
 | Windows Job Object | `CreateJobObject` + `SetInformationJobObject`（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` \| `JOB_OBJECT_LIMIT_PROCESS_MEMORY`，单进程内存上限 2 GiB）+ `OpenProcess` 后 `AssignProcessToJobObject`；句柄存在 `externalPluginProcess.jobHandle`，`cleanupPluginProc` 关闭句柄触发残留进程回收 | **已落地**（仅 `GOOS=windows` 交叉编译验证；本机无法跑 Windows 测试，见 §5） |
 | Linux Landlock / namespaces / bwrap | 需要内核 5.13+ 与 syscall / 挂载命名空间接线；隔离文件系统需部署模型配合 | **未做**；Linux 目前仅有 §2.3 环境变量隔离 + rlimit（`RLIMIT_AS` / `NPROC=4096` 粗上限） |
 | Linux cgroup v2 | `SysProcAttr.CgroupFD` 可把进程放进 cgroup 做内存 / CPU 强限；需宿主创建 cgroup 并传 fd | 本轮不做；是 Linux 侧资源强限的后续方向 |
@@ -245,7 +245,8 @@ cli-json 插件不起常驻进程，宿主每次调用短生命周期拉起外�
    只留自身 `plugin.sock` 与宿主自身 HTTP API 的精确回环端口（普通插件：由 `KRSS_PLUGIN_API` 推导，
    用于插件回调宿主 `/data`、`/net`，token 限制只能访问自己），其它回环端口仍拒绝。
    唯一例外是声明 `remote.access` 且已授权的隧道插件（见 §3 表格）：回环出站 / 入站 / 本地绑定按 `localhost:*` 放行，
-   但 fork 拒绝与文件隔离不变。公网直连保留（官方插件直接用 net/http）；**非回环私网地址的出站 seatbelt 无法按网段过滤**   （只支持 `*` 或 `localhost`），需要走 `/net` 的插件不能用沙箱强行封网，此残留见 §4 第 5 条。
+   但 fork 拒绝与文件隔离不变；声明 `local.network` 且已授权的插件只放行回环出站（入站 / 绑定仍拒绝）。
+   公网直连保留（官方插件直接用 net/http）；**非回环私网地址的出站 seatbelt 无法按网段过滤**   （只支持 `*` 或 `localhost`），需要走 `/net` 的插件不能用沙箱强行封网，此残留见 §4 第 5 条。
    非 macOS 平台没有对应 OS 级网络 / 进程限制（见本节第 1 条）。
 4. **Windows 测试覆盖**：Job Object 代码仅经 `GOOS=windows GOARCH=amd64 go build` / vet 编译验证，
    本机无法运行 Windows 单测；未做进程树回收 / 内存上限的实机行为断言。

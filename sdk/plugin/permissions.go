@@ -53,6 +53,11 @@ const PermissionSearchProvider = "search.provider"
 // 这一入口，不代表放行任何具体目标能力。
 const PermissionPluginInvoke = "plugin.invoke"
 
+// PermissionLocalNetwork 「访问本机回环网络」——允许插件进程直连本机回环地址上的服务
+// （如本机运行的 Nowledge Mem、Ollama 等）；macOS seatbelt 默认封回环出站，声明并获授权后
+// 仅放行回环出站，入站与子进程派生仍然禁止。不是通用能力词，只影响沙箱。
+const PermissionLocalNetwork = "local.network"
+
 // permissionEntry 词表单一出处：顺序即 PermissionWords() 的排序。
 // 加词只在这里加一行（词 + 中英说明），IsValidPermission / PermissionWords /
 // PermissionDescription 全部从这张表派生，不再另抄。
@@ -78,6 +83,7 @@ var permissionTable = []permissionEntry{
 	{PermissionFiltersWrite, PermissionText{Zh: "写入过滤规则（新建 / 修改 / 删除 / 启停）", En: "Write filter rules (create / update / delete / toggle)"}},
 	{PermissionFoldersWrite, PermissionText{Zh: "写入文件夹（新建 / 重命名 / 移动 / 删除）", En: "Write folders (create / rename / move / delete)"}},
 	{PermissionNetwork, PermissionText{Zh: "访问网络（由宿主代抓，只限声明的域名）", En: "Network access (fetched by the host, declared hosts only)"}},
+	{PermissionLocalNetwork, PermissionText{Zh: "访问本机回环网络（连接本机运行的服务，如 Nowledge Mem）", En: "Access local loopback network (connect to services running on this machine, e.g. Nowledge Mem)"}},
 	{PermissionPublicHTTP, PermissionText{Zh: "提供匿名公开只读路由（由宿主限流并转发）", En: "Serve public read-only routes (rate-limited and proxied by host)"}},
 	{PermissionAPIHTTP, PermissionText{Zh: "提供需鉴权的对外 API 路由（插件自行鉴权，允许读写请求）", En: "Serve authenticated external API routes (plugin-authenticated read/write)"}},
 	{PermissionRemoteAccess, PermissionText{Zh: "提供远程访问（把 Krss 通过隧道开放到外网 / Tailnet）", En: "Provide remote access (expose Krss through a tunnel)"}},
@@ -92,6 +98,8 @@ var permissionTable = []permissionEntry{
 	{PermissionClassifyTag, PermissionText{Zh: "作为条目分类通道（接收条目并返回标签 / 分类）", En: "Act as a classifier (receive an entry and return tags)"}},
 	{PermissionASRTranscribe, PermissionText{Zh: "作为音频转写通道（接收音频地址并返回转写文本）", En: "Act as an ASR channel (receive an audio URL and return a transcript)"}},
 	{PermissionNotifySend, PermissionText{Zh: "作为通知推送通道（接收通知内容并发出）", En: "Act as a notify channel (receive a message and deliver it)"}},
+	{PermissionEmbeddingGenerate, PermissionText{Zh: "作为文本向量化通道（接收文本并返回 embedding 向量）", En: "Act as an embedding channel (receive texts and return embedding vectors)"}},
+	{PermissionMemoryContext, PermissionText{Zh: "作为外部记忆通道（按当前工作上下文返回只读记忆条目）", En: "Act as an external memory channel (return read-only memory entries for the current context)"}},
 	{PermissionFavoritesSync, PermissionText{Zh: "提供收藏来源并拉取收藏（只读）", En: "Provide a favorite source and pull favorites (read-only)"}},
 	{PermissionFavoritesWrite, PermissionText{Zh: "取消其收藏来源的收藏", En: "Unfavorite items from its favorite source"}},
 	{PermissionMCPTool, PermissionText{Zh: "提供 MCP 工具（声明工具并响应调用）", En: "Provide MCP tools (declare tools and respond to calls)"}},

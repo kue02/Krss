@@ -91,6 +91,8 @@ interface EntryListHeaderProps {
   markReadAction?: "all" | "above";
   /** 刷新当前选中范围（文件夹 / 单个源 / 某个视图） */
   onRefresh?: () => void;
+  /** 推荐视图显式重排：跳过会话稳定缓存，按最新偏好重建排序。 */
+  onRefreshRanking?: () => void;
   /** 强制拉取当前范围（用户 11-19：忽略缓存标记整轮重抓；右键刷新图标出这个菜单） */
   onForceRefresh?: () => void;
   /**
@@ -197,6 +199,7 @@ export function EntryListHeader({
   onMarkAboveVisibleRead,
   markReadAction,
   onRefresh,
+  onRefreshRanking,
   onForceRefresh,
   starredViewOnly,
   onToggleStarredViewOnly,
@@ -381,6 +384,17 @@ export function EntryListHeader({
                 {title}
               </h1>
               {titleHint ? <InfoHint text={titleHint} /> : null}
+              {onRefreshRanking ? (
+                <button
+                  type="button"
+                  onClick={onRefreshRanking}
+                  aria-label={t("recommended.refresh_ranking")}
+                  title={t("recommended.refresh_ranking")}
+                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-default-100 hover:text-foreground active:opacity-70"
+                >
+                  <RefreshIcon className="size-3.5" />
+                </button>
+              ) : null}
             </div>
             {subtitle ? (
               <p className="truncate text-[10px] leading-3 text-muted-foreground">
@@ -678,6 +692,17 @@ export function EntryListHeader({
               {title}
             </h2>
             {titleHint ? <InfoHint text={titleHint} /> : null}
+            {onRefreshRanking ? (
+              <button
+                type="button"
+                onClick={onRefreshRanking}
+                aria-label={t("recommended.refresh_ranking")}
+                title={t("recommended.refresh_ranking")}
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-default-100 hover:text-foreground active:opacity-70"
+              >
+                <RefreshIcon className="size-3.5" />
+              </button>
+            ) : null}
           </div>
           {subtitle ? (
             <span className="block truncate text-xs text-muted-foreground">

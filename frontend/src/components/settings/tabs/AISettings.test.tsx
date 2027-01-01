@@ -27,30 +27,15 @@ vi.mock("@/components/settings/tabs/SpeechSettings", () => ({
 }));
 
 const {
-  getReadingProfile,
-  rescoreDecisions,
-  learnReadingProfile,
-  clearReadingProfileLearned,
   getAISettings,
   updateAISettings,
   testAIConnection,
   listAIModels,
-  scoreRecentQuality,
-  getQualityHistory,
+  getEmbeddingStatus,
+  rebuildEmbeddingIndex,
+  backfillEmbeddingIndex,
   fetchProviders,
 } = vi.hoisted(() => ({
-  getReadingProfile: vi.fn(async () => ({
-    learned: "想看：\n- 独立游戏\n不想看：\n- 营销广告",
-    learnedAt: "2026-12-23T00:00:00Z",
-  })),
-  rescoreDecisions: vi.fn(async () => ({ queued: 12 })),
-  learnReadingProfile: vi.fn(async () => ({
-    learned: "想看：\n- 独立游戏\n- 机械键盘\n不想看：\n- 营销广告",
-    learnedAt: "2026-12-24T00:00:00Z",
-    positive: 5,
-    negative: 1,
-  })),
-  clearReadingProfileLearned: vi.fn(async () => ({ learned: "", learnedAt: "" })),
   getAISettings: vi.fn(async () => ({
     provider: "openai",
     apiKey: "",
@@ -72,28 +57,43 @@ const {
   updateAISettings: vi.fn(async (_payload: Record<string, unknown>) => ({}) as Record<string, unknown>),
   testAIConnection: vi.fn(async () => ({ success: true, message: "ok" })),
   listAIModels: vi.fn(async () => []),
-  scoreRecentQuality: vi.fn(async () => ({})),
-  getQualityHistory: vi.fn(async () => ({ items: [], total: 0 })),
+  getEmbeddingStatus: vi.fn(async () => ({
+    configured: false,
+    ready: false,
+    dim: 0,
+    embedded: 0,
+    failed: 0,
+    pending: 0,
+    limitReached: false,
+    needsRebuild: false,
+    running: false,
+    scopeDays: 90,
+    maxEntries: 20000,
+    batchSize: 10,
+    textChars: 3000,
+    queryPrefix: "",
+    docPrefix: "",
+    minSimilarity: 0.3,
+  })),
+  rebuildEmbeddingIndex: vi.fn(async () => ({ queued: 0, dim: 0, model: "" })),
+  backfillEmbeddingIndex: vi.fn(async () => ({ queued: 0 })),
   fetchProviders: vi.fn(async () => []),
 }));
 
 vi.mock("@/api", () => ({
   ApiError: class extends Error {},
-  getReadingProfile,
-  rescoreDecisions,
-  learnReadingProfile,
-  clearReadingProfileLearned,
   getAISettings,
   updateAISettings,
   testAIConnection,
   listAIModels,
-  scoreRecentQuality,
-  getQualityHistory,
+  getEmbeddingStatus,
+  rebuildEmbeddingIndex,
+  backfillEmbeddingIndex,
 }));
 
 vi.mock("@/plugins/api", () => ({
   fetchProviders: fetchProviders,
-}));
+}))
 
 function renderSettings() {
   return render(
@@ -105,10 +105,6 @@ function renderSettings() {
 
 beforeEach(() => {
   cleanup();
-  getReadingProfile.mockClear();
-  rescoreDecisions.mockClear();
-  learnReadingProfile.mockClear();
-  clearReadingProfileLearned.mockClear();
   getAISettings.mockClear();
   updateAISettings.mockClear();
   fetchProviders.mockClear().mockResolvedValue([]);
@@ -166,7 +162,7 @@ describe("AI 子标签结构", () => {
     expect(screen.queryByText("ai_settings.profile_section")).toBeNull();
   });
 
-  it("切「行为」：摘要 / 翻译两组共 5 行可见，四个折叠头默认收起", async () => {
+  it("切「行为」：摘要 / 翻译两组共 5 行可见，高级选项与朗读两个折叠头默认收起", async () => {
     renderSettings();
     await waitFor(() => screen.getByText("ai_settings.providers"));
     await gotoBehavior();
@@ -185,26 +181,22 @@ describe("AI 子标签结构", () => {
       expect(screen.getByText(label)).toBeTruthy(),
     );
 
-    // 四个折叠头标题
+    // 折叠头标题：阅读画像 / 质量打分预览 / 全文重打分已迁到推荐页
     expect(screen.getByText("ai_settings.behavior_advanced")).toBeTruthy();
     expect(screen.getByText("settings.tts_title")).toBeTruthy();
-    expect(screen.getByText("ai_settings.profile_section")).toBeTruthy();
-    expect(screen.getByText("ai_settings.quality_preview_title")).toBeTruthy();
+    expect(screen.queryByText("ai_settings.profile_section")).toBeNull();
+    expect(screen.queryByText("recommend_settings.quality_preview_title")).toBeNull();
 
     // 高级选项内的控件未展开前不可见
     expect(screen.queryByText("ai_settings.fallback_to_model")).toBeNull();
 
     expect(collapsibleExpanded("ai-advanced-collapsible")).toBe("false");
     expect(collapsibleExpanded("ai-speech-collapsible")).toBe("false");
-    expect(collapsibleExpanded("ai-profile-collapsible")).toBe("false");
-    expect(collapsibleExpanded("ai-quality-collapsible")).toBe("false");
 
-    // 折叠卡顺序按草图 B：高级选项 → 文本朗读 → 阅读画像 → 质量打分预览
+    // 折叠卡顺序：高级 → 文本朗读
     const order = [
       "ai-advanced-collapsible",
       "ai-speech-collapsible",
-      "ai-profile-collapsible",
-      "ai-quality-collapsible",
     ].map((testId) => screen.getByTestId(testId));
     for (let i = 0; i < order.length - 1; i++) {
       const current = order[i];
@@ -217,7 +209,7 @@ describe("AI 子标签结构", () => {
     }
   });
 
-  it("展开高级选项可见原有 4 项控件", async () => {
+  it("展开高级选项可见 3 项控件，不含全文后重打分", async () => {
     renderSettings();
     await waitFor(() => screen.getByText("ai_settings.providers"));
     await gotoBehavior();
@@ -226,10 +218,20 @@ describe("AI 子标签结构", () => {
     expect(collapsibleExpanded("ai-advanced-collapsible")).toBe("true");
     expect(screen.getByText("ai_settings.fallback_to_model")).toBeTruthy();
     expect(screen.getByText("ai_settings.ai_use_proxy")).toBeTruthy();
-    expect(
-      screen.getByText("ai_settings.quality_rescore_on_full_text"),
-    ).toBeTruthy();
+    expect(screen.queryByText("ai_settings.quality_rescore_on_full_text")).toBeNull();
     expect(screen.getByText("ai_settings.rate_limit_label")).toBeTruthy();
+  });
+
+  it("AI 页不再出现阅读画像 / 质量打分 / 全文重打分入口", async () => {
+    renderSettings();
+    await waitFor(() => screen.getByText("ai_settings.providers"));
+    await gotoBehavior();
+
+    expect(screen.queryByText("ai_settings.profile_section")).toBeNull();
+    expect(screen.queryByText("recommend_settings.profile_section")).toBeNull();
+    expect(screen.queryByText("recommend_settings.quality_preview_title")).toBeNull();
+    expect(screen.queryByText("ai_settings.quality_rescore_on_full_text")).toBeNull();
+    expect(screen.queryByText("recommend_settings.quality_rescore_on_full_text")).toBeNull();
   });
 
   it("往返切换子标签保留未保存的行为改动", async () => {
@@ -529,145 +531,6 @@ describe("AI 子标签结构", () => {
   });
 });
 
-describe("AISettings 自动阅读画像卡片", () => {
-  async function openProfile() {
-    const view = renderSettings();
-    await waitFor(() => screen.getByText("ai_settings.providers"));
-    await gotoBehavior();
-    expandCollapsible("ai-profile-collapsible");
-    return view;
-  }
-
-  it("只读展示自动画像 learned；不渲染手写 textarea / 保存 / 重新判定按钮", async () => {
-    const { container } = await openProfile();
-    await waitFor(() => {
-      expect(screen.getByTestId("reading-profile-learned")).toBeTruthy();
-    });
-    expect(
-      screen.getByTestId("reading-profile-learned").textContent,
-    ).toContain("想看：\n- 独立游戏\n不想看：\n- 营销广告");
-    expect(screen.getByText("ai_settings.profile_updated_at", { exact: false })).toBeTruthy();
-    // 旧的手写输入与保存 / 重新判定入口已删除
-    expect(screen.queryByText("ai_settings.profile_interests")).toBeNull();
-    expect(screen.queryByText("ai_settings.profile_skip")).toBeNull();
-    expect(screen.queryByText("ai_settings.profile_save")).toBeNull();
-    expect(screen.queryByText("ai_settings.profile_rescore")).toBeNull();
-    expect(container.querySelector("[data-testid='reading-profile-learned'] textarea")).toBeNull();
-  });
-
-  it("画像为空时展示冷启动空态，清空按钮禁用", async () => {
-    getReadingProfile.mockResolvedValueOnce({ learned: "", learnedAt: "" });
-    await openProfile();
-    await waitFor(() => {
-      expect(screen.getByText("ai_settings.profile_learned_empty")).toBeTruthy();
-    });
-    const clearButton = screen.getByRole("button", {
-      name: "ai_settings.profile_clear_learned",
-    }) as HTMLButtonElement;
-    expect(clearButton.disabled).toBe(true);
-    const regenButton = screen.getByRole("button", {
-      name: "ai_settings.profile_regenerate",
-    }) as HTMLButtonElement;
-    expect(regenButton.disabled).toBe(false);
-  });
-
-  it("点「重新生成」立即学习、回填画像并触发重判", async () => {
-    await openProfile();
-    await waitFor(() => screen.getByTestId("reading-profile-learned"));
-    // 文案会随状态从「重新生成」变成「生成中…」，用当前可见的重新生成按钮触发
-    fireEvent.click(
-      screen.getByRole("button", { name: "ai_settings.profile_regenerate" }),
-    );
-
-    await waitFor(() => {
-      expect(learnReadingProfile).toHaveBeenCalledTimes(1);
-    });
-    await waitFor(() => {
-      expect(
-        screen.getByTestId("reading-profile-learned").textContent,
-      ).toContain("想看：\n- 独立游戏\n- 机械键盘\n不想看：\n- 营销广告");
-      expect(rescoreDecisions).toHaveBeenCalledWith(200);
-    });
-  });
-
-  it("已有画像时，清空经二次确认后调用清空接口并回到空态", async () => {
-    await openProfile();
-    await waitFor(() => screen.getByTestId("reading-profile-learned"));
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "ai_settings.profile_clear_learned" }),
-    );
-    const confirmButtons = screen.getAllByText(
-      "ai_settings.profile_clear_learned",
-      { selector: "button" },
-    );
-    fireEvent.click(confirmButtons[confirmButtons.length - 1]!);
-
-    await waitFor(() => {
-      expect(clearReadingProfileLearned).toHaveBeenCalledTimes(1);
-    });
-    await waitFor(() => {
-      expect(screen.getByText("ai_settings.profile_learned_empty")).toBeTruthy();
-    });
-  });
-
-  it("重新生成失败时保留旧画像并显示错误", async () => {
-    learnReadingProfile.mockRejectedValueOnce(new Error("model down"));
-    await openProfile();
-    await waitFor(() => screen.getByTestId("reading-profile-learned"));
-    expect(
-      screen.getByTestId("reading-profile-learned").textContent,
-    ).toContain("想看：\n- 独立游戏\n不想看：\n- 营销广告");
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "ai_settings.profile_regenerate" }),
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("ai_settings.profile_learn_failed")).toBeTruthy();
-    });
-    expect(
-      screen.getByTestId("reading-profile-learned").textContent,
-    ).toContain("想看：\n- 独立游戏\n不想看：\n- 营销广告");
-  });
-
-  it("清空失败时保留旧画像并显示错误", async () => {
-    clearReadingProfileLearned.mockRejectedValueOnce(new Error("boom"));
-    await openProfile();
-    await waitFor(() => screen.getByTestId("reading-profile-learned"));
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "ai_settings.profile_clear_learned" }),
-    );
-    const confirmButtons = screen.getAllByText(
-      "ai_settings.profile_clear_learned",
-      { selector: "button" },
-    );
-    fireEvent.click(confirmButtons[confirmButtons.length - 1]!);
-
-    await waitFor(() => {
-      expect(screen.getByText("ai_settings.profile_clear_failed")).toBeTruthy();
-    });
-    expect(
-      screen.getByTestId("reading-profile-learned").textContent,
-    ).toContain("想看：\n- 独立游戏\n不想看：\n- 营销广告");
-  });
-});
-
-describe("AISettings 质量打分预览折叠卡", () => {
-  it("展开后可见打分按钮与历史记录区", async () => {
-    renderSettings();
-    await waitFor(() => screen.getByText("ai_settings.providers"));
-    await gotoBehavior();
-
-    expandCollapsible("ai-quality-collapsible");
-    expect(collapsibleExpanded("ai-quality-collapsible")).toBe("true");
-    expect(
-      screen.getByRole("button", { name: "ai_settings.quality_score_recent" }),
-    ).toBeTruthy();
-  });
-});
-
 describe("AISettings 行为分组与主树样式翻译通道", () => {
   it("「AI 行为」卡片里摘要组的行全部在翻译组之前", async () => {
     renderSettings();
@@ -944,95 +807,6 @@ async function chooseOption(ariaLabel: string, optionName: string) {
 }
 
 describe("AISettings 推荐场景与生效提供商提示", () => {
-  it("阅读画像卡片显示画像生成 / 阅读判定实际生效的提供商 · 模型，分场景行显示当前生效", async () => {
-    getAISettings.mockResolvedValueOnce(
-      recommendSceneSettings({
-        sceneRecommendProfile: "provider:chat#deepseek-reasoner",
-        sceneRecommendJudge: "provider:ts",
-      }) as never,
-    );
-    renderSettings();
-    await waitFor(() =>
-      expect(
-        screen.getByText("ai_settings.scene_recommend_profile"),
-      ).toBeTruthy(),
-    );
-    expect(screen.getByText("ai_settings.scene_recommend_judge")).toBeTruthy();
-    expect(
-      screen.getAllByText(
-        "ai_settings.scene_effective:DeepSeek · deepseek-reasoner",
-      ).length,
-    ).toBeGreaterThan(0);
-    expect(
-      screen.getAllByText("ai_settings.scene_effective:TypeSafe · jev-latest")
-        .length,
-    ).toBeGreaterThan(0);
-
-    await gotoBehavior();
-    expandCollapsible("ai-profile-collapsible");
-    await waitFor(() =>
-      expect(screen.getByTestId("reading-profile-scenes")).toBeTruthy(),
-    );
-    expect(
-      screen.getByTestId("reading-profile-generate-provider").textContent,
-    ).toBe("DeepSeek · deepseek-reasoner");
-    expect(
-      screen.getByTestId("reading-profile-judge-provider").textContent,
-    ).toBe("TypeSafe · jev-latest");
-  });
-
-  it("未配置时画像生成 / 阅读判定分别提示不会生成画像、不会判定；点「去设置场景」滚动到分场景模型", async () => {
-    const scrollIntoView = vi.fn();
-    const original = Element.prototype.scrollIntoView;
-    Object.defineProperty(Element.prototype, "scrollIntoView", {
-      configurable: true,
-      value: scrollIntoView,
-    });
-    try {
-      getAISettings.mockResolvedValueOnce({
-        provider: "openai",
-        apiKey: "",
-        baseUrl: "",
-        model: "gpt-4o-mini",
-        requestOptions: {},
-        summaryLanguage: "zh-CN",
-        translateChannel: "",
-        translateChannels: [],
-        fallbackToModel: true,
-        useProxy: false,
-        autoTranslate: false,
-        autoSummary: false,
-        qualityRescoreOnFullText: true,
-        rateLimit: 0,
-        providers: [],
-        activeProviderId: "",
-      });
-      renderSettings();
-      await waitFor(() =>
-        expect(screen.getByText("ai_settings.scene_recommend_profile")).toBeTruthy(),
-      );
-      await gotoBehavior();
-      expandCollapsible("ai-profile-collapsible");
-      await waitFor(() =>
-        expect(screen.getByTestId("reading-profile-scenes")).toBeTruthy(),
-      );
-      expect(
-        screen.getByTestId("reading-profile-generate-provider").textContent,
-      ).toBe("ai_settings.profile_effective_generate_unset");
-      expect(
-        screen.getByTestId("reading-profile-judge-provider").textContent,
-      ).toBe("ai_settings.profile_effective_judge_unset");
-      fireEvent.click(screen.getByTestId("reading-profile-go-scenes"));
-      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
-      expect(screen.getByText("ai_settings.scene_section")).toBeTruthy();
-    } finally {
-      Object.defineProperty(Element.prototype, "scrollIntoView", {
-        configurable: true,
-        value: original,
-      });
-    }
-  });
-
   it("推荐 · 画像生成下拉只列普通模型（不含 TypeSafe）", async () => {
     getAISettings.mockResolvedValueOnce(recommendSceneSettings() as never);
     renderSettings();
@@ -1049,7 +823,7 @@ describe("AISettings 推荐场景与生效提供商提示", () => {
     expect(screen.queryByRole("option", { name: "TypeSafe · jev-latest" })).toBeNull();
   });
 
-  it("阅读判定指向已删除的提供商：卡片提示不会判定，下拉标签显示不会判定", async () => {
+  it("阅读判定指向已删除的提供商：下拉标签显示不会判定", async () => {
     getAISettings.mockResolvedValueOnce(
       recommendSceneSettings({ sceneRecommendJudge: "provider:gone" }) as never,
     );
@@ -1057,14 +831,6 @@ describe("AISettings 推荐场景与生效提供商提示", () => {
     await waitFor(() =>
       expect(screen.getByText("ai_settings.scene_recommend_judge")).toBeTruthy(),
     );
-    await gotoBehavior();
-    expandCollapsible("ai-profile-collapsible");
-    await waitFor(() =>
-      expect(
-        screen.getByTestId("reading-profile-judge-provider").textContent,
-      ).toBe("ai_settings.profile_effective_judge_unset"),
-    );
-    await gotoModels();
     await openSelect("ai_settings.scene_recommend_judge");
     expect(
       await screen.findByRole("option", {

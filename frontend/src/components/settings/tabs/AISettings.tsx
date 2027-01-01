@@ -6,7 +6,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Gauge,
   GripVertical,
   Layers,
   Pencil,
@@ -18,15 +17,11 @@ import {
   X,
 } from "lucide-react";
 import {
-  AlertDialog,
   Button,
-  Chip,
   Input,
-  Pagination,
   Radio,
   RadioGroup,
   Spinner,
-  Table,
   ToggleButton,
   ToggleButtonGroup,
   Tooltip,
@@ -40,18 +35,10 @@ import {
   updateAISettings,
   testAIConnection,
   listAIModels,
-  scoreRecentQuality,
-  getQualityHistory,
-  getReadingProfile,
-  learnReadingProfile,
-  clearReadingProfileLearned,
-  rescoreDecisions,
   ApiError,
-  type ReadingProfile,
 } from "@/api";
 import { cn } from "@/lib/utils";
 import { AreaMount } from "@/plugins/AreaHost";
-import { formatDateTime } from "@/lib/table-utils";
 import {
   describeEffectiveAIScene,
   resolveEffectiveAIScene,
@@ -68,6 +55,7 @@ import {
   SettingsSubTabsLayout,
 } from "@/components/settings/settings-primitives";
 import { MCPServersSection } from "@/components/settings/tabs/MCPServersSection";
+import { EmbeddingSettingsSection } from "@/components/settings/tabs/EmbeddingSettingsSection";
 import { SpeechSettings } from "@/components/settings/tabs/SpeechSettings";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { listVoices } from "@/lib/speech/browser-speech-engine";
@@ -75,10 +63,8 @@ import type {
   AIProvider,
   AIProviderConfig,
   AISettings as AISettingsType,
-  EntryQualityItem,
   RequestOptions,
 } from "@/types/settings";
-import type { EntryListParams } from "@/types/api";
 import { showToast } from "@/stores/toast-store";
 import {
   canBeActiveProvider,
@@ -244,19 +230,6 @@ interface ProviderDraft {
   requestOptionsText: string;
 }
 
-/** 质量预览表格的一行：entryId + 打分结果 + 历史元信息（所属订阅 / 最近打分时间） */
-/** 质量预览历史记录每页条数（历史会越积越多，分页避免设置弹窗被撑高） */
-const QUALITY_PAGE_SIZE = 10;
-/** 质量历史首次请求条数 / 每次「显示更多」的增量 / 与服务端口径一致的上限 */
-const QUALITY_HISTORY_STEP = 20;
-const QUALITY_HISTORY_MAX = 50;
-
-interface EntryQualityRow extends EntryQualityItem {
-  entryId: string;
-  feed?: string;
-  scoredAt?: string;
-}
-
 function draftOf(entry: AIProviderConfig): ProviderDraft {
   return {
     id: entry.id,
@@ -309,7 +282,6 @@ function behaviorSnapshotOf(settings: AISettingsType): string {
     settings.autoTranslate,
     settings.autoSummary,
     settings.entryBriefEnabled !== false,
-    settings.qualityRescoreOnFullText,
     settings.rateLimit,
     settings.sceneTranslate ?? "",
     settings.sceneSummary ?? "",
@@ -317,6 +289,14 @@ function behaviorSnapshotOf(settings: AISettingsType): string {
     settings.sceneQuality ?? "",
     settings.sceneRecommendProfile ?? "",
     settings.sceneRecommendJudge ?? "",
+    settings.sceneEmbedding ?? "",
+    settings.embeddingScopeDays ?? 90,
+    settings.embeddingMaxEntries ?? 20000,
+    settings.embeddingBatchSize ?? 10,
+    settings.embeddingTextChars ?? 3000,
+    settings.embeddingQueryPrefix ?? "",
+    settings.embeddingDocPrefix ?? "",
+    settings.embeddingMinSimilarity ?? 0.3,
   ]);
 }
 
@@ -383,28 +363,6 @@ export function AISettings() {
     message?: string;
     error?: string;
   } | null>(null);
-  /** 质量预览（已打过分的历史记录，按最近打分时间倒序）状态 */
-  const [qualityRows, setQualityRows] = useState<EntryQualityRow[]>([]);
-  const [qualityLoading, setQualityLoading] = useState(false);
-  const [qualityError, setQualityError] = useState<string | null>(null);
-  const [qualityHistoryLoading, setQualityHistoryLoading] = useState(true);
-  /** 质量历史当前请求的条数（「显示更多」按 +20 递增，上限 50 与接口一致） */
-  const [qualityHistoryLimit, setQualityHistoryLimit] = useState(20);
-  /** 是否还有更多历史可加载（上一页拿满且未到上限才算有） */
-  const [qualityHistoryHasMore, setQualityHistoryHasMore] = useState(false);
-  /** 质量预览历史记录分页（每页 10 条，避免历史越积越多把设置弹窗撑高） */
-  const [qualityPage, setQualityPage] = useState(1);
-  /** 质量预览当前页的行；历史清空/变少导致页码越界时回退到最后一页显示。 */
-  const qualityPageCount = Math.max(
-    1,
-    Math.ceil(qualityRows.length / QUALITY_PAGE_SIZE),
-  );
-  const qualityCurrentPage = Math.min(qualityPage, qualityPageCount);
-  const qualityPageStart = (qualityCurrentPage - 1) * QUALITY_PAGE_SIZE;
-  const qualityPageRows = qualityRows.slice(
-    qualityPageStart,
-    qualityPageStart + QUALITY_PAGE_SIZE,
-  );
   /** 行为区自动保存的状态（行内反馈） */
   const [autoSaveState, setAutoSaveState] = useState<
     "idle" | "saving" | "saved" | "error"
@@ -415,25 +373,15 @@ export function AISettings() {
   const providerEditorRef = useRef<HTMLDivElement | null>(null);
   /** 行内删除确认条的「取消」按钮：展开后自动聚焦，Esc 可取消 */
   const deleteCancelRef = useRef<HTMLButtonElement | null>(null);
-  /** 分场景模型区块：阅读画像卡片里的「去设置场景」滚动定位用 */
+  /** 分场景模型区块容器 */
   const sceneSectionRef = useRef<HTMLDivElement | null>(null);
-
-  // 自动阅读画像（只读展示 + 重新生成 / 清空）
-  const [profile, setProfile] = useState<ReadingProfile | null>(null);
-  const [profileLoading, setProfileLoading] = useState(true);
-  const [profileError, setProfileError] = useState<string | null>(null);
-  const [learnPending, setLearnPending] = useState(false);
-  const [clearLearnedOpen, setClearLearnedOpen] = useState(false);
-  const [clearPending, setClearPending] = useState(false);
 
   // AI 设置子标签（模型 / 行为）：切换不卸载本组件，提供商草稿与未保存的行为改动都保留
   const [aiSubTab, setAiSubTab] = useState<"models" | "behavior">("models");
   const aiBodyRef = useRef<HTMLDivElement>(null);
-  // 行为页四个折叠卡，默认收起；展开/收起只切显隐，不卸载控件状态
+  // 行为页折叠卡，默认收起；展开/收起只切显隐，不卸载控件状态
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [speechOpen, setSpeechOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
-  const [qualityOpen, setQualityOpen] = useState(false);
   // 朗读折叠卡摘要：当前引擎 / 语音 / 语速（语音留空 = 系统默认）
   const ttsEngine = useUISettingKey("ttsEngine");
   const ttsRate = useUISettingKey("ttsRate");
@@ -518,178 +466,6 @@ export function AISettings() {
     setSettings({ ...settings, [field]: value } as AISettingsType);
     setSuccessMessage(null);
     setTestResult(null);
-  };
-
-  /**
-   * 质量预览的初始数据：后端已落库的「最近打过分」记录（不触发打分）。
-   * 和自动刷新历史一样是只读记录 —— 打开设置就能看到之前打过的分，而不是只能看刚点的那一次。
-   */
-  const loadQualityHistory = async (limit = 20, isStale?: () => boolean) => {
-    setQualityHistoryLoading(true);
-    try {
-      const data = await getQualityHistory(limit);
-      // 首屏请求可能在「给最近 5 篇打分」之后才回来；晚到的响应不能覆盖新列表。
-      if (isStale?.()) return;
-      const rows: EntryQualityRow[] = (data.scored ?? []).map((item) => ({
-        ...item.entry,
-        entryId: item.entryId,
-        feed: item.feed,
-        scoredAt: item.scoredAt,
-      }));
-      setQualityRows(rows);
-      // 少于请求条数 = 已经是最后一页，隐藏「显示更多」。
-      setQualityHistoryHasMore(rows.length >= limit && limit < QUALITY_HISTORY_MAX);
-      setQualityError(null);
-    } catch (err) {
-      if (isStale?.()) return;
-      setQualityError(
-        err instanceof ApiError ? err.message : t("ai_settings.quality_failed"),
-      );
-    } finally {
-      if (!isStale?.()) setQualityHistoryLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    // 只在打开设置页时拉一次；打分后由 runQualityPreview 自己回写列表。
-    void loadQualityHistory(20, () => cancelled);
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 故意只在挂载时拉一次
-  }, []);
-
-  // 自动阅读画像：挂载时拉一次；重新生成 / 清空后就地回写。learned 为空 = 无画像（冷启动）。
-  useEffect(() => {
-    let cancelled = false;
-    const loadProfile = async () => {
-      setProfileLoading(true);
-      try {
-        const data = await getReadingProfile();
-        if (!cancelled) setProfile(data);
-      } catch (err) {
-        if (!cancelled) {
-          setProfileError(
-            err instanceof ApiError ? err.message : t("ai_settings.profile_load_failed"),
-          );
-        }
-      } finally {
-        if (!cancelled) setProfileLoading(false);
-      }
-    };
-    void loadProfile();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 故意只在挂载时拉一次
-  }, []);
-
-  const canShowMoreHistory = qualityHistoryHasMore;
-  /** 「显示更多」：每次 +20，上限 50 与接口口径一致；拿到不满一页就收起按钮。 */
-  const showMoreQualityHistory = () => {
-    const next = Math.min(qualityHistoryLimit + QUALITY_HISTORY_STEP, QUALITY_HISTORY_MAX);
-    setQualityHistoryLimit(next);
-    void loadQualityHistory(next);
-  };
-
-  /** 质量预览：给最近 5 条打分（真打一次真实 AI，不要一次烧 20 条）后重新拉历史，按最近打分时间倒序 */
-  const runQualityPreview = async () => {
-    setQualityLoading(true);
-    setQualityError(null);
-    try {
-      const data = await scoreRecentQuality(5);
-      const failed = Object.entries(data.items ?? {}).filter(
-        ([, item]) => item.error,
-      );
-      await loadQualityHistory();
-      // 刚打的分时间最新，回到第一页才能看到结果。
-      setQualityPage(1);
-      // 历史里只保留已落库的成功项；失败项（如模型未配置）另外提示，否则用户会以为「点了没反应」。
-      if (failed.length > 0) {
-        setQualityError(
-          failed[0]?.[1].error ||
-            t("ai_settings.quality_failed_count", { count: failed.length }),
-        );
-      }
-    } catch (err) {
-      setQualityError(
-        err instanceof ApiError ? err.message : t("ai_settings.quality_failed"),
-      );
-    } finally {
-      setQualityLoading(false);
-    }
-  };
-
-  /** 推荐视图列表缓存作废（重新生成 / 清空画像后让推荐按新画像重排）。 */
-  const invalidateRecommendedQueries = () => {
-    void queryClient.invalidateQueries({
-      predicate: (query) => {
-        if (query.queryKey[0] !== "entries") return false;
-        const params = query.queryKey[1];
-        return (
-          typeof params === "object" &&
-          params !== null &&
-          (params as EntryListParams).contentType === "recommended"
-        );
-      },
-    });
-    void queryClient.invalidateQueries({ queryKey: ["entries", "count"] });
-  };
-
-  /** 重新生成自动画像：立即从阅读记录归纳 → 更新展示 → 立即按新画像后台重判。 */
-  const handleRegenerateProfile = async () => {
-    setLearnPending(true);
-    setProfileError(null);
-    try {
-      const learned = await learnReadingProfile();
-      setProfile((prev) =>
-        prev
-          ? { ...prev, learned: learned.learned, learnedAt: learned.learnedAt }
-          : { learned: learned.learned, learnedAt: learned.learnedAt },
-      );
-      if (learned.learned) {
-        // 画像 hash 变了：排队重判，推荐列表随后拉取新判定。
-        await rescoreDecisions(200).catch(() => undefined);
-      }
-      invalidateRecommendedQueries();
-      showToast(
-        learned.learned
-          ? t("ai_settings.profile_regenerate_success")
-          : t("ai_settings.profile_learned_empty"),
-      );
-    } catch (err) {
-      setProfileError(
-        err instanceof ApiError
-          ? err.message
-          : t("ai_settings.profile_learn_failed"),
-      );
-    } finally {
-      setLearnPending(false);
-    }
-  };
-
-  /** 清空自动画像（二次确认）：回到冷启动（无画像 = 基础排序 + 自动重新学习）。 */
-  const handleClearLearned = async () => {
-    setClearPending(true);
-    setProfileError(null);
-    try {
-      await clearReadingProfileLearned();
-      setProfile((prev) =>
-        prev ? { ...prev, learned: "", learnedAt: "" } : { learned: "" },
-      );
-      setClearLearnedOpen(false);
-      invalidateRecommendedQueries();
-      showToast(t("ai_settings.profile_clear_success"));
-    } catch (err) {
-      setProfileError(
-        err instanceof ApiError
-          ? err.message
-          : t("ai_settings.profile_clear_failed"),
-      );
-    } finally {
-      setClearPending(false);
-    }
   };
 
   // 翻译通道全部来自插件 provider（plugin:<pluginId>.<providerId>）；内置免 key 通道已迁入插件。
@@ -1280,46 +1056,30 @@ export function AISettings() {
     onlyTypeSafe: true,
     emptyLabel: t("ai_settings.scene_judge_unset"),
   });
+  // 语义检索 · 向量化：只接受 openai / compatible（走 /v1/embeddings）；留空 = 不启用。
+  const embeddingSceneOptions: SelectOption[] = [
+    { value: "", label: t("ai_settings.scene_embedding_unset") },
+    ...realProviders
+      .filter((item) => item.provider === "openai" || item.provider === "compatible")
+      .flatMap((item) => {
+        const models = providerModels(item);
+        return models.map((model) => ({
+          value: `provider:${item.id}#${model}`,
+          label: `${item.name || item.provider} · ${model}`,
+        }));
+      }),
+  ];
   /** 某场景当前实际生效的提供商 · 模型（给行内文本提示用） */
   const sceneEffectiveText = (scene: AISceneKey): string =>
     t("ai_settings.scene_effective", {
       value: describeEffectiveAIScene(resolveEffectiveAIScene(settings, scene), t),
     });
-  // 阅读画像卡片里的生效文本：未配置/不生效时换成专门说明（不会生成画像 / 不会判定），
-  // 其余（未就绪但有具体原因，比如所选提供商没模型、类型不兼容）直接复用同一套原因文案。
-  const profileOrJudgeEffectiveText = (
-    scene: "recommendProfile" | "recommendJudge",
-    unsetKey: string,
-  ): string => {
-    const effective = resolveEffectiveAIScene(settings, scene);
+  const embeddingEffectiveText = (): string => {
+    const effective = resolveEffectiveAIScene(settings, "embedding");
     if (effective.ready || effective.reason !== "unconfigured") {
       return describeEffectiveAIScene(effective, t);
     }
-    return t(unsetKey);
-  };
-  const profileEffectiveText = (): string =>
-    profileOrJudgeEffectiveText(
-      "recommendProfile",
-      "ai_settings.profile_effective_generate_unset",
-    );
-  const judgeEffectiveText = (): string =>
-    profileOrJudgeEffectiveText(
-      "recommendJudge",
-      "ai_settings.profile_effective_judge_unset",
-    );
-  const scrollToSceneSection = () => {
-    const scroll = () =>
-      sceneSectionRef.current?.scrollIntoView({
-        behavior: "smooth",
-        block: "start",
-      });
-    if (aiSubTab === "models") {
-      scroll();
-      return;
-    }
-    // 分场景模型在「模型」子标签里：先切过去，等挂载后再滚动定位
-    setAiSubTab("models");
-    window.setTimeout(scroll, 0);
+    return t("ai_settings.scene_embedding_unset_hint");
   };
   const sceneValueOptions = (
     current?: string,
@@ -1381,15 +1141,6 @@ export function AISettings() {
     ttsVoiceName,
     `${ttsRate}×`,
   ].join(" · ");
-  const profileSummary = profileLoading
-    ? t("ai_settings.profile_loading")
-    : profile?.learned
-      ? t("ai_settings.profile_summary_has")
-      : t("ai_settings.profile_summary_empty");
-  const qualitySummary =
-    qualityRows.length > 0
-      ? t("ai_settings.quality_preview_summary", { count: qualityRows.length })
-      : t("ai_settings.quality_preview_summary_empty");
 
   /** 提供商表单：新建与编辑共用同一套两步行内编辑区（连接信息 → 模型）。 */
   const renderProviderEditor = () => {
@@ -2398,8 +2149,27 @@ export function AISettings() {
                 className="w-64 shrink-0"
               />
             </SettingRow>
+            <SettingRow
+              label={t("ai_settings.scene_embedding")}
+              hint={embeddingEffectiveText()}
+              hintMode="inline"
+              info={t("ai_settings.scene_embedding_hint")}
+            >
+              <Select
+                ariaLabel={t("ai_settings.scene_embedding")}
+                value={settings.sceneEmbedding ?? ""}
+                placeholder={t("ai_settings.scene_embedding_unset")}
+                onChange={(value) => handleChange("sceneEmbedding", value)}
+                options={sceneValueOptions(
+                  settings.sceneEmbedding,
+                  embeddingSceneOptions,
+                )}
+                className="w-64 shrink-0"
+              />
+            </SettingRow>
           </div>
         </SectionCard>
+        <EmbeddingSettingsSection settings={settings} onChange={handleChange} />
       </div>
 
       {/* 消息 */}
@@ -2623,7 +2393,7 @@ export function AISettings() {
       <SettingsCollapsible
         title={t("ai_settings.behavior_advanced")}
         summary={t("ai_settings.behavior_advanced_summary")}
-        count={t("ai_settings.item_count", { count: 4 })}
+        count={t("ai_settings.item_count", { count: 3 })}
         expanded={advancedOpen}
         onToggle={() => setAdvancedOpen((open) => !open)}
         bodyId="ai-advanced-body"
@@ -2662,19 +2432,6 @@ export function AISettings() {
         </SettingRow>
 
         <SettingRow
-          label={t("ai_settings.quality_rescore_on_full_text")}
-          hint={t("ai_settings.quality_rescore_on_full_text_hint")}
-        >
-          <Switch
-            checked={settings.qualityRescoreOnFullText !== false}
-            onCheckedChange={(checked) =>
-              handleChange("qualityRescoreOnFullText", checked)
-            }
-            className="shrink-0"
-          />
-        </SettingRow>
-
-        <SettingRow
           label={t("ai_settings.rate_limit_label")}
           hint={t("ai_settings.rate_limit_hint")}
         >
@@ -2704,387 +2461,6 @@ export function AISettings() {
         <SpeechSettings />
       </SettingsCollapsible>
 
-      {/* 阅读画像：根据阅读记录自动生成 + 重新生成 / 清空，默认收起 */}
-      <SettingsCollapsible
-        title={t("ai_settings.profile_section")}
-        summary={profileSummary}
-        expanded={profileOpen}
-        onToggle={() => setProfileOpen((open) => !open)}
-        bodyId="ai-profile-body"
-        testId="ai-profile-collapsible"
-      >
-        <div className="space-y-3 px-1 py-2.5">
-          {/* 画像生成 / 阅读判定各自实际生效的提供商 · 模型（与下方分场景模型的两个推荐场景一致） */}
-          <div
-            data-testid="reading-profile-scenes"
-            className="rounded-field border border-border/60 bg-secondary/20 px-3 py-2.5 text-xs leading-relaxed"
-          >
-            <div className="flex flex-wrap items-baseline gap-x-1.5">
-              <span className="text-muted-foreground">
-                {t("ai_settings.profile_effective_generate")}
-              </span>
-              <span
-                data-testid="reading-profile-generate-provider"
-                className="font-medium text-foreground"
-              >
-                {profileEffectiveText()}
-              </span>
-            </div>
-            <div className="mt-1 flex flex-wrap items-baseline gap-x-1.5">
-              <span className="text-muted-foreground">
-                {t("ai_settings.profile_effective_judge")}
-              </span>
-              <span
-                data-testid="reading-profile-judge-provider"
-                className="font-medium text-foreground"
-              >
-                {judgeEffectiveText()}
-              </span>
-            </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
-              <span>{t("ai_settings.profile_effective_hint")}</span>
-              <button
-                type="button"
-                data-testid="reading-profile-go-scenes"
-                className="cursor-pointer text-primary underline-offset-2 hover:underline"
-                onClick={scrollToSceneSection}
-              >
-                {t("ai_settings.profile_effective_go_scenes")}
-              </button>
-            </div>
-          </div>
-          {profileLoading ? (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Spinner size="sm" />
-              {t("ai_settings.profile_loading")}
-            </div>
-          ) : (
-            <div>
-              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-                <label className="text-sm font-medium text-foreground">
-                  {t("ai_settings.profile_learned_label")}
-                </label>
-                {profile?.learnedAt && (
-                  <span className="text-xs text-muted-foreground">
-                    {t("ai_settings.profile_updated_at", {
-                      time: formatDateTime(profile.learnedAt),
-                    })}
-                  </span>
-                )}
-              </div>
-              {profile?.learned ? (
-                <div
-                  data-testid="reading-profile-learned"
-                  className="mt-2 whitespace-pre-wrap break-words rounded-field border border-border/60 bg-secondary/30 px-3 py-2.5 text-sm leading-relaxed text-foreground/90"
-                >
-                  {profile.learned}
-                </div>
-              ) : (
-                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                  {t("ai_settings.profile_learned_empty")}
-                </p>
-              )}
-              <p className="mt-2 text-xs text-muted-foreground">
-                {t("ai_settings.profile_empty_hint")}
-              </p>
-            </div>
-          )}
-          {profileError && (
-            <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              {profileError}
-            </p>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="primary"
-              isDisabled={learnPending || profileLoading}
-              onPress={() => void handleRegenerateProfile()}
-            >
-              {learnPending ? (
-                <>
-                  <Spinner size="sm" />
-                  {t("ai_settings.profile_regenerating")}
-                </>
-              ) : (
-                t("ai_settings.profile_regenerate")
-              )}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              isDisabled={!profile?.learned || clearPending || profileLoading}
-              onPress={() => setClearLearnedOpen(true)}
-            >
-              {t("ai_settings.profile_clear_learned")}
-            </Button>
-          </div>
-        </div>
-      </SettingsCollapsible>
-
-      {/* 清空学习所得画像二次确认 */}
-      <AlertDialog>
-        <Button className="hidden" aria-hidden />
-        <AlertDialog.Backdrop
-          isOpen={clearLearnedOpen}
-          onOpenChange={(open) => {
-            if (!open) setClearLearnedOpen(false);
-          }}
-        >
-          <AlertDialog.Container>
-            <AlertDialog.Dialog className="max-w-lg">
-              <AlertDialog.Header>
-                <AlertDialog.Heading>
-                  {t("ai_settings.profile_clear_learned")}
-                </AlertDialog.Heading>
-              </AlertDialog.Header>
-              <AlertDialog.Body>
-                <div className="text-sm text-muted-foreground">
-                  {t("ai_settings.profile_clear_confirm")}
-                </div>
-              </AlertDialog.Body>
-              <AlertDialog.Footer>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onPress={() => setClearLearnedOpen(false)}
-                >
-                  {t("actions.cancel")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  isDisabled={clearPending}
-                  onPress={() => void handleClearLearned()}
-                >
-                  {clearPending ? (
-                    <>
-                      <Spinner size="sm" />
-                      {t("ai_settings.profile_clear_learned")}
-                    </>
-                  ) : (
-                    t("ai_settings.profile_clear_learned")
-                  )}
-                </Button>
-              </AlertDialog.Footer>
-            </AlertDialog.Dialog>
-          </AlertDialog.Container>
-        </AlertDialog.Backdrop>
-      </AlertDialog>
-
-      {/* 质量打分预览：给最近 5 条打分 + 历史记录，默认收起 */}
-      <SettingsCollapsible
-        title={t("ai_settings.quality_preview_title")}
-        summary={qualitySummary}
-        count={qualityRows.length > 0 ? String(qualityRows.length) : undefined}
-        expanded={qualityOpen}
-        onToggle={() => setQualityOpen((open) => !open)}
-        bodyId="ai-quality-body"
-        testId="ai-quality-collapsible"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-          <span className="text-xs text-muted-foreground">
-            {t("ai_settings.quality_preview_desc")}
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            isDisabled={qualityLoading}
-            onPress={() => void runQualityPreview()}
-          >
-            {qualityLoading ? (
-              <Spinner size="sm" />
-            ) : (
-              <Gauge className="size-3.5" />
-            )}
-            {t("ai_settings.quality_score_recent")}
-          </Button>
-        </div>
-
-        {qualityError && (
-          <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            {qualityError}
-          </p>
-        )}
-
-        {qualityHistoryLoading && qualityRows.length === 0 ? (
-          <div className="flex items-center gap-2 rounded-md border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
-            <Spinner size="sm" />
-            {t("ai_settings.quality_history_loading")}
-          </div>
-        ) : qualityRows.length === 0 ? (
-          <p className="rounded-md border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
-            {t("ai_settings.quality_empty")}
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <Table.Root variant="secondary" className="mt-1 w-full">
-              <Table.Content
-                aria-label={t("ai_settings.quality_preview_title")}
-                className="w-full table-fixed"
-              >
-                <Table.Header>
-                  <Table.Column
-                    isRowHeader
-                    className="min-w-[220px] py-1.5 text-[11px] text-muted-foreground"
-                  >
-                    {t("ai_settings.quality_col_title")}
-                  </Table.Column>
-                  <Table.Column className="w-[88px] py-1.5 text-[11px] text-muted-foreground">
-                    {t("ai_settings.quality_col_quality")}
-                  </Table.Column>
-                  <Table.Column className="w-[96px] py-1.5 text-[11px] text-muted-foreground">
-                    {t("ai_settings.quality_col_category")}
-                  </Table.Column>
-                  <Table.Column className="w-[64px] py-1.5 text-[11px] text-muted-foreground">
-                    {t("ai_settings.quality_col_ad")}
-                  </Table.Column>
-                  <Table.Column className="w-[72px] py-1.5 text-[11px] text-muted-foreground">
-                    {t("ai_settings.quality_col_clickbait")}
-                  </Table.Column>
-                  <Table.Column className="w-[88px] py-1.5 text-[11px] text-muted-foreground">
-                    {t("ai_settings.quality_col_confidence")}
-                  </Table.Column>
-                </Table.Header>
-                <Table.Body>
-                  {qualityPageRows.map((row) => (
-                    <Table.Row key={row.entryId}>
-                      <Table.Cell>
-                        <div className="truncate text-[13px] leading-normal">
-                          {row.title || row.entryId}
-                        </div>
-                        <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                          {row.model || row.providerName || "—"}
-                        </div>
-                        {(row.feed || row.scoredAt) && (
-                          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
-                            <span className="truncate">
-                              {row.feed || t("ai_settings.quality_deleted_feed")}
-                            </span>
-                            {row.scoredAt && (
-                              <span aria-hidden="true">·</span>
-                            )}
-                            {row.scoredAt && (
-                              <span className="shrink-0 tabular-nums">
-                                {formatDateTime(row.scoredAt)}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </Table.Cell>
-                      <Table.Cell>
-                        <span className="text-sm font-medium tabular-nums">
-                          {row.error ? "—" : row.quality}
-                        </span>
-                      </Table.Cell>
-                      <Table.Cell>
-                        <Chip variant="tertiary" className="text-[11px] whitespace-nowrap">
-                          {row.error
-                            ? t("ai_settings.quality_failed")
-                            : row.category || "—"}
-                        </Chip>
-                      </Table.Cell>
-                      <Table.Cell>
-                        <Chip variant="tertiary" className="text-[11px]">
-                          {row.isAd
-                            ? t("ai_settings.quality_bool_yes")
-                            : t("ai_settings.quality_bool_no")}
-                        </Chip>
-                      </Table.Cell>
-                      <Table.Cell>
-                        <Chip variant="tertiary" className="text-[11px]">
-                          {row.isClickbait
-                            ? t("ai_settings.quality_bool_yes")
-                            : t("ai_settings.quality_bool_no")}
-                        </Chip>
-                      </Table.Cell>
-                      <Table.Cell>
-                        <span className="text-[12px] tabular-nums text-muted-foreground">
-                          {row.error
-                            ? "—"
-                            : `${Math.round(row.confidence * 100)}%`}
-                        </span>
-                      </Table.Cell>
-                    </Table.Row>
-                  ))}
-                </Table.Body>
-              </Table.Content>
-            </Table.Root>
-            {(qualityPageCount > 1 || canShowMoreHistory) && (
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                {qualityPageCount > 1 && (
-                  <Pagination
-                    size="sm"
-                    aria-label={t("ai_settings.quality_history_pagination")}
-                  >
-                    <Pagination.Summary className="text-muted-foreground tabular-nums">
-                      {t("ai_settings.quality_history_summary", {
-                        from: qualityPageStart + 1,
-                        to: Math.min(
-                          qualityPageStart + QUALITY_PAGE_SIZE,
-                          qualityRows.length,
-                        ),
-                        total: qualityRows.length,
-                      })}
-                    </Pagination.Summary>
-                    <Pagination.Content className="flex items-center gap-1">
-                      <Pagination.Item>
-                        <Pagination.Previous
-                          isDisabled={qualityCurrentPage <= 1}
-                          onPress={() =>
-                            setQualityPage((p) => Math.max(1, p - 1))
-                          }
-                        >
-                          <Pagination.PreviousIcon />
-                        </Pagination.Previous>
-                      </Pagination.Item>
-                      {Array.from(
-                        { length: qualityPageCount },
-                        (_, i) => i + 1,
-                      ).map((n) => (
-                        <Pagination.Item key={n}>
-                          <Pagination.Link
-                            isActive={n === qualityCurrentPage}
-                            aria-label={t("ai_settings.quality_history_page", {
-                              page: n,
-                            })}
-                            onPress={() => setQualityPage(n)}
-                          >
-                            {n}
-                          </Pagination.Link>
-                        </Pagination.Item>
-                      ))}
-                      <Pagination.Item>
-                        <Pagination.Next
-                          isDisabled={qualityCurrentPage >= qualityPageCount}
-                          onPress={() =>
-                            setQualityPage((p) =>
-                              Math.min(qualityPageCount, p + 1),
-                            )
-                          }
-                        >
-                          <Pagination.NextIcon />
-                        </Pagination.Next>
-                      </Pagination.Item>
-                    </Pagination.Content>
-                  </Pagination>
-                )}
-                {canShowMoreHistory && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="ml-auto"
-                    isDisabled={qualityHistoryLoading}
-                    onPress={showMoreQualityHistory}
-                  >
-                    {t("ai_settings.quality_history_more")}
-                  </Button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </SettingsCollapsible>
         </>
       )}
     </SettingsSubTabsLayout>

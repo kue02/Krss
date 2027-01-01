@@ -17,6 +17,7 @@ import {
   getUnreadCounts,
   setEntryNotInterested,
   setEntryInterested,
+  setEntryMoreLike,
 } from "@/api";
 import { countLoadedEntriesMatchingFilter } from "@/lib/entry-pagination";
 import { entriesInfiniteQueryKey } from "@/lib/entries-query-key";
@@ -870,4 +871,26 @@ export function useSetInterested() {
 /** 不感兴趣（可撤销）：置真同时标已读（负信号）；推荐视图即时摘掉，其它列表保留为已读。 */
 export function useSetNotInterested() {
   return useEntryFeedbackMutation("notInterested");
+}
+
+/** 多看这类：显式正向信号（不写约束、不移出列表）；置假只清自身。 */
+export function useMoreLikeEntry() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, value }: { id: string; value: boolean }) =>
+      setEntryMoreLike(id, value),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        predicate: (query) => {
+          if (query.queryKey[0] !== "entries") return false;
+          const params = query.queryKey[1];
+          return (
+            typeof params === "object" &&
+            params !== null &&
+            (params as EntryListParams).contentType === "recommended"
+          );
+        },
+      });
+    },
+  });
 }

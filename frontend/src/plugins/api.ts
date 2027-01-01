@@ -910,6 +910,17 @@ export function selectProvider(
   );
 }
 
+/** 清除某一类生效的 Provider（DELETE /api/plugins/providers/:kind）。 */
+export function clearPluginProvider(kind: string): Promise<{ cleared: boolean }> {
+  return request<{ cleared: boolean }>(
+    `/api/plugins/providers/${encodeURIComponent(kind)}`,
+    { method: "DELETE" },
+  );
+}
+
+/** 外部记忆 Provider 的 kind 约定值（与设计 §3 一致）。 */
+export const MEMORY_PROVIDER_KIND = "memory";
+
 // ---- 同步源状态（总计划 §2.3 / §2.4） ----
 
 /** `GET /api/sync-source/status` 的回包（后端 nil 安全，缺省给空串 / false）。 */

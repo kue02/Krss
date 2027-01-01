@@ -834,6 +834,22 @@ func (s *settingsServiceStub) ClearReadingProfileLearned(ctx context.Context) er
 	return nil
 }
 
+func (s *settingsServiceStub) GetRecommendPreferences(ctx context.Context) (*service.RecommendPreferences, error) {
+	return &service.RecommendPreferences{
+		TopicLevels:         map[string]string{},
+		FeedLevels:          map[string]string{},
+		DailySourceCap:      5,
+		ExplorationEnabled:  true,
+		NewSourceEnabled:    true,
+		RevisitEnabled:      true,
+		SessionStableMinute: 30,
+	}, nil
+}
+
+func (s *settingsServiceStub) SetRecommendPreferences(ctx context.Context, prefs *service.RecommendPreferences) error {
+	return nil
+}
+
 func (s *settingsServiceStub) ExportSettings(ctx context.Context) (*service.SettingsExport, error) {
 	return &service.SettingsExport{Version: 1}, nil
 }

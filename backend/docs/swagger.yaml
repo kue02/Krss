@@ -45,6 +45,20 @@ definitions:
         type: boolean
       baseUrl:
         type: string
+      embeddingBatchSize:
+        type: integer
+      embeddingDocPrefix:
+        type: string
+      embeddingMaxEntries:
+        type: integer
+      embeddingMinSimilarity:
+        type: number
+      embeddingQueryPrefix:
+        type: string
+      embeddingScopeDays:
+        type: integer
+      embeddingTextChars:
+        type: integer
       entryBriefEnabled:
         type: boolean
       fallbackToModel:
@@ -67,6 +81,8 @@ definitions:
         additionalProperties: {}
         type: object
       sceneAutomation:
+        type: string
+      sceneEmbedding:
         type: string
       sceneQuality:
         description: 'SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。'
@@ -111,6 +127,20 @@ definitions:
         type: boolean
       baseUrl:
         type: string
+      embeddingBatchSize:
+        type: integer
+      embeddingDocPrefix:
+        type: string
+      embeddingMaxEntries:
+        type: integer
+      embeddingMinSimilarity:
+        type: number
+      embeddingQueryPrefix:
+        type: string
+      embeddingScopeDays:
+        type: integer
+      embeddingTextChars:
+        type: integer
       entryBriefEnabled:
         type: boolean
       fallbackToModel:
@@ -133,6 +163,8 @@ definitions:
         additionalProperties: {}
         type: object
       sceneAutomation:
+        type: string
+      sceneEmbedding:
         type: string
       sceneQuality:
         description: 'SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。'
@@ -380,6 +412,15 @@ definitions:
       sort:
         type: string
     type: object
+  internal_handler.createConstraintRequest:
+    properties:
+      dimension:
+        type: string
+      label:
+        type: string
+      value:
+        type: string
+    type: object
   internal_handler.createFeedRequest:
     properties:
       folderId:
@@ -466,6 +507,15 @@ definitions:
       intervalSeconds:
         type: integer
     type: object
+  internal_handler.embeddingBackfillRequest:
+    properties:
+      days:
+        description: Days 回填范围天数；缺省 / 0 = 用设置里的范围（ai.embedding_scope_days）。
+        type: integer
+      retryFailed:
+        description: RetryFailed 同时重试此前失败的条目。
+        type: boolean
+    type: object
   internal_handler.entryCardDecorationsResponse:
     properties:
       decorations:
@@ -497,12 +547,23 @@ definitions:
     type: object
   internal_handler.entryListResponse:
     properties:
+      degraded:
+        description: Degraded 请求语义搜索但不可用、已回退关键词时为 true；DegradedCode / DegradedReason
+          说明原因。
+        type: boolean
+      degradedCode:
+        type: string
+      degradedReason:
+        type: string
       entries:
         items:
           $ref: '#/definitions/internal_handler.entryResponse'
         type: array
       hasMore:
         type: boolean
+      mode:
+        description: Mode 搜索实际生效的模式：semantic（语义）/ keyword（关键词）；仅搜索接口填。
+        type: string
       providerHits:
         description: ProviderHits 插件搜索扩展来源补充命中（search.provider）；仅搜索接口填。
         items:
@@ -548,6 +609,8 @@ definitions:
       interested:
         description: 阅读反馈信号（推荐视图 v1）：感兴趣 / 不感兴趣 / 读完 / 最近打开时间 / 累计打开次数。
         type: boolean
+      moreLike:
+        type: boolean
       muted:
         description: Muted 条目是被过滤规则静音的（列表默认隐藏，可在「已静音」里回看）。
         type: boolean
@@ -565,6 +628,9 @@ definitions:
         type: boolean
       readableContent:
         type: string
+      similarity:
+        description: Similarity 仅语义搜索 / 找相似结果出现：余弦相似度（1 - 距离，0–1，越大越像）。
+        type: number
       snippet:
         description: Snippet 仅搜索结果里出现：命中关键词的正文片段（search 接口用）。
         type: string
@@ -1216,6 +1282,12 @@ definitions:
         type: integer
       positive:
         type: integer
+      shortTerm:
+        type: string
+      shortTermAt:
+        type: string
+      trigger:
+        type: string
     type: object
   internal_handler.loginRequest:
     properties:
@@ -1458,6 +1530,18 @@ definitions:
     properties:
       targetId:
         type: string
+    type: object
+  internal_handler.moreLikeRequest:
+    properties:
+      value:
+        type: boolean
+    type: object
+  internal_handler.moreLikeResponse:
+    properties:
+      entryId:
+        type: string
+      moreLike:
+        type: boolean
     type: object
   internal_handler.networkSettingsRequest:
     properties:
@@ -2019,9 +2103,17 @@ definitions:
     type: object
   internal_handler.readingProfileResponse:
     properties:
+      customPrompt:
+        type: string
       learned:
         type: string
       learnedAt:
+        type: string
+      report:
+        $ref: '#/definitions/krss_backend_internal_service.ReadingProfileReport'
+      shortTerm:
+        type: string
+      shortTermAt:
         type: string
     type: object
   internal_handler.refreshStatusResponse:
@@ -2078,6 +2170,13 @@ definitions:
     properties:
       imported:
         type: integer
+    type: object
+  internal_handler.similarErrorResponse:
+    properties:
+      code:
+        type: string
+      error:
+        type: string
     type: object
   internal_handler.starredCountResponse:
     properties:
@@ -2596,6 +2695,13 @@ definitions:
         additionalProperties: {}
         type: object
     type: object
+  krss_backend_internal_service.AuthorOption:
+    properties:
+      key:
+        type: string
+      label:
+        type: string
+    type: object
   krss_backend_internal_service.BackupImportResult:
     properties:
       feedsCreated:
@@ -2744,6 +2850,30 @@ definitions:
         description: Total 评论总数（负数归零）。
         type: integer
     type: object
+  krss_backend_internal_service.ConstraintHit:
+    properties:
+      dimension:
+        type: string
+      label:
+        type: string
+      value:
+        type: string
+    type: object
+  krss_backend_internal_service.ConstraintView:
+    properties:
+      createdAt:
+        type: string
+      dimension:
+        type: string
+      expiresAt:
+        type: string
+      id:
+        type: integer
+      label:
+        type: string
+      value:
+        type: string
+    type: object
   krss_backend_internal_service.CredentialLibraryAccount:
     properties:
       avatar:
@@ -2768,12 +2898,100 @@ definitions:
       source:
         type: string
     type: object
+  krss_backend_internal_service.EmbeddingRebuildResult:
+    properties:
+      dim:
+        type: integer
+      model:
+        type: string
+      queued:
+        type: integer
+    type: object
+  krss_backend_internal_service.EmbeddingStatus:
+    properties:
+      batchSize:
+        type: integer
+      configured:
+        type: boolean
+      dim:
+        type: integer
+      docPrefix:
+        type: string
+      embedded:
+        type: integer
+      failed:
+        type: integer
+      lastError:
+        type: string
+      lastErrorAt:
+        type: string
+      limitReached:
+        type: boolean
+      maxEntries:
+        type: integer
+      message:
+        type: string
+      minSimilarity:
+        type: number
+      model:
+        type: string
+      needsRebuild:
+        type: boolean
+      pending:
+        type: integer
+      providerName:
+        type: string
+      queryPrefix:
+        type: string
+      ready:
+        type: boolean
+      reason:
+        type: string
+      running:
+        type: boolean
+      scopeDays:
+        type: integer
+      source:
+        type: string
+      textChars:
+        type: integer
+    type: object
   krss_backend_internal_service.ExportFile:
     properties:
       content:
         type: string
       name:
         type: string
+    type: object
+  krss_backend_internal_service.ExternalMemoryProviderInfo:
+    properties:
+      id:
+        type: string
+      kind:
+        type: string
+      label:
+        type: string
+      pluginId:
+        type: string
+      selected:
+        type: boolean
+    type: object
+  krss_backend_internal_service.ExternalMemoryStatus:
+    properties:
+      cacheExpiresAt:
+        type: string
+      configured:
+        type: boolean
+      connected:
+        type: boolean
+      itemCount:
+        type: integer
+      lastError:
+        type: string
+      lastRecallAt:
+        type: string
+      provider:
+        $ref: '#/definitions/krss_backend_internal_service.ExternalMemoryProviderInfo'
     type: object
   krss_backend_internal_service.FavoriteAISummaryResult:
     properties:
@@ -2844,6 +3062,13 @@ definitions:
       updatedAt:
         type: string
     type: object
+  krss_backend_internal_service.FeedOption:
+    properties:
+      id:
+        type: string
+      title:
+        type: string
+    type: object
   krss_backend_internal_service.FeedSyncSourceInfo:
     properties:
       icon:
@@ -2852,6 +3077,23 @@ definitions:
         type: string
       pluginId:
         type: string
+    type: object
+  krss_backend_internal_service.FeedbackOptions:
+    properties:
+      author:
+        $ref: '#/definitions/krss_backend_internal_service.AuthorOption'
+      entryId:
+        type: string
+      feed:
+        $ref: '#/definitions/krss_backend_internal_service.FeedOption'
+      moreLike:
+        type: boolean
+      notInterested:
+        type: boolean
+      tags:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.TagOption'
+        type: array
     type: object
   krss_backend_internal_service.ImportResult:
     properties:
@@ -3213,6 +3455,17 @@ definitions:
       size:
         type: integer
       url:
+        type: string
+    type: object
+  krss_backend_internal_service.MemoryDiagnosticHit:
+    properties:
+      bonus:
+        type: number
+      id:
+        type: string
+      source:
+        type: string
+      title:
         type: string
     type: object
   krss_backend_internal_service.NetworkSettings:
@@ -3732,6 +3985,24 @@ definitions:
       name:
         type: string
     type: object
+  krss_backend_internal_service.ProfileSampleCounts:
+    properties:
+      explicitNegative:
+        type: integer
+      explicitPositive:
+        type: integer
+      implicitNegative:
+        type: integer
+      implicitPositive:
+        type: integer
+    type: object
+  krss_backend_internal_service.ProfileTagCount:
+    properties:
+      count:
+        type: integer
+      name:
+        type: string
+    type: object
   krss_backend_internal_service.ProxyEffective:
     properties:
       missing:
@@ -3816,6 +4087,87 @@ definitions:
       global:
         $ref: '#/definitions/krss_backend_internal_service.NetworkSettings'
     type: object
+  krss_backend_internal_service.ReadingProfileReport:
+    properties:
+      customPromptApplied:
+        type: boolean
+      generatedAt:
+        type: string
+      recentSampleCounts:
+        $ref: '#/definitions/krss_backend_internal_service.ProfileSampleCounts'
+      recentWindowDays:
+        type: integer
+      sampleCounts:
+        $ref: '#/definitions/krss_backend_internal_service.ProfileSampleCounts'
+      shortTerm:
+        type: string
+      topTags:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.ProfileTagCount'
+        type: array
+      trigger:
+        type: string
+      windowDays:
+        type: integer
+    type: object
+  krss_backend_internal_service.RecommendDiagnosis:
+    properties:
+      constraintHits:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.ConstraintHit'
+        type: array
+      constraintMultiplier:
+        type: number
+      entryAuthor:
+        type: string
+      entryId:
+        type: string
+      entryTags:
+        items:
+          type: string
+        type: array
+      entryTitle:
+        type: string
+      externalMemory:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.MemoryDiagnosticHit'
+        type: array
+      interestBucket:
+        type: string
+      memoryBonus:
+        type: number
+      position:
+        type: integer
+      reasons:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.RecommendReason'
+        type: array
+      recommended:
+        type: boolean
+      score:
+        type: number
+      skipReasons:
+        items:
+          type: string
+        type: array
+      slot:
+        type: string
+      source:
+        type: number
+      trace:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.ScoreTraceItem'
+        type: array
+    type: object
+  krss_backend_internal_service.RecommendReason:
+    properties:
+      impact:
+        type: string
+      label:
+        type: string
+      type:
+        type: string
+    type: object
   krss_backend_internal_service.RefreshFeedResult:
     properties:
       error:
@@ -3864,6 +4216,17 @@ definitions:
         items:
           $ref: '#/definitions/krss_backend_internal_service.RemoteAccessItem'
         type: array
+    type: object
+  krss_backend_internal_service.ScoreTraceItem:
+    properties:
+      delta:
+        type: number
+      key:
+        type: string
+      label:
+        type: string
+      multiplier:
+        type: number
     type: object
   krss_backend_internal_service.SettingsExport:
     properties:
@@ -3935,6 +4298,15 @@ definitions:
         type: string
       syncing:
         type: boolean
+    type: object
+  krss_backend_internal_service.TagOption:
+    properties:
+      id:
+        type: string
+      name:
+        type: string
+      slug:
+        type: string
     type: object
   krss_backend_internal_service.TranscriptGenerationRequest:
     properties:
@@ -5661,6 +6033,78 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Rescore undecided or stale entries
+      tags:
+      - ai
+  /ai/embedding/backfill:
+    post:
+      consumes:
+      - application/json
+      description: Enqueue missing entries in scope for embedding (optionally retry
+        failed ones)
+      parameters:
+      - description: Backfill options
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/internal_handler.embeddingBackfillRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: integer
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/internal_handler.similarErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Backfill embedding index
+      tags:
+      - ai
+  /ai/embedding/rebuild:
+    post:
+      description: Probe embedding dimension, recreate the vector table and re-embed
+        entries in scope (async)
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.EmbeddingRebuildResult'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/internal_handler.similarErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Rebuild embedding index
+      tags:
+      - ai
+  /ai/embedding/status:
+    get:
+      description: 'Semantic index status: configuration, model/dim, embedded/failed/pending
+        counts, rebuild flags'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.EmbeddingStatus'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Embedding index status
       tags:
       - ai
   /ai/judgements/clear:
@@ -8869,6 +9313,42 @@ paths:
       summary: Toggle interested flag
       tags:
       - entries
+  /entries/{id}/more-like:
+    post:
+      consumes:
+      - application/json
+      description: Set/clear the more-like flag; true marks the entry read and clears
+        interested/not-interested; false only clears more-like.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: More-like value
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.moreLikeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.moreLikeResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Toggle more-like flag
+      tags:
+      - entries
   /entries/{id}/not-interested:
     post:
       consumes:
@@ -9044,6 +9524,46 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Mark entry read completed
+      tags:
+      - entries
+  /entries/{id}/similar:
+    get:
+      description: Semantic similarity lookup for one entry (cosine KNN over the embedding
+        index)
+      parameters:
+      - description: Entry ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Max results (default 10, max 50)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.entryListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/internal_handler.similarErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.similarErrorResponse'
+      summary: Find similar entries
       tags:
       - entries
   /entries/{id}/starred:
@@ -10461,6 +10981,26 @@ paths:
       summary: Import Status
       tags:
       - opml
+  /plugins/providers/{kind}:
+    delete:
+      description: Clear the explicit provider selection for a given kind, falling
+        back to the default sole-provider behavior.
+      parameters:
+      - description: Provider kind
+        in: path
+        name: kind
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: object
+      summary: Clear provider selection
+      tags:
+      - plugins
   /podcast/entries/{entryId}/transcript:
     get:
       description: Get cached transcript, RSS transcript sources and current async
@@ -10796,6 +11336,155 @@ paths:
       summary: List proxy sources
       tags:
       - proxy
+  /recommend/constraints:
+    get:
+      description: List active low-priority constraints (soft down-weight ×0.5).
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: object
+      summary: List recommend constraints
+      tags:
+      - recommend
+    post:
+      consumes:
+      - application/json
+      description: Add a low-priority constraint; same dimension+value reuses the
+        existing row and refreshes expiry.
+      parameters:
+      - description: Constraint to create
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.createConstraintRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.ConstraintView'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Create recommend constraint
+      tags:
+      - recommend
+  /recommend/constraints/{id}:
+    delete:
+      description: Revoke a constraint by ID.
+      parameters:
+      - description: Constraint ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Revoke recommend constraint
+      tags:
+      - recommend
+  /recommend/diagnose:
+    get:
+      description: Return the scoring diagnosis for a single entry (read-only; no
+        profile/feedback/cache writes).
+      parameters:
+      - description: Entry ID (snowflake)
+        in: query
+        name: entryId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.RecommendDiagnosis'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Recommend entry diagnose
+      tags:
+      - recommend
+  /recommend/entries/{entryId}/feedback-options:
+    get:
+      description: Return selectable feed / author / tags for the "adjust" dialog
+        of an entry.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.FeedbackOptions'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Feedback options for an entry
+      tags:
+      - recommend
+  /recommend/memory/refresh:
+    post:
+      description: Force a fresh recall of external memory, bypassing the TTL cache.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.ExternalMemoryStatus'
+      summary: Refresh external memory
+      tags:
+      - recommend
+  /recommend/memory/status:
+    get:
+      description: Return connection / cache status of the selected external memory
+        provider.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.ExternalMemoryStatus'
+      summary: External memory status
+      tags:
+      - recommend
   /remote-access:
     get:
       description: 聚合所有声明 remote.access 的插件及其隧道状态；单条调用超时 / 失败 / panic 只把该条降级为 error，不阻塞其它插件。Message

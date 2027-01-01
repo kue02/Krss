@@ -1017,6 +1017,27 @@ func (h *PluginHost) remoteAccessGranted(ctx context.Context, pluginID string) b
 	return false
 }
 
+// localNetworkGranted 判断该外部插件是否已获 local.network 授权（规则同 remoteAccessGranted：
+// 无授权仓储时声明即放行；有仓储时必须有 capability=local.network 的授权行，读失败保守拒绝）。
+func (h *PluginHost) localNetworkGranted(ctx context.Context, pluginID string) bool {
+	if h.grants == nil {
+		return true
+	}
+	rows, err := h.grants.List(ctx, pluginID)
+	if err != nil {
+		logger.Warn("读插件授权失败，local.network 按未授权保守处理",
+			"module", "service", "action", "spawn", "resource", "plugin", "plugin_id", pluginID, "error", err)
+		return false
+	}
+	for _, row := range rows {
+		if row.Kind == repository.PluginGrantKindCapability &&
+			strings.TrimSpace(row.Value) == plugin.PermissionLocalNetwork {
+			return true
+		}
+	}
+	return false
+}
+
 // stripProxyUserinfo 剥掉代理 URL 里内嵌的账号口令（user:pass@host），避免把宿主代理
 // 凭据随环境变量泄漏给插件。解析失败 / 没有 userinfo 时原样返回。
 func stripProxyUserinfo(raw string) string {
@@ -1072,6 +1093,8 @@ func (h *PluginHost) spawnLocked(ctx context.Context, p *externalPluginProcess) 
 	}
 	remoteAccess := declaresPermission(p.manifest.Permissions, plugin.PermissionRemoteAccess) &&
 		h.remoteAccessGranted(ctx, p.id)
+	localNetwork := declaresPermission(p.manifest.Permissions, plugin.PermissionLocalNetwork) &&
+		h.localNetworkGranted(ctx, p.id)
 	// 持久数据目录（跨更新保留）：先建好（0700）再生成沙箱 profile / 注入环境变量。
 	pluginDataDir := h.DataDir(p.id)
 	if pluginDataDir != "" {
@@ -1079,7 +1102,7 @@ func (h *PluginHost) spawnLocked(ctx context.Context, p *externalPluginProcess) 
 			return fmt.Errorf("创建插件数据目录失败: %w", err)
 		}
 	}
-	cmd, err := h.buildPluginCommand(p, entry, remoteAccess)
+	cmd, err := h.buildPluginCommand(p, entry, remoteAccess, localNetwork)
 	if err != nil {
 		return err
 	}

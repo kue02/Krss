@@ -239,7 +239,7 @@ POST /api
 
 ## 宿主只读数据 API（插件 token 域）
 
-插件进程用 `X-Krss-Plugin-Token` 回调宿主的通用只读数据端点，路径形如 `/api/plugins/<自己>/host/*`；中间件只放行自己的插件 id，首段为 `feeds` / `folders` / `filters` / `entries` / `credentials` 的路径及其子路径（只读端点用固定尾段，写操作走子路径），其余路径仍要登录态 JWT。每个端点都校验插件已启用且用户已授予对应权限：
+插件进程用 `X-Krss-Plugin-Token` 回调宿主的通用只读数据端点，路径形如 `/api/plugins/<自己>/host/*`；中间件只放行自己的插件 id，首段为 `feeds` / `folders` / `filters` / `entries` / `credentials` / `themes` / `semantic-search` / `embedding-status` 的路径及其子路径（只读端点用固定尾段，写操作走子路径），其余路径仍要登录态 JWT。每个端点都校验插件已启用且用户已授予对应权限：
 
 | 方法 | 路径 | 所需权限 | 返回 |
 | --- | --- | --- | --- |
@@ -249,6 +249,9 @@ POST /api
 | GET | `/api/plugins/:id/host/entries` | `entries:read`（`content` / `fullContent` 需 `entries:full`） | `{"entries":[{"id","feedId","feedTitle","title","url","author","read","starred","publishedAt","createdAt","updatedAt","summary","content?"}],"total":123}` |
 | GET | `/api/plugins/:id/host/stats` | `entries:read` | `{"totalUnread":123,"feedUnread":{"<feedId>":1},"folderUnread":{"<folderId>":2},"starred":4}`（文件夹含子孙子树递归计数） |
 | GET | `/api/plugins/:id/host/entry-ids?unread=true|false&starred=true` | `entries:read` | `{"ids":["1","2"]}`，按条目 ID 升序；`unread` 缺省不限已读状态，`starred=true` 仅星标 |
+| GET | `/api/plugins/:id/host/semantic-search?q=&limit=20&offset=&feedId=&unreadOnly=true&starredOnly=true` | `entries:read` | `{"query","mode":"semantic|keyword","fallback?":"keyword","fallbackReason?","total","hits":[{"entry":{宿主条目字段},"score"}]}`；未配置 / 未就绪 / 失败自动回退关键词，`fallbackReason` 为原因码（`not_configured` / `empty` / `stale` / `invalid_config` / `error` / `unavailable`），关键词命中 `score` 省略 |
+| GET | `/api/plugins/:id/host/entries/:entryId/similar?limit=10` | `entries:read` | `{"entryId","hits":[{"entry","score"}]}`（不含自身）；语义检索未配置 / 不可用返回 503（错误信息含「语义检索不可用」） |
+| GET | `/api/plugins/:id/host/embedding-status` | `entries:read` | `{"configured","ready","source?","providerName?","model?","dim","embedded","failed","pending","limitReached","needsRebuild","running","scopeDays","maxEntries","reason?","message?"}`；只读，不暴露重建 / 回填 |
 | GET | `/api/plugins/:id/host/themes` | `theme:read` | `{"themes":[{"id","name","mode","builtin"}]}` |
 | GET | `/api/plugins/:id/host/themes/:themeId` | `theme:read` | 主题详情 `{id,name,mode,builtin,detail}` |
 | DELETE | `/api/plugins/:id/host/themes/:themeId` | `theme.write` | 204；内置主题删除 403 |
