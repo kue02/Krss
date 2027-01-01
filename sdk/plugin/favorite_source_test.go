@@ -16,3 +16,11 @@ func TestValidFavoriteErrorCode(t *testing.T) {
 	require.False(t, ValidFavoriteErrorCode("upstream_error"))
 	require.False(t, ValidFavoriteErrorCode("evil-code"))
 }
+
+func TestNewFavoriteErrorNormalizesCode(t *testing.T) {
+	require.Equal(t, FavoriteErrorRateLimited, NewFavoriteError(" rate_limited ", "限流", 30).Code)
+	require.Equal(t, FavoriteErrorOther, NewFavoriteError("", "空码", 0).Code)
+	// 动作四码不属于收藏错误码名单，构造时同样归一为 other，不冒充合法码。
+	require.Equal(t, FavoriteErrorOther, NewFavoriteError("auth_expired", "动作码", 0).Code)
+	require.Equal(t, FavoriteErrorOther, NewFavoriteError("evil-code", "未知码", 0).Code)
+}

@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"errors"
+	"strings"
 )
 
 // 收藏来源扩展点契约（favorites.sync / favorites.write）。
@@ -214,8 +215,11 @@ func ValidFavoriteErrorCode(code string) bool {
 }
 
 // NewFavoriteError 构造一个结构化收藏错误。
+// code 会先去除首尾空白并按收藏五码白名单校验，空码或未知码统一归一为 FavoriteErrorOther，
+// 不把任意字符串当作宿主认识的合法引导码。
 func NewFavoriteError(code, message string, retryAfterSeconds int) *FavoriteError {
-	if code == "" {
+	code = strings.TrimSpace(code)
+	if !ValidFavoriteErrorCode(code) {
 		code = FavoriteErrorOther
 	}
 	return &FavoriteError{Code: code, Message: message, RetryAfterSeconds: retryAfterSeconds}
