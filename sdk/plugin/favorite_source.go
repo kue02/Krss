@@ -192,6 +192,27 @@ const (
 	FavoriteErrorOther         = "other"
 )
 
+// FavoriteErrorCodes 全部已知的收藏错误码（排序）。
+var FavoriteErrorCodes = []string{
+	FavoriteErrorLoginRequired,
+	FavoriteErrorNotFound,
+	FavoriteErrorOther,
+	FavoriteErrorRateLimited,
+	FavoriteErrorRiskControl,
+}
+
+// ValidFavoriteErrorCode 判断 code 是不是已知的收藏错误码（空串不算合法码）。
+// 外部轨 / 宿主边界在把第三方回传的 code 落到 FavoriteError.Code 前应先用它校验，
+// 未知码归一为 FavoriteErrorOther，不冒充合法码。
+func ValidFavoriteErrorCode(code string) bool {
+	for _, item := range FavoriteErrorCodes {
+		if item == code {
+			return true
+		}
+	}
+	return false
+}
+
 // NewFavoriteError 构造一个结构化收藏错误。
 func NewFavoriteError(code, message string, retryAfterSeconds int) *FavoriteError {
 	if code == "" {

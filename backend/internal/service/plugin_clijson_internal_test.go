@@ -373,6 +373,29 @@ func TestCliJSONAdapter_FavoriteErrorMapped(t *testing.T) {
 	require.Equal(t, "请重新登录", fe.Message)
 }
 
+// TestCliJSONAdapter_FavoriteErrorCodeWhitelist 命令自报的未知 / 非法收藏码归一为 other，
+// 不把任意字符串（含动作四码）冒充宿主认识的合法收藏引导码。
+func TestCliJSONAdapter_FavoriteErrorCodeWhitelist(t *testing.T) {
+	cases := []string{
+		"evil-code",
+		"auth_expired", // 动作四码，不在收藏码名单
+		"",
+	}
+	for _, code := range cases {
+		dir := t.TempDir()
+		writeCLIFile(t, dir, "fav.sh", `cat >/dev/null
+	printf '{"error":{"code":"`+code+`","message":"上游报错"}}\n'`)
+		spec := plugin.CliJSONSpec{Contract: plugin.CliJSONContractFavorite, Command: "./fav.sh"}
+		a := cliJSONAdapterWithPerms(t, dir, spec, plugin.PermissionFavoritesSync, plugin.PermissionFavoritesWrite)
+
+		_, err := a.PullFavorites(context.Background(), plugin.FavoritePullRequest{SourceID: "demo"})
+		require.Error(t, err, "code=%q", code)
+		fe := plugin.AsFavoriteError(err)
+		require.Equal(t, plugin.FavoriteErrorOther, fe.Code, "code=%q 应归一为 other", code)
+		require.Equal(t, "上游报错", fe.Message)
+	}
+}
+
 func TestCliJSONAdapter_FavoriteKeys(t *testing.T) {
 	dir := t.TempDir()
 	spec := plugin.CliJSONSpec{Contract: plugin.CliJSONContractFavorite, Command: "./fav.sh"}

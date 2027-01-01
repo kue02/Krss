@@ -363,7 +363,10 @@ func (a *cliJSONAdapter) invokeFavorite(ctx context.Context, payload json.RawMes
 	}
 	if err := json.Unmarshal(stdout, &failure); err == nil && failure.Error != nil {
 		fe := failure.Error
-		if strings.TrimSpace(fe.Code) == "" {
+		// 收藏错误码白名单校验：命令自报的未知 / 非法 code 不归一保留，统一落到通用码 other，
+		// 不把任意字符串当成宿主认识的合法引导码（与 cliJSONError 四码校验同一纪律）。
+		fe.Code = strings.TrimSpace(fe.Code)
+		if !plugin.ValidFavoriteErrorCode(fe.Code) {
 			fe.Code = plugin.FavoriteErrorOther
 		}
 		fe.Message = sanitizeCliJSONText(fe.Message)
@@ -581,8 +584,13 @@ type cliJSONRuntimeState struct {
 // resolveCliJSONInvocation 按 cli 段声明解析 argv 首元素与脚本路径。
 //
 // 无 interpreter：argv0 = 插件目录内可执行文件本体（保留可执行位校验），script 为空。
-// 有 interpreter：argv0 = PATH 上的白名单解释器绝对路径，script = 插件目录内脚本文件
+// 有 interpreter：argv0 = 白名单解释器的解析路径，script = 插件目录内脚本文件
 // （普通文件、非 symlink、限插件目录内；不强求可执行位，执行权限由解释器赋予）。
+//
+// 信任边界：interpreter 只允许白名单内的名字（路径分隔符 / 空白在 SDK 归一化层已拒），
+// 具体二进制经 exec.LookPath 按**宿主进程 PATH** 解析，受部署环境 PATH 影响；插件不能
+// 指定解释器绝对路径。解析出的路径只用于本次执行 argv，不回传插件、不进插件可读报文。
+// 脚本仍限插件目录、普通文件、非 symlink；整条命令不经 shell，argv 逐元素传入。
 func resolveCliJSONInvocation(pluginDir string, spec plugin.CliJSONSpec) (argv0, script string, err error) {
 	if strings.TrimSpace(spec.Interpreter) == "" {
 		bin, err := resolveCliJSONCommand(pluginDir, spec.Command)

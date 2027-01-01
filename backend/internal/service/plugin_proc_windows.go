@@ -30,6 +30,9 @@ const windowsJobMemoryLimit uintptr = 2 << 30
 // processAssignJobObject OpenProcess 权限位：把进程加入 Job Object 所需访问权。
 const processAssignJobObject = 0x00020000
 
+// processTerminate OpenProcess 权限位：终止进程所需访问权。
+const processTerminate = 0x0001
+
 // defaultMemoryWatchdog Windows 内存 / 进程树由 Job Object 承接，RSS 看门狗关闭。
 func defaultMemoryWatchdog() (int64, time.Duration) { return 0, 0 }
 

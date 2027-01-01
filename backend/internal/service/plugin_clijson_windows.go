@@ -10,9 +10,6 @@ import (
 	"krss/backend/pkg/logger"
 )
 
-// processTerminate OpenProcess 权限位：终止进程所需访问权。
-const processTerminate = 0x0001
-
 // cli-json 一次性命令的进程树回收（Windows）。
 //
 // 没有 POSIX 进程组语义：命令启动后挂进一个带 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE 的
