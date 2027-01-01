@@ -44,8 +44,9 @@ const (
 	recommendSourceClearDivisor  = 10
 	recommendSourcePosThreshold  = 0.05
 	recommendSourceNegThreshold  = -0.05
-	// open 是弱行为：只给来源分加一点 raw，且没有明确反馈时置信度仅 0.1（借鉴 Dibao 的 open-only 处理）。
-	recommendOpenOnlyConfidence = 0.1
+	// open 是弱行为：只给来源分加 raw；增强后无明确反馈时置信度 0.25（上限 0.18×0.25=0.045 < 0.05，
+	// 仍不足以单独生成「常读来源」理由），有明确反馈时按 clear/10 正常计置信度。
+	recommendOpenOnlyConfidence = 0.25
 )
 
 // 质量轴、隐式反馈、档位与槽位权重（调研 §2.1–§2.5）：集中一处，前后端不要另造数字。
@@ -85,8 +86,9 @@ const (
 	recommendPerMuted         = -3.5
 	recommendPerNotInterested = -6
 	recommendPerFolded        = -1.5
-	// 打开过只算很弱的正信号，避免「点开又关」被当成强喜欢。
-	recommendPerOpened = 0.5
+	// 打开过是弱正信号（比显式反馈弱）；增强点开正反馈：每条 +1.5 raw（原 0.5），
+	// 仍明显弱于星标 +6 / 读完 +4 / 感兴趣 +4，避免「点开又关」压过明确喜欢。
+	recommendPerOpened = 1.5
 )
 
 // RecommendReason 单条推荐理由：type 取 interest/interest_negative/source/feedback/fallback；
@@ -168,6 +170,11 @@ type recommendProfileSource interface {
 // 不放进 recommendEntryRepository 主接口，避免只为推荐视图改动仓储接口与既有替身。
 type recommendFolderFeedLister interface {
 	ListFeedIDsByFolderSubtree(ctx context.Context, folderID int64) ([]int64, error)
+}
+
+// recommendFeedTypeLookup 可选能力：诊断单条时补取订阅类型（用于判断社交媒体免曝光衰减）。
+type recommendFeedTypeLookup interface {
+	GetFeedTypeByID(ctx context.Context, feedID int64) (string, error)
 }
 
 // recommendScopedCandidateRepository 可选能力：在 SQL 层先按订阅/文件夹过滤再 LIMIT 取候选，
@@ -765,6 +772,13 @@ func (s *recommendService) DiagnoseEntry(ctx context.Context, entryID int64) (*R
 	}
 	d, hasDecision := decisionMap[entryID]
 
+	feedType := ""
+	if lookup, ok := s.entries.(recommendFeedTypeLookup); ok {
+		if loadedFeedType, terr := lookup.GetFeedTypeByID(ctx, entry.FeedID); terr == nil {
+			feedType = loadedFeedType
+		}
+	}
+
 	qualityMap := s.loadRecommendQuality(ctx, []int64{entryID})
 	signals, dwellThreshold := s.loadRecommendSignals(ctx, []int64{entryID})
 	tagsMap := s.loadRecommendTags(ctx, []int64{entryID})
@@ -785,7 +799,7 @@ func (s *recommendService) DiagnoseEntry(ctx context.Context, entryID int64) (*R
 		author = strings.TrimSpace(*entry.Author)
 	}
 	base := scoredEntry{
-		cand:        repository.RecommendedCandidate{Entry: entry},
+		cand:        repository.RecommendedCandidate{Entry: entry, FeedType: feedType},
 		source:      sourceScore(stats[entry.FeedID]),
 		hasDecision: hasDecision,
 		decision:    d,
@@ -935,6 +949,11 @@ func qualityCategory(q model.EntryAIQuality, scored bool) string {
 	return strings.TrimSpace(q.Category)
 }
 
+// isSocialFeed 社交媒体订阅：卡片在列表里可直接展开全文消费，不能用「没点开」推断不感兴趣。
+func isSocialFeed(feedType string) bool {
+	return strings.EqualFold(strings.TrimSpace(feedType), "social")
+}
+
 // scoreEntry 单条打分（§2.2）：画像空走基础公式；有判定走判定公式；无判定走无判定公式。
 // 保持旧签名给既有单测用：不叠加质量轴 / 曝光 / 停留 / 档位（List 走 scoreEntryDetailed）。
 func (s *recommendService) scoreEntry(entry model.Entry, d model.EntryAIDecision, hasDecision bool, source float64, now time.Time, basic bool) float64 {
@@ -1002,12 +1021,13 @@ func (s *recommendService) scoreEntryDetailed(entry model.Entry, d model.EntryAI
 		}
 	}
 
-	// 隐式反馈：多次展示但从未打开 → 每次 ×0.85（最多 3 次，星标 / 高质豁免）；
+	// 隐式反馈：多次展示但从未打开 → 每次 ×0.85（最多 3 次，星标 / 高质 / 社交媒体订阅豁免）；
+	// 社交媒体卡片可直接展开全文，滑过不等于不感兴趣，因此不参与曝光衰减。
 	// 停留达到统一长停留阈值 → +0.5 engagement。
 	shownDecay := false
 	neverOpened := entry.OpenCount == 0 && entry.OpenedAt == nil
 	highQuality := out.qualityScored && out.quality.Quality >= recommendQualityExempt
-	if out.signal.ShownCount >= 2 && neverOpened && !entry.Starred && !highQuality {
+	if !isSocialFeed(out.cand.FeedType) && out.signal.ShownCount >= 2 && neverOpened && !entry.Starred && !highQuality {
 		steps := out.signal.ShownCount - 1
 		if steps > recommendShownDecayMax {
 			steps = recommendShownDecayMax
@@ -1074,8 +1094,8 @@ func (s *recommendService) scoreEntryDetailed(entry model.Entry, d model.EntryAI
 
 // sourceScore 来源分：raw_feed 按明确反馈加权（星标 +6、读完 +4、感兴趣 +4、多看这类 +4、静音 -3.5、折叠 -1.5），
 // 「多看这类」与星标/读完/感兴趣同一篇只计一次（SQL 侧按 OR 去重）；显式「不感兴趣」只压单篇，不在这里重复扣分；
-// 打开过的条目只给很弱的正权（+0.5），长停留达标按篇数每篇 +0.5（与画像同阈值），均不进入 clear_signals 置信度；
-// 没有任何明确反馈、只有打开或长停留弱信号时置信度固定 0.1（借鉴 Dibao 的来源分置信度）。
+// 打开过的条目给弱正权（+1.5，较原 +0.5 增强 3 倍），长停留达标按篇数每篇 +0.5（与画像同阈值），均不进入 clear_signals 置信度；
+// 没有任何明确反馈、只有打开或长停留弱信号时置信度固定 0.25（借鉴 Dibao 的来源分置信度）。
 func sourceScore(stat repository.FeedFeedbackStat) float64 {
 	raw := recommendPerStarred*float64(stat.Starred) +
 		recommendPerReadCompleted*float64(stat.ReadCompleted) +

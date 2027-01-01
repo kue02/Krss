@@ -83,6 +83,14 @@ func TestScoreEntryDetailed_ShownDecayAndDwell(t *testing.T) {
 	require.InDelta(t, starBase, starDecayed.score, 1e-9)
 	require.False(t, starDecayed.shownDecay)
 
+	// 社交媒体订阅豁免曝光衰减：卡片可直接展开全文，滑过不等于不感兴趣。
+	social := svc.scoreEntryDetailed(entry, d, true, 0.1, now, false, scoredEntry{
+		cand:   repository.RecommendedCandidate{Entry: entry, FeedType: "social"},
+		signal: repository.EntrySignal{ShownCount: 10},
+	})
+	require.InDelta(t, base, social.score, 1e-9)
+	require.False(t, social.shownDecay)
+
 	// 高质（≥70）豁免；从未打开才衰减；打开过不衰减。
 	highQuality := svc.scoreEntryDetailed(entry, d, true, 0.1, now, false, scoredEntry{
 		signal: repository.EntrySignal{ShownCount: 4}, qualityScored: true, quality: model.EntryAIQuality{Quality: 75},

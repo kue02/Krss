@@ -141,6 +141,7 @@ type UnreadCount struct {
 type RecommendedCandidate struct {
 	Entry     model.Entry
 	FeedTitle string
+	FeedType  string
 }
 
 // FeedFeedbackStat 近一段时间某订阅的阅读反馈聚合（推荐来源分与「你星标过该订阅」理由用）。
@@ -1577,7 +1578,7 @@ func (r *entryRepository) SetMoreLike(ctx context.Context, id int64, value bool)
 	return err
 }
 
-// recommendCandidateColumns 推荐候选 SELECT 的条目列（与 scanEntry 对齐，末尾再追加订阅标题一列）。
+// recommendCandidateColumns 推荐候选 SELECT 的条目列（与 scanEntry 对齐，末尾再追加订阅标题与订阅类型两列）。
 func recommendCandidateColumns() string {
 	return `e.id, e.feed_id, e.hash, e.title, e.url, ` + listContentExpr(0) + `, e.readable_content, e.thumbnail_url, e.author,
        e.published_at, e.read, e.starred, e.muted, e.folded, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at, e.enclosure_url, e.enclosure_type, e.duration_seconds,
@@ -1608,7 +1609,7 @@ func (r *entryRepository) ListRecommendedCandidatesScoped(ctx context.Context, s
 	if limit <= 0 {
 		limit = 500
 	}
-	query := `SELECT ` + recommendCandidateColumns() + `, f.title
+	query := `SELECT ` + recommendCandidateColumns() + `, f.title, f.type
 		   FROM entries e
 		   INNER JOIN feeds f ON e.feed_id = f.id
 		  WHERE e.read = 0 AND e.muted = 0 AND e.folded = 0 AND e.interested = 0 AND e.not_interested = 0
@@ -1627,12 +1628,12 @@ func (r *entryRepository) ListRecommendedCandidatesScoped(ctx context.Context, s
 
 	out := make([]RecommendedCandidate, 0, limit)
 	for rows.Next() {
-		var feedTitle string
-		entry, scanErr := scanEntry(scanWithExtra{s: rows, extra: []interface{}{&feedTitle}})
+		var feedTitle, feedType string
+		entry, scanErr := scanEntry(scanWithExtra{s: rows, extra: []interface{}{&feedTitle, &feedType}})
 		if scanErr != nil {
 			return nil, fmt.Errorf("scan recommended candidate: %w", scanErr)
 		}
-		out = append(out, RecommendedCandidate{Entry: entry, FeedTitle: feedTitle})
+		out = append(out, RecommendedCandidate{Entry: entry, FeedTitle: feedTitle, FeedType: feedType})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1676,7 +1677,7 @@ func (r *entryRepository) ListRecommendedAllScoped(ctx context.Context, since ti
 	if limit <= 0 {
 		limit = 500
 	}
-	query := `SELECT ` + recommendCandidateColumns() + `, f.title
+	query := `SELECT ` + recommendCandidateColumns() + `, f.title, f.type
 		   FROM entries e
 		   INNER JOIN feeds f ON e.feed_id = f.id
 		  WHERE e.muted = 0 AND e.folded = 0
@@ -1695,12 +1696,12 @@ func (r *entryRepository) ListRecommendedAllScoped(ctx context.Context, since ti
 
 	out := make([]RecommendedCandidate, 0, limit)
 	for rows.Next() {
-		var feedTitle string
-		entry, scanErr := scanEntry(scanWithExtra{s: rows, extra: []interface{}{&feedTitle}})
+		var feedTitle, feedType string
+		entry, scanErr := scanEntry(scanWithExtra{s: rows, extra: []interface{}{&feedTitle, &feedType}})
 		if scanErr != nil {
 			return nil, fmt.Errorf("scan recommended all entry: %w", scanErr)
 		}
-		out = append(out, RecommendedCandidate{Entry: entry, FeedTitle: feedTitle})
+		out = append(out, RecommendedCandidate{Entry: entry, FeedTitle: feedTitle, FeedType: feedType})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1716,7 +1717,7 @@ func (r *entryRepository) ListRecommendedFoldedCandidates(ctx context.Context, s
 		limit = 500
 	}
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+recommendCandidateColumns()+`, f.title
+		`SELECT `+recommendCandidateColumns()+`, f.title, f.type
 		   FROM entries e
 		   INNER JOIN feeds f ON e.feed_id = f.id
 		  WHERE e.folded = 1 AND e.muted = 0 AND e.interested = 0 AND e.not_interested = 0
@@ -1732,17 +1733,30 @@ func (r *entryRepository) ListRecommendedFoldedCandidates(ctx context.Context, s
 
 	out := make([]RecommendedCandidate, 0, limit)
 	for rows.Next() {
-		var feedTitle string
-		entry, scanErr := scanEntry(scanWithExtra{s: rows, extra: []interface{}{&feedTitle}})
+		var feedTitle, feedType string
+		entry, scanErr := scanEntry(scanWithExtra{s: rows, extra: []interface{}{&feedTitle, &feedType}})
 		if scanErr != nil {
 			return nil, fmt.Errorf("scan recommended folded candidate: %w", scanErr)
 		}
-		out = append(out, RecommendedCandidate{Entry: entry, FeedTitle: feedTitle})
+		out = append(out, RecommendedCandidate{Entry: entry, FeedTitle: feedTitle, FeedType: feedType})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// GetFeedTypeByID 只读订阅类型（诊断打分时补齐候选的 feed.type，不必把整条订阅读出来）。
+func (r *entryRepository) GetFeedTypeByID(ctx context.Context, feedID int64) (string, error) {
+	var feedType string
+	err := r.db.QueryRowContext(ctx, `SELECT type FROM feeds WHERE id = ?`, feedID).Scan(&feedType)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return feedType, nil
 }
 
 // FeedFeedbackStats 近一段时间按订阅聚合六类反馈计数（来源分与「星标过该订阅」理由用）。
@@ -1926,6 +1940,7 @@ func (r *entryRepository) feedbackImplicitNegativeRowsWindow(ctx context.Context
 		   INNER JOIN feeds f ON e.feed_id = f.id
 		   LEFT JOIN filters fl ON fl.id = e.filter_id
 		  WHERE es.shown_count >= 2
+		    AND COALESCE(f.type, '') <> 'social'
 		    AND COALESCE(e.open_count, 0) = 0
 		    AND e.opened_at IS NULL
 		    AND COALESCE(e.read, 0) = 0
@@ -2090,7 +2105,9 @@ func (r *entryRepository) LatestFeedbackSignalAt(ctx context.Context) (*time.Tim
 		   UNION ALL
 		   SELECT strftime('%Y-%m-%dT%H:%M:%fZ', es.last_shown_at) AS ts FROM entry_signals es
 		   INNER JOIN entries e ON e.id = es.entry_id
+		   INNER JOIN feeds f ON f.id = e.feed_id
 		    WHERE es.shown_count >= 2 AND es.last_shown_at IS NOT NULL
+		      AND COALESCE(f.type, '') <> 'social'
 		      AND COALESCE(e.open_count, 0) = 0 AND e.opened_at IS NULL AND COALESCE(e.read, 0) = 0
 		      AND es.dwell_ms < ?
 		      AND NOT (e.starred = 1 OR e.read_completed = 1 OR e.interested = 1 OR e.more_like = 1)

@@ -66,6 +66,18 @@ vi.mock("@/hooks/useRefreshStatus", () => ({
   useRefreshStatus: () => undefined,
 }));
 
+// 2027-01-01：推荐页右侧刷新按钮改走重排逻辑（GET /entries refresh=true），
+// 不再触发订阅刷新；这里只在单测里拦住这三个网络调用，其余 API 保留真实导出。
+vi.mock("@/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/api")>();
+  return {
+    ...actual,
+    listEntries: vi.fn(async () => ({ entries: [], hasMore: false })),
+    refreshFeeds: vi.fn(async () => {}),
+    refreshAllFeeds: vi.fn(async () => {}),
+  };
+});
+
 vi.mock("@/hooks/useFeeds", () => ({
   useFeeds: vi.fn(() => ({ data: [] })),
 }));
@@ -155,6 +167,8 @@ vi.mock("./EntryListHeader", () => ({
     onToggleStarred,
     onToggleStarredViewOnly,
     onMarkAllRead,
+    onRefresh,
+    refreshKind,
   }: {
     title: string;
     unreadCount: number;
@@ -167,6 +181,8 @@ vi.mock("./EntryListHeader", () => ({
     onToggleStarred?: () => void;
     onToggleStarredViewOnly?: () => void;
     onMarkAllRead?: () => void;
+    onRefresh?: () => void;
+    refreshKind?: "feeds" | "ranking";
   }) => (
     <div>
       <div data-testid="header-unread">{unreadCount}</div>
@@ -180,6 +196,11 @@ vi.mock("./EntryListHeader", () => ({
         data-has-star-toggle={String(Boolean(onToggleStarred))}
         data-has-star-view-filter={String(Boolean(onToggleStarredViewOnly))}
         data-starred-view-only={String(Boolean(starredViewOnly))}
+        data-refresh-kind={refreshKind ?? ""}
+      />
+      <button
+        data-testid="header-refresh"
+        onClick={() => onRefresh?.()}
       />
       <button
         data-testid="toggle-unread-only"
@@ -260,6 +281,7 @@ vi.mock("./NotificationCards", () => ({
 }));
 
 import { EntryList } from "./EntryList";
+import { listEntries, refreshAllFeeds, refreshFeeds } from "@/api";
 import { setUISetting } from "@/hooks/useUISettings";
 import { entryListScrollPositions } from "./scroll-key";
 import { useEntriesInfinite, useEntryCount, useUnreadCounts } from "@/hooks/useEntries";
@@ -2445,5 +2467,45 @@ describe("EntryList 推荐视图回归普通未读两态（v3 验收返工）", 
     });
     view.rerender(<EntryList {...defaultProps} contentType="recommended" />);
     expect(headerProps().hint).toBe("recommended.hint_ranked");
+  });
+
+  it("推荐视图：右侧刷新传 refreshKind=ranking，点击走 refresh=true 重排而不是订阅刷新", async () => {
+    mockRecommended([], {
+      decided: 0,
+      total: 0,
+      candidateTotal: 0,
+      profileEmpty: false,
+      basic: false,
+    });
+    vi.mocked(listEntries).mockClear();
+    vi.mocked(refreshFeeds).mockClear();
+    vi.mocked(refreshAllFeeds).mockClear();
+
+    render(<EntryList {...defaultProps} contentType="recommended" />);
+
+    expect(headerProps().refreshKind).toBe("ranking");
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("header-refresh"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(vi.mocked(listEntries)).toHaveBeenCalledWith(
+      expect.objectContaining({ limit: 50, refresh: true }),
+    );
+    expect(vi.mocked(refreshFeeds)).not.toHaveBeenCalled();
+    expect(vi.mocked(refreshAllFeeds)).not.toHaveBeenCalled();
+  });
+
+  it("普通视图：右侧刷新仍是订阅刷新（refreshKind=feeds）", () => {
+    mockRecommended([], {
+      decided: 0,
+      total: 0,
+      candidateTotal: 0,
+      profileEmpty: false,
+      basic: false,
+    });
+    render(<EntryList {...defaultProps} contentType="article" />);
+    expect(headerProps().refreshKind).toBe("feeds");
   });
 });

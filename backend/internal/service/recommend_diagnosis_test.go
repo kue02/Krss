@@ -17,7 +17,8 @@ import (
 // diagEntries 在 fakeRecommendEntries 基础上补 GetByID 定向返回（诊断用）。
 type diagEntries struct {
 	fakeRecommendEntries
-	byID map[int64]model.Entry
+	byID      map[int64]model.Entry
+	feedTypes map[int64]string
 }
 
 func (d *diagEntries) GetByID(_ context.Context, id int64) (model.Entry, error) {
@@ -25,6 +26,39 @@ func (d *diagEntries) GetByID(_ context.Context, id int64) (model.Entry, error) 
 		return e, nil
 	}
 	return model.Entry{}, sql.ErrNoRows
+}
+
+func (d *diagEntries) GetFeedTypeByID(_ context.Context, feedID int64) (string, error) {
+	return d.feedTypes[feedID], nil
+}
+
+// diagSignalRepo 诊断用最小信号仓储替身，只返回指定条目的曝光/停留信号。
+type diagSignalRepo map[int64]repository.EntrySignal
+
+func (d diagSignalRepo) GetEntrySignals(_ context.Context, ids []int64) (map[int64]repository.EntrySignal, error) {
+	out := map[int64]repository.EntrySignal{}
+	for _, id := range ids {
+		if signal, ok := d[id]; ok {
+			out[id] = signal
+		}
+	}
+	return out, nil
+}
+
+func (diagSignalRepo) DwellSampleStats(context.Context) (int, float64, error) {
+	return 0, 0, nil
+}
+
+func (diagSignalRepo) FeedCreatedAts(context.Context, []int64) (map[int64]time.Time, error) {
+	return map[int64]time.Time{}, nil
+}
+
+func (diagSignalRepo) TopicActivityStats(context.Context) ([]repository.TopicActivityStat, error) {
+	return nil, nil
+}
+
+func (diagSignalRepo) DislikedQualityCategories(context.Context) (map[string]bool, error) {
+	return map[string]bool{}, nil
 }
 
 type diagTagRepo struct {
@@ -153,6 +187,40 @@ func TestDiagnoseEntry_PeekEmptyCacheNoInvoke(t *testing.T) {
 	_, err := svc.DiagnoseEntry(ctx, entryID)
 	require.NoError(t, err)
 	require.Equal(t, 0, invoker.callCount(), "空缓存诊断也不得派发 Provider")
+}
+
+// 诊断用订阅类型判断社媒豁免：社媒条目的 trace 不应出现 shown_decay，同条件文章条目应有。
+func TestDiagnoseEntry_SocialSkipsShownDecay(t *testing.T) {
+	ctx := context.Background()
+	const entryID int64 = 2137348354592477187
+	entry := diagTestEntry(entryID, 7, "社媒长文", "作者丁", false)
+	entries := &diagEntries{
+		byID:      map[int64]model.Entry{entryID: entry},
+		feedTypes: map[int64]string{7: "social"},
+	}
+	entries.candidates = []repository.RecommendedCandidate{{Entry: entry, FeedTitle: "社媒号", FeedType: "social"}}
+	svc := newDiagService(entries, diagTagRepo{}, nil)
+	svc.recSignals = diagSignalRepo{entryID: repository.EntrySignal{ShownCount: 5}}
+
+	traceKeys := func(diag *RecommendDiagnosis) map[string]bool {
+		keys := map[string]bool{}
+		for _, item := range diag.Trace {
+			keys[item.Key] = true
+		}
+		return keys
+	}
+
+	socialDiag, err := svc.DiagnoseEntry(ctx, entryID)
+	require.NoError(t, err)
+	require.False(t, traceKeys(socialDiag)["shown_decay"], "社媒条目不应有曝光衰减轨迹")
+
+	// 对照：同样的曝光/未打开条件，文章订阅仍按原规则衰减。
+	entries.feedTypes[7] = "article"
+	entries.candidates[0].FeedType = "article"
+	entries.candidates[0].FeedTitle = "文章号"
+	articleDiag, err := svc.DiagnoseEntry(ctx, entryID)
+	require.NoError(t, err)
+	require.True(t, traceKeys(articleDiag)["shown_decay"], "文章条目应仍有曝光衰减轨迹")
 }
 
 // 外部记忆未配置时状态响应 provider 序列化为 null（不是缺字段）。
