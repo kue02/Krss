@@ -92,7 +92,7 @@ issue code 表：
 - **导航透传**：custom 视图、`PluginPanel` 富面板、`pageModal` 页面模态框均已透传 `onNavigate`（共享导航工厂 `frontend/src/plugins/plugin-navigate.ts`）；`entryId` / `viewId` 在无列表 / 视图上下文的入口静默忽略。
 - **示例与模板**：`examples/plugin-sandbox-view/`（Go 侧 Meta / UIAssets、沙箱页面、契约自检测试，README 含选型原则 / 能力表 / 接入步骤）；`krss-plugin init --kind sandbox-view` 生成同形态骨架。
 - **已知限制（如实记录）**：
-  - 仍未接 `onNavigate` 的内嵌沙箱：设置页插件面板（`PluginsSettings`）、订阅编辑弹窗（`EditFeedDialog`）；`modal` 原生声明式弹框由宿主原生控件渲染、无 iframe，不走 bridge 导航。
+  - 内嵌沙箱 `onNavigate` 已全覆盖：`PluginsSettings` / `EditFeedDialog` 复用 `createPluginNavigate({})` 接入，仅 `settings:true` 生效，`entryId` / `viewId` 静默忽略；`modal` 原生声明式弹框由宿主原生控件渲染、无 iframe，不走 bridge 导航。
   - `entries.query` 回执已带 `read` / `starred` 已读 / 星标状态；无条目批量写、订阅 / 文件夹写的 bridge 通道。
   - 无跨插件导航 / 跨插件调用；宿主主动事件目前只推主题 / 语言变化，selection 等仍是预留。
 
@@ -127,7 +127,7 @@ issue code 表：
 - 按需详情：`query.detail.action` 点行才二次请求，列表不 N+1；详情动作 params 带当前 filters / sort / pageSize，不带 cursor，行数据留在 payload；结果复用既有 `data` ResultKind 进详情层；动作 `ActionSpec.Disabled` 渲染禁用防误触；整页错误态「重试」、列表底部「加载更多」。
 - 全部新字段可选，旧插件零改动；不重复造既有能力（刷新走结果 `refresh`，复制走 linkResult / info `copyable`）。
 - **声明式动作 `navigate` 已落地**：`InvokeResult.navigate` 带 `{viewId, entryId, settings}`（SDK `plugin.NavigateTarget` / `NormalizeNavigateTarget`），无 iframe、不经 bridge `plugin:navigate` 报文。后端 `sanitizeNavigate` 做归一化 + 视图归属校验：`viewId` 必须是本插件在注册表里声明过的视图，越权 / 未知视图丢弃该项；`entryId` 不做归属校验，按存在性回落；`settings: true` 打开设置弹窗插件标签页。前端按贡献归属插件补 owner 前缀（`<plugin>:<viewId>`）并在已注册视图清单复核归属。
-- **残留**：bridge 沙箱页的跨插件导航 / 跨插件调用仍未接；`entry.list.actions` 已挂文章 rows / plain、通知卡、条目卡、推荐壳与移动面板，密集图片 / 视频墙与社媒画廊不挂行内动作（动作经长按 / 右键菜单进入）。
+- **残留**：bridge 沙箱页的跨插件导航 / 跨插件调用仍未接；`entry.list.actions` 已挂文章 rows / plain、通知卡、条目卡、推荐壳链路（`VideoCard` / `PodcastEpisodeRow` / `RecommendedPictureCard` 经 `RecommendAvatarCard` → `RecommendSourceRow`）与移动面板，密集图片 / 视频墙与社媒画廊不挂行内动作（动作经长按 / 右键菜单进入）。
 
 ### J. 作者工具链（已实现）
 
@@ -136,16 +136,19 @@ issue code 表：
 - 契约断言 helper `sdk/plugin/conformance/assertions.go`：`AssertAction` / `AssertInvoker` / `AssertActionResult`（kind / level / refresh / errorCode 合法）。
 - validate 的图标 / refresh 判定复用 SDK 同源函数（`plugin.IsIconAssetPath` / `plugin.IsBuiltinIconNameSyntax` / `plugin.ValidRefreshTarget` / `plugin.RefreshTargets`），非本地独立实现。
 
-### K. 权限逐项撤销 / 升级重批核查（主树已有，已验证；产品代码零改动）
+### K. 权限逐项撤销 / 升级重批核查（本批已收口）
 
-- 结论：主树 `plugin_grants.go`（revocation、consent 快照）与设置页权限确认流程已接全，本批产品代码零改动，仅补回归测试：后端 `backend/internal/service/plugin_grants_test.go`、前端 `frontend/src/plugins/PluginGrantsPanel.test.tsx`。
-- **独立审查记录的残留风险（待观察，未修）**：
-  - 残留授权行 cruft 未清理；
-  - 未启动外部插件的 Meta 刷新；
-  - `SetPluginGrants` 与 `SetConsent` 非同一事务，存在极小竞态；
-  - 缺 handler 层 grants 专用测试；
-  - `PluginConsentDialog` 注释陈旧；
-  - grants 接口仅 GET / PUT，无 DELETE grants 端点。
+- 结论：授权行 / 同意快照 / 受控私网放行主机 / 撤销标记的清理与同步裁剪已落地，覆盖卸载清理、升级掉项裁剪与停用壳 Meta 刷新；测试含后端 service / repository / handler 与前端授权面板。
+- 已修项：
+  - **K1 卸载清理 + 升级掉项裁剪**：卸载删授权行与同意快照（`grants.DeleteAll`）、用户放行主机、撤销标记、异步任务记录与插件数据；升级 / 重装时授权行按当前 manifest 声明同步裁剪（`syncGrantsTx` 删掉不在声明里的旧行），声明掉项不再残留旧授权。
+  - **K2 停用壳 Meta 刷新**：停用占位壳在 Ensure 时按磁盘新 manifest 重刷注册表 Meta（版本 / 权限 / 域名 / 替换声明）；在跑的进程适配器、cli-json 适配器与判死占位保持不动。
+  - **K3 事务一致性**：`SyncWithConsent` 在同一 SQLite 事务里同步授权行并写同意快照；`SetPluginGrants` 与旧内置插件播种两条写入路径都走原子方法，消除「授权已写、同意态未写」的中间态。
+  - **K4 handler 测试**：GET/PUT grants 9 例行为测试（GET 成功 / 404 / 仓储不可用；PUT 成功 / 坏 JSON 400 / 越界 400 / 404 / 仓储失败 500 / 能力缺失 503），另有 repository / service 层回归测试。
+  - **K5 注释已修**：同意快照形状补 `replaces`、PUT 内置插件口径为 400、授权弹窗说明补替换设施。
+- 保留的真实边界：
+  - grants 接口仅 GET / PUT，无 DELETE grants 端点；
+  - 备份不含授权行 / 同意快照 / 放行主机，恢复后需重新授权；
+  - 外部手工删除插件目录后宿主不主动 reconcile DB 残留行（下次安装 / 卸载再覆盖）。
 
 ## 5. 后续路线（未实现 / 待拍板）
 
@@ -154,7 +157,7 @@ issue code 表：
 - **声明式数据**：按需详情的更多形态；筛选 / 排序 / 分页在更多组件上复用。
 - **沙箱逃生舱**：bridge 补齐条目批量写、订阅 / 文件夹写通道；selection 等宿主主动事件落地。
 - **工具链**：`pack` / 发布辅助；更多脚手架模板；validate 规则与 conformance 的进一步对齐。
-- **K 残留风险**：按 §4 K 清单逐项排期清理（含 grants 仅 GET/PUT、无 DELETE grants 端点等现状边界）。
+- **授权残留边界**：K 清单已收口（见 §4 K）；后续按需补 DELETE grants 端点、备份纳入授权态、手工删目录后的 reconcile 回收。
 
 ## 6. 边界与不做项
 

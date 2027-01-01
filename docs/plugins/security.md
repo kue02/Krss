@@ -197,6 +197,7 @@ cli-json 插件不起常驻进程，宿主每次调用短生命周期拉起外�
 
 - **无 shell 拼接**：命令与参数经 `exec.CommandContext` 逐元素传入 argv，参数数组里的空格 / 引号 / `;` / `|` 一律作为普通字符，不被二次解释；不做 shell 解析。
 - **命令位置与解释器**：`command` 限定在插件安装目录内（相对路径）；拒绝绝对路径、`..` 穿越、`~` 开头、反斜杠分隔符与目录外路径；先 `lstat` 拒绝符号链接，再 `EvalSymlinks` 解析真实路径，真实路径必须仍落在插件目录内，且必须是普通文件；工作目录 = 插件目录。`interpreter` 白名单仅限 `python3` / `node` / `nodejs`（刻意不收录 bash / sh / zsh 等 shell）；缺省解释器时 `command` 为可执行文件本体（保留可执行位校验），声明解释器后 `command` 为脚本文件（普通文件、非 symlink，不强求可执行位）。
+- **解释器解析的信任边界**：解释器名经 `exec.LookPath` 沿宿主 `PATH` 解析成绝对路径；白名单只约束解释器名，实际取到哪个解释器二进制受部署环境 `PATH` 影响（`PATH` 也在子进程环境白名单内），**不等于完全隔离**。脚本 / 命令本体仍限插件目录、普通文件、非 symlink、无 shell、argv 逐元素传入。
 - **环境变量**：最小白名单（`PATH` / `LANG` / `LC_ALL` / `TZ` / `SSL_CERT_*` / 代理系列），`HOME` / `TMPDIR` / `TMP` / `TEMP` / `XDG_*` 指到插件目录内专属子目录；不透传宿主 token、凭证与敏感 env；持久数据目录经 `KRSS_PLUGIN_DATA_DIR` 注入。
 - **资源与回收**：stdout 上限 `maxOutputBytes`（缺省 256KiB，1KiB–10MiB）；stderr 保留前 4KiB 进错误信息；超时（缺省 8s，100–30000ms）按整棵进程组回收，避免派生孙进程残留。
 - **错误文本脱敏（兜底，非完整扫描）**：stderr / stdout 错误文本只保留首个非空行、去除控制字符，对 `Authorization: Bearer/Basic`、`api_key`、`access_token`、`secret`、`token`、`password` 等常见形态把取值替换为 `<redacted>`，截断 512 rune；诊断 `LastError` 与回传错误同源脱敏。**这是尽力减少外泄面的兜底，不是完整凭证扫描**：命令把敏感信息拼进普通错误短语（如「登录用户 alice 的口令已失效」）不在覆盖范围内；命令不得在 stderr / stdout 回显凭证。
