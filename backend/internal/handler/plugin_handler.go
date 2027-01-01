@@ -185,6 +185,7 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/:id/grants", h.GetPluginGrants)
 	g.PUT("/plugins/:id/grants", h.PutPluginGrants)
 	g.POST("/plugins/:id/capabilities/:key", h.InvokePluginCapability)
+	g.POST("/plugins/:id/host/invoke", h.InvokePluginInterop)
 	// 异步任务（P4-3）：提交 / 列表 / 状态 / 取消。归属校验在任务服务内（只认属于该插件的任务）。
 	g.GET("/plugins/:id/tasks", h.ListPluginTasks)
 	g.POST("/plugins/:id/tasks", h.SubmitPluginTask)
@@ -215,6 +216,7 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 func (h *PluginHandler) RegisterPublicRoutes(g *echo.Group) {
 	g.GET("/plugin-icons/:id", h.GetPluginIcon)
 	g.GET("/plugin-icons/:id/badges/:badge", h.GetPluginBadgeIcon)
+	g.GET("/plugin-icons/:id/assets/*path", h.GetPluginIconAsset)
 }
 
 type pluginIconAssetProvider interface {
@@ -236,6 +238,10 @@ type pluginBadgeIconFileProvider interface {
 	PluginBadgeIconFile(id, badgeID string) (string, error)
 }
 
+type pluginIconAssetFileProvider interface {
+	PluginIconAssetFile(id, relPath string) (string, error)
+}
+
 var pluginIconTypes = map[string]string{
 	".svg":  "image/svg+xml",
 	".png":  "image/png",
@@ -255,6 +261,23 @@ func (h *PluginHandler) GetPluginBadgeIcon(c echo.Context) error {
 	}
 	return servePluginIconFile(c, func() (string, error) {
 		return provider.PluginBadgeIconFile(c.Param("id"), c.Param("badge"))
+	})
+}
+
+// GetPluginIconAsset 插件包内图标资产（贡献引用的相对路径图片）的公开只读资源。
+// 路径穿越 / symlink / 坏扩展名 / 缺失 / 超限统一 404，响应体不泄漏文件系统路径。
+func (h *PluginHandler) GetPluginIconAsset(c echo.Context) error {
+	provider, ok := h.service.(pluginIconAssetFileProvider)
+	if !ok {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	// Echo 通配段经 Param("*") 取出且不解码；先解码，解码失败按非法路径 404。
+	rel, err := url.PathUnescape(strings.TrimPrefix(c.Param("*"), "/"))
+	if err != nil {
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin icon not found"})
+	}
+	return servePluginIconFile(c, func() (string, error) {
+		return provider.PluginIconAssetFile(c.Param("id"), rel)
 	})
 }
 
@@ -1336,6 +1359,7 @@ type pluginGrantsService interface {
 	PluginGrants(ctx context.Context, pluginID string) (service.PluginGrants, error)
 	SetPluginGrants(ctx context.Context, pluginID string, capabilities, hosts, replaces []string, grantedBy string) (service.PluginGrants, error)
 	InvokeCapability(ctx context.Context, pluginID, key string, payload json.RawMessage) (plugin.CapabilityResult, error)
+	InvokePluginCapabilityFrom(ctx context.Context, callerID, targetID, key string, payload json.RawMessage) (plugin.CapabilityResult, error)
 	AreaContributions(ctx context.Context) service.PluginAreasResult
 }
 
@@ -1512,6 +1536,67 @@ func (h *PluginHandler) InvokePluginCapability(c echo.Context) error {
 		}
 	}
 	result, err := svc.InvokeCapability(c.Request().Context(), c.Param("id"), c.Param("key"), payload)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, result)
+}
+
+// pluginInvokeInteropRequest 插件间互调请求：caller（路径 id）调 target 的能力 key。
+type pluginInvokeInteropRequest struct {
+	Target  string               `json:"target"`
+	Key     string               `json:"key"`
+	Payload json.RawMessage      `json:"payload,omitempty"`
+	Chain   *plugin.InteropChain `json:"chain,omitempty"`
+}
+
+// InvokePluginInterop godoc
+// @Summary 跨插件调用（插件 A 调插件 B 的能力）
+// @Description 调用方须声明 plugin.invoke；目标启用 / 声明 / 授权 / 命名空间门禁、深度与成环守卫、超时由宿主 service 统一校验。
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param id path string true "调用方插件 id"
+// @Param body body pluginInvokeInteropRequest true "目标插件 id、能力 key、载荷"
+// @Success 200 {object} plugin.CapabilityResult
+// @Failure 400 {object} errorResponse
+// @Failure 403 {object} errorResponse "调用方未授权 / 目标未授权"
+// @Failure 404 {object} errorResponse "插件 / 能力不存在"
+// @Failure 409 {object} errorResponse "停用 / 成环 / 深度超限"
+// @Failure 502 {object} errorResponse "目标不可达 / 超时"
+// @Router /api/plugins/{id}/host/invoke [post]
+func (h *PluginHandler) InvokePluginInterop(c echo.Context) error {
+	svc, ok := h.service.(pluginGrantsService)
+	if !ok {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin interop is not available"})
+	}
+	var req pluginInvokeInteropRequest
+	if c.Request().Body != nil {
+		body, err := io.ReadAll(http.MaxBytesReader(c.Response(), c.Request().Body, pluginNetMaxRequestBytes))
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+		}
+		if len(strings.TrimSpace(string(body))) > 0 {
+			if err := json.Unmarshal(body, &req); err != nil {
+				return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+			}
+		}
+	}
+	req.Target = strings.TrimSpace(req.Target)
+	req.Key = strings.TrimSpace(req.Key)
+	if req.Target == "" || req.Key == "" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "target and key are required"})
+	}
+	ctx := c.Request().Context()
+	if req.Chain != nil {
+		// 校验上游链防伪造（深度 / 插件 id 字符集 / 条数上限），通过后重建进 ctx 继续累积调用链。
+		rebuilt, err := service.InteropChainContext(ctx, *req.Chain)
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid interop chain: " + err.Error()})
+		}
+		ctx = rebuilt
+	}
+	result, err := svc.InvokePluginCapabilityFrom(ctx, c.Param("id"), req.Target, req.Key, req.Payload)
 	if err != nil {
 		return writeServiceError(c, err)
 	}

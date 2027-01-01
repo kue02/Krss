@@ -97,6 +97,45 @@ func (mr *MockpluginBadgeIconFileProviderMockRecorder) PluginBadgeIconFile(id, b
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PluginBadgeIconFile", reflect.TypeOf((*MockpluginBadgeIconFileProvider)(nil).PluginBadgeIconFile), id, badgeID)
 }
 
+// MockpluginIconAssetFileProvider is a mock of pluginIconAssetFileProvider interface.
+type MockpluginIconAssetFileProvider struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginIconAssetFileProviderMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginIconAssetFileProviderMockRecorder is the mock recorder for MockpluginIconAssetFileProvider.
+type MockpluginIconAssetFileProviderMockRecorder struct {
+	mock *MockpluginIconAssetFileProvider
+}
+
+// NewMockpluginIconAssetFileProvider creates a new mock instance.
+func NewMockpluginIconAssetFileProvider(ctrl *gomock.Controller) *MockpluginIconAssetFileProvider {
+	mock := &MockpluginIconAssetFileProvider{ctrl: ctrl}
+	mock.recorder = &MockpluginIconAssetFileProviderMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginIconAssetFileProvider) EXPECT() *MockpluginIconAssetFileProviderMockRecorder {
+	return m.recorder
+}
+
+// PluginIconAssetFile mocks base method.
+func (m *MockpluginIconAssetFileProvider) PluginIconAssetFile(id, relPath string) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PluginIconAssetFile", id, relPath)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PluginIconAssetFile indicates an expected call of PluginIconAssetFile.
+func (mr *MockpluginIconAssetFileProviderMockRecorder) PluginIconAssetFile(id, relPath any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PluginIconAssetFile", reflect.TypeOf((*MockpluginIconAssetFileProvider)(nil).PluginIconAssetFile), id, relPath)
+}
+
 // MockpluginMarketIconProvider is a mock of pluginMarketIconProvider interface.
 type MockpluginMarketIconProvider struct {
 	ctrl     *gomock.Controller
@@ -660,6 +699,21 @@ func (m *MockpluginGrantsService) InvokeCapability(ctx context.Context, pluginID
 func (mr *MockpluginGrantsServiceMockRecorder) InvokeCapability(ctx, pluginID, key, payload any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InvokeCapability", reflect.TypeOf((*MockpluginGrantsService)(nil).InvokeCapability), ctx, pluginID, key, payload)
+}
+
+// InvokePluginCapabilityFrom mocks base method.
+func (m *MockpluginGrantsService) InvokePluginCapabilityFrom(ctx context.Context, callerID, targetID, key string, payload json.RawMessage) (plugin.CapabilityResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InvokePluginCapabilityFrom", ctx, callerID, targetID, key, payload)
+	ret0, _ := ret[0].(plugin.CapabilityResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// InvokePluginCapabilityFrom indicates an expected call of InvokePluginCapabilityFrom.
+func (mr *MockpluginGrantsServiceMockRecorder) InvokePluginCapabilityFrom(ctx, callerID, targetID, key, payload any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InvokePluginCapabilityFrom", reflect.TypeOf((*MockpluginGrantsService)(nil).InvokePluginCapabilityFrom), ctx, callerID, targetID, key, payload)
 }
 
 // PluginGrants mocks base method.

@@ -108,3 +108,11 @@ func processAlive(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	return err != syscall.ESRCH
 }
+
+// killPluginGroup 按进程组强杀一次性命令（cli-json 超时 / 取消时回收整棵进程树）。
+func killPluginGroup(pid int) {
+	if pid <= 0 {
+		return
+	}
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
+}

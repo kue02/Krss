@@ -79,6 +79,9 @@ type PluginGrantsService interface {
 	PluginGrants(ctx context.Context, pluginID string) (PluginGrants, error)
 	SetPluginGrants(ctx context.Context, pluginID string, capabilities, hosts, replaces []string, grantedBy string) (PluginGrants, error)
 	InvokeCapability(ctx context.Context, pluginID, key string, payload json.RawMessage) (plugin.CapabilityResult, error)
+	// InvokePluginCapabilityFrom 跨插件调用：caller 调用 target 对外派发的能力。
+	// 调用方权限、目标启用 / 声明 / 授权、命名空间门禁 + 链路深度 / 成环守卫 + 超时都在这条轨上。
+	InvokePluginCapabilityFrom(ctx context.Context, callerID, targetID, key string, payload json.RawMessage) (plugin.CapabilityResult, error)
 	AreaContributions(ctx context.Context) PluginAreasResult
 	// LoginActions 全部已启用、且动作所需能力已授权插件提供的扫码登录动作（收藏页来源登录入口发现用）。
 	LoginActions(ctx context.Context) []LoginAction
@@ -163,12 +166,32 @@ func (s *pluginService) declaredPluginGrants(ctx context.Context, pluginID strin
 		sort.Strings(unknown)
 		return valid, unknown
 	}
+	readProvides := func(owner string, provides []string) []string {
+		var out []string
+		seen := map[string]bool{}
+		for _, raw := range provides {
+			key := strings.TrimSpace(raw)
+			if key == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			switch {
+			case plugin.IsBuiltinCapabilityKey(key):
+				// 内置词已在 Permissions 轨里列出，不重复进授权项。
+			case plugin.IsCustomCapabilityKey(key) && plugin.CustomCapabilityOwnedBy(owner, key):
+				out = append(out, key)
+			}
+		}
+		sort.Strings(out)
+		return out
+	}
 	if s.host != nil {
 		for _, manifest := range s.host.DeclaredManifests() {
 			if manifest.ID != pluginID {
 				continue
 			}
 			known, unknown := read(manifest.Permissions)
+			known = append(known, readProvides(manifest.ID, manifest.Provides)...)
 			hosts = []string(nil)
 			if manifest.Network != nil {
 				hosts = plugin.NormalizeHosts(manifest.Network.Hosts)
@@ -182,6 +205,7 @@ func (s *pluginService) declaredPluginGrants(ctx context.Context, pluginID strin
 		return nil, nil, nil, nil, nil, false, false
 	}
 	known, unknown := read(meta.Permissions)
+	known = append(known, readProvides(meta.ID, meta.Provides)...)
 	hosts = []string(nil)
 	if meta.Network != nil {
 		hosts = plugin.NormalizeHosts(meta.Network.Hosts)
@@ -324,7 +348,7 @@ func grantedPermissionWords(effective map[string]bool, permissions []string) []s
 }
 
 // findAreaContribution 统一形状的区域贡献里有没有声明这个动作（K0 · F1）。
-// surface = area；命中顺序：入口动作 → 数据源查询动作 → 行内动作。
+// surface = area；命中顺序：入口动作 → 数据源查询动作 → 数据源详情动作 → 行内动作。
 // 返回该贡献与「这次调用所需的能力词」（入口/查询 = 贡献级；行内 = 贡献级 ∪ 行内动作级）。
 // 能力词按声明顺序去重：贡献级与行内动作级常声明同一个词，不去重的话未授权报错里
 // 会把它列两遍（门禁语义不变 —— 重复项本来就逐条校验，去重后仍是逐条校验）。
@@ -340,6 +364,9 @@ func findAreaContribution(items []plugin.AreaContribution, surface plugin.Surfac
 			continue
 		}
 		if item.Query.Action != "" && item.Query.Action == actionID {
+			return item, dedupePermissions(item.RequirePermissions), true
+		}
+		if item.Query.Detail != nil && item.Query.Detail.Action != "" && item.Query.Detail.Action == actionID {
 			return item, dedupePermissions(item.RequirePermissions), true
 		}
 		for _, row := range item.Query.Actions {
@@ -786,6 +813,11 @@ func grantedValues(rows []repository.PluginGrant, kind string) []string {
 
 // InvokeCapability 宿主按 key 派发一个插件主动注册的能力（K0 · F3）。
 // 跨进程走 RPC 方法白名单（sdk/plugin/remote.go 的 capability 通道），对象不直传：载荷是 JSON。
+//
+// 两条轨，门禁互不影响：
+//   - 内置词（含 entry.process / render.decorate 内部时机 key）：按既有权限词门禁，行为不变；
+//   - 自定义命名空间 key（`<pluginId>.<name>`）：必须归属本插件命名空间、写进 manifest.provides 声明，
+//     再与内置词同口径过声明 ∩ 授权门禁。
 func (s *pluginService) InvokeCapability(ctx context.Context, pluginID, key string, payload json.RawMessage) (plugin.CapabilityResult, error) {
 	meta, ok := s.registry.Meta(pluginID)
 	if !ok {
@@ -797,15 +829,34 @@ func (s *pluginService) InvokeCapability(ctx context.Context, pluginID, key stri
 	if !s.registry.HasCapability(pluginID, key) {
 		return plugin.CapabilityResult{}, ErrPluginCapabilityUnknown
 	}
-	required, known := capabilityPermission(key)
-	if !known {
+
+	trimmed := strings.TrimSpace(key)
+	switch {
+	case plugin.IsBuiltinCapabilityKey(trimmed):
+		required, known := capabilityPermission(trimmed)
+		if !known {
+			return plugin.CapabilityResult{}, ErrPluginCapabilityUnknown
+		}
+		if !meta.Builtin && s.grants != nil {
+			if !permissionAllowed(s.effectivePermissions(ctx, meta), required) {
+				return plugin.CapabilityResult{}, fmt.Errorf("%w: %s（需要 %s）", ErrPluginCapabilityNotGranted, key, required)
+			}
+		}
+	case plugin.IsCustomCapabilityKey(trimmed):
+		if !plugin.CustomCapabilityOwnedBy(meta.ID, trimmed) {
+			// 挂在别人命名空间下的 key，本插件不认（跨命名空间拒绝）。
+			return plugin.CapabilityResult{}, ErrPluginCapabilityUnknown
+		}
+		if !declaredInList(meta.Provides, trimmed) {
+			return plugin.CapabilityResult{}, ErrPluginCapabilityUndeclared
+		}
+		if !meta.Builtin && s.grants != nil && !s.customCapabilityGranted(ctx, meta, trimmed) {
+			return plugin.CapabilityResult{}, fmt.Errorf("%w: %s（需要自定义能力授权）", ErrPluginCapabilityNotGranted, key)
+		}
+	default:
 		return plugin.CapabilityResult{}, ErrPluginCapabilityUnknown
 	}
-	if !meta.Builtin && s.grants != nil {
-		if !permissionAllowed(s.effectivePermissions(ctx, meta), required) {
-			return plugin.CapabilityResult{}, fmt.Errorf("%w: %s（需要 %s）", ErrPluginCapabilityNotGranted, key, required)
-		}
-	}
+
 	result, err := s.registry.DispatchCapability(ctx, pluginID, key, payload)
 	if err != nil {
 		if errors.Is(err, plugin.ErrCapabilityUnknown) {
@@ -817,6 +868,25 @@ func (s *pluginService) InvokeCapability(ctx context.Context, pluginID, key stri
 		return plugin.CapabilityResult{}, err
 	}
 	return result, nil
+}
+
+// customCapabilityGranted 自定义能力 key 是否已授权（读取授权仓储；调用方已保证非内置、仓储已接）。
+func (s *pluginService) customCapabilityGranted(ctx context.Context, meta plugin.Meta, key string) bool {
+	granted, _, _, _, err := s.grantRows(ctx, meta.ID)
+	if err != nil {
+		return false
+	}
+	return containsString(granted, key)
+}
+
+// declaredInList 列表里是否有裁空白后相等的项。
+func declaredInList(list []string, want string) bool {
+	for _, item := range list {
+		if strings.TrimSpace(item) == want {
+			return true
+		}
+	}
+	return false
 }
 
 // AreaContributions 宿主渲染用的统一形状贡献（K0 · F1）+ 插件自带字典。

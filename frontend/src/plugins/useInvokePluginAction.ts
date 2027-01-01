@@ -16,7 +16,8 @@ import type {
  * 插件动作的「刷新意图」→ 前端已有 query key（56-8）。
  *
  * 插件只会声明它希望刷新的**语义**名字（`refresh: ["entries"]`），拼具体 queryKey 是宿主的
- * 事：插件的 query key 一改，插件不该跟着改。这里只认这四类；插件写了别的一律忽略 ——
+ * 事：插件的 query key 一改，插件不该跟着改。这里只认 `REFRESH_QUERY_KEYS` 登记的五类
+ * （entries / feeds / filters / views / decorations）；插件写了别的一律忽略 ——
  * 宁可少刷一次，也不能让一条 `refresh: ["../../secret"]` 之类的手滑把整个缓存树打翻。
  */
 export const REFRESH_QUERY_KEYS: Record<string, readonly string[]> = {

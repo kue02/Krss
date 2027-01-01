@@ -1021,3 +1021,34 @@ describe("PluginDeclarativePanel · 切换式标签页与分组可编辑字段",
     });
   });
 });
+
+describe("PluginDeclarativePanel · 资产路径图标", () => {
+  it("行动作的包内资产图标渲染为 img，pluginId 取自面板声明", async () => {
+    const assetRow: Row = {
+      ...row("abc", "技术", "https://krss.example/share/abc"),
+      actions: [
+        {
+          id: "revoke",
+          action: "revokeLink",
+          label: "撤销",
+          style: "danger",
+          surface: "settings.section",
+          params: { id: "abc" },
+          icon: "icons/action.svg",
+        },
+      ],
+    };
+    mocks.invokePluginAction.mockResolvedValue({
+      kind: "panel",
+      payload: panelSpec([assetRow]),
+    });
+
+    render(<PluginDeclarativePanel plugin="demo" loadAction="settingsPanel" surface="settings.section" />);
+
+    await waitFor(() =>
+      expect(document.querySelector("img")?.getAttribute("src")).toBe(
+        "/api/plugin-icons/demo/assets/icons/action.svg",
+      ),
+    );
+  });
+});

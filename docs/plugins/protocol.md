@@ -98,6 +98,27 @@ SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实�
 
 宿主校验 `apiVersion`；不匹配时拒绝启动该插件（不进入崩溃重启循环）。
 
+### 插件间互调（`/host/invoke`）
+
+通用派发入口 `POST /api/plugins/:id/capabilities/:key` 除内置能力词外，也接受插件自定义命名空间 key，形如 `<pluginId>.<localName>`（两段均匹配 `[A-Za-z0-9][A-Za-z0-9._-]*`，总长 ≤ 64，拒绝冒号 / 斜杠 / 空白 / 控制字符；规则见 [manifest.md](manifest.md#provides-与自定义能力-key)）。插件在 manifest `provides` 声明对外 key，加载期校验自定义 key 必须归属本插件命名空间。
+
+插件 A 调插件 B 的能力走独立通道：
+
+```
+POST /api/plugins/<self>/host/invoke
+← {"target": "<目标插件 id>", "key": "<目标能力 key>", "payload": <不透明 JSON>,
+   "chain"?: {"depth": <已走跳数>, "seen": [<插件 id>, ...]}}
+→ {"result": <CapabilityResult>}
+```
+
+- **门禁**：调用方必须声明并授权 `plugin.invoke`（未授权 403）；目标插件必须存在且已启用；目标 key 必须在目标 `provides`（兜底 `/meta` 自报）内；宿主再按目标 key 复用目标自己的声明 / 授权门禁。
+- **链状态跨跳传递**：互调链状态随每跳请求体 `chain` 传递（SDK `plugin.InteropChain`；宿主 → 插件进程的 socket 派发随 `CapabilityRequest.Chain` 同构透传），深度上限与成环检测在整条链上累积，而不是每跳重新归零。
+  - **校验**（宿主 handler `InteropChainContext`）：`depth` 取值 0–5；`seen` 每项 trim 后非空、≤64 字符且匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`，去重后 ≤6 条；伪造 / 非法链按 400 拒绝。
+  - 旧插件不带 `chain`：按零值（单跳）处理，向后兼容。
+- **调用链限制**：链最多 5 跳（第 6 跳 `ErrPluginInteropDepthExceeded`，409）；链路上已出现过的插件再被调判成环（`ErrPluginInteropCycle`，含 A 调 A 自调用，409）；单跳超时 15s；错误链原样保留回传调用方；目标不可达 / 超时 502。
+- **SDK**：外部插件经 `Host.InvokePluginCapability(ctx, targetPluginID, key, payload)` 发起（见 [go-api.md](go-api.md#宿主只读数据--凭证--写操作sdkhost)）；链状态从 ctx 读取并随请求体带上；内置插件不走本通道，直接调宿主 service 层同名方法。
+- **边界**：本通道目前**未加审计日志**；旧插件零改动，不实现 `plugin.invoke` 就与该通道完全无关。
+
 ## 设置
 
 ```json
@@ -338,6 +359,18 @@ PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manif
   ]}
 ```
 
+`InvokeResult` 字段：`kind` / `payload` / `message` / `level` / `refresh` / `files` 之外，新增可选 `errorCode`（`json:"errorCode,omitempty"`），SDK 常量 `plugin.ErrorCode*`、集合 `plugin.ErrorCodes` 与校验 `plugin.ValidErrorCode`：
+
+| `errorCode` | 含义 | 前端恢复引导 |
+| --- | --- | --- |
+| `not_configured` | 插件缺配置（缺地址 / Token 等） | 引导去设置补齐 |
+| `auth_expired` | 授权 / 凭证过期 | 引导去授权 / 站点凭证 |
+| `rate_limited` | 上游限流 | 提示稍后重试 |
+| `upstream_error` | 上游出错 / 网络错误 | 提示可重试 |
+
+- `errorCode` 与 `message` 并存：`message` 仍是兜底展示文案，前端按 code 决定是否给直达入口。
+- **兼容**：旧插件不带 `errorCode`，行为完全不变；未知 code 前端忽略、保持原 `message` 展示，不报错。
+
 注意：条目/订阅 id 是 19 位整数，宿主一律用 **JSON 字符串**传，避免 JavaScript 精度丢失；SDK 的 `Selection.UnmarshalJSON` 也兼容数字形式。`selection` 字段可含 `entryIds`、`feedIds`、`filterId`、`folderId`、`viewId`、`textRange`（`folder.contextmenu` 填 `folderId`，`filter.contextmenu` 填 `filterId`）。
 
 `baseUrl` 是当前请求推导出的对外 origin（宿主按 Host / 代理头注入，无尾斜杠；推导不出为空串），插件用它拼完整公开链接，不是用户输入。`InvokeResult` 的 `kind: "dialog"` 结果载荷（`payload`）支持可选 `copy` 字符串：有值时宿主在对话框渲染「复制」按钮（复制该文本），无值时与旧行为一致。
@@ -512,7 +545,7 @@ PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manif
 ```
 
 - 面板首次挂载调贡献的 `action` 拉 `PanelSpec`（`kind` 必须为 `panel`）；加载中显示骨架，失败给行内错误 + 重试；`refresh` 缺省回退贡献 `action`，表单提交成功 / 行内动作成功 / 点刷新都按 `refresh` 重拉面板并刷新表单初值。`refresh.params` 可带固定参数。
-- `linkList.rows` 的 `badges[].tone` 仅 `neutral` / `info` / `success` / `warning` / `danger`；`links` 与 `linkResult.items` 同 URL 校验/复制/打开规则；`actions` 走同一 `invoke` 门禁，声明 `confirm` 时宿主先显示两段式确认条（取消/确认），失败保留列表并给行内错误。
+- `linkList.rows` 的 `badges[].tone` 仅 `neutral` / `info` / `success` / `warning` / `danger`；`links` 与 `linkResult.items` 同 URL 校验/复制/打开规则；`actions` 走同一 `invoke` 门禁，声明 `confirm` 时宿主先显示两段式确认条（取消/确认），失败保留列表并给行内错误；`disabled: true` 渲染成不可点、不调插件动作。
 - `info` 段用于连接地址、凭据、运行状态等只读信息：`groups` 最多 16 组、每组 `items` 最多 24 条，`value` ≤ 4096 字符（纯文本，不解析 HTML / 链接）、`hint` ≤ 512 字符，`key` 整段全局唯一；`mono` 用等宽数字排版，`copyable` 显示复制按钮并带已复制反馈；组级 `badges` 复用 `linkList.rows.badges` 的 tone；组级 `toggle`（`key`、`checked`、`action`、可选 `label`）在分组标题行右侧渲染开关，切换时调用 `action` 并把 `{ [toggle.key]: 新状态 }` 合并进 `action.params`（开关 `key` 同样占用整段唯一 `key`）；`checked=false` 时该组只渲染标题与开关，其下描述、`items` 与动作全部折叠隐藏。组级 `actions` 与段级 `actions` 各自最多 4 条，走与 `linkList.rows.actions` 相同的 invoke 门禁与两段式确认，可带 `confirm` / `confirmLabel` / `cancelLabel`，组级动作只在分组展开时显示。文本禁止 C0/C1 控制字符。
 - `tabs` 段渲染为设置页风格的分段切换式标签页（HeroUI Tabs，受控选中第一个标签）：`tabs` 最多 8 个，`key` 在段内唯一、`title` 必填，每个标签的自有 `sections` 非空且最多 16 段；标签内允许 `form` / `linkList` / `info`，**不允许再嵌套 `tabs`**。未选中的标签面板用 `inert` + `hidden` 隐藏但保持挂载（切换标签不丢未保存输入）；字段 `key` 在同一 `info` 段内唯一，宿主表单控件 DOM `id` 按 `DeclarativeFields` 实例命名空间生成，跨标签复用相同 `field.key` 也不会撞 id / label 关联。
 - `info` 分组的 `fields` + `submit` 用于在分组内直接编辑并保存字段：`fields` 复用 `FormSpec.fields` 的校验/控件/互斥规则（1–64 个、必须与 `submit` 成对出现），`submit` 是保存动作（`params` 同样由 `submit.params` 打底 + 字段值还原，`surface` 缺省沿用当前挂点），渲染在分组 `items` 下方、随组级 `toggle` 一起折叠；保存成功按面板 `refresh` 重拉，字段默认值变化后表单重挂并回填新值。`Field` 的 `copyable: true` 仅允许 `text` / `textarea` / `url`，在输入框旁显示复制按钮（复制当前输入值，含未保存修改，带已复制反馈）；分组至少要有 `items` 或 `fields` 之一。
@@ -571,3 +604,15 @@ PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manif
 ## 界面资源
 
 `GET /ui/<path>` 返回插件目录里的静态文件。宿主会套 CSP 并放进 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` iframe；`bridge.js` 由宿主/SDK 提供，插件页面用 `<script src="./bridge.js">` 引入即可。详见 [ui.md](ui.md)。
+
+## conformance 契约校验
+
+SDK conformance（开发期契约自检）对声明做严格校验，运行期归一化则按下列口径优雅降级：
+
+- **refresh**：贡献 / 动作结果里的 `refresh` 必须命中五个语义名 `entries` / `feeds` / `filters` / `views` / `decorations`（`plugin.RefreshTargets` / `plugin.ValidRefreshTarget`）；未知值 conformance 报错，运行期被前端静默忽略。
+- **图标**：`icon` 写法必须是合法内置图标名或包内资产相对路径（`plugin.IsBuiltinIconNameSyntax` / `plugin.IsIconAssetPath`）；conformance 可选传 `PluginDir` 时校验资产文件存在。运行期未知名 / 缺失 / 读取失败静默回退，不拒装、不阻塞其余贡献。
+- **组件树**：conformance 仍用严格 `ValidateComponentTree` 对未知组件、超 8 层、超 200 节点报错；运行期归一化改为清洗降级——未知组件节点跳过（保留其余合法节点）、超深度 / 超节点截断并记 warn，area 贡献不再因组件树问题整条丢弃。
+- **capabilities**：manifest 声明标签与进程 `/meta.capabilities` 自报不一致只列诊断 issue（`capability.mismatch`，区分 `missing` / `extra`，两侧都空不记；插件未运行 / 无自报列表时跳过比对），不构成 conformance 硬失败，旧插件不受影响。
+- **provides / 自定义 key**：`provides` 内自定义 key 必须格式合法且归属本插件命名空间；内置词与内部时机 key 走内置轨。
+- **cli-json**：`transport=cli-json` 必须带合法 `cli` 段（`plugin.NormalizeCliJSONSpec`：contract 已知、command 目录内相对路径、限额在区间内），并声明契约所需权限词。
+- **权限词 / 事件 / replaces**：逐条命中 SDK 词表；`plugin.invoke` 为互调专用权限词。

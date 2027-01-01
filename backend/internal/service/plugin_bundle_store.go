@@ -372,8 +372,8 @@ func (s *pluginService) RemoveInstalledBundle(ctx context.Context, id string, un
 		installed := map[string]bool{}
 		if catalog, err := s.Catalog(ctx); err == nil {
 			for _, it := range catalog {
-				// 只处理已装的外部（http）插件；内置插件不可卸载，与弹窗计数口径一致。
-				if it.Transport != plugin.TransportHTTP {
+				// 只处理已装的外部（http / cli-json）插件；内置插件不可卸载，与弹窗计数口径一致。
+				if it.Transport != plugin.TransportHTTP && it.Transport != plugin.TransportCLIJSON {
 					continue
 				}
 				installed[it.ID] = true

@@ -256,6 +256,39 @@ type InvokeResult struct {
 	Level   string          `json:"level,omitempty"`
 	Refresh []string        `json:"refresh,omitempty"`
 	Files   []ExportFile    `json:"files,omitempty"`
+	// ErrorCode 结构化错误码（Sip 风格，旧插件可留空保持原行为）：前端据此挑选恢复引导
+	// （去设置 / 去授权 / 稍后重试）；未知 code 被忽略，仍按 Message 展示。
+	ErrorCode string `json:"errorCode,omitempty"`
+}
+
+// 动作结果的结构化错误码取值（ErrorCodes 名单；宿主前端按 code 挑选恢复引导文案）。
+const (
+	// ErrorCodeNotConfigured 插件缺少必要配置（如服务器地址 / Token）→ 引导去插件设置。
+	ErrorCodeNotConfigured = "not_configured"
+	// ErrorCodeAuthExpired 登录态 / 授权已过期 → 引导重新授权 / 登录。
+	ErrorCodeAuthExpired = "auth_expired"
+	// ErrorCodeRateLimited 触发上游限流 → 提示稍后重试。
+	ErrorCodeRateLimited = "rate_limited"
+	// ErrorCodeUpstreamError 上游服务错误 / 网络异常 → 提示可重试。
+	ErrorCodeUpstreamError = "upstream_error"
+)
+
+// ErrorCodes 全部已知的动作结果错误码（排序）。
+var ErrorCodes = []string{
+	ErrorCodeAuthExpired,
+	ErrorCodeNotConfigured,
+	ErrorCodeRateLimited,
+	ErrorCodeUpstreamError,
+}
+
+// ValidErrorCode 判断 code 是不是已知的错误码（空串不算错误码）。
+func ValidErrorCode(code string) bool {
+	for _, item := range ErrorCodes {
+		if item == code {
+			return true
+		}
+	}
+	return false
 }
 
 // 结果渲染方式。8 个是既有的，data / modal 是 K0 · F1 新增。

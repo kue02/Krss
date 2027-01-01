@@ -1745,6 +1745,19 @@ definitions:
       enabled:
         type: boolean
     type: object
+  internal_handler.pluginInvokeInteropRequest:
+    properties:
+      chain:
+        $ref: '#/definitions/plugin.InteropChain'
+      key:
+        type: string
+      payload:
+        items:
+          type: integer
+        type: array
+      target:
+        type: string
+    type: object
   internal_handler.pluginInvokeRequest:
     properties:
       config:
@@ -3280,6 +3293,21 @@ definitions:
       version:
         type: string
     type: object
+  krss_backend_internal_service.PluginDiagnosticIssue:
+    properties:
+      code:
+        type: string
+      params:
+        additionalProperties:
+          type: string
+        type: object
+      scope:
+        type: string
+      severity:
+        type: string
+      subject:
+        type: string
+    type: object
   krss_backend_internal_service.PluginDiagnostics:
     properties:
       compatibility:
@@ -3292,6 +3320,10 @@ definitions:
         type: string
       hostVersion:
         type: string
+      issues:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.PluginDiagnosticIssue'
+        type: array
       lifecycleVersion:
         type: string
       logTail:
@@ -3384,6 +3416,10 @@ definitions:
     type: object
   krss_backend_internal_service.PluginDiagnosticsRuntime:
     properties:
+      cliJson:
+        allOf:
+        - $ref: '#/definitions/krss_backend_internal_service.cliJSONRuntimeState'
+        description: CLIJSON 仅 cli-json 传输形态有值：最近一次命令调用的契约 / 命令 / 成败与原因。
       crashed:
         type: boolean
       lastError:
@@ -4061,6 +4097,19 @@ definitions:
       updatedAt:
         type: string
     type: object
+  krss_backend_internal_service.cliJSONRuntimeState:
+    properties:
+      command:
+        type: string
+      contract:
+        type: string
+      lastError:
+        type: string
+      lastInvokedAt:
+        type: string
+      lastOk:
+        type: boolean
+    type: object
   krss_backend_internal_service.packageSignature:
     properties:
       alg:
@@ -4459,9 +4508,9 @@ definitions:
         type: string
       panel:
         description: |-
-          Panel 设置卡片里的宿主渲染声明式面板（settings.section 专用）：该贡献不带 Page，
-          宿主在插件授权区下方调用 Action，按返回的 ResultKindPanel（PanelSpec）用原生组件渲染并负责刷新。
-          与 Page 互斥；不需要 ui:custom 权限。
+          Panel 宿主渲染声明式面板：该贡献不带 Page，宿主在挂点里调用 Action，按返回的
+          ResultKindPanel（PanelSpec）用原生组件渲染并负责刷新。支持 settings.section（设置卡片内嵌）、
+          feed.edit / folder.edit（订阅/文件夹编辑弹窗的「来自插件」内嵌）。与 Page 互斥；不需要 ui:custom 权限。
         type: boolean
       permissions:
         description: |-
@@ -4519,6 +4568,17 @@ definitions:
       debounceMs:
         description: DebounceMs >0 = 输入即查（防抖）；0 / 缺省 = 回车或点搜索按钮才查。
         type: integer
+      detail:
+        allOf:
+        - $ref: '#/definitions/plugin.QueryDetail'
+        description: |-
+          Detail 行点击查看详情的动作（可选）：不点行不触发，避免列表 N+1；
+          动作回 `data`（DataPayload）时宿主在详情层渲染。
+      filters:
+        description: Filters 声明式筛选字段（宿主按 options 画下拉 / 单选）；当前选中值由宿主随动作参数带回。
+        items:
+          $ref: '#/definitions/plugin.QueryFilter'
+        type: array
       footer:
         allOf:
         - $ref: '#/definitions/plugin.DataFooter'
@@ -4530,6 +4590,9 @@ definitions:
       keepResultsOnError:
         description: KeepResultsOnError 查询失败时是否保留上一次的结果（缺省 false = 失败即换成错误视图）。
         type: boolean
+      pageSize:
+        description: PageSize 每页条数（缺省 0 = 插件自己定页大小，宿主不主动分页）。
+        type: integer
       params:
         additionalProperties: {}
         description: Params 固定参数，宿主原样带给动作。
@@ -4548,6 +4611,11 @@ definitions:
         allOf:
         - $ref: '#/definitions/plugin.SearchSpec'
         description: Search 搜索框的补充规格（按钮文案 / 回车是否提交）；缺省 = 宿主默认。
+      sortOptions:
+        description: SortOptions 声明式排序选项；当前选中项由宿主随动作参数带回。
+        items:
+          $ref: '#/definitions/plugin.SortOption'
+        type: array
       states:
         allOf:
         - $ref: '#/definitions/plugin.DataStates'
@@ -4664,6 +4732,13 @@ definitions:
         description: '"text" | "secret" | "select" | "bool"'
         type: string
     type: object
+  plugin.FilterOption:
+    properties:
+      label:
+        $ref: '#/definitions/plugin.Text'
+      value:
+        type: string
+    type: object
   plugin.HostTheme:
     properties:
       builtin:
@@ -4696,8 +4771,24 @@ definitions:
           $ref: '#/definitions/plugin.HostTheme'
         type: array
     type: object
+  plugin.InteropChain:
+    properties:
+      depth:
+        description: Depth 已走过的跳数（宿主直接派发插件不算入链）。
+        type: integer
+      seen:
+        description: Seen 链路上已经出现过的插件 id（含调用方与目标），成环检测用。
+        items:
+          type: string
+        type: array
+    type: object
   plugin.InvokeResult:
     properties:
+      errorCode:
+        description: |-
+          ErrorCode 结构化错误码（Sip 风格，旧插件可留空保持原行为）：前端据此挑选恢复引导
+          （去设置 / 去授权 / 稍后重试）；未知 code 被忽略，仍按 Message 展示。
+        type: string
       files:
         items:
           $ref: '#/definitions/plugin.ExportFile'
@@ -4846,6 +4937,41 @@ definitions:
       en:
         type: string
       zh:
+        type: string
+    type: object
+  plugin.QueryDetail:
+    properties:
+      action:
+        description: Action 详情动作 id；宿主把被点行的 {key, props} 作为 payload 带给它。
+        type: string
+      label:
+        allOf:
+        - $ref: '#/definitions/plugin.Text'
+        description: Label 详情入口的可选文案（行的可点提示；缺省用宿主默认）。
+    type: object
+  plugin.QueryFilter:
+    properties:
+      default:
+        description: Default 缺省选中值；不在 Options 里时宿主回落第一个选项（空 = 不选）。
+        type: string
+      help:
+        allOf:
+        - $ref: '#/definitions/plugin.Text'
+        description: Help 字段下的说明文案。
+      key:
+        description: Key 筛选键名（动作参数 filters[key] 的键）；同一份贡献内不允许重复。
+        type: string
+      label:
+        allOf:
+        - $ref: '#/definitions/plugin.Text'
+        description: Label 筛选字段名（缺省回落 Key）。
+      options:
+        description: Options 候选值；Value 必填，Label 缺省回落 Value。
+        items:
+          $ref: '#/definitions/plugin.FilterOption'
+        type: array
+      type:
+        description: Type 控件形态：select（缺省）| radio。未知取值被清空。
         type: string
     type: object
   plugin.RemoteAccessEndpoint:
@@ -5100,6 +5226,22 @@ definitions:
       title:
         type: string
     type: object
+  plugin.SortOption:
+    properties:
+      default:
+        description: Default 是否缺省选中；多个默认只认第一个。
+        type: boolean
+      direction:
+        description: Direction 方向：asc（缺省）| desc。未知取值被清空。
+        type: string
+      key:
+        description: Key 排序键名（动作参数 sort.key 的键）；同一份贡献内不允许重复。
+        type: string
+      label:
+        allOf:
+        - $ref: '#/definitions/plugin.Text'
+        description: Label 选项名（缺省回落 Key）。
+    type: object
   plugin.StateSpec:
     properties:
       description:
@@ -5133,6 +5275,7 @@ definitions:
     - view.toolbar
     - entry.detail.footer
     - feed.edit
+    - folder.edit
     - add-feed.source
     - reader.sidebar
     - entry.detail.sidebar
@@ -5151,6 +5294,7 @@ definitions:
     - SurfaceViewToolbar
     - SurfaceEntryDetailFooter
     - SurfaceFeedEdit
+    - SurfaceFolderEdit
     - SurfaceAddFeedSource
     - SurfaceReaderSidebar
     - SurfaceEntryDetailSidebar
@@ -7022,6 +7166,54 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 写一个插件的逐条授权（能力词 + 出网域名 + 替换设施）
+      tags:
+      - plugins
+  /api/plugins/{id}/host/invoke:
+    post:
+      consumes:
+      - application/json
+      description: 调用方须声明 plugin.invoke；目标启用 / 声明 / 授权 / 命名空间门禁、深度与成环守卫、超时由宿主 service
+        统一校验。
+      parameters:
+      - description: 调用方插件 id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 目标插件 id、能力 key、载荷
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.pluginInvokeInteropRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.CapabilityResult'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "403":
+          description: 调用方未授权 / 目标未授权
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: 插件 / 能力不存在
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "409":
+          description: 停用 / 成环 / 深度超限
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "502":
+          description: 目标不可达 / 超时
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 跨插件调用（插件 A 调插件 B 的能力）
       tags:
       - plugins
   /api/plugins/{id}/host/themes:

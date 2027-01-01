@@ -397,6 +397,9 @@ func (s *backupService) Import(ctx context.Context, reader io.Reader) (BackupImp
 		}
 	}
 
+	// 批量入库汇总事件：只发一次（备份恢复不逐条 entry.created；Count 为本路径新建订阅条数）。
+	publishEntriesBulkChanged("backup_restore", result.FeedsCreated, "backup")
+
 	logger.Info("backup import completed", "module", "service", "action", "import", "resource", "backup", "result", "ok", "folders_created", result.FoldersCreated, "folders_skipped", result.FoldersSkipped, "feeds_created", result.FeedsCreated, "feeds_skipped", result.FeedsSkipped, "settings", result.SettingsApplied, "plugins", result.PluginsApplied)
 	return result, nil
 }

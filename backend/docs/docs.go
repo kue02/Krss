@@ -3171,6 +3171,77 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/plugins/{id}/host/invoke": {
+            "post": {
+                "description": "调用方须声明 plugin.invoke；目标启用 / 声明 / 授权 / 命名空间门禁、深度与成环守卫、超时由宿主 service 统一校验。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "跨插件调用（插件 A 调插件 B 的能力）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "调用方插件 id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "目标插件 id、能力 key、载荷",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginInvokeInteropRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/plugin.CapabilityResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "调用方未授权 / 目标未授权",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "插件 / 能力不存在",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "停用 / 成环 / 深度超限",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "目标不可达 / 超时",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/{id}/host/themes": {
             "get": {
                 "produces": [
@@ -11253,6 +11324,26 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.pluginInvokeInteropRequest": {
+            "type": "object",
+            "properties": {
+                "chain": {
+                    "$ref": "#/definitions/plugin.InteropChain"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "payload": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "target": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.pluginInvokeRequest": {
             "type": "object",
             "properties": {
@@ -13526,6 +13617,29 @@ const docTemplate = `{
                 }
             }
         },
+        "krss_backend_internal_service.PluginDiagnosticIssue": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "params": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "severity": {
+                    "type": "string"
+                },
+                "subject": {
+                    "type": "string"
+                }
+            }
+        },
         "krss_backend_internal_service.PluginDiagnostics": {
             "type": "object",
             "properties": {
@@ -13543,6 +13657,12 @@ const docTemplate = `{
                 },
                 "hostVersion": {
                     "type": "string"
+                },
+                "issues": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.PluginDiagnosticIssue"
+                    }
                 },
                 "lifecycleVersion": {
                     "type": "string"
@@ -13684,6 +13804,14 @@ const docTemplate = `{
         "krss_backend_internal_service.PluginDiagnosticsRuntime": {
             "type": "object",
             "properties": {
+                "cliJson": {
+                    "description": "CLIJSON 仅 cli-json 传输形态有值：最近一次命令调用的契约 / 命令 / 成败与原因。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/krss_backend_internal_service.cliJSONRuntimeState"
+                        }
+                    ]
+                },
                 "crashed": {
                     "type": "boolean"
                 },
@@ -14663,6 +14791,26 @@ const docTemplate = `{
                 }
             }
         },
+        "krss_backend_internal_service.cliJSONRuntimeState": {
+            "type": "object",
+            "properties": {
+                "command": {
+                    "type": "string"
+                },
+                "contract": {
+                    "type": "string"
+                },
+                "lastError": {
+                    "type": "string"
+                },
+                "lastInvokedAt": {
+                    "type": "string"
+                },
+                "lastOk": {
+                    "type": "boolean"
+                }
+            }
+        },
         "krss_backend_internal_service.packageSignature": {
             "type": "object",
             "properties": {
@@ -15216,7 +15364,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "panel": {
-                    "description": "Panel 设置卡片里的宿主渲染声明式面板（settings.section 专用）：该贡献不带 Page，\n宿主在插件授权区下方调用 Action，按返回的 ResultKindPanel（PanelSpec）用原生组件渲染并负责刷新。\n与 Page 互斥；不需要 ui:custom 权限。",
+                    "description": "Panel 宿主渲染声明式面板：该贡献不带 Page，宿主在挂点里调用 Action，按返回的\nResultKindPanel（PanelSpec）用原生组件渲染并负责刷新。支持 settings.section（设置卡片内嵌）、\nfeed.edit / folder.edit（订阅/文件夹编辑弹窗的「来自插件」内嵌）。与 Page 互斥；不需要 ui:custom 权限。",
                     "type": "boolean"
                 },
                 "permissions": {
@@ -15291,6 +15439,21 @@ const docTemplate = `{
                     "description": "DebounceMs \u003e0 = 输入即查（防抖）；0 / 缺省 = 回车或点搜索按钮才查。",
                     "type": "integer"
                 },
+                "detail": {
+                    "description": "Detail 行点击查看详情的动作（可选）：不点行不触发，避免列表 N+1；\n动作回 ` + "`" + `data` + "`" + `（DataPayload）时宿主在详情层渲染。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.QueryDetail"
+                        }
+                    ]
+                },
+                "filters": {
+                    "description": "Filters 声明式筛选字段（宿主按 options 画下拉 / 单选）；当前选中值由宿主随动作参数带回。",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.QueryFilter"
+                    }
+                },
                 "footer": {
                     "description": "Footer 模态框页脚（说明文案 + 关闭按钮文案）；缺省 = 宿主不画页脚。",
                     "allOf": [
@@ -15310,6 +15473,10 @@ const docTemplate = `{
                 "keepResultsOnError": {
                     "description": "KeepResultsOnError 查询失败时是否保留上一次的结果（缺省 false = 失败即换成错误视图）。",
                     "type": "boolean"
+                },
+                "pageSize": {
+                    "description": "PageSize 每页条数（缺省 0 = 插件自己定页大小，宿主不主动分页）。",
+                    "type": "integer"
                 },
                 "params": {
                     "description": "Params 固定参数，宿主原样带给动作。",
@@ -15339,6 +15506,13 @@ const docTemplate = `{
                             "$ref": "#/definitions/plugin.SearchSpec"
                         }
                     ]
+                },
+                "sortOptions": {
+                    "description": "SortOptions 声明式排序选项；当前选中项由宿主随动作参数带回。",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.SortOption"
+                    }
                 },
                 "states": {
                     "description": "States 三态文案（缺省用宿主文案）。",
@@ -15519,6 +15693,17 @@ const docTemplate = `{
                 }
             }
         },
+        "plugin.FilterOption": {
+            "type": "object",
+            "properties": {
+                "label": {
+                    "$ref": "#/definitions/plugin.Text"
+                },
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
         "plugin.HostTheme": {
             "type": "object",
             "properties": {
@@ -15568,9 +15753,29 @@ const docTemplate = `{
                 }
             }
         },
+        "plugin.InteropChain": {
+            "type": "object",
+            "properties": {
+                "depth": {
+                    "description": "Depth 已走过的跳数（宿主直接派发插件不算入链）。",
+                    "type": "integer"
+                },
+                "seen": {
+                    "description": "Seen 链路上已经出现过的插件 id（含调用方与目标），成环检测用。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "plugin.InvokeResult": {
             "type": "object",
             "properties": {
+                "errorCode": {
+                    "description": "ErrorCode 结构化错误码（Sip 风格，旧插件可留空保持原行为）：前端据此挑选恢复引导\n（去设置 / 去授权 / 稍后重试）；未知 code 被忽略，仍按 Message 展示。",
+                    "type": "string"
+                },
                 "files": {
                     "type": "array",
                     "items": {
@@ -15791,6 +15996,63 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "zh": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.QueryDetail": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "description": "Action 详情动作 id；宿主把被点行的 {key, props} 作为 payload 带给它。",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Label 详情入口的可选文案（行的可点提示；缺省用宿主默认）。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.Text"
+                        }
+                    ]
+                }
+            }
+        },
+        "plugin.QueryFilter": {
+            "type": "object",
+            "properties": {
+                "default": {
+                    "description": "Default 缺省选中值；不在 Options 里时宿主回落第一个选项（空 = 不选）。",
+                    "type": "string"
+                },
+                "help": {
+                    "description": "Help 字段下的说明文案。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.Text"
+                        }
+                    ]
+                },
+                "key": {
+                    "description": "Key 筛选键名（动作参数 filters[key] 的键）；同一份贡献内不允许重复。",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Label 筛选字段名（缺省回落 Key）。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.Text"
+                        }
+                    ]
+                },
+                "options": {
+                    "description": "Options 候选值；Value 必填，Label 缺省回落 Value。",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.FilterOption"
+                    }
+                },
+                "type": {
+                    "description": "Type 控件形态：select（缺省）| radio。未知取值被清空。",
                     "type": "string"
                 }
             }
@@ -16160,6 +16422,31 @@ const docTemplate = `{
                 }
             }
         },
+        "plugin.SortOption": {
+            "type": "object",
+            "properties": {
+                "default": {
+                    "description": "Default 是否缺省选中；多个默认只认第一个。",
+                    "type": "boolean"
+                },
+                "direction": {
+                    "description": "Direction 方向：asc（缺省）| desc。未知取值被清空。",
+                    "type": "string"
+                },
+                "key": {
+                    "description": "Key 排序键名（动作参数 sort.key 的键）；同一份贡献内不允许重复。",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Label 选项名（缺省回落 Key）。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.Text"
+                        }
+                    ]
+                }
+            }
+        },
         "plugin.StateSpec": {
             "type": "object",
             "properties": {
@@ -16202,6 +16489,7 @@ const docTemplate = `{
                 "view.toolbar",
                 "entry.detail.footer",
                 "feed.edit",
+                "folder.edit",
                 "add-feed.source",
                 "reader.sidebar",
                 "entry.detail.sidebar"
@@ -16220,6 +16508,7 @@ const docTemplate = `{
                 "SurfaceViewToolbar",
                 "SurfaceEntryDetailFooter",
                 "SurfaceFeedEdit",
+                "SurfaceFolderEdit",
                 "SurfaceAddFeedSource",
                 "SurfaceReaderSidebar",
                 "SurfaceEntryDetailSidebar"
