@@ -24,6 +24,12 @@ import type {
 import { queryClient } from "@/lib/queryClient";
 import { SectionCard, SettingRow } from "@/components/settings/settings-primitives";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import {
+  MemoryProviderSection,
+  ProfileEffectiveCard,
+  QualityPreviewCard,
+  RescoreSwitchCard,
+} from "@/components/settings/tabs/RecommendAdvancedSections";
 import { showToast } from "@/stores/toast-store";
 import { formatDateTime } from "@/lib/table-utils";
 
@@ -198,6 +204,18 @@ export function RecommendSettings() {
           {savingLevel ? <Spinner size="sm" /> : null}
         </SettingRow>
       </SectionCard>
+
+      {/* 阅读画像：画像生成 / 阅读判定生效场景（只读，跳转 AI 页配置） */}
+      <ProfileEffectiveCard />
+
+      {/* 质量打分预览：给最近 5 条打分 + 历史记录 */}
+      <QualityPreviewCard />
+
+      {/* 外部记忆：选择 / 清除 memory Provider，展示状态与上次召回 */}
+      <MemoryProviderSection />
+
+      {/* 获取全文后重新打分 */}
+      <RescoreSwitchCard />
 
       {/* 它最近记住了什么（只读画像 + 短期变化） */}
       <SectionCard

@@ -270,3 +270,13 @@ describe("AdvancedSettings（高级页外壳）", () => {
     expect(switches[2]?.disabled).toBe(true);
   });
 });
+
+describe("AdvancedSettings 推荐设置迁移后", () => {
+  it("保留条目诊断、移除外部记忆（已迁到推荐设置页）", async () => {
+    renderShell();
+    await waitFor(() =>
+      expect(screen.getByText("recommend_settings.diagnosis_title")).toBeTruthy(),
+    );
+    expect(screen.queryByText("recommend_settings.memory_title")).toBeNull();
+  });
+});

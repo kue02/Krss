@@ -1,16 +1,29 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Input, Spinner } from "@heroui/react";
-import { BrainCircuit, RefreshCw, Search, Database } from "lucide-react";
 import {
+  Button,
+  Chip,
+  Input,
+  Pagination,
+  Spinner,
+  Table,
+} from "@heroui/react";
+import { BrainCircuit, Database, Gauge, RefreshCw, Search } from "lucide-react";
+import {
+  ApiError,
   diagnoseRecommendEntry,
+  getAISettings,
+  getQualityHistory,
   getRecommendMemoryStatus,
   refreshRecommendMemory,
+  scoreRecentQuality,
+  updateAISettings,
 } from "@/api";
 import type {
   MemoryStatus,
   RecommendDiagnosis,
 } from "@/types/api";
+import type { AISettings as AISettingsType, EntryQualityItem } from "@/types/settings";
 import {
   clearPluginProvider,
   fetchProviders,
@@ -20,8 +33,14 @@ import {
 import type { PluginProvider } from "@/plugins/types";
 import { SectionCard, SettingRow } from "@/components/settings/settings-primitives";
 import { Select } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { PluginLogo } from "@/plugins/plugin-icon";
 import { showToast } from "@/stores/toast-store";
+import { useSettingsModalStore } from "@/stores/settings-modal-store";
+import {
+  describeEffectiveAIScene,
+  resolveEffectiveAIScene,
+} from "@/lib/ai-scenes";
 import { formatDateTime } from "@/lib/table-utils";
 import { cn } from "@/lib/utils";
 
@@ -440,6 +459,515 @@ export function MemoryProviderSection() {
           </div>
         )}
       </div>
+    </SectionCard>
+  );
+}
+
+/**
+ * 阅读画像 · 生效场景（推荐页）：只展示画像生成 / 阅读判定当前实际生效的
+ * 提供商 · 模型，以及未配置提示；不再重复显示画像正文（正文在下方「它最近记住了什么」）。
+ * 点「去设置场景」切到 AI 设置页的模型子标签配置分场景模型。
+ */
+export function ProfileEffectiveCard() {
+  const { t } = useTranslation();
+  const [settings, setSettings] = useState<AISettingsType | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const data = await getAISettings();
+        if (!cancelled) setSettings(data);
+      } catch (e) {
+        if (!cancelled) setError(t("recommend_settings.profile_effective_load_failed"));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [t]);
+
+  const effectiveText = (
+    scene: "recommendProfile" | "recommendJudge",
+    unsetKey: string,
+  ): string => {
+    const effective = resolveEffectiveAIScene(settings, scene);
+    if (effective.ready || effective.reason !== "unconfigured") {
+      return describeEffectiveAIScene(effective, t);
+    }
+    return t(unsetKey);
+  };
+
+  const goScenes = () => {
+    useSettingsModalStore.getState().openWithTab("ai");
+  };
+
+  return (
+    <SectionCard
+      title={t("recommend_settings.profile_section")}
+      description={t("recommend_settings.profile_effective_hint")}
+    >
+      <div className="space-y-3 px-1 py-2.5">
+        {loading ? (
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Spinner size="sm" />
+            {t("recommend_settings.loading")}
+          </div>
+        ) : error ? (
+          <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {error}
+          </p>
+        ) : (
+          <div
+            data-testid="reading-profile-scenes"
+            className="rounded-field border border-border/60 bg-secondary/20 px-3 py-2.5 text-xs leading-relaxed"
+          >
+            <div className="flex flex-wrap items-baseline gap-x-1.5">
+              <span className="text-muted-foreground">
+                {t("recommend_settings.profile_effective_generate")}
+              </span>
+              <span
+                data-testid="reading-profile-generate-provider"
+                className="font-medium text-foreground"
+              >
+                {effectiveText(
+                  "recommendProfile",
+                  "recommend_settings.profile_effective_generate_unset",
+                )}
+              </span>
+            </div>
+            <div className="mt-1 flex flex-wrap items-baseline gap-x-1.5">
+              <span className="text-muted-foreground">
+                {t("recommend_settings.profile_effective_judge")}
+              </span>
+              <span
+                data-testid="reading-profile-judge-provider"
+                className="font-medium text-foreground"
+              >
+                {effectiveText(
+                  "recommendJudge",
+                  "recommend_settings.profile_effective_judge_unset",
+                )}
+              </span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+              <button
+                type="button"
+                data-testid="reading-profile-go-scenes"
+                className="cursor-pointer text-primary underline-offset-2 hover:underline"
+                onClick={goScenes}
+              >
+                {t("recommend_settings.profile_effective_go_scenes")}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </SectionCard>
+  );
+}
+
+/** 质量预览历史记录每页条数（历史会越积越多，分页避免设置弹窗被撑高） */
+const QUALITY_PAGE_SIZE = 10;
+/** 质量历史首次请求条数 / 每次「显示更多」的增量 / 与服务端口径一致的上限 */
+const QUALITY_HISTORY_STEP = 20;
+const QUALITY_HISTORY_MAX = 50;
+
+interface EntryQualityRow extends EntryQualityItem {
+  entryId: string;
+  feed?: string;
+  scoredAt?: string;
+}
+
+/**
+ * 质量打分预览（推荐页）：给最近 5 条打分 + 历史记录表，分页每页 10 条，
+ * 「显示更多」按 +20 递增、上限 50。
+ */
+export function QualityPreviewCard() {
+  const { t } = useTranslation();
+  const [qualityRows, setQualityRows] = useState<EntryQualityRow[]>([]);
+  const [qualityLoading, setQualityLoading] = useState(false);
+  const [qualityError, setQualityError] = useState<string | null>(null);
+  const [qualityHistoryLoading, setQualityHistoryLoading] = useState(true);
+  const [qualityHistoryLimit, setQualityHistoryLimit] = useState(20);
+  const [qualityHistoryHasMore, setQualityHistoryHasMore] = useState(false);
+  const [qualityPage, setQualityPage] = useState(1);
+
+  const qualityPageCount = Math.max(
+    1,
+    Math.ceil(qualityRows.length / QUALITY_PAGE_SIZE),
+  );
+  const qualityCurrentPage = Math.min(qualityPage, qualityPageCount);
+  const qualityPageStart = (qualityCurrentPage - 1) * QUALITY_PAGE_SIZE;
+  const qualityPageRows = qualityRows.slice(
+    qualityPageStart,
+    qualityPageStart + QUALITY_PAGE_SIZE,
+  );
+  const canShowMoreHistory = qualityHistoryHasMore;
+
+  const loadQualityHistory = useCallback(
+    async (limit = 20, isStale?: () => boolean) => {
+      setQualityHistoryLoading(true);
+      try {
+        const data = await getQualityHistory(limit);
+        if (isStale?.()) return;
+        const rows: EntryQualityRow[] = (data.scored ?? []).map((item) => ({
+          ...item.entry,
+          entryId: item.entryId,
+          feed: item.feed,
+          scoredAt: item.scoredAt,
+        }));
+        setQualityRows(rows);
+        setQualityHistoryHasMore(rows.length >= limit && limit < QUALITY_HISTORY_MAX);
+        setQualityError(null);
+      } catch (err) {
+        if (isStale?.()) return;
+        setQualityError(
+          err instanceof ApiError
+            ? err.message
+            : t("recommend_settings.quality_failed"),
+        );
+      } finally {
+        if (!isStale?.()) setQualityHistoryLoading(false);
+      }
+    },
+    [t],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadQualityHistory(20, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [loadQualityHistory]);
+
+  const showMoreQualityHistory = () => {
+    const next = Math.min(
+      qualityHistoryLimit + QUALITY_HISTORY_STEP,
+      QUALITY_HISTORY_MAX,
+    );
+    setQualityHistoryLimit(next);
+    void loadQualityHistory(next);
+  };
+
+  const runQualityPreview = async () => {
+    setQualityLoading(true);
+    setQualityError(null);
+    try {
+      const data = await scoreRecentQuality(5);
+      const failed = Object.entries(data.items ?? {}).filter(
+        ([, item]) => item.error,
+      );
+      await loadQualityHistory();
+      setQualityPage(1);
+      if (failed.length > 0) {
+        setQualityError(
+          failed[0]?.[1].error ||
+            t("recommend_settings.quality_failed_count", { count: failed.length }),
+        );
+      }
+    } catch (err) {
+      setQualityError(
+        err instanceof ApiError
+          ? err.message
+          : t("recommend_settings.quality_failed"),
+      );
+    } finally {
+      setQualityLoading(false);
+    }
+  };
+
+  return (
+    <SectionCard
+      title={t("recommend_settings.quality_preview_title")}
+    >
+      <div className="space-y-2.5 px-1 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-muted-foreground">
+            {t("recommend_settings.quality_preview_desc")}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            isDisabled={qualityLoading}
+            onPress={() => void runQualityPreview()}
+          >
+            {qualityLoading ? <Spinner size="sm" /> : <Gauge className="size-3.5" />}
+            {t("recommend_settings.quality_score_recent")}
+          </Button>
+        </div>
+
+        {qualityError && (
+          <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            {qualityError}
+          </p>
+        )}
+
+        {qualityHistoryLoading && qualityRows.length === 0 ? (
+          <div className="flex items-center gap-2 rounded-md border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
+            <Spinner size="sm" />
+            {t("recommend_settings.quality_history_loading")}
+          </div>
+        ) : qualityRows.length === 0 ? (
+          <p className="rounded-md border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
+            {t("recommend_settings.quality_empty")}
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <Table.Root variant="secondary" className="mt-1 w-full">
+              <Table.Content
+                aria-label={t("recommend_settings.quality_preview_title")}
+                className="w-full table-fixed"
+              >
+                <Table.Header>
+                  <Table.Column
+                    isRowHeader
+                    className="min-w-[220px] py-1.5 text-[11px] text-muted-foreground"
+                  >
+                    {t("recommend_settings.quality_col_title")}
+                  </Table.Column>
+                  <Table.Column className="w-[88px] py-1.5 text-[11px] text-muted-foreground">
+                    {t("recommend_settings.quality_col_quality")}
+                  </Table.Column>
+                  <Table.Column className="w-[96px] py-1.5 text-[11px] text-muted-foreground">
+                    {t("recommend_settings.quality_col_category")}
+                  </Table.Column>
+                  <Table.Column className="w-[64px] py-1.5 text-[11px] text-muted-foreground">
+                    {t("recommend_settings.quality_col_ad")}
+                  </Table.Column>
+                  <Table.Column className="w-[72px] py-1.5 text-[11px] text-muted-foreground">
+                    {t("recommend_settings.quality_col_clickbait")}
+                  </Table.Column>
+                  <Table.Column className="w-[88px] py-1.5 text-[11px] text-muted-foreground">
+                    {t("recommend_settings.quality_col_confidence")}
+                  </Table.Column>
+                </Table.Header>
+                <Table.Body>
+                  {qualityPageRows.map((row) => (
+                    <Table.Row key={row.entryId}>
+                      <Table.Cell>
+                        <div className="truncate text-[13px] leading-normal">
+                          {row.title || row.entryId}
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                          {row.model || row.providerName || "—"}
+                        </div>
+                        {(row.feed || row.scoredAt) && (
+                          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+                            <span className="truncate">
+                              {row.feed || t("recommend_settings.quality_deleted_feed")}
+                            </span>
+                            {row.scoredAt && <span aria-hidden="true">·</span>}
+                            {row.scoredAt && (
+                              <span className="shrink-0 tabular-nums">
+                                {formatDateTime(row.scoredAt)}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </Table.Cell>
+                      <Table.Cell>
+                        <span className="text-sm font-medium tabular-nums">
+                          {row.error ? "—" : row.quality}
+                        </span>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <Chip variant="tertiary" className="text-[11px] whitespace-nowrap">
+                          {row.error
+                            ? t("recommend_settings.quality_failed")
+                            : row.category || "—"}
+                        </Chip>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <Chip variant="tertiary" className="text-[11px]">
+                          {row.isAd
+                            ? t("recommend_settings.quality_bool_yes")
+                            : t("recommend_settings.quality_bool_no")}
+                        </Chip>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <Chip variant="tertiary" className="text-[11px]">
+                          {row.isClickbait
+                            ? t("recommend_settings.quality_bool_yes")
+                            : t("recommend_settings.quality_bool_no")}
+                        </Chip>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <span className="text-[12px] tabular-nums text-muted-foreground">
+                          {row.error
+                            ? "—"
+                            : `${Math.round(row.confidence * 100)}%`}
+                        </span>
+                      </Table.Cell>
+                    </Table.Row>
+                  ))}
+                </Table.Body>
+              </Table.Content>
+            </Table.Root>
+            {(qualityPageCount > 1 || canShowMoreHistory) && (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                {qualityPageCount > 1 && (
+                  <Pagination
+                    size="sm"
+                    aria-label={t("recommend_settings.quality_history_pagination")}
+                  >
+                    <Pagination.Summary className="text-muted-foreground tabular-nums">
+                      {t("recommend_settings.quality_history_summary", {
+                        from: qualityPageStart + 1,
+                        to: Math.min(
+                          qualityPageStart + QUALITY_PAGE_SIZE,
+                          qualityRows.length,
+                        ),
+                        total: qualityRows.length,
+                      })}
+                    </Pagination.Summary>
+                    <Pagination.Content className="flex items-center gap-1">
+                      <Pagination.Item>
+                        <Pagination.Previous
+                          isDisabled={qualityCurrentPage <= 1}
+                          onPress={() =>
+                            setQualityPage((p) => Math.max(1, p - 1))
+                          }
+        >
+                          <Pagination.PreviousIcon />
+                        </Pagination.Previous>
+                      </Pagination.Item>
+                      {Array.from(
+                        { length: qualityPageCount },
+                        (_, i) => i + 1,
+                      ).map((n) => (
+                        <Pagination.Item key={n}>
+                          <Pagination.Link
+                            isActive={n === qualityCurrentPage}
+                            aria-label={t("recommend_settings.quality_history_page", {
+                              page: n,
+                            })}
+                            onPress={() => setQualityPage(n)}
+                          >
+                            {n}
+                          </Pagination.Link>
+                        </Pagination.Item>
+                      ))}
+                      <Pagination.Item>
+                        <Pagination.Next
+                          isDisabled={qualityCurrentPage >= qualityPageCount}
+                          onPress={() =>
+                            setQualityPage((p) =>
+                              Math.min(qualityPageCount, p + 1),
+                            )
+                          }
+                        >
+                          <Pagination.NextIcon />
+                        </Pagination.Next>
+                      </Pagination.Item>
+                    </Pagination.Content>
+                  </Pagination>
+                )}
+                {canShowMoreHistory && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto"
+                    isDisabled={qualityHistoryLoading}
+                    onPress={showMoreQualityHistory}
+                  >
+                    {t("recommend_settings.quality_history_more")}
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </SectionCard>
+  );
+}
+
+/**
+ * 获取全文后重新打分（推荐页）：用户主动抓取全文后是否用新正文重算质量分。
+ * 开关局部合并保存，失败回滚。
+ */
+export function RescoreSwitchCard() {
+  const { t } = useTranslation();
+  const [settings, setSettings] = useState<AISettingsType | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      setLoading(true);
+      try {
+        const data = await getAISettings();
+        if (!cancelled) setSettings(data);
+      } catch (e) {
+        if (!cancelled) {
+          setError(t("recommend_settings.rescore_load_failed"));
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [t]);
+
+  const checked = settings?.qualityRescoreOnFullText !== false;
+
+  const onChange = async (next: boolean) => {
+    if (!settings || saving) return;
+    const previous = checked;
+    setSaving(true);
+    setError(null);
+    setSettings({ ...settings, qualityRescoreOnFullText: next });
+    try {
+      const saved = await updateAISettings({
+        ...settings,
+        qualityRescoreOnFullText: next,
+      });
+      setSettings(saved);
+    } catch (e) {
+      setSettings({ ...settings, qualityRescoreOnFullText: previous });
+      setError(
+        e instanceof ApiError ? e.message : t("recommend_settings.rescore_save_failed"),
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <SectionCard
+      title={t("recommend_settings.quality_rescore_on_full_text")}
+      description={t("recommend_settings.quality_rescore_on_full_text_hint")}
+      action={
+        loading ? (
+          <Spinner size="sm" />
+        ) : (
+          <Switch
+            aria-label={t("recommend_settings.quality_rescore_on_full_text")}
+            className="shrink-0"
+            checked={checked}
+            disabled={loading || saving}
+            onCheckedChange={(next) => void onChange(next)}
+          />
+        )
+      }
+    >
+      {error ? (
+        <p className="mx-1 mb-2 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
     </SectionCard>
   );
 }

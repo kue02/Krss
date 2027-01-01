@@ -5,12 +5,39 @@ import { RecommendSettings } from "./RecommendSettings";
 import {
   EntryDiagnosisSection,
   MemoryProviderSection,
+  ProfileEffectiveCard,
+  QualityPreviewCard,
+  RescoreSwitchCard,
 } from "./RecommendAdvancedSections";
 import type { MemoryStatus } from "@/types/api";
+import type { QualityHistoryResponse } from "@/types/settings";
 
 const hoisted = vi.hoisted(() => ({
   getRecommendPreferences: vi.fn(async () => ({ explorationLevel: "standard" })),
   updateRecommendPreferences: vi.fn(async (p: { explorationLevel: string }) => p),
+  getAISettings: vi.fn(async () => ({
+    provider: "openai",
+    apiKey: "",
+    baseUrl: "",
+    model: "gpt-4o-mini",
+    requestOptions: {},
+    summaryLanguage: "zh-CN",
+    fallbackToModel: true,
+    useProxy: false,
+    autoTranslate: false,
+    autoSummary: false,
+    qualityRescoreOnFullText: true,
+    rateLimit: 0,
+    providers: [],
+    activeProviderId: "",
+    sceneRecommendProfile: "",
+    sceneRecommendJudge: "",
+  })),
+  updateAISettings: vi.fn(async (payload: Record<string, unknown>) => payload),
+  scoreRecentQuality: vi.fn(async () => ({ items: {} })),
+  getQualityHistory: vi.fn(
+    async (_limit = 20): Promise<QualityHistoryResponse> => ({ scored: [] }),
+  ),
   getReadingProfile: vi.fn(async () => ({
     learned: "想看：\n- AI 编程",
     learnedAt: "2026-12-31T00:00:00Z",
@@ -71,16 +98,21 @@ const hoisted = vi.hoisted(() => ({
   clearPluginProvider: vi.fn(async () => ({ cleared: true })),
 }));
 
+const stableT = vi.hoisted(() => (key: string, options?: Record<string, unknown>) =>
+  options ? `${key}|${JSON.stringify(options)}` : key,
+);
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({
-    t: (key: string, options?: Record<string, unknown>) =>
-      options ? `${key}|${JSON.stringify(options)}` : key,
-  }),
+  useTranslation: () => ({ t: stableT }),
 }));
 
 vi.mock("@/api", () => ({
+  ApiError: class extends Error {},
   getRecommendPreferences: hoisted.getRecommendPreferences,
   updateRecommendPreferences: hoisted.updateRecommendPreferences,
+  getAISettings: hoisted.getAISettings,
+  updateAISettings: hoisted.updateAISettings,
+  scoreRecentQuality: hoisted.scoreRecentQuality,
+  getQualityHistory: hoisted.getQualityHistory,
   getReadingProfile: hoisted.getReadingProfile,
   learnReadingProfile: hoisted.learnReadingProfile,
   clearReadingProfileLearned: hoisted.clearReadingProfileLearned,
@@ -104,6 +136,13 @@ vi.mock("@/stores/toast-store", () => ({
   copyToClipboard: vi.fn(async () => true),
 }));
 
+const openWithTab = vi.fn();
+vi.mock("@/stores/settings-modal-store", () => ({
+  useSettingsModalStore: {
+    getState: () => ({ openWithTab }),
+  },
+}));
+
 function renderWithProvider(node: React.ReactElement) {
   return render(
     <QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>,
@@ -113,6 +152,7 @@ function renderWithProvider(node: React.ReactElement) {
 beforeEach(() => {
   cleanup();
   vi.clearAllMocks();
+  openWithTab.mockClear();
 });
 
 describe("RecommendSettings 推荐设置页", () => {
@@ -149,6 +189,20 @@ describe("RecommendSettings 推荐设置页", () => {
     await waitFor(() =>
       expect(screen.getByText("recommend_settings.constraints_empty")).toBeTruthy(),
     );
+  });
+
+  it("画像为空（冷启动）时展示空态文案，不渲染 learned 区块", async () => {
+    hoisted.getReadingProfile.mockResolvedValueOnce({
+      learned: "",
+      learnedAt: "",
+      shortTerm: "",
+      shortTermAt: "",
+    });
+    renderWithProvider(<RecommendSettings />);
+    await waitFor(() =>
+      expect(screen.getByText("recommend_settings.profile_learned_empty")).toBeTruthy(),
+    );
+    expect(screen.queryByTestId("reading-profile-learned")).toBeNull();
   });
 });
 
@@ -232,5 +286,171 @@ describe("MemoryProviderSection 外部记忆", () => {
     );
     // 不应出现已连接 / 错误文案
     expect(screen.queryByText("recommend_settings.memory_connected")).toBeNull();
+  });
+});
+
+describe("RecommendSettings 页面区块顺序", () => {
+  it("探索程度 → 阅读画像 → 质量打分 → 外部记忆 → 全文重打分 → 它最近记住了什么 → 已减少的", async () => {
+    renderWithProvider(<RecommendSettings />);
+    const titles = [
+      "recommend_settings.exploration_title",
+      "recommend_settings.profile_section",
+      "recommend_settings.quality_preview_title",
+      "recommend_settings.memory_title",
+      "recommend_settings.quality_rescore_on_full_text",
+      "recommend_settings.profile_title",
+      "recommend_settings.constraints_title",
+    ];
+    await waitFor(() =>
+      expect(screen.getByText("recommend_settings.constraints_title")).toBeTruthy(),
+    );
+    const headings = Array.from(document.querySelectorAll("h2"));
+    const nodes = titles.map((k) =>
+      headings.find((h) => h.textContent === k),
+    );
+    for (const node of nodes) expect(node).toBeTruthy();
+    for (let i = 0; i < nodes.length - 1; i += 1) {
+      expect(
+        nodes[i]!.compareDocumentPosition(nodes[i + 1]!) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+  });
+});
+
+describe("ProfileEffectiveCard 阅读画像生效场景", () => {
+  it("未配置时展示两条未配置提示，点「去设置场景」跳 AI 设置页", async () => {
+    renderWithProvider(<ProfileEffectiveCard />);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("reading-profile-generate-provider"),
+      ).toBeTruthy(),
+    );
+    expect(
+      screen.getByTestId("reading-profile-generate-provider").textContent,
+    ).toBe("recommend_settings.profile_effective_generate_unset");
+    expect(
+      screen.getByTestId("reading-profile-judge-provider").textContent,
+    ).toBe("recommend_settings.profile_effective_judge_unset");
+
+    fireEvent.click(screen.getByTestId("reading-profile-go-scenes"));
+    expect(openWithTab).toHaveBeenCalledWith("ai");
+  });
+
+  it("拉取失败时展示错误提示，不崩溃", async () => {
+    hoisted.getAISettings.mockRejectedValueOnce(new Error("boom"));
+    renderWithProvider(<ProfileEffectiveCard />);
+    await waitFor(() =>
+      expect(
+        screen.getByText("recommend_settings.profile_effective_load_failed"),
+      ).toBeTruthy(),
+    );
+  });
+});
+
+describe("QualityPreviewCard 质量打分预览", () => {
+  it("挂载拉取历史记录，空态展示；点打分按钮调用 scoreRecentQuality", async () => {
+    renderWithProvider(<QualityPreviewCard />);
+    await waitFor(() => expect(hoisted.getQualityHistory).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByText("recommend_settings.quality_empty")).toBeTruthy(),
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "recommend_settings.quality_score_recent",
+      }),
+    );
+    await waitFor(() =>
+      expect(hoisted.scoreRecentQuality).toHaveBeenCalledWith(5),
+    );
+  });
+
+  it("打分失败时展示错误提示", async () => {
+    hoisted.scoreRecentQuality.mockRejectedValueOnce(new Error("boom"));
+    renderWithProvider(<QualityPreviewCard />);
+    await waitFor(() =>
+      expect(screen.getByText("recommend_settings.quality_empty")).toBeTruthy(),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "recommend_settings.quality_score_recent",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("recommend_settings.quality_failed"),
+      ).toBeTruthy(),
+    );
+  });
+
+  it("有历史记录时渲染表格与分页摘要；点「显示更多」按 +20 请求", async () => {
+    const rows = Array.from({ length: 22 }, (_, i) => ({
+      entryId: String(i + 1),
+      feed: "测试订阅",
+      scoredAt: "2027-01-01T00:00:00Z",
+      entry: {
+        title: `测试条目 ${i + 1}`,
+        quality: 80,
+        category: "article",
+        isAd: false,
+        adProb: 0,
+        isClickbait: false,
+        clickbaitProb: 0,
+        confidence: 0.9,
+        model: "test-model",
+        providerName: "test",
+      },
+    }));
+    hoisted.getQualityHistory.mockResolvedValueOnce({ scored: rows });
+    hoisted.getQualityHistory.mockResolvedValueOnce({ scored: rows });
+    renderWithProvider(<QualityPreviewCard />);
+    await waitFor(() =>
+      expect(screen.getByText("测试条目 1")).toBeTruthy(),
+    );
+    expect(screen.queryByText("测试条目 11")).toBeNull();
+    expect(
+      screen.getByText((content) => content.includes("quality_history_summary")),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByText("recommend_settings.quality_history_more"));
+    await waitFor(() =>
+      expect(hoisted.getQualityHistory).toHaveBeenCalledWith(40),
+    );
+  });
+});
+
+describe("RescoreSwitchCard 全文后重打分", () => {
+  async function renderEnabledSwitch() {
+    renderWithProvider(<RescoreSwitchCard />);
+    await waitFor(() => expect(screen.getByRole("switch")).toBeTruthy());
+    const toggle = screen.getByRole("switch") as HTMLButtonElement;
+    await waitFor(() => expect(toggle.disabled).toBe(false));
+    return toggle;
+  }
+
+  it("初始为开启态，切换关闭时调用 updateAISettings 保存", async () => {
+    const toggle = await renderEnabledSwitch();
+    expect(toggle.getAttribute("data-state")).toBe("checked");
+
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(hoisted.updateAISettings).toHaveBeenCalledWith(
+        expect.objectContaining({ qualityRescoreOnFullText: false }),
+      ),
+    );
+  });
+
+  it("保存失败时回滚到原状态并展示错误", async () => {
+    hoisted.updateAISettings.mockRejectedValueOnce(new Error("boom"));
+    const toggle = await renderEnabledSwitch();
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(
+        screen.getByText("recommend_settings.rescore_save_failed"),
+      ).toBeTruthy(),
+    );
+    expect(screen.getByRole("switch").getAttribute("data-state")).toBe(
+      "checked",
+    );
   });
 });
