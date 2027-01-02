@@ -64,14 +64,23 @@ func TestGithubMirrorPrefixes_OffAndDefaults(t *testing.T) {
 
 func TestDefaultGitHubMirrors_MultipleVerifiedSources(t *testing.T) {
 	got := DefaultGitHubMirrors()
-	require.GreaterOrEqual(t, len(got), 4)
+	require.GreaterOrEqual(t, len(got), 3)
 	require.Contains(t, got, "https://gh-proxy.com")
 	require.Contains(t, got, "https://gh-proxy.org")
-	require.Contains(t, got, "https://githubproxy.cc")
 	require.Contains(t, got, "https://ghfast.top")
+	require.NotContains(t, got, "https://githubproxy.cc", "已停用镜像不应再作为默认源")
 	// 返回副本：调用方改返回值不能污染内置列表。
 	got[0] = "https://mutated.example"
 	require.Equal(t, "https://gh-proxy.com", DefaultGitHubMirrors()[0])
+}
+
+func TestGithubURLCandidates_SkipsDiscontinuedMirror(t *testing.T) {
+	withRuntimeMirrors(t, []string{"https://githubproxy.cc", "https://gh-proxy.com"})
+	got := githubURLCandidates("https://raw.githubusercontent.com/o/r/main/registry.json")
+	require.Equal(t, []string{
+		"https://gh-proxy.com/https://raw.githubusercontent.com/o/r/main/registry.json",
+		"https://raw.githubusercontent.com/o/r/main/registry.json",
+	}, got)
 }
 
 func TestDoWithGitHubMirrors_PrefersMirrorsThenOfficial(t *testing.T) {

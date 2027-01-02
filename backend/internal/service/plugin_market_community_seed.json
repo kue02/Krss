@@ -1,0 +1,20 @@
+{
+  "repos": [
+    {
+      "full_name": "kue02/krss-plugin-hello",
+      "name": "krss-plugin-hello",
+      "description": "Krss 第三方插件仓示例（GitHub topic krss-plugin）",
+      "html_url": "https://github.com/kue02/krss-plugin-hello",
+      "default_branch": "main",
+      "stargazers_count": 0
+    },
+    {
+      "full_name": "cicdworker/krss-wxpusher",
+      "name": "krss-wxpusher",
+      "description": "Krss 社区插件 · 过滤规则命中时通过 WxPusher 发送固定提醒，不转发条目内容。",
+      "html_url": "https://github.com/cicdworker/krss-wxpusher",
+      "default_branch": "main",
+      "stargazers_count": 0
+    }
+  ]
+}

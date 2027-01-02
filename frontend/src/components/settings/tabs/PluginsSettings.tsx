@@ -1729,6 +1729,10 @@ export function PluginsSettings() {
   // 发现页：当前展示的市场清单（搜索时是过滤结果）、搜索词、正在安装的插件 id 集合
   const [market, setMarket] = useState<MarketPlugin[] | null>(null);
   const [marketQuery, setMarketQuery] = useState("");
+  const marketQueryRef = useRef(marketQuery);
+  useEffect(() => {
+    marketQueryRef.current = marketQuery;
+  }, [marketQuery]);
   // 搜索框默认收起，点搜索按钮才展开；展开后再点按钮 / 回车触发搜索。
   const [marketSearchOpen, setMarketSearchOpen] = useState(false);
   // 发现页漏斗筛选：默认忽略已安装（留着的只有可更新项）；也可按插件包 / 官方 / 社区筛。
@@ -1889,6 +1893,41 @@ export function PluginsSettings() {
       });
     return () => {
       alive = false;
+    };
+  }, []);
+
+  // 发现页市场清单的静默自愈：窗口重新聚焦 / 页面回到可见 / 停留期间每 2 分钟重拉一次。
+  // 后端有 30 分钟 SWR 缓存与 30 秒失败冷却，正常刷新不会重复打 GitHub；
+  // 一次限流或网络抖动导致社区暂缺时，用户不用关掉设置页再重开也能补回来。
+  useEffect(() => {
+    let alive = true;
+    let lastRefreshAt = Date.now();
+    const refreshSilently = () => {
+      if (document.visibilityState === "hidden") return;
+      if (marketQueryRef.current.trim() !== "") return;
+      const now = Date.now();
+      if (now - lastRefreshAt < 15_000) return;
+      lastRefreshAt = now;
+      void fetchPluginMarket()
+        .then((list) => {
+          if (alive) setMarket(list);
+        })
+        .catch(() => {
+          // 后台静默刷新失败不打断当前列表；下一次聚焦 / 定时器再试。
+        });
+    };
+    const onFocus = () => refreshSilently();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") refreshSilently();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    const timer = window.setInterval(refreshSilently, 120_000);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.clearInterval(timer);
     };
   }, []);
 

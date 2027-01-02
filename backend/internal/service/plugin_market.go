@@ -277,22 +277,22 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 	// registry.json 每次发版都会被改写，但同一个 URL。中间代理/CDN 会缓存旧副本，
 	// 导致「索引里的 sha256」和「实际下载到的包」对不上（装插件必失败）。强制每次回源。
 	// 开启了镜像加速就优先走镜像前缀，全部不可用时回退官方直连。
-	resp, _, err := doWithGitHubMirrors(ctx, client, url, map[string]string{
+	// 逐候选校验 JSON：失效镜像可能 302 到自己的首页并返回 200 HTML，不能把它当成成功响应。
+	var reg marketRegistry
+	_, _, err := doWithGitHubMirrorsBytes(ctx, client, url, map[string]string{
 		"Cache-Control": "no-cache",
 		"Pragma":        "no-cache",
 		"User-Agent":    "krss-plugin-market",
+	}, 4<<20, func(body []byte) error {
+		var parsed marketRegistry
+		if err := json.Unmarshal(body, &parsed); err != nil {
+			return err
+		}
+		reg = parsed
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: 拉取市场索引失败: %w", ErrPluginMarketUnavailable, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, fmt.Errorf("%w: 读市场索引失败: %v", ErrPluginMarketUnavailable, err)
-	}
-	var reg marketRegistry
-	if err := json.Unmarshal(raw, &reg); err != nil {
-		return nil, fmt.Errorf("%w: 解析市场索引失败: %v", ErrPluginMarketUnavailable, err)
 	}
 	// 插件包与插件同处发现列表：插件包排在前面，但 id 不得与插件冲突（避免包遮住同名插件）。
 	// tier 一律由来源赋值（见 FetchPluginMarkets），绝不读清单自报。
@@ -1466,8 +1466,15 @@ func fetchTopicRepos(ctx context.Context, client *http.Client, url, token string
 		"Accept":     "application/vnd.github+json",
 		"User-Agent": "krss-plugin-market",
 	}
-	var resp *http.Response
-	var err error
+	var parsed topicSearchResult
+	validate := func(body []byte) error {
+		var next topicSearchResult
+		if err := json.Unmarshal(body, &next); err != nil {
+			return err
+		}
+		parsed = next
+		return nil
+	}
 	if token = strings.TrimSpace(token); token != "" {
 		// 带 GitHub token 时只直连官方：不能把 Authorization 交给第三方加速源。
 		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -1478,21 +1485,30 @@ func fetchTopicRepos(ctx context.Context, client *http.Client, url, token string
 			req.Header.Set(k, v)
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
-		resp, err = reqClient.Do(req)
+		resp, doErr := reqClient.Do(req)
+		if doErr != nil {
+			return nil, fmt.Errorf("%w: 社区仓发现失败: %v", ErrPluginMarketUnavailable, doErr)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("%w: 社区仓发现返回 %d", ErrPluginMarketUnavailable, resp.StatusCode)
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20+1))
+		if readErr != nil {
+			return nil, fmt.Errorf("%w: 读取社区仓结果失败: %v", ErrPluginMarketUnavailable, readErr)
+		}
+		if len(body) > 4<<20 {
+			return nil, fmt.Errorf("%w: 社区仓结果超过大小上限", ErrPluginMarketUnavailable)
+		}
+		if err := validate(body); err != nil {
+			return nil, fmt.Errorf("%w: 解析社区仓结果失败: %v", ErrPluginMarketUnavailable, err)
+		}
 	} else {
-		// 未带 token：镜像优先走加速源，全部失败再回退官方。
-		resp, _, err = doWithGitHubMirrors(ctx, reqClient, url, headers)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("%w: 社区仓发现失败: %v", ErrPluginMarketUnavailable, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: 社区仓发现返回 %d", ErrPluginMarketUnavailable, resp.StatusCode)
-	}
-	var parsed topicSearchResult
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&parsed); err != nil {
-		return nil, fmt.Errorf("%w: 解析社区仓结果失败: %v", ErrPluginMarketUnavailable, err)
+		// 未带 token：镜像优先走加速源，全部失败再回退官方；逐候选校验 JSON，
+		// 避免失效镜像 302 到首页后的 200 HTML 中断整次发现。
+		if _, _, err := doWithGitHubMirrorsBytes(ctx, reqClient, url, headers, 4<<20, validate); err != nil {
+			return nil, fmt.Errorf("%w: 社区仓发现失败: %v", ErrPluginMarketUnavailable, err)
+		}
 	}
 	out := make([]topicRepo, 0, len(parsed.Items))
 	seen := make(map[string]bool, len(parsed.Items))
@@ -1694,7 +1710,7 @@ func (s *pluginService) loadCommunityPlugins(ctx context.Context, client *http.C
 	}
 	state := s.communityMarketCacheStateFor(topicURL, rawBase)
 	fetch := func(fctx context.Context) ([]MarketItem, error) {
-		items, degraded, err := fetchCommunityPluginsWithStatus(fctx, client, topicURL, token, rawBase, s.marketClient == nil)
+		items, degraded, err := s.fetchCommunityItems(fctx, client, topicURL, token, rawBase, s.marketClient == nil)
 		if err != nil {
 			return nil, err
 		}
@@ -2111,6 +2127,18 @@ func (s *pluginService) locateMarketTarget(ctx context.Context, id, version, sou
 				target := items[i]
 				if version != "" && version != target.Version {
 					return nil, fmt.Errorf("%w: 源里没有版本 %s（最新 %s）", ErrPluginMarketNotFound, version, target.Version)
+				}
+				// 轻量静态目录条目只带平台名、不带下载地址/hash；未传 source 的旧调用方
+				// 在这里按条目 Source 拉一次完整 registry 再返回，避免把可用插件误报成无平台包。
+				// 仅当条目确实声明了当前平台、但下载地址为空（轻量目录的特征）时才补拉：
+				// 官方库条目未声明当前平台属于正常缺包，topic 搜索退化占位条目的 Source 是仓库主页，
+				// 两者都不能当成员 registry 再拉一次。
+				if target.Kind != "bundle" && strings.HasSuffix(target.Source, "/registry.json") {
+					if pf, ok := target.Platforms[platformKey()]; ok && strings.TrimSpace(pf.URL) == "" {
+						if resolved, rerr := s.locateMarketTarget(ctx, id, version, target.Source); rerr == nil {
+							return resolved, nil
+						}
+					}
 				}
 				return &target, nil
 			}

@@ -40,7 +40,6 @@ const mocks = vi.hoisted(() => ({
       defaults: [
         "https://gh-proxy.com",
         "https://gh-proxy.org",
-        "https://githubproxy.cc",
         "https://ghfast.top",
       ],
     }),
@@ -3690,7 +3689,6 @@ describe("设置 → 插件 · 诊断弹窗竞态与复制下载", () => {
       defaults: [
         "https://gh-proxy.com",
         "https://gh-proxy.org",
-        "https://githubproxy.cc",
         "https://ghfast.top",
       ],
     });
@@ -3742,7 +3740,7 @@ describe("设置 → 插件 · 诊断弹窗竞态与复制下载", () => {
     await screen.findByText("plugins.mirror_invalid");
     expect(mocks.savePluginMirrors).toHaveBeenCalledTimes(1);
 
-    // 恢复默认：把内置四源重新写回并保存
+    // 恢复默认：把内置三源重新写回并保存
     fireEvent.click(screen.getByTestId("plugin-mirror-restore"));
     await waitFor(() =>
       expect(mocks.savePluginMirrors).toHaveBeenLastCalledWith(
@@ -3750,11 +3748,54 @@ describe("设置 → 插件 · 诊断弹窗竞态与复制下载", () => {
           prefixes: [
             "https://gh-proxy.com",
             "https://gh-proxy.org",
-            "https://githubproxy.cc",
             "https://ghfast.top",
           ],
         }),
       ),
     );
+  });
+
+  it("发现页：窗口重新聚焦时静默刷新市场，后台恢复的社区条目自动补进列表", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    const community = {
+      id: "wxpusher",
+      name: "WxPusher 订阅提醒",
+      description: "社区提醒插件",
+      version: "0.1.0",
+      tier: "community",
+      source: "https://raw.githubusercontent.com/cicdworker/krss-wxpusher/main/registry.json",
+      repo: "cicdworker/krss-wxpusher",
+      reviewed: false,
+      permissions: [],
+      hosts: ["wxpusher.zjiecode.com"],
+      platforms: {
+        "darwin-arm64": { url: "https://example.test/p.zip", sha256: "x", size: 1 },
+      },
+      installed: false,
+      updateAvailable: false,
+    };
+    mocks.fetchPluginMarket
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([community]);
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+
+    render(<PluginsSettings />);
+    await waitFor(() => expect(mocks.fetchPluginMarket).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+
+    // 刚挂载 15 秒内的 focus 不重复请求。
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(mocks.fetchPluginMarket).toHaveBeenCalledTimes(1);
+
+    // 超过节流窗口后重新聚焦：静默重拉并把新出现的社区插件补进发现页。
+    nowSpy.mockReturnValue(1_020_000);
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(mocks.fetchPluginMarket).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("WxPusher 订阅提醒")).toBeTruthy();
+    nowSpy.mockRestore();
   });
 });

@@ -29,6 +29,8 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 
 `registry.json` 可用环境变量 `KRSS_PLUGIN_MARKET_URL` 指向私有镜像（多个源用逗号分隔，第一个为 `official`，其余为 `community`）；GitHub topic 发现可用 `KRSS_PLUGIN_TOPIC_URL` 覆盖，设为 `off` 关闭；topic 名默认 `krss-plugin`，设置项 `market.github_topic` 可改。topic 仓原始文件根地址默认 `https://raw.githubusercontent.com`，可用环境变量 `KRSS_PLUGIN_RAW_BASE` 覆盖（用于本地 mock GitHub topic + 本地 raw 路径走完整链路；显式配置的 `marketRawBase` 优先级高于环境变量）。
 
+社区发现按「轻量静态目录 → GitHub topic 搜索 → 内置已知仓库种子」顺序回退：静态目录默认取 `krss-plugins` 仓库 `dist` 分支的 `community.json`（只含展示 / 发现字段，不含下载地址、sha256、签名与 README 正文；安装时再按条目 `source` 拉完整 `registry.json`），可用环境变量 `KRSS_PLUGIN_COMMUNITY_CATALOG_URL` 覆盖，设为 `off` 关闭。
+
 #### 社区插件仓（GitHub topic）
 
 社区作者可以独立建仓发布插件，和官方仓走同一套安装 / 更新流程，唯一区别是来源徽章标「社区」（`tier=community`）：

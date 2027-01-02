@@ -79,6 +79,9 @@ func newMarketTestEnvWithSources(t *testing.T, ts *httptest.Server, topicURL, ra
 		service.WithPluginBundleRawBase(ts.URL + "/community-raw"),
 		service.WithPluginDataRepo(dataRepo),
 		service.WithPluginGrantRepo(grantRepo),
+		// 现有安装/市场用例走本地 mock 源：关闭静态社区目录与内置种子，保持离线可测。
+		service.WithPluginCommunityCatalog("off"),
+		service.WithPluginCommunitySeed(false),
 	}
 	if rawBase != "" {
 		opts = append(opts, service.WithPluginRawBase(rawBase))
