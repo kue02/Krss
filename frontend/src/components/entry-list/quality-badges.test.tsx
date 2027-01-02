@@ -3,12 +3,23 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useQualityStore } from "@/stores/quality-store";
 import type { EntryQualityItem } from "@/types/settings";
-import { QualityBadges, qualityTone } from "./quality-badges";
+import {
+  CategoryWhy,
+  FlagWhy,
+  QualityBadges,
+  QualityWhy,
+  qualityTone,
+} from "./quality-badges";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, opts?: { score?: number }) =>
-      opts && typeof opts.score === "number" ? `${key}:${opts.score}` : key,
+    t: (key: string, opts?: Record<string, unknown>) => {
+      if (!opts) return key;
+      const kv = Object.entries(opts)
+        .map(([k, v]) => `${k}=${String(v)}`)
+        .join(",");
+      return `${key}:${kv}`;
+    },
   }),
 }));
 
@@ -59,8 +70,25 @@ describe("QualityBadges 渲染", () => {
     useQualityStore.setState({ labels: { e1: label({ quality: 85, category: "教程" }) } });
     const { container } = renderBadges();
     expect(container.querySelector("[data-entry-quality]")).not.toBeNull();
-    expect(screen.getByText("entry.quality_score:85")).toBeTruthy();
+    expect(screen.getByText("entry.quality_score:score=85")).toBeTruthy();
     expect(screen.getByText("教程")).toBeTruthy();
+  });
+
+  it("带 error 的未打分条目不渲染徽章", () => {
+    useQualityStore.setState({
+      labels: { e1: label({ quality: 0, error: "boom", category: "" }) },
+    });
+    const { container } = renderBadges();
+    expect(container.querySelector("[data-entry-quality]")).toBeNull();
+  });
+
+  it("真实 0 分仍渲染 0 分徽章", () => {
+    useQualityStore.setState({
+      labels: { e1: label({ quality: 0, category: "货真价实的干货" }) },
+    });
+    const { container } = renderBadges();
+    expect(container.querySelector("[data-entry-quality]")).not.toBeNull();
+    expect(screen.getByText("entry.quality_score:score=0")).toBeTruthy();
   });
 
   it("推广 / 标题党各显示警示 Chip", () => {
@@ -71,5 +99,163 @@ describe("QualityBadges 渲染", () => {
     expect(container.querySelectorAll('[data-entry-quality] span').length).toBeGreaterThan(0);
     expect(screen.getAllByText("entry.quality_ad").length).toBeGreaterThan(0);
     expect(screen.getAllByText("entry.quality_clickbait").length).toBeGreaterThan(0);
+  });
+});
+
+describe("CategoryWhy 分类展示", () => {
+  const FIVE_CATEGORIES: [string, string][] = [
+    ["货真价实的干货", "entry.quality_cat_def_value"],
+    ["新闻资讯", "entry.quality_cat_def_news"],
+    ["教程", "entry.quality_cat_def_tutorial"],
+    ["评测", "entry.quality_cat_def_review"],
+    ["观点评论", "entry.quality_cat_def_opinion"],
+  ];
+
+  it("五类内容形态都能映射到分类定义", () => {
+    for (const [category, defKey] of FIVE_CATEGORIES) {
+      render(<CategoryWhy item={label({ category })} />);
+      expect(screen.getByText(defKey)).toBeTruthy();
+    }
+  });
+
+  it("历史分类「推广软文」仍可渲染定义文本，不崩", () => {
+    render(<CategoryWhy item={label({ category: "推广软文" })} />);
+    expect(screen.getByText("entry.quality_cat_def_promo")).toBeTruthy();
+  });
+
+  it("按后端返回的概率列表动态渲染，不硬编码选项数", () => {
+    render(
+      <CategoryWhy
+        item={label({
+          category: "教程",
+          details: {
+            categoryEvidence: {
+              probabilities: { 教程: 0.6, 新闻资讯: 0.3, 评测: 0.1 },
+            },
+          },
+        })}
+      />,
+    );
+    expect(screen.getByText("教程")).toBeTruthy();
+    expect(screen.getByText("新闻资讯")).toBeTruthy();
+    expect(screen.getByText("评测")).toBeTruthy();
+    expect(screen.getByText("entry.quality_cat_probs")).toBeTruthy();
+  });
+
+  it("无 categoryEvidence 的旧记录显示无明细提示", () => {
+    render(<CategoryWhy item={label({ category: "教程" })} />);
+    expect(screen.getByText("entry.quality_cat_no_detail")).toBeTruthy();
+  });
+});
+
+describe("FlagWhy 概率语义", () => {
+  it("有有效概率时显示概率百分比", () => {
+    render(
+      <FlagWhy
+        labelKey="entry.quality_ad"
+        defKey="entry.quality_ad_def"
+        evidence={{ noul: 0.72, confidence: 0.9 }}
+      />,
+    );
+    expect(screen.getByText("entry.quality_flag_prob:prob=72")).toBeTruthy();
+    expect(screen.getByText("entry.quality_flag_conf:conf=90")).toBeTruthy();
+    expect(screen.queryByText("entry.quality_flag_bool_only")).toBeNull();
+  });
+
+  it("只有布尔判定、没有概率时不显示百分比，显示无概率说明", () => {
+    render(
+      <FlagWhy
+        labelKey="entry.quality_ad"
+        defKey="entry.quality_ad_def"
+        evidence={{}}
+      />,
+    );
+    expect(screen.getByText("entry.quality_flag_bool_only")).toBeTruthy();
+    expect(screen.queryByText(/%/)).toBeNull();
+    expect(screen.queryByText("entry.quality_flag_prob")).toBeNull();
+  });
+
+  it("概率为非法值时不显示伪置信度，按无概率说明处理", () => {
+    render(
+      <FlagWhy
+        labelKey="entry.quality_clickbait"
+        defKey="entry.quality_clickbait_def"
+        evidence={{ noul: NaN }}
+      />,
+    );
+    expect(screen.getByText("entry.quality_flag_bool_only")).toBeTruthy();
+    expect(screen.queryByText("entry.quality_flag_prob")).toBeNull();
+  });
+
+  it("evidence 缺失时显示无明细提示", () => {
+    render(
+      <FlagWhy
+        labelKey="entry.quality_ad"
+        defKey="entry.quality_ad_def"
+        evidence={undefined}
+      />,
+    );
+    expect(screen.getByText("entry.quality_flag_no_detail")).toBeTruthy();
+    expect(screen.queryByText("entry.quality_flag_bool_only")).toBeNull();
+  });
+});
+
+describe("QualityWhy 证据落地", () => {
+  it("展示已核对引文", () => {
+    render(
+      <QualityWhy
+        item={label({
+          details: { evidence: ["原文片段甲", "原文片段乙"] },
+        })}
+      />,
+    );
+    expect(screen.getByText("“原文片段甲”")).toBeTruthy();
+    expect(screen.getByText("“原文片段乙”")).toBeTruthy();
+  });
+
+  it("有未落地引文时显示带条数的警告", () => {
+    render(
+      <QualityWhy
+        item={label({
+          details: {
+            evidence: ["已核对引文"],
+            evidenceRejected: ["被拒引文甲", "被拒引文乙"],
+          },
+        })}
+      />,
+    );
+    expect(screen.getByText("entry.quality_why_evidence_rejected:count=2")).toBeTruthy();
+  });
+
+  it("evidenceGrounded 为 false 且无条数时显示通用警告", () => {
+    render(
+      <QualityWhy
+        item={label({ details: { evidence: ["已核对引文"], evidenceGrounded: false } })}
+      />,
+    );
+    expect(screen.getByText("entry.quality_why_evidence_rejected_generic")).toBeTruthy();
+    expect(screen.queryByText("entry.quality_why_evidence_rejected")).toBeNull();
+  });
+
+  it("evidenceCapApplied 为 true 时显示封顶说明", () => {
+    render(
+      <QualityWhy
+        item={label({ details: { evidenceCapApplied: true } })}
+      />,
+    );
+    expect(screen.getByText("entry.quality_why_evidence_capped")).toBeTruthy();
+  });
+
+  it("有评分版本时显示版本小字，无值不显示", () => {
+    const { rerender } = render(
+      <QualityWhy item={label({ details: { scoreVersion: "v2.1" } })} />,
+    );
+    expect(screen.getByText("entry.quality_why_version:version=v2.1")).toBeTruthy();
+
+    rerender(<QualityWhy item={label({ details: { rubric: "rubric-a" } })} />);
+    expect(screen.getByText("entry.quality_why_version:version=rubric-a")).toBeTruthy();
+
+    rerender(<QualityWhy item={label({})} />);
+    expect(screen.queryByText("entry.quality_why_version")).toBeNull();
   });
 });

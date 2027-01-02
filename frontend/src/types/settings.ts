@@ -130,6 +130,19 @@ export interface EntryQualityItem {
   details?: EntryQualityDetails;
 }
 
+/** 推广 / 标题党判定明细：noul 为显式概率（0–1 或 0–100），confidence 为答案置信度。 */
+export interface EntryQualityFlagEvidence {
+  noul?: number;
+  confidence?: number;
+}
+
+/** 分类判定明细：各选项概率与置信度。 */
+export interface EntryQualityCategoryEvidence {
+  choice?: string;
+  confidence?: number;
+  probabilities?: Record<string, number>;
+}
+
 /** 打分明细：各维分/权重/整体档/证据，用于悬浮解释「为什么是这个分」。 */
 export interface EntryQualityDetails {
   dimensions?: Record<string, number>;
@@ -143,13 +156,27 @@ export interface EntryQualityDetails {
   confidence?: number;
   evidence?: string[];
   reason?: string;
-  categoryEvidence?: {
-    choice?: string;
-    confidence?: number;
-    probabilities?: Record<string, number>;
-  };
-  adEvidence?: { noul?: number; confidence?: number };
-  clickbaitEvidence?: { noul?: number; confidence?: number };
+  /** 未通过正文核对的引文（不计入依据）。 */
+  evidenceRejected?: string[];
+  /** 引文核对统计（如总数、已核对、未核对条数）。 */
+  evidenceStats?: Record<string, number>;
+  /** 引文是否都在正文中落地核对；false 表示存在未核对引文。 */
+  evidenceGrounded?: boolean;
+  /** 引文未核对时是否已封顶（未按整体印象加分）。 */
+  evidenceCapApplied?: boolean;
+  /** 判定概率来源：model / boolean-only / invalid 等。 */
+  probSource?: string;
+  /** 分类原始返回（后端归一化前的原文）。 */
+  categoryRaw?: string;
+  /** 评分规则名称 / 版本标识。 */
+  rubric?: string;
+  scoreVersion?: string;
+  input?: string;
+  inputSource?: string;
+  guardrails?: Record<string, unknown>;
+  categoryEvidence?: EntryQualityCategoryEvidence;
+  adEvidence?: EntryQualityFlagEvidence;
+  clickbaitEvidence?: EntryQualityFlagEvidence;
 }
 
 /** GET /api/ai/quality/labels 与批量打分接口的返回：entryId(字符串) → 结果 */
