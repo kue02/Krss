@@ -16,8 +16,10 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -103,6 +105,7 @@ type summaryOutput struct {
 	HumanLabels       *humanMetrics          `json:"humanLabels,omitempty"`
 	LabelsNote        string                 `json:"labelsNote,omitempty"`
 	ProviderBreakdown map[string]providerUse `json:"providerBreakdown"`
+	Comparison        *comparisonOutput      `json:"comparison,omitempty"`
 }
 
 type scoreSummary struct {
@@ -173,6 +176,92 @@ type providerUse struct {
 	Model string `json:"model"`
 }
 
+type comparisonOutput struct {
+	BaselineFile            string   `json:"baselineFile"`
+	BaselineCount           int      `json:"baselineCount"`
+	CurrentCount            int      `json:"currentCount"`
+	Matched                 int      `json:"matched"`
+	OnlyCurrent             int      `json:"onlyCurrent"`
+	OnlyBaseline            int      `json:"onlyBaseline"`
+	BaselineOK              int      `json:"baselineOk"`
+	CurrentOK               int      `json:"currentOk"`
+	BaselineMean            float64  `json:"baselineMean"`
+	CurrentMean             float64  `json:"currentMean"`
+	MeanSignedDelta         float64  `json:"meanSignedDelta"`
+	MeanAbsDelta            float64  `json:"meanAbsDelta"`
+	MaxAbsDelta             int      `json:"maxAbsDelta"`
+	CategoryChanged         int      `json:"categoryChanged"`
+	AdChanged               int      `json:"adChanged"`
+	ClickbaitChanged        int      `json:"clickbaitChanged"`
+	CategoryChangedEntryIDs []string `json:"categoryChangedEntryIds,omitempty"`
+}
+
+type correctionEvalSnapshot struct {
+	Quality     int    `json:"quality"`
+	Category    string `json:"category"`
+	IsAd        bool   `json:"isAd"`
+	IsClickbait bool   `json:"isClickbait"`
+}
+
+type correctionEvalMetrics struct {
+	Count                 int     `json:"count"`
+	MeanAbsScoreError     float64 `json:"meanAbsScoreError"`
+	ExactCategoryPct      float64 `json:"exactCategoryPct"`
+	AdAgreementPct        float64 `json:"adAgreementPct"`
+	ClickbaitAgreementPct float64 `json:"clickbaitAgreementPct"`
+}
+
+type correctionEvalItem struct {
+	EntryID              int64   `json:"entryId"`
+	FeedbackID           int64   `json:"feedbackId,omitempty"`
+	Feed                 string  `json:"feed,omitempty"`
+	Title                string  `json:"title,omitempty"`
+	Reason               string  `json:"reason,omitempty"`
+	Note                 string  `json:"note,omitempty"`
+	OriginalQuality      int     `json:"originalQuality"`
+	OriginalCategory     string  `json:"originalCategory,omitempty"`
+	OriginalIsAd         bool    `json:"originalIsAd"`
+	OriginalIsClickbait  bool    `json:"originalIsClickbait"`
+	CorrectedQuality     int     `json:"correctedQuality"`
+	CorrectedCategory    string  `json:"correctedCategory,omitempty"`
+	CorrectedIsAd        bool    `json:"correctedIsAd"`
+	CorrectedIsClickbait bool    `json:"correctedIsClickbait"`
+	FreshQuality         int     `json:"freshQuality,omitempty"`
+	FreshCategory        string  `json:"freshCategory,omitempty"`
+	FreshIsAd            bool    `json:"freshIsAd"`
+	FreshIsClickbait     bool    `json:"freshIsClickbait"`
+	FreshProvider        string  `json:"freshProvider,omitempty"`
+	FreshModel           string  `json:"freshModel,omitempty"`
+	FreshError           string  `json:"freshError,omitempty"`
+	BaselineScoreError   int     `json:"baselineScoreError"`
+	FreshScoreError      int     `json:"freshScoreError,omitempty"`
+	GuidanceApplied      bool    `json:"guidanceApplied"`
+	GuidanceCount        int     `json:"guidanceCount"`
+	GuidanceIDs          []int64 `json:"guidanceIds,omitempty"`
+}
+
+type correctionEvalDelta struct {
+	MeanAbsScoreErrorDelta  float64 `json:"meanAbsScoreErrorDelta"`
+	ExactCategoryDelta      float64 `json:"exactCategoryDelta"`
+	AdAgreementDelta        float64 `json:"adAgreementDelta"`
+	ClickbaitAgreementDelta float64 `json:"clickbaitAgreementDelta"`
+}
+
+type correctionEvalOutput struct {
+	ReportVersion         string                `json:"reportVersion"`
+	GeneratedAt           string                `json:"generatedAt"`
+	GuidanceMode          string                `json:"guidanceMode"`
+	ActiveCorrectionCount int                   `json:"activeCorrectionCount"`
+	Scored                int                   `json:"scored"`
+	SkippedNoContent      int                   `json:"skippedNoContent"`
+	Failed                int                   `json:"failed"`
+	BaselineMetrics       correctionEvalMetrics `json:"baselineMetrics"`
+	CurrentMetrics        correctionEvalMetrics `json:"currentMetrics"`
+	Delta                 correctionEvalDelta   `json:"delta"`
+	Note                  string                `json:"note"`
+	Items                 []correctionEvalItem  `json:"items"`
+}
+
 type labelRow struct {
 	EntryID     string
 	QualityBand string
@@ -183,20 +272,30 @@ type labelRow struct {
 
 func main() {
 	var (
-		dbPath      = flag.String("db", "", "Krss sqlite DB (read-only) containing AI quality settings")
-		samplesPath = flag.String("samples", "", "samples JSONL path")
-		outPath     = flag.String("out", "", "results JSONL output path")
-		summaryPath = flag.String("summary", "", "summary JSON output path (stdout if empty)")
-		labelsPath  = flag.String("labels", "", "optional human labels CSV template")
-		feedbackOut = flag.String("feedback-out", "", "export local quality correction feedback JSONL (can run alone without --samples)")
-		limit       = flag.Int("limit", 0, "limit number of samples (0 = all)")
-		concurrency = flag.Int("concurrency", 4, "parallel scoring workers")
-		repeat      = flag.Int("repeat", 1, "score each sample N times for stability")
-		timeout     = flag.Duration("timeout", 45*time.Second, "per-call timeout")
+		dbPath                       = flag.String("db", "", "Krss sqlite DB (read-only) containing AI quality settings")
+		samplesPath                  = flag.String("samples", "", "samples JSONL path")
+		outPath                      = flag.String("out", "", "results JSONL output path")
+		summaryPath                  = flag.String("summary", "", "summary JSON output path (stdout if empty)")
+		labelsPath                   = flag.String("labels", "", "optional human labels CSV template")
+		feedbackOut                  = flag.String("feedback-out", "", "export local quality correction feedback JSONL (can run alone without --samples)")
+		calibrationOut               = flag.String("calibration-out", "", "write offline quality correction calibration report JSON (read-only; can run alone)")
+		calibrationMin               = flag.Int("calibration-min-count", service.QualityCalibrationDefaultMinCount, "min active corrections for a repeated calibration pattern")
+		calibrationRegressionSamples = flag.String("calibration-regression-samples", "", "fixed regression samples JSONL path metadata for calibration report (does not run scoring)")
+		correctionEvalOut            = flag.String("correction-eval-out", "", "evaluate active corrections as correction set; write comparison JSON (can run alone)")
+		guidanceMode                 = flag.String("guidance", "off", "score samples with local active-correction guidance: off|on")
+		compareBaseline              = flag.String("compare-baseline", "", "optional baseline results JSONL to compare current sample run against")
+		limit                        = flag.Int("limit", 0, "limit number of samples (0 = all)")
+		concurrency                  = flag.Int("concurrency", 4, "parallel scoring workers")
+		repeat                       = flag.Int("repeat", 1, "score each sample N times for stability")
+		timeout                      = flag.Duration("timeout", 45*time.Second, "per-call timeout")
 	)
 	flag.Parse()
-	if strings.TrimSpace(*dbPath) == "" || (strings.TrimSpace(*samplesPath) == "" && strings.TrimSpace(*feedbackOut) == "") {
-		fmt.Fprintln(os.Stderr, "usage: qualityeval --db <krss.db> --samples <samples.jsonl> [--out results.jsonl] [--summary summary.json] [--labels labels.csv] [--feedback-out feedback.jsonl] [--limit N] [--concurrency N] [--repeat N]\n       qualityeval --db <krss.db> --feedback-out feedback.jsonl   # 仅导出本地质量纠错流水")
+	useGuidance := strings.EqualFold(strings.TrimSpace(*guidanceMode), "on")
+	if !useGuidance && !strings.EqualFold(strings.TrimSpace(*guidanceMode), "off") {
+		fatal(fmt.Errorf("--guidance must be off or on"))
+	}
+	if strings.TrimSpace(*dbPath) == "" || (strings.TrimSpace(*samplesPath) == "" && strings.TrimSpace(*feedbackOut) == "" && strings.TrimSpace(*calibrationOut) == "" && strings.TrimSpace(*correctionEvalOut) == "") {
+		fmt.Fprintln(os.Stderr, "usage: qualityeval --db <krss.db> --samples <samples.jsonl> [--out results.jsonl] [--summary summary.json] [--labels labels.csv] [--guidance off|on] [--compare-baseline baseline.jsonl] [--feedback-out feedback.jsonl] [--calibration-out calibration.json] [--calibration-regression-samples fixed-samples.jsonl] [--correction-eval-out correction-eval.json] [--limit N] [--concurrency N] [--repeat N]\n       qualityeval --db <krss.db> --feedback-out feedback.jsonl   # 仅导出本地质量纠错流水\n       qualityeval --db <krss.db> --calibration-out calibration.json [--calibration-min-count 2] [--samples fixed-samples.jsonl]   # 仅离线校准\n       qualityeval --db <krss.db> --correction-eval-out correction-eval.json [--guidance off|on]   # 仅纠错集评测")
 		os.Exit(2)
 	}
 	if *concurrency < 1 {
@@ -220,9 +319,23 @@ func main() {
 			fatal(exportErr)
 		}
 		fmt.Fprintf(os.Stderr, "feedback exported: %d records -> %s\n", count, *feedbackOut)
-		if strings.TrimSpace(*samplesPath) == "" {
-			return
+	}
+	if strings.TrimSpace(*calibrationOut) != "" {
+		regressionSamplesPath := strings.TrimSpace(*calibrationRegressionSamples)
+		if regressionSamplesPath == "" {
+			regressionSamplesPath = strings.TrimSpace(*samplesPath)
 		}
+		if err := writeQualityCalibration(sqlDB, *calibrationOut, *calibrationMin, regressionSamplesPath, *compareBaseline); err != nil {
+			fatal(err)
+		}
+	}
+	if strings.TrimSpace(*correctionEvalOut) != "" {
+		if err := writeCorrectionEval(sqlDB, *correctionEvalOut, useGuidance, *timeout); err != nil {
+			fatal(err)
+		}
+	}
+	if strings.TrimSpace(*samplesPath) == "" {
+		return
 	}
 
 	samples, err := loadSamples(*samplesPath)
@@ -234,6 +347,15 @@ func main() {
 	}
 	settingsRepo := repository.NewSettingsRepository(sqlDB)
 	svc := service.NewAIService(nil, nil, nil, settingsRepo, ai.NewRateLimiter(60))
+	qualityRepo := repository.NewEntryAIQualityRepository(sqlDB)
+	var qualityReader service.QualityCorrectionReader
+	if useGuidance {
+		reader, ok := qualityRepo.(service.QualityCorrectionReader)
+		if !ok {
+			fatal(fmt.Errorf("quality repository does not support active correction guidance"))
+		}
+		qualityReader = reader
+	}
 
 	results := make([]resultRecord, len(samples))
 	jobs := make(chan int)
@@ -246,7 +368,7 @@ func main() {
 			defer wg.Done()
 			for idx := range jobs {
 				s := samples[idx]
-				res := scoreOne(svc, s, *repeat, *timeout)
+				res := scoreOne(svc, qualityReader, s, *repeat, *timeout, useGuidance)
 				results[idx] = res
 				n := done.Add(1)
 				if n%20 == 0 || int(n) == len(samples) {
@@ -278,6 +400,14 @@ func main() {
 	summary.SamplesFile = *samplesPath
 	summary.GeneratedAt = time.Now().Format(time.RFC3339)
 	summary.LabelsNote = "仅统计 human_* 已填写的人工标注；空模板不产生准确率/相关性数字，模型输出不冒充人标。"
+	if strings.TrimSpace(*compareBaseline) != "" {
+		baselineResults, baselineErr := loadResultRecords(*compareBaseline)
+		if baselineErr != nil {
+			fatal(baselineErr)
+		}
+		summary.Comparison = compareResultRecords(results, baselineResults)
+		summary.Comparison.BaselineFile = *compareBaseline
+	}
 	buf, _ := json.MarshalIndent(summary, "", "  ")
 	if strings.TrimSpace(*summaryPath) != "" {
 		if err := os.WriteFile(*summaryPath, append(buf, '\n'), 0o644); err != nil {
@@ -403,7 +533,7 @@ func loadSamples(path string) ([]sampleRecord, error) {
 	return samples, nil
 }
 
-func scoreOne(svc service.AIService, s sampleRecord, repeat int, timeout time.Duration) resultRecord {
+func scoreOne(svc service.AIService, qualityReader service.QualityCorrectionReader, s sampleRecord, repeat int, timeout time.Duration, useGuidance bool) resultRecord {
 	out := resultRecord{
 		EntryID:      s.EntryID,
 		Feed:         s.Feed,
@@ -412,13 +542,38 @@ func scoreOne(svc service.AIService, s sampleRecord, repeat int, timeout time.Du
 		Title:        s.Title,
 		InputSource:  s.Source,
 	}
+	var guidance *service.QualityCorrectionGuidance
+	if useGuidance && qualityReader != nil {
+		entryID, _ := strconv.ParseInt(strings.TrimSpace(s.EntryID), 10, 64)
+		feedID, _ := strconv.ParseInt(strings.TrimSpace(s.FeedID), 10, 64)
+		category := ""
+		if s.ExistingQuality != nil {
+			category = s.ExistingQuality.Category
+		}
+		guidanceCtx, guidanceCancel := context.WithTimeout(context.Background(), timeout)
+		guidance = service.BuildQualityCorrectionGuidance(guidanceCtx, qualityReader, service.QualityGuidanceQuery{
+			EntryID:   entryID,
+			FeedID:    feedID,
+			FeedTitle: s.Feed,
+			Category:  category,
+			Title:     s.Title,
+			Content:   s.Content,
+		})
+		guidanceCancel()
+	}
 	var lastErr error
 	var first *service.QualityScore
 	scores := make([]int, 0, repeat)
 	start := time.Now()
 	for i := 0; i < repeat; i++ {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		score, err := svc.JudgeQuality(ctx, s.Title, s.Content)
+		var score *service.QualityScore
+		var err error
+		if useGuidance {
+			score, err = service.JudgeQualityWithGuidance(ctx, svc, s.Title, s.Content, guidance)
+		} else {
+			score, err = svc.JudgeQuality(ctx, s.Title, s.Content)
+		}
 		cancel()
 		if err != nil {
 			lastErr = err
@@ -475,7 +630,7 @@ func compactDetails(all map[string]any) map[string]any {
 		"evidenceGrounded", "evidenceCapApplied", "reason", "rubric", "scoreVersion",
 		"provider", "fallback", "input", "categoryRaw", "guardrails",
 		"overallInvalid", "modelWeightedIgnored", "scoreScale", "scoreRaw",
-		"probSource", "adEvidence", "clickbaitEvidence",
+		"probSource", "adEvidence", "clickbaitEvidence", "correctionGuidance",
 	}
 	out := make(map[string]any, len(keep))
 	for _, k := range keep {
@@ -714,10 +869,6 @@ func avg(v []float64) float64 {
 		sum += x
 	}
 	return round2(sum / float64(len(v)))
-}
-
-func round2(v float64) float64 {
-	return math.Round(v*100) / 100
 }
 
 func toFloat(v any) float64 {
@@ -995,4 +1146,383 @@ func ranks(v []float64) []float64 {
 		i = j + 1
 	}
 	return out
+}
+
+// datasetInfoForFile 只为校准报告提供只读元信息（条数 + sha256），不修改输入文件。
+func datasetInfoForFile(path string) (*service.QualityCalibrationDatasetInfo, error) {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return nil, nil
+	}
+	f, err := os.Open(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("open dataset %s: %w", trimmed, err)
+	}
+	defer f.Close()
+	h := sha256.New()
+	count := 0
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 64*1024*1024)
+	for sc.Scan() {
+		if strings.TrimSpace(sc.Text()) != "" {
+			count++
+		}
+		h.Write(sc.Bytes())
+		h.Write([]byte("\n"))
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("scan dataset %s: %w", trimmed, err)
+	}
+	return &service.QualityCalibrationDatasetInfo{
+		Path:   trimmed,
+		Count:  count,
+		SHA256: hex.EncodeToString(h.Sum(nil)),
+	}, nil
+}
+
+// writeQualityCalibration 只读读取生效纠错并输出离线校准报告；不写数据库/设置/全局 rubric。
+func writeQualityCalibration(sqlDB *sql.DB, outPath string, minCount int, samplesPath, baselinePath string) error {
+	qualityRepo := repository.NewEntryAIQualityRepository(sqlDB)
+	reader, ok := qualityRepo.(service.QualityCorrectionReader)
+	if !ok {
+		return fmt.Errorf("quality repository does not support active corrections")
+	}
+	records, err := reader.ListActiveCorrections(context.Background(), 500)
+	if err != nil {
+		return fmt.Errorf("list active corrections: %w", err)
+	}
+	opts := service.QualityCalibrationOptions{
+		MinCount:    minCount,
+		GeneratedAt: time.Now(),
+	}
+	if opts.FixedRegressionSamples, err = datasetInfoForFile(samplesPath); err != nil {
+		return err
+	}
+	if opts.BaselineResults, err = datasetInfoForFile(baselinePath); err != nil {
+		return err
+	}
+	report := service.AnalyzeQualityCorrections(records, opts)
+	if dir := filepathDir(outPath); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("create calibration output dir: %w", err)
+		}
+	}
+	buf, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(outPath, append(buf, '\n'), 0o644); err != nil {
+		return fmt.Errorf("write calibration report: %w", err)
+	}
+	fmt.Fprintf(os.Stderr, "calibration report: active=%d candidates=%d (read-only, not applied) -> %s\n", report.ActiveCorrectionCount, len(report.Candidates), outPath)
+	return nil
+}
+
+func textOrEmpty(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return strings.TrimSpace(*p)
+}
+
+func entryScoringContent(entry modelEntryLike) (string, string) {
+	if c := strings.TrimSpace(entry.ReadableContent); c != "" {
+		return c, "readable"
+	}
+	if c := strings.TrimSpace(entry.Content); c != "" {
+		return c, "content"
+	}
+	return "", ""
+}
+
+// modelEntryLike 让 CLI 不依赖内部指针字段也能复用打分正文口径（readable 优先，其次 content）。
+type modelEntryLike struct {
+	Title           string
+	Content         string
+	ReadableContent string
+}
+
+// writeCorrectionEval 以生效纠错作为「纠错集」重新打分，对比 AI 原判与当前打分对人工纠正目标的误差；
+// 全局升级或本地引导改动前后可用它检查纠错集是否改善，同时不写数据库。
+func writeCorrectionEval(sqlDB *sql.DB, outPath string, useGuidance bool, timeout time.Duration) error {
+	qualityRepo := repository.NewEntryAIQualityRepository(sqlDB)
+	reader, ok := qualityRepo.(service.QualityCorrectionReader)
+	if !ok {
+		return fmt.Errorf("quality repository does not support active corrections")
+	}
+	records, err := reader.ListActiveCorrections(context.Background(), 500)
+	if err != nil {
+		return fmt.Errorf("list active corrections: %w", err)
+	}
+	entryRepo := repository.NewEntryRepository(sqlDB)
+	settingsRepo := repository.NewSettingsRepository(sqlDB)
+	svc := service.NewAIService(nil, nil, nil, settingsRepo, ai.NewRateLimiter(60))
+	note := "纠错集评测：基线为 AI 原判（ai_snapshot）对人工纠正目标的误差，当前为重新打分对人工纠正目标的误差；delta=基线-当前（正数代表当前更好）。只读 DB，不写设置/rubric。"
+	if useGuidance {
+		note += " guidance on 臂的参考样例来自同一生效纠错集（仅排除当前条目自身），结果存在自指污染，只用于冒烟/回溯，不作为全局升级的独立泛化证据。"
+	}
+	output := correctionEvalOutput{
+		ReportVersion: "krss-quality-correction-eval-v1",
+		GeneratedAt:   time.Now().Format(time.RFC3339),
+		GuidanceMode:  map[bool]string{true: "on", false: "off"}[useGuidance],
+		Note:          note,
+		Items:         make([]correctionEvalItem, 0, len(records)),
+	}
+	for _, rec := range records {
+		if !rec.Quality.Corrected {
+			continue
+		}
+		var snap correctionEvalSnapshot
+		if strings.TrimSpace(rec.Quality.AISnapshot) == "" || json.Unmarshal([]byte(rec.Quality.AISnapshot), &snap) != nil {
+			continue
+		}
+		output.ActiveCorrectionCount++
+		entry, getErr := entryRepo.GetByID(context.Background(), rec.Quality.EntryID)
+		if getErr != nil {
+			output.Failed++
+			output.Items = append(output.Items, correctionEvalItem{
+				EntryID: rec.Quality.EntryID, FeedbackID: rec.FeedbackID, Feed: rec.FeedTitle,
+				OriginalQuality: snap.Quality, OriginalCategory: snap.Category, OriginalIsAd: snap.IsAd, OriginalIsClickbait: snap.IsClickbait,
+				CorrectedQuality: rec.Quality.Quality, CorrectedCategory: rec.Quality.Category, CorrectedIsAd: rec.Quality.IsAd, CorrectedIsClickbait: rec.Quality.IsClickbait,
+				FreshError: getErr.Error(), BaselineScoreError: absInt(snap.Quality - rec.Quality.Quality),
+			})
+			continue
+		}
+		title := textOrEmpty(entry.Title)
+		content, _ := entryScoringContent(modelEntryLike{
+			Title: title, Content: textOrEmpty(entry.Content), ReadableContent: textOrEmpty(entry.ReadableContent),
+		})
+		if service.IsErrorOrEmptyContent(title, content) {
+			output.SkippedNoContent++
+			continue
+		}
+		var correctionState struct {
+			Reason string `json:"reason"`
+			Note   string `json:"note"`
+		}
+		_ = json.Unmarshal([]byte(rec.Quality.Correction), &correctionState)
+		item := correctionEvalItem{
+			EntryID: rec.Quality.EntryID, FeedbackID: rec.FeedbackID, Feed: rec.FeedTitle, Title: title,
+			Reason: correctionState.Reason, Note: correctionState.Note,
+			OriginalQuality: snap.Quality, OriginalCategory: snap.Category, OriginalIsAd: snap.IsAd, OriginalIsClickbait: snap.IsClickbait,
+			CorrectedQuality: rec.Quality.Quality, CorrectedCategory: rec.Quality.Category, CorrectedIsAd: rec.Quality.IsAd, CorrectedIsClickbait: rec.Quality.IsClickbait,
+			BaselineScoreError: absInt(snap.Quality - rec.Quality.Quality),
+		}
+		var guidance *service.QualityCorrectionGuidance
+		if useGuidance {
+			guidanceCtx, guidanceCancel := context.WithTimeout(context.Background(), timeout)
+			guidance = service.BuildQualityCorrectionGuidance(guidanceCtx, reader, service.QualityGuidanceQuery{
+				EntryID: rec.Quality.EntryID, FeedID: rec.FeedID, FeedTitle: rec.FeedTitle,
+				Category: rec.Quality.Category, Title: title, Content: content,
+			})
+			guidanceCancel()
+			if guidance != nil && guidance.Count > 0 {
+				item.GuidanceApplied = true
+				item.GuidanceCount = guidance.Count
+				item.GuidanceIDs = append([]int64(nil), guidance.IDs...)
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		var fresh *service.QualityScore
+		var freshErr error
+		if useGuidance {
+			fresh, freshErr = service.JudgeQualityWithGuidance(ctx, svc, title, content, guidance)
+		} else {
+			fresh, freshErr = svc.JudgeQuality(ctx, title, content)
+		}
+		cancel()
+		if freshErr != nil {
+			item.FreshError = freshErr.Error()
+			output.Failed++
+		} else {
+			output.Scored++
+			item.FreshQuality = fresh.Quality
+			item.FreshCategory = fresh.Category
+			item.FreshIsAd = fresh.IsAd
+			item.FreshIsClickbait = fresh.IsClickbait
+			item.FreshProvider = fresh.ProviderName
+			item.FreshModel = fresh.Model
+			item.FreshScoreError = absInt(fresh.Quality - rec.Quality.Quality)
+		}
+		output.Items = append(output.Items, item)
+	}
+	output.BaselineMetrics = computeCorrectionEvalMetrics(output.Items, false)
+	output.CurrentMetrics = computeCorrectionEvalMetrics(output.Items, true)
+	output.Delta = correctionEvalDelta{
+		MeanAbsScoreErrorDelta:  round2(output.BaselineMetrics.MeanAbsScoreError - output.CurrentMetrics.MeanAbsScoreError),
+		ExactCategoryDelta:      round2(output.CurrentMetrics.ExactCategoryPct - output.BaselineMetrics.ExactCategoryPct),
+		AdAgreementDelta:        round2(output.CurrentMetrics.AdAgreementPct - output.BaselineMetrics.AdAgreementPct),
+		ClickbaitAgreementDelta: round2(output.CurrentMetrics.ClickbaitAgreementPct - output.BaselineMetrics.ClickbaitAgreementPct),
+	}
+	if dir := filepathDir(outPath); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("create correction eval output dir: %w", err)
+		}
+	}
+	buf, err := json.MarshalIndent(output, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(outPath, append(buf, '\n'), 0o644); err != nil {
+		return fmt.Errorf("write correction eval: %w", err)
+	}
+	fmt.Fprintf(os.Stderr, "correction eval: active=%d scored=%d failed=%d -> %s\n", output.ActiveCorrectionCount, output.Scored, output.Failed, outPath)
+	return nil
+}
+
+func computeCorrectionEvalMetrics(items []correctionEvalItem, current bool) correctionEvalMetrics {
+	var count int
+	var scoreErrSum float64
+	var categoryOK, adOK, cbOK int
+	for _, item := range items {
+		if item.FreshError != "" {
+			// 两侧使用同一分母：只在当前重打分成功的条目上同时统计基线与当前指标。
+			continue
+		}
+		if current {
+			if item.FreshError != "" {
+				continue
+			}
+			count++
+			scoreErrSum += float64(item.FreshScoreError)
+			if item.FreshCategory == item.CorrectedCategory {
+				categoryOK++
+			}
+			if item.FreshIsAd == item.CorrectedIsAd {
+				adOK++
+			}
+			if item.FreshIsClickbait == item.CorrectedIsClickbait {
+				cbOK++
+			}
+		} else {
+			count++
+			scoreErrSum += float64(item.BaselineScoreError)
+			if item.OriginalCategory == item.CorrectedCategory {
+				categoryOK++
+			}
+			if item.OriginalIsAd == item.CorrectedIsAd {
+				adOK++
+			}
+			if item.OriginalIsClickbait == item.CorrectedIsClickbait {
+				cbOK++
+			}
+		}
+	}
+	m := correctionEvalMetrics{Count: count}
+	if count == 0 {
+		return m
+	}
+	m.MeanAbsScoreError = round2(scoreErrSum / float64(count))
+	m.ExactCategoryPct = round2(float64(categoryOK) * 100 / float64(count))
+	m.AdAgreementPct = round2(float64(adOK) * 100 / float64(count))
+	m.ClickbaitAgreementPct = round2(float64(cbOK) * 100 / float64(count))
+	return m
+}
+
+func loadResultRecords(path string) ([]resultRecord, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 64*1024*1024)
+	var results []resultRecord
+	lineNo := 0
+	for sc.Scan() {
+		lineNo++
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var r resultRecord
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			return nil, fmt.Errorf("parse %s line %d: %w", path, lineNo, err)
+		}
+		if r.EntryID == "" {
+			continue
+		}
+		results = append(results, r)
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
+func compareResultRecords(current, baseline []resultRecord) *comparisonOutput {
+	out := &comparisonOutput{
+		BaselineCount: len(baseline),
+		CurrentCount:  len(current),
+	}
+	currentByID := make(map[string]resultRecord, len(current))
+	for _, r := range current {
+		currentByID[r.EntryID] = r
+	}
+	baselineByID := make(map[string]resultRecord, len(baseline))
+	for _, r := range baseline {
+		baselineByID[r.EntryID] = r
+	}
+	for id := range currentByID {
+		if _, ok := baselineByID[id]; !ok {
+			out.OnlyCurrent++
+		}
+	}
+	for id := range baselineByID {
+		if _, ok := currentByID[id]; !ok {
+			out.OnlyBaseline++
+		}
+	}
+	var baselineSum, currentSum, signedSum, absSum float64
+	var deltaCount int
+	for id, b := range baselineByID {
+		c, ok := currentByID[id]
+		if !ok {
+			continue
+		}
+		out.Matched++
+		bOK := b.Error == ""
+		cOK := c.Error == ""
+		if bOK {
+			out.BaselineOK++
+		}
+		if cOK {
+			out.CurrentOK++
+		}
+		if !bOK || !cOK {
+			continue
+		}
+		d := c.Quality - b.Quality
+		baselineSum += float64(b.Quality)
+		currentSum += float64(c.Quality)
+		signedSum += float64(d)
+		absSum += math.Abs(float64(d))
+		deltaCount++
+		if absInt(d) > out.MaxAbsDelta {
+			out.MaxAbsDelta = absInt(d)
+		}
+		if c.Category != b.Category {
+			out.CategoryChanged++
+			if len(out.CategoryChangedEntryIDs) < 50 {
+				out.CategoryChangedEntryIDs = append(out.CategoryChangedEntryIDs, id)
+			}
+		}
+		if c.IsAd != b.IsAd {
+			out.AdChanged++
+		}
+		if c.IsClickbait != b.IsClickbait {
+			out.ClickbaitChanged++
+		}
+	}
+	if deltaCount > 0 {
+		out.BaselineMean = round2(baselineSum / float64(deltaCount))
+		out.CurrentMean = round2(currentSum / float64(deltaCount))
+		out.MeanSignedDelta = round2(signedSum / float64(deltaCount))
+		out.MeanAbsDelta = round2(absSum / float64(deltaCount))
+	}
+	return out
+}
+
+func round2(v float64) float64 {
+	return math.Round(v*100) / 100
 }

@@ -123,6 +123,7 @@ var qualityDetailKeys = []string{
 	"adEvidence", "clickbaitEvidence", "probSource", "evidenceRejected",
 	"evidenceStats", "evidenceGrounded", "evidenceCapApplied", "categoryRaw",
 	"guardrails", "overallInvalid", "modelWeightedIgnored", "scoreScale", "scoreRaw",
+	"correctionGuidance",
 }
 
 func pickQualityDetails(all map[string]any) map[string]any {
@@ -179,8 +180,12 @@ func parseQualityDetails(raw string) map[string]any {
 	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
+	// UseNumber：纠错 id 是 19 位雪花 int64，默认 float64 解码会丢精度（末尾几位变 0），
+	// 导致打分明细里的纠错 id 无法准确回溯；UseNumber 保留原始数字文本。
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
 	var all map[string]any
-	if err := json.Unmarshal([]byte(raw), &all); err != nil {
+	if err := dec.Decode(&all); err != nil {
 		return nil
 	}
 	return pickQualityDetails(all)

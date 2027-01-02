@@ -107,3 +107,111 @@ PATH="$HOME/go/bin:$PATH" go run ./cmd/qualityeval \
 - 不做多步撤销栈（撤销只回退最新一次状态变化；要回到更早请用「恢复 AI 原判」或再次纠错）；
 - 不做并发写入乐观锁/多端协同冲突版本校验（本地单用户 + SQLite 串行写 + 前端防重）；
 - 不改 main、不发版、不改版本号，等待预览验收与合并授权。
+
+# 追加：滚雪球（评分前参考本地纠错）+ 低频离线校准（2027-01-02）
+
+本轮只扩展「质量打分」本身的学习/参考链路与离线数据能力；不动 main，不改推荐系统/插件系统算法或交互，不做模型重训，不提供任何一键静默改全局 rubric/提示词的入口。
+
+## 六、核心能力 1：评分前参考本地纠错
+
+### 数据与检索
+
+- 新增 `entryAIQualityRepository.ListActiveCorrections(ctx, limit)`：只读 `entry_ai_quality.corrected = 1` 的生效纠错（已撤销 / 已恢复 AI 原判的记录 `corrected=0` 天然排除），联表带出 `feed_id / feed.title / entry.title / readable_content或content前2000字符`，并取该条目最新一条 `entry_ai_quality_feedback.id` 作为纠错 id；按 `corrected_at DESC` 最多取最近 200 条参与检索。
+- 每条候选带出：AI 原判快照（`ai_snapshot` 的 quality/category/isAd/isClickbait/版本/时间）、当前人工纠正有效值、原因 code、备注、来源、原分类/纠正后分类、`rubricVersion` / `scoreVersion`（优先快照字段，缺失时从 `ai_snapshot.details` 的 `rubric`/`scoreVersion` 解析）、`corrected_at`。
+- 本地检索（`backend/internal/service/quality_correction_guidance.go`），**无额外大模型/向量模型**：
+  - 来源匹配：同一 `feed_id`（或订阅标题一致）；
+  - 分类匹配：当前条目已有质量分类（重打分/已有质量记录时，由 `ScoreEntryToRepo` 通过 `GetBatch` 取当前有效分类；CLI 样本来自 `existingQuality.category`）与候选 AI 原/纠正后分类一致；
+  - 关键词重叠：英文/数字词（长度≥3，过滤 http/www/com/src 等 URL/HTML 标记词）+ 中文连续文本二元组（去常见停用二元组）；提取前剥离 URL 与 HTML 标签/脚本残片。
+  - 跨来源且非同类时要求总关键词重叠 ≥4 或标题二元组重叠 ≥1 才命中；零重叠不进入候选，避免把无关纠错全局注入。
+- 排序与防跑偏：`同来源 +4 / 同分类 +2.5 / 关键词重叠 +最多2 / 标题重叠 +最多1.5`，同分按纠错时间新→旧、条目 id 降序；最多选 **4 条**（3–5 条范围内）。同一上下文（来源+原分类+原因）下出现方向/目标互相矛盾的纠错整组丢弃；同上下文+同改变模式只保留最新 1 条；每条样例标题截 36 字符、备注截 48 字符，整个引导块上限 1200 字符；空引导不注入任何文本。
+
+### 压缩与注入
+
+- 引导块（`QualityCorrectionGuidanceVersion = "krss-quality-correction-guide-v1"`）包含：版本号、用途与「不覆盖 rubric/正文证据/保守护栏，不要照抄样例结论或编造证据」声明、每条短样例（来源、标题、AI 原判分/分类/广告/标题党、人工纠正变化、原因中文标签+code、备注、日期）。
+- 内置 **TypeSafe** 路径：把引导块写入 System One `state.local_corrections_guidance`（只放一次，不在每个问题重复长文），并在每个 question 的 instructions 末尾追加一句简短提示「若 state.local_corrections_guidance 存在，仅作同类内容的本地尺度/分类/标记参考，仍以当前正文证据与 rubric 为准」；无引导时 state/questions 零变化。
+- 普通模型路径：把引导块追加到 `qualityModelSystemPrompt()` 之后一次（不重复拼接），再沿用原有输入/解析/证据落地/保守护栏逻辑。
+- 插件质量 Provider 路径：协议仍是 `plugin.QualityRequest{Title, Content}`，**不改协议、不强行注入提示词**；即使传入了引导也照原方式调用插件，仅在 `details.correctionGuidance` 记录 `{applied:false, mode:"plugin", count:0, ids:[], version, reason:"plugin-provider-has-no-guidance-input"}`。单条纠错的有效结果仍由既有 `entry_ai_quality` 有效列 + `ReconcileQualityRules` + `InvalidateOrderCache` 生效，不受本改动影响。
+- 失败放行：纠错检索 DB 报错只记 warn 日志并返回 nil，不阻塞打分主链路。
+
+### 打分明细回溯字段
+
+`entry_ai_quality.details.correctionGuidance`（同时加入 handler `qualityDetailKeys` 白名单，随 `/api/ai/quality/labels`、`/batch`、`/recent`、`/history` 下发）：
+
+```json
+{
+  "version": "krss-quality-correction-guide-v1",
+  "applied": true,
+  "mode": "typesafe",            // typesafe | model | plugin
+  "count": 2,                    // 实际用到的样例数
+  "ids": [7, 12],                // 纠错流水 id（entry_ai_quality_feedback.id）
+  "entryIds": [2139283823848853504, 2138955781695868928],
+  "promptChars": 462,
+  "reason": "no-similar-active-corrections", // 未应用时；plugin 为 plugin-provider-has-no-guidance-input
+  "skippedDuplicates": 0,        // 有跳过的重复样例时出现
+  "skippedConflicts": 0          // 有跳过的冲突样例时出现
+}
+```
+
+- 修复了一个真实回溯问题：handler `parseQualityDetails` 原用 `json.Unmarshal` 到 `map[string]any`，19 位雪花 id 会被 float64 丢精度（`...504` 变 `...500`）；改为 `json.Decoder.UseNumber()`，原始数字文本原样下发，并补 handler 回归测试。
+
+## 七、核心能力 2：低频离线校准
+
+新增 `service.AnalyzeQualityCorrections`（纯函数）与 `qualityeval` 仅读模式：
+
+```bash
+cd backend
+# 1) 离线校准汇总（可单独运行，不评分、不写 DB/设置/rubric）
+PATH="$HOME/go/bin:$PATH" go run ./cmd/qualityeval \
+  --db /path/to/krss.db \
+  --calibration-out docs/dev/evidence/quality-feedback-20270102/calibration-preview.json \
+  --calibration-min-count 2 \
+  --calibration-regression-samples docs/dev/evidence/quality-eval-20270102/samples-240.jsonl
+
+# 2) 纠错集评测（可单独运行；对生效纠错条目重新打分，对比 AI 原判/当前打分与人工纠正目标）
+PATH="$HOME/go/bin:$PATH" go run ./cmd/qualityeval \
+  --db /path/to/krss.db --correction-eval-out correction-eval.json --guidance off
+
+# 3) 固定回归样本评测 + 基线对比（验证候选/本地引导是否造成漂移）
+PATH="$HOME/go/bin:$PATH" go run ./cmd/qualityeval \
+  --db /path/to/krss.db --samples docs/dev/evidence/quality-eval-20270102/samples-240.jsonl \
+  --guidance on --out results-guided.jsonl --summary summary-guided.json \
+  --compare-baseline docs/dev/evidence/quality-eval-20270102/results-v2-live-20270102.jsonl
+```
+
+- 校准报告内容：生效纠错总数、方向统计、原因统计、动作统计、分类迁移统计、按来源/原判分类/原因的观测模式（达到阈值 `--calibration-min-count` 标 `repeated=true` 并附 `candidateHint`），以及 `candidates[]`。
+- 候选修正 `candidates[]`：带确定性版本 `krss-quality-calibration-candidate-<hash8>`、`baseRubricVersion="krss-quality-rubric-v2"`、`status="candidate_only_not_applied"`、`applied=false`、`changeType="rubric_prompt_candidate"`、证据 entry/feedback id、`requiresValidation=["correction_set_evaluation","fixed_regression_samples_evaluation","manual_approval"]`。
+- 验证门禁 `validationGate`：固定声明 `globalRubricOrPromptChanged=false`、`candidatesApplied=false`、`passed=false`，记录 `fixedRegressionSamples` / `baselineResults` 的路径/条数/sha256，列出必须完成的检查（递增全局 rubric/提示词版本与引导版本；纠错集 `--correction-eval-out`；固定回归样本 `--compare-baseline`；TypeSafe+普通模型与保守护栏回归后人工确认）。
+- 设计约束：整个校准流程无写库、无设置写入、无 HTTP 入口、无 UI 按钮；不存在「一次点击静默改全局规则」路径；不做模型重训。全局 rubric/提示词真要升级时，必须由代码显式递增 `qualityRubricVersion`/`qualityScoreVersion`/引导版本，并保留上述评测证据，经人工确认后合入。
+- 纠错集评测输出：基线指标（AI 原判 vs 人工纠正目标）与当前重打分指标（score 绝对误差、分类/广告/标题党一致率）及 delta（正数=当前更好）；`--guidance on|off` 可对比本地引导是否带来改善。
+- 评测对比 `--compare-baseline`：输出 matched/onlyCurrent/onlyBaseline、双方成功数、均分、MeanSignedDelta、MeanAbsDelta、MaxAbsDelta、分类/广告/标题党变更计数与前 50 个分类变更 entryId。
+
+## 八、边界与未做
+
+- **新文章首次打分没有先验分类**：同分类加权只在当前条目已有有效质量分类（重打分/重评）或评测样本带 `existingQuality` 时生效；首次打分靠同来源 + 关键词/标题重叠检索。不额外训练/调用分类模型或向量模型去预测分类。
+- **引导扫描上限**：每次打分只读最近 200 条生效纠错检索、最多注入 4 条；无缓存/增量索引；未新增 DB 迁移/索引（保持 schema 102，避免改变库兼容版本）。
+- **插件 Provider 不注入提示词**：普通独立插件若以质量 Provider 接入且协议不接收提示词，则无法消费本地纠错引导；只记录边界字段，保证既有单条纠错生效与推荐清缓存/规则重算不变。不在本轮扩插件协议。
+- **不做自动重训/在线更新模型权重**；不做跨用户/云端汇总；不做全局规则/提示词自动升级或一键应用；不提供 UI 校准页/定时任务，低频校准通过 CLI 离线或外部 cron 运行。
+- **纠错原因/备注**仍由既有 `annotate` 动作写入有效纠错摘要；若用户只点了偏高/偏低等未补原因，则样例中该字段为空，校准按 `unspecified` 归类。
+- 推荐系统、插件系统本轮代码零改动（`quality_service.go` 与 `ai_service.go` 的插件分支只增加质量打分内部的 `correctionGuidance` 边界记录）。
+
+## 九、真实评分/预览验证记录（2027-01-02 晚）
+
+预览环境：后端 `/tmp/krss-quality-server` 监听 `0.0.0.0:18120`（pid 写入 `/tmp/krss-quality-backend.pid`，日志 `/tmp/krss-quality-backend.log`）；前端 Vite `http://127.0.0.1:15220/` 与 `http://192.168.5.2:15220/` 均 200；账号 `dev / dev`。预览 DB 已有两条生效纠错（同来源「Twitter @黄赟」feed `2102570001511747587`）：
+
+- 条目 `2139283823848853504`：AI 原判 61/评测 → 用户纠正 51/评测，feedback 7，`reason=low_info`；
+- 条目 `2138955781695868928`：AI 原判 56/观点评论 → 用户纠正 46/观点评论，feedback 12，`reason=low_info`，备注「预览验证：同来源连续两篇被判高」。
+
+实测结果：
+
+1. **真实新文章评分用到纠错**：`POST /api/ai/quality/batch` 对同来源另一条新文章 `2138849947586400256` 打分（TypeSafe，最终构建）：`details.correctionGuidance = {"applied":true,"count":2,"ids":[7,12],"entryIds":[2139283823848853504,2138955781695868928],"mode":"typesafe","promptChars":462,"version":"krss-quality-correction-guide-v1"}`；`GET /api/ai/quality/labels` resp raw 中 `entryIds` 保持完整 19 位（证据 `guidance-batch-live-20270102.json`、`guidance-labels-live-20270102.json`）。在只有 1 条生效纠错时同来源条目 `2138955781695868928` 曾实测 `count:1, ids:[7], promptChars:318`。
+2. **无关文章不注入**：不同来源且无强关键词重叠的条目 `2139317799829377024` 实测 `{"applied":false,"count":0,"entryIds":[],"ids":[],"mode":"typesafe","promptChars":0,"reason":"no-similar-active-corrections","version":"krss-quality-correction-guide-v1"}`。验证中曾发现剥离前的 URL/HTML 残片（`https/com/src`）与 2 个通用中文 bigram 会让无关条目误命中；已收紧跨来源/跨分类阈值并剥离 URL/拉丁标记词，复测通过。
+3. **离线校准真实运行**：`--calibration-out` 实跑预览 DB：`activeCorrectionCount=2`，重复模式 `feed:2102570001511747587`（Twitter @黄赟，2 条，低信息量、判高下调均分差 -10）与 `reason:low_info`（2 条）各生成 1 条候选，共 2 条；`status=candidate_only_not_applied`、`applied=false`、`validationGate.passed=false`、`globalRubricOrPromptChanged=false`，固定回归样本 `samples-240.jsonl` 240 条 + sha256 已记录（`calibration-preview-20270102.json`）。
+4. **纠错集评测真实运行**：`--correction-eval-out --guidance off` 实跑：`active=2 scored=2 failed=0`；基线 MeanAbsScoreError=10、当前 MeanAbsScoreError=10、分类一致率 100%→0%（说明当前固定 rubric 在预览条目上仍与人工纠正有差异，正好证明需要纠错参考与后续版本化校准，不伪造改善）（`correction-eval-preview-20270102.json`）。
+5. **引导开关 + 基线对比真实运行**：对同来源样本 `2138849947586400256` 执行 `--guidance on --compare-baseline`：结果 details 记录 `applied:true,count:2,ids:[7,12]`；summary.comparison 输出 matched=1、baseline=19/current=19、meanAbsDelta=0、clickbaitChanged=1（`qualityeval-guidance-guided-results-20270102.jsonl`、`qualityeval-guidance-compare-20270102.json`）。
+6. **回归**：`TestQualityFeedback_ReconcilesQualityRulesAndInvalidatesRecommend`、`TestRecommendService_InvalidateOrderCache` 仍绿（纠错后规则重算与推荐清缓存即时生效未被本轮改动）。
+7. **门禁与独立审查（收尾）**：后端全量 `go test ./... -count=1` 全绿（`EXIT:0`）；本轮新增/修改测试及上述回归定向 `-race` 通过（service 5.16s、repository 3.19s、handler 2.68s、qualityeval 1.87s）；`golangci-lint run ./internal/service/... ./internal/repository/... ./internal/handler/... ./cmd/qualityeval/...` 0 issues；前端本轮未改（沿用上一阶段 4576 绿、`tsc -b` 绿）。独立审查结论：**可合入**（P0 0 · P1 0 · P2 0，无阻塞项）。最新一轮复审共提 6 条 P3：已修 2 条并补测（纠错集评测基线与当前统一失败条目分母；`--guidance on` 输出 note 明确披露样例来自同一纠错集的自指污染），剩余 4 条为后续优化项（引导热路径每次打分查询无缓存、details 中 19 位 ID 仍为 JSON number 仅后端回溯用、中文标题停用二元组表可继续扩充、纠错集逐条串行评测且 promptChars 重复计算）；并发乐观锁沿用上一轮决定（本地单用户 + SQLite 串行写 + 前端 busy 防重，留待多端场景再补版本校验）。上一轮审查的重复 undo、原因 code 白名单、规则回摆幂等、空 annotate 请求均已修复并有回归断言。
+
+## 十、本轮新增/修改文件
+
+- 新增：`backend/internal/service/quality_correction_guidance.go`、`quality_calibration.go` 及对应 `_test.go`、`quality_guidance_ai_test.go`、`backend/cmd/qualityeval/main_test.go`；
+- 修改：`backend/internal/repository/entry_ai_quality_repository.go`（`ActiveQualityCorrection` + `ListActiveCorrections`）、`backend/internal/service/quality_service.go`（`ScoreEntryToRepo` 组装引导）、`backend/internal/service/ai_service.go`（`JudgeQualityWithGuidance`；TypeSafe state + 问题后缀；普通模型 systemPrompt；插件边界 details）、`backend/internal/handler/ai_quality_handler.go`（details 白名单 + UseNumber）、`backend/cmd/qualityeval/main.go`（离线校准/纠错集评测/引导开关/基线对比）。

@@ -27,6 +27,18 @@ type RecentQualityRecord struct {
 	Feed    string
 }
 
+// ActiveQualityCorrection 当前生效中的人工质量纠错（entry_ai_quality.corrected=1）：
+// 带出所属订阅与条目正文摘录，供打分前检索本地相似纠错样例与离线校准汇总复用。
+// 已撤销 / 已恢复 AI 原判的记录 corrected=0，不在此列。
+type ActiveQualityCorrection struct {
+	Quality        model.EntryAIQuality
+	FeedbackID     int64
+	FeedID         int64
+	FeedTitle      string
+	Title          string
+	ContentExcerpt string
+}
+
 type entryAIQualityRepository struct {
 	db dbtx
 }
@@ -170,6 +182,65 @@ func (r *entryAIQualityRepository) ListRecent(ctx context.Context, limit int) ([
 			&isClickbait, &q.ClickbaitProb, &q.Confidence, &q.Model,
 			&q.ProviderName, &q.Details, &q.AISnapshot, &corrected, &q.Correction, &correctedAt, &createdAt, &updatedAtStr,
 			&record.Title, &record.FeedID, &record.Feed,
+		); err != nil {
+			return nil, err
+		}
+		q.IsAd = isAd == 1
+		q.IsClickbait = isClickbait == 1
+		q.Corrected = corrected == 1
+		q.CorrectedAt, _ = parseTime(correctedAt)
+		q.CreatedAt, _ = parseTime(createdAt)
+		q.UpdatedAt, _ = parseTime(updatedAtStr)
+		record.Quality = q
+		result = append(result, record)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// ListActiveCorrections 按纠错时间倒序列出当前生效中的本地纠错样例（仅 corrected=1）。
+// 只读、带上限；正文只取前 2000 字符作为关键词匹配摘录，避免把整篇长文拉进内存。
+func (r *entryAIQualityRepository) ListActiveCorrections(ctx context.Context, limit int) ([]ActiveQualityCorrection, error) {
+	if limit <= 0 {
+		return []ActiveQualityCorrection{}, nil
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT q.entry_id, q.quality, q.category, q.is_ad, q.ad_prob, q.is_clickbait, q.clickbait_prob,
+		        q.confidence, q.model, q.provider_name, q.details, q.ai_snapshot, q.corrected, q.correction, q.corrected_at, q.created_at, q.updated_at,
+		        COALESCE(e.feed_id, 0), COALESCE(f.title, ''), COALESCE(e.title, ''),
+		        SUBSTR(COALESCE(NULLIF(e.readable_content, ''), e.content, ''), 1, 2000),
+		        COALESCE((SELECT fb.id FROM entry_ai_quality_feedback fb WHERE fb.entry_id = q.entry_id ORDER BY fb.id DESC LIMIT 1), 0)
+		   FROM entry_ai_quality q
+		   JOIN entries e ON e.id = q.entry_id
+		   LEFT JOIN feeds f ON f.id = e.feed_id
+		  WHERE q.corrected = 1
+		  ORDER BY julianday(q.corrected_at) DESC, q.entry_id DESC
+		  LIMIT ?`,
+		limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make([]ActiveQualityCorrection, 0, limit)
+	for rows.Next() {
+		var (
+			record                               ActiveQualityCorrection
+			q                                    model.EntryAIQuality
+			isAd, isClickbait, corrected         int
+			createdAt, updatedAtStr, correctedAt string
+		)
+		if err := rows.Scan(
+			&q.EntryID, &q.Quality, &q.Category, &isAd, &q.AdProb,
+			&isClickbait, &q.ClickbaitProb, &q.Confidence, &q.Model,
+			&q.ProviderName, &q.Details, &q.AISnapshot, &corrected, &q.Correction, &correctedAt, &createdAt, &updatedAtStr,
+			&record.FeedID, &record.FeedTitle, &record.Title, &record.ContentExcerpt, &record.FeedbackID,
 		); err != nil {
 			return nil, err
 		}

@@ -44,6 +44,47 @@ type QualityRuleReapplier interface {
 	ReapplyQualityRules(ctx context.Context, entryIDs []int64) (int, error)
 }
 
+// QualityCorrectionGuidanceJudge 可选增强接口：支持接收本地纠错引导的评分器（*aiService 实现）。
+// 旧测试替身只实现 JudgeQuality 时自动退回无引导调用，保持兼容。
+type QualityCorrectionGuidanceJudge interface {
+	JudgeQualityWithGuidance(ctx context.Context, title, content string, guidance *QualityCorrectionGuidance) (*QualityScore, error)
+}
+
+// JudgeQualityWithGuidance 调用带本地纠错引导的打分入口；评分器未实现增强接口时退回 JudgeQuality。
+func JudgeQualityWithGuidance(ctx context.Context, judge interface {
+	JudgeQuality(ctx context.Context, title, content string) (*QualityScore, error)
+}, title, content string, guidance *QualityCorrectionGuidance) (*QualityScore, error) {
+	if guided, ok := judge.(QualityCorrectionGuidanceJudge); ok {
+		return guided.JudgeQualityWithGuidance(ctx, title, content, guidance)
+	}
+	return judge.JudgeQuality(ctx, title, content)
+}
+
+// judgeEntryQualityWithLocalCorrections 打分前从生效纠错里检索相似样例：
+// 同一订阅 / 同分类（当前条目已有质量记录时）/ 关键词重叠加权，最多 4 条短样例；
+// 插件评分器不能注入提示词时仍走原协议，边界记录在 score.Details.correctionGuidance。
+func judgeEntryQualityWithLocalCorrections(ctx context.Context, ai qualityJudgeAI, repo repository.EntryAIQualityRepository, entry model.Entry, title, content string) (*QualityScore, error) {
+	var guidance *QualityCorrectionGuidance
+	if reader, ok := repo.(QualityCorrectionReader); ok && repo != nil {
+		category := ""
+		if entry.ID > 0 {
+			if existing, err := repo.GetBatch(ctx, []int64{entry.ID}); err == nil {
+				if q, ok := existing[entry.ID]; ok {
+					category = q.Category
+				}
+			}
+		}
+		guidance = BuildQualityCorrectionGuidance(ctx, reader, QualityGuidanceQuery{
+			EntryID:  entry.ID,
+			FeedID:   entry.FeedID,
+			Category: category,
+			Title:    title,
+			Content:  content,
+		})
+	}
+	return JudgeQualityWithGuidance(ctx, ai, title, content, guidance)
+}
+
 // ScoreEntryToRepo 对单条条目打分并落库。抽出来供「质量打分 handler（手动 batch/recent）」
 // 与「入库自动打分（QualityAutoScorer）」共用，避免两处各写一份算分 + 落库。
 //
@@ -58,7 +99,7 @@ func ScoreEntryToRepo(ctx context.Context, ai qualityJudgeAI, repo repository.En
 	if IsErrorOrEmptyContent(title, content) {
 		return nil, ErrEntryContentUnavailable
 	}
-	score, err := ai.JudgeQuality(ctx, title, content)
+	score, err := judgeEntryQualityWithLocalCorrections(ctx, ai, repo, entry, title, content)
 	if err != nil {
 		return nil, err
 	}

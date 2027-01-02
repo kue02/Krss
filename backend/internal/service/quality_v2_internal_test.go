@@ -272,3 +272,31 @@ func TestQualityPlugin_RejectsNonNumericPayload(t *testing.T) {
 	require.False(t, ok)
 	require.Nil(t, score)
 }
+
+// TestQualityPlugin_DoesNotInjectGuidance 插件质量 Provider 协议只收 title/content，不能注入提示词：
+// 不改协议、仍按原方式打分，只在 details.correctionGuidance 明确记录未应用的边界。
+func TestQualityPlugin_DoesNotInjectGuidance(t *testing.T) {
+	payload, _ := json.Marshal(plugin.QualityResponse{Score: 60, ScoreScale: "0-100", Label: "评测"})
+	inv := &qualityV2Invoker{selected: true, payload: plugin.CapabilityResult{Payload: payload}}
+	SetProviderInvoker(inv)
+	defer SetProviderInvoker(nil)
+
+	svc := newQualityV2Service()
+	guidance := &QualityCorrectionGuidance{
+		Version: QualityCorrectionGuidanceVersion, Count: 1, IDs: []int64{7},
+		PromptBlock: "【本地人工纠错参考】插件协议里绝不存在的引导",
+	}
+	score, err := svc.JudgeQualityWithGuidance(context.Background(), "标题", "正文", guidance)
+	require.NoError(t, err)
+	require.Equal(t, 60, score.Quality)
+	require.Equal(t, "标题", inv.captured.Title)
+	require.Equal(t, "正文", inv.captured.Content)
+	require.NotContains(t, inv.captured.Content, "本地人工纠错参考")
+	trace, ok := score.Details["correctionGuidance"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, QualityCorrectionGuidanceVersion, trace["version"])
+	require.Equal(t, false, trace["applied"])
+	require.Equal(t, "plugin", trace["mode"])
+	require.Equal(t, 0, trace["count"])
+	require.Equal(t, "plugin-provider-has-no-guidance-input", trace["reason"])
+}

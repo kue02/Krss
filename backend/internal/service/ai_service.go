@@ -1921,6 +1921,14 @@ func (s *aiService) judgeQualityViaProvider(ctx context.Context, title, content 
 // 入口统一清洗 + 结构感知截断；30s 超时同时覆盖插件路径与内置模型路径；
 // 选中 quality Provider 时先走插件，未选中 / 失败 / 超时回落内置模型路径（零回归）。
 func (s *aiService) JudgeQuality(ctx context.Context, title, content string) (*QualityScore, error) {
+	return s.JudgeQualityWithGuidance(ctx, title, content, nil)
+}
+
+// JudgeQualityWithGuidance 与 JudgeQuality 相同的清洗/截断/超时/插件回落链路，
+// 额外把打分前构建好的本地纠错引导（可为 nil）接入内置 TypeSafe / 普通模型路径。
+// 插件质量 Provider 的协议只收 title/content，无法注入提示词：不改插件协议，仍按原方式打分，
+// 只在 details.correctionGuidance 记录「plugin 无法注入、未应用」的边界，单条纠错生效链路不受影响。
+func (s *aiService) JudgeQualityWithGuidance(ctx context.Context, title, content string, guidance *QualityCorrectionGuidance) (*QualityScore, error) {
 	prepared := prepareQualityInput(title, content)
 	if IsErrorOrEmptyContent(title, prepared.Content) || localsummary.IsNoiseOnly(prepared.Content) {
 		return nil, ErrEntryContentUnavailable
@@ -1929,6 +1937,10 @@ func (s *aiService) JudgeQuality(ctx context.Context, title, content string) (*Q
 	defer cancel()
 
 	if score, ok := s.judgeQualityViaProvider(reqCtx, prepared.Title, prepared.Content, prepared); ok {
+		if score.Details == nil {
+			score.Details = map[string]any{}
+		}
+		score.Details["correctionGuidance"] = qualityGuidanceDetailsRecord(nil, false, "plugin", "plugin-provider-has-no-guidance-input")
 		return score, nil
 	}
 	cfg, err := s.getAIConfigForScene(ctx, SceneQuality)
@@ -1937,9 +1949,9 @@ func (s *aiService) JudgeQuality(ctx context.Context, title, content string) (*Q
 	}
 
 	if cfg.Provider == ai.ProviderTypeSafe {
-		return s.judgeQualityTypeSafe(reqCtx, cfg, prepared)
+		return s.judgeQualityTypeSafe(reqCtx, cfg, prepared, guidance)
 	}
-	return s.judgeQualityModel(reqCtx, cfg, prepared)
+	return s.judgeQualityModel(reqCtx, cfg, prepared, guidance)
 }
 
 // judgeQualityTypeSafe 用 TypeSafe（Jev / System One）打分：一次 Ask 带一组问题。
@@ -1950,7 +1962,7 @@ func (s *aiService) JudgeQuality(ctx context.Context, title, content string) (*Q
 //   - category（choice）、is_ad / is_clickbait（noul）保持原样。
 //
 // 加权与最终分由代码按 weightQualityScore 计算；保守护栏与证据落地口径与普通模型路径共用。
-func (s *aiService) judgeQualityTypeSafe(ctx context.Context, cfg ai.Config, prepared qualityPreparedInput) (*QualityScore, error) {
+func (s *aiService) judgeQualityTypeSafe(ctx context.Context, cfg ai.Config, prepared qualityPreparedInput, guidance *QualityCorrectionGuidance) (*QualityScore, error) {
 	target := aiTargetURL(cfg)
 	httpClient := s.aiHTTPClient(ctx, target, 0)
 	provider, err := ai.NewTypeSafeProvider(cfg.APIKey, cfg.BaseURL, cfg.Model, httpClient)
@@ -1960,6 +1972,7 @@ func (s *aiService) judgeQualityTypeSafe(ctx context.Context, cfg ai.Config, pre
 	provider.SetProxyLabel(s.aiProxyLabel(ctx, target, 0))
 	state := map[string]any{"title": prepared.Title, "content": prepared.Content}
 	questions := buildQualityTypeSafeQuestions()
+	guidanceApplied, guidanceReason, guidancePromptChars := applyQualityGuidanceToTypeSafe(questions, state, guidance)
 	resp, err := provider.Ask(ctx, state, questions)
 	if err != nil {
 		return nil, err
@@ -1980,6 +1993,7 @@ func (s *aiService) judgeQualityTypeSafe(ctx context.Context, cfg ai.Config, pre
 	details["provider"] = "typesafe"
 	details["answers"] = resp.Answers
 	details["input"] = qualityInputDetails(prepared)
+	details["correctionGuidance"] = qualityGuidanceDetailsRecordWithChars(guidance, guidanceApplied, "typesafe", guidanceReason, guidancePromptChars)
 	return &QualityScore{
 		Quality:       quality,
 		Category:      category,
@@ -2121,12 +2135,21 @@ func composeQualityScore(answers map[string]ai.SystemOneAnswer, isAd, isClickbai
 // 解析容错：缺维度按剩余维度归一权重、越界分数裁剪、probs 越界按无效处理。
 // rubric 形态但既无有效维度分也无整体分时返回 ErrQualityNoValidSignal（未打分，不落 0 分记录）；
 // 旧的最小 JSON（仅 quality 0-4）仅在无 dimensions / overall / evidence / weighted 时兜底兼容。
-func (s *aiService) judgeQualityModel(ctx context.Context, cfg ai.Config, prepared qualityPreparedInput) (*QualityScore, error) {
+func (s *aiService) judgeQualityModel(ctx context.Context, cfg ai.Config, prepared qualityPreparedInput, guidance *QualityCorrectionGuidance) (*QualityScore, error) {
 	provider, err := s.newAIProvider(ctx, 0, cfg)
 	if err != nil {
 		return nil, err
 	}
 	systemPrompt := qualityModelSystemPrompt()
+	guidanceApplied := false
+	guidanceReason := "no-similar-active-corrections"
+	if strings.TrimSpace(guidancePrompt(guidance)) != "" {
+		systemPrompt += "\n\n" + guidancePrompt(guidance)
+		guidanceApplied = true
+		guidanceReason = ""
+	} else if guidance != nil {
+		guidanceReason = "empty-guidance"
+	}
 	input := "标题：" + prepared.Title + "\n正文：\n" + prepared.Content
 	raw, err := provider.Complete(ctx, systemPrompt, input)
 	if err != nil {
@@ -2161,11 +2184,12 @@ func (s *aiService) judgeQualityModel(ctx context.Context, cfg ai.Config, prepar
 	}
 
 	details := map[string]any{
-		"provider":     cfg.Provider,
-		"rubric":       qualityRubricVersion,
-		"scoreVersion": qualityScoreVersion,
-		"reason":       strings.TrimSpace(payload.Reason),
-		"input":        qualityInputDetails(prepared),
+		"provider":           cfg.Provider,
+		"rubric":             qualityRubricVersion,
+		"scoreVersion":       qualityScoreVersion,
+		"reason":             strings.TrimSpace(payload.Reason),
+		"input":              qualityInputDetails(prepared),
+		"correctionGuidance": qualityGuidanceDetailsRecordWithChars(guidance, guidanceApplied, "model", guidanceReason, utf8.RuneCountInString(guidancePrompt(guidance))),
 	}
 	if overallInvalid {
 		details["overallInvalid"] = true
