@@ -2375,6 +2375,43 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       expect(mocks.searchPluginMarket).toHaveBeenCalledWith("bili");
     });
 
+    it("搜索按钮再次点击可收起搜索框并清空关键词", async () => {
+      mocks.fetchPlugins.mockResolvedValue([]);
+      mocks.fetchPluginMarket.mockResolvedValue([]);
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      const toggle = await screen.findByTestId("plugin-market-search-submit");
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(toggle);
+      const input = await screen.findByPlaceholderText(
+        "plugins.market_search_placeholder",
+      );
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.change(input, { target: { value: "bili" } });
+      fireEvent.click(toggle);
+      await waitFor(() =>
+        expect(
+          screen.queryByPlaceholderText("plugins.market_search_placeholder"),
+        ).toBeNull(),
+      );
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      // 收起时恢复完整市场列表
+      await waitFor(() => expect(mocks.fetchPluginMarket).toHaveBeenCalled());
+    });
+
+    it("已安装页头部是单个操作菜单，含重新扫描插件目录选项", async () => {
+      mocks.fetchPlugins.mockResolvedValue([]);
+      mocks.rescanPlugins.mockResolvedValue([]);
+
+      render(<PluginsSettings />);
+      await screen.findByText("plugins.installed_empty_title");
+      expect(screen.getByTestId("plugin-installed-actions").textContent).toBe("");
+      fireEvent.click(screen.getByTestId("plugin-installed-actions"));
+      fireEvent.click(await screen.findByTestId("plugin-installed-rescan"));
+      await waitFor(() => expect(mocks.rescanPlugins).toHaveBeenCalled());
+    });
+
     it("官方 / 社区发现包不提供移除来源入口；仅手动导入的包显示", async () => {
       const community = marketBundle({
         id: "community:pack",
@@ -2711,11 +2748,12 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
 
       const { container } = render(<PluginsSettings />);
       await screen.findByText("plugins.installed_empty_title");
-      const importTrigger = screen.getByTestId("plugin-import-menu");
-      // 头部只留图标：不显示「导入插件包」文字，无障碍名称仍保留。
+      const importTrigger = screen.getByTestId("plugin-installed-actions");
+      // 已安装页把重扫与导入合并为一个图标按钮：不显示文字，无障碍名称仍保留。
       expect(importTrigger.textContent).toBe("");
-      expect(importTrigger.getAttribute("aria-label")).toBe("plugins.bundle_import");
+      expect(importTrigger.getAttribute("aria-label")).toBe("plugins.installed_actions");
       fireEvent.click(importTrigger);
+      expect(await screen.findByTestId("plugin-installed-rescan")).toBeTruthy();
       expect(await screen.findByTestId("plugin-import-link")).toBeTruthy();
       expect(screen.getByTestId("plugin-import-local")).toBeTruthy();
       // 隐藏 input 同时接受插件 zip 与插件包 JSON。
@@ -2744,7 +2782,7 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       mocks.fetchPlugins.mockResolvedValue([]);
       render(<PluginsSettings />);
       await screen.findByText("plugins.installed_empty_title");
-      fireEvent.click(screen.getByTestId("plugin-import-menu"));
+      fireEvent.click(screen.getByTestId("plugin-installed-actions"));
       fireEvent.click(await screen.findByTestId("plugin-import-link"));
       expect(
         await screen.findByPlaceholderText("plugins.bundle_import_placeholder"),

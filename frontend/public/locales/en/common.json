@@ -1923,6 +1923,8 @@
     "market_desc": "Browse official and community plugins and install in one click; check for updates on what you already have.",
     "market_search_placeholder": "Search plugins, features, or packs",
     "market_search": "Search",
+    "market_search_close": "Close search",
+    "installed_actions": "Plugin actions",
     "market_install": "Install",
     "market_update": "Update",
     "market_installed": "Installed",

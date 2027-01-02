@@ -1923,6 +1923,8 @@
     "market_desc": "浏览官方与社区插件，一键安装；已装的可以在这里检查更新。",
     "market_search_placeholder": "搜索插件、功能或插件包",
     "market_search": "搜索",
+    "market_search_close": "关闭搜索",
+    "installed_actions": "插件操作",
     "market_install": "安装",
     "market_update": "更新",
     "market_installed": "已安装",

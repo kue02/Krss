@@ -40,6 +40,7 @@ import {
   LoaderCircle,
   MoreHorizontal,
   Package,
+  RefreshCw,
   Search,
   ShieldAlert,
   Stethoscope,
@@ -1575,6 +1576,11 @@ const MARKET_FILTER_OPTIONS: {
   { value: "community", labelKey: "plugins.tier_community", icon: Users },
 ];
 
+/** 插件页头部工具条统一控件样式：筛选、搜索框、搜索/导入/操作按钮共用同一套高度、圆角、边框与底色。 */
+const PLUGIN_TOOLBAR_CONTROL_CLASS =
+  "h-8 shrink-0 rounded-md border border-border bg-background text-xs font-medium text-foreground outline-none transition-colors hover:bg-default/40 data-[pressed]:bg-default/60 active:bg-default/60";
+const PLUGIN_TOOLBAR_ICON_CLASS = `${PLUGIN_TOOLBAR_CONTROL_CLASS} inline-flex w-8 items-center justify-center`;
+
 const INSTALL_STAGE_LABEL_KEYS: Record<string, string> = {
   locating: "plugins.install_stage_locating",
   downloading: "plugins.install_stage_downloading",
@@ -2085,6 +2091,24 @@ export function PluginsSettings() {
       );
     }
   }, [refreshMarket, t]);
+
+  // 收起搜索框：清空关键词；如果之前已经按词搜过，顺手拉回完整市场清单，避免隐藏的搜索词残留过滤。
+  const closeMarketSearch = useCallback(() => {
+    const hadQuery = marketQuery.trim() !== "";
+    setMarketQuery("");
+    setMarketSearchOpen(false);
+    if (!hadQuery) return;
+    setMarketError(null);
+    void fetchPluginMarket()
+      .then((list) => setMarket(list))
+      .catch((e: unknown) => {
+        setMarketError(
+          t("plugins.market_load_failed", {
+            reason: e instanceof Error ? e.message : String(e),
+          }),
+        );
+      });
+  }, [marketQuery, t]);
 
   // 启停后统一失效贡献表 / 视图清单 / 区域仓 / 新增订阅路由策略。
   const invalidateAfterChange = useCallback(() => {
@@ -3017,6 +3041,8 @@ export function PluginsSettings() {
   const hasUninstallMembers =
     (pendingBundleUninstall?.installedMembers.length ?? 0) > 0;
 
+  const toolbarBusy = rescanning || uploading || importing;
+
   return (
     <div className="space-y-4">
       <section className="overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm">
@@ -3069,23 +3095,16 @@ export function PluginsSettings() {
                 }
               }}
             />
-            {tab === "installed" ? (
-              <Button
-                size="sm"
-                variant="outline"
-                className="shrink-0"
-                isDisabled={rescanning || uploading || importing}
-                onPress={() => void rescan()}
-              >
-                {rescanning ? t("plugins.rescanning") : t("plugins.rescan")}
-              </Button>
-            ) : (
+            {tab === "discover" && (
               <>
                 <Dropdown>
                   <Dropdown.Trigger
                     aria-label={t("plugins.market_filter")}
                     data-testid="plugin-market-filter"
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs font-medium text-foreground outline-none transition-colors hover:bg-default/40 data-[pressed]:bg-default/60"
+                    className={cn(
+                      PLUGIN_TOOLBAR_CONTROL_CLASS,
+                      "inline-flex items-center gap-1.5 px-2",
+                    )}
                   >
                     <Filter
                       className={cn(
@@ -3150,62 +3169,84 @@ export function PluginsSettings() {
                       onChange={(event) => setMarketQuery(event.target.value)}
                       onKeyDown={(event) => {
                         if (event.key === "Enter") void runMarketSearch();
-                        if (event.key === "Escape") {
-                          setMarketQuery("");
-                          setMarketSearchOpen(false);
-                        }
+                        if (event.key === "Escape") closeMarketSearch();
                       }}
-                      className="h-8 w-full rounded-md border border-border bg-background pl-7 pr-2 text-xs text-foreground outline-none focus:border-primary"
+                      className="h-8 w-full rounded-md border border-border bg-background pl-7 pr-2 text-xs text-foreground outline-none transition-colors focus:border-primary"
                     />
                   </div>
                 )}
                 <Tooltip>
                   <TooltipTrigger>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      isIconOnly
-                      className="shrink-0"
-                      aria-label={t("plugins.market_search")}
+                    <button
+                      type="button"
+                      aria-label={
+                        marketSearchOpen
+                          ? t("plugins.market_search_close")
+                          : t("plugins.market_search")
+                      }
                       aria-expanded={marketSearchOpen}
                       data-testid="plugin-market-search-submit"
-                      onPress={() => {
-                        if (!marketSearchOpen) {
-                          setMarketSearchOpen(true);
+                      onClick={() => {
+                        if (marketSearchOpen) {
+                          closeMarketSearch();
                           return;
                         }
-                        void runMarketSearch();
+                        setMarketSearchOpen(true);
                       }}
+                      className={cn(
+                        PLUGIN_TOOLBAR_ICON_CLASS,
+                        marketSearchOpen && "bg-default/60",
+                      )}
                     >
-                      <Search className="size-3.5" />
-                    </Button>
+                      <Search className="size-3.5" aria-hidden />
+                    </button>
                   </TooltipTrigger>
-                  <TooltipContent>{t("plugins.market_search")}</TooltipContent>
+                  <TooltipContent>
+                    {marketSearchOpen
+                      ? t("plugins.market_search_close")
+                      : t("plugins.market_search")}
+                  </TooltipContent>
                 </Tooltip>
               </>
             )}
             <Dropdown>
               <Dropdown.Trigger
-                aria-label={t("plugins.bundle_import")}
-                data-testid="plugin-import-menu"
-                aria-disabled={uploading || importing}
+                aria-label={
+                  tab === "installed"
+                    ? t("plugins.installed_actions")
+                    : t("plugins.bundle_import")
+                }
+                data-testid={
+                  tab === "installed"
+                    ? "plugin-installed-actions"
+                    : "plugin-import-menu"
+                }
+                aria-disabled={toolbarBusy}
                 className={cn(
-                  "inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-foreground outline-none transition-colors hover:bg-default/40 data-[pressed]:bg-default/60",
-                  (uploading || importing) && "pointer-events-none opacity-60",
+                  PLUGIN_TOOLBAR_ICON_CLASS,
+                  toolbarBusy && "pointer-events-none opacity-60",
                 )}
               >
-                {uploading || importing ? (
+                {toolbarBusy ? (
                   <LoaderCircle className="size-3.5 shrink-0 animate-spin" aria-hidden />
+                ) : tab === "installed" ? (
+                  <MoreHorizontal className="size-3.5 shrink-0" aria-hidden />
                 ) : (
                   <Upload className="size-3.5 shrink-0" aria-hidden />
                 )}
               </Dropdown.Trigger>
               <Dropdown.Popover placement="bottom end" className="min-w-[11rem]">
                 <Dropdown.Menu
-                  aria-label={t("plugins.bundle_import")}
+                  aria-label={
+                    tab === "installed"
+                      ? t("plugins.installed_actions")
+                      : t("plugins.bundle_import")
+                  }
                   onAction={(key) => {
-                    if (uploading || importing) return;
-                    if (key === "link") {
+                    if (toolbarBusy) return;
+                    if (key === "rescan") {
+                      void rescan();
+                    } else if (key === "link") {
                       setImportError(null);
                       setImportOpen(true);
                     } else if (key === "local") {
@@ -3213,6 +3254,24 @@ export function PluginsSettings() {
                     }
                   }}
                 >
+                  {tab === "installed" && (
+                    <Dropdown.Item
+                      id="rescan"
+                      textValue={t("plugins.rescan")}
+                      data-testid="plugin-installed-rescan"
+                    >
+                      <RefreshCw
+                        className={cn(
+                          "size-4 shrink-0",
+                          rescanning && "animate-spin",
+                        )}
+                        aria-hidden
+                      />
+                      <Label>
+                        {rescanning ? t("plugins.rescanning") : t("plugins.rescan")}
+                      </Label>
+                    </Dropdown.Item>
+                  )}
                   <Dropdown.Item
                     id="link"
                     textValue={t("plugins.import_link")}
