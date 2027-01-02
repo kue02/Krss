@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -80,6 +81,8 @@ const DEFAULT_EIGHT: AppearanceViewType[] = [
 ];
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   uiState.viewSwitcherStyle = "panel";
   uiState.viewSwitcherOverflow = undefined;
   cleanup();
@@ -885,5 +888,760 @@ describe("ContentTypeSwitcher · 预载去重在上下文变化时复位", () =>
     rerender(<ContentTypeSwitcher {...props} onPrefetchView={second} />);
     fireEvent.pointerOver(video);
     expect(second).toHaveBeenCalledWith("video");
+  });
+});
+
+
+const ALL_NINE: AppearanceViewType[] = [
+  "recommended",
+  "article",
+  "social",
+  "picture",
+  "video",
+  "podcast",
+  "notification",
+  "allview",
+  "favorites",
+];
+
+function renderEditableSwitcher(
+  visible: AppearanceViewType[],
+  onUpdateViewLayout = vi.fn(),
+  onSelect = vi.fn(),
+) {
+  render(
+    <ContentTypeSwitcher
+      contentType="article"
+      counts={counts}
+      recommendedCount={77}
+      onSelect={onSelect}
+      visibleViewTypes={visible}
+      allViewTypes={ALL_NINE}
+      onUpdateViewLayout={onUpdateViewLayout}
+      favoritesActive={false}
+      favoritesCount={19}
+      onSelectFavorites={vi.fn()}
+    />,
+  );
+  return { onUpdateViewLayout, onSelect };
+}
+
+function longPress(element: Element, x = 20, y = 20, release = true) {
+  vi.useFakeTimers();
+  fireEvent.pointerDown(element, {
+    pointerType: "mouse",
+    button: 0,
+    pointerId: 1,
+    clientX: x,
+    clientY: y,
+  });
+  act(() => {
+    vi.advanceTimersByTime(600);
+  });
+  if (release) {
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: x, clientY: y });
+  }
+}
+
+describe("ContentTypeSwitcher · 长按排序 / 隐藏编辑态", () => {
+  it("经典样式长按进入抖动编辑态：显示全部视图、隐藏项原位变灰、右上角有 × 按钮", () => {
+    uiState.viewSwitcherStyle = "classic";
+    const visible = ALL_NINE.filter((type) => type !== "podcast");
+    renderEditableSwitcher(visible);
+
+    const classic = screen.getByTestId("view-switcher-classic");
+    const articleTile = within(classic)
+      .getAllByRole("radio")
+      .find((el) => el.getAttribute("data-type") === "article")!;
+    longPress(articleTile);
+
+    const editGrid = screen.getByTestId("view-switcher-classic-edit");
+    const items = Array.from(
+      editGrid.querySelectorAll<HTMLElement>("[data-view-item]"),
+    );
+    expect(items.map((el) => el.getAttribute("data-view-item"))).toEqual(
+      ALL_NINE,
+    );
+    const hiddenPodcast = editGrid.querySelector<HTMLElement>(
+      '[data-view-item="podcast"]',
+    )!;
+    expect(hiddenPodcast.getAttribute("data-hidden")).toBe("true");
+    const hiddenTile = hiddenPodcast.querySelector("button")!;
+    expect(hiddenTile.className).toContain("grayscale");
+    expect(editGrid.querySelectorAll(".krss-view-jiggle").length).toBe(
+      ALL_NINE.length,
+    );
+    // 每个可见项右上角有隐藏 ×，隐藏项有恢复 +。
+    const hideButtons = editGrid.querySelectorAll('[data-action="hide"]');
+    expect(hideButtons.length).toBe(visible.length);
+    expect(
+      hiddenPodcast.querySelector('[data-action="show"]'),
+    ).not.toBeNull();
+    expect(hiddenTile.getAttribute("aria-label")).toContain(
+      "content_type.edit_tile_hidden",
+    );
+    expect(hiddenTile.title).toBe("content_type.podcast");
+    const editGridHint = screen.getByTestId("view-switcher-edit-hint");
+    expect(editGridHint.id).toBe("view-switcher-edit-hint");
+    expect(editGrid.getAttribute("aria-describedby")).toBe(
+      "view-switcher-edit-hint",
+    );
+  });
+
+  it("点 × 隐藏视图并保持隐藏项在原位的完整顺序提交；点 + 或灰色瓦片恢复原位", () => {
+    uiState.viewSwitcherStyle = "classic";
+    const visible = ALL_NINE.filter((type) => type !== "podcast");
+    const { onUpdateViewLayout } = renderEditableSwitcher(visible);
+    const classic = screen.getByTestId("view-switcher-classic");
+    const articleTile = within(classic)
+      .getAllByRole("radio")
+      .find((el) => el.getAttribute("data-type") === "article")!;
+    longPress(articleTile);
+
+    const editGrid = screen.getByTestId("view-switcher-classic-edit");
+    const articleItem = editGrid.querySelector<HTMLElement>(
+      '[data-view-item="article"]',
+    )!;
+    fireEvent.click(
+      within(articleItem).getByRole("button", { name: /edit_hide_view/ }),
+    );
+    expect(onUpdateViewLayout).toHaveBeenLastCalledWith(
+      ALL_NINE.filter((type) => type !== "podcast" && type !== "article"),
+      ALL_NINE,
+    );
+    expect(articleItem.getAttribute("data-hidden")).toBe("true");
+    expect(articleItem.querySelector('[data-action="show"]')).not.toBeNull();
+
+    // 点灰色瓦片本体也能恢复，且恢复在原位（article 仍在 recommended 之后）。
+    fireEvent.click(articleItem.querySelector("button")!);
+    expect(onUpdateViewLayout).toHaveBeenLastCalledWith(visible, ALL_NINE);
+
+    const hiddenPodcast = editGrid.querySelector<HTMLElement>(
+      '[data-view-item="podcast"]',
+    )!;
+    fireEvent.click(
+      hiddenPodcast.querySelector('[data-action="show"]') as HTMLElement,
+    );
+    expect(onUpdateViewLayout).toHaveBeenLastCalledWith(
+      ALL_NINE,
+      ALL_NINE,
+    );
+  });
+
+  it("只剩一个可见视图时没有隐藏 ×，不能把最后一个视图关掉", () => {
+    uiState.viewSwitcherStyle = "classic";
+    const visible: AppearanceViewType[] = ["article"];
+    const { onUpdateViewLayout } = renderEditableSwitcher(visible);
+    const classic = screen.getByTestId("view-switcher-classic");
+    const articleTile = within(classic)
+      .getAllByRole("radio")
+      .find((el) => el.getAttribute("data-type") === "article")!;
+    longPress(articleTile);
+
+    const editGrid = screen.getByTestId("view-switcher-classic-edit");
+    expect(editGrid.querySelector('[data-action="hide"]')).toBeNull();
+    const articleItem = editGrid.querySelector<HTMLElement>(
+      '[data-view-item="article"]',
+    )!;
+    expect(
+      within(articleItem).queryByRole("button", { name: /edit_hide_view/ }),
+    ).toBeNull();
+    expect(onUpdateViewLayout).not.toHaveBeenCalled();
+  });
+
+  it("拖动瓦片经过其他槽位时实时换位，松手提交新的可见顺序与完整顺序", () => {
+    uiState.viewSwitcherStyle = "classic";
+    vi.spyOn(
+      HTMLElement.prototype,
+      "getBoundingClientRect",
+    ).mockImplementation(function (this: HTMLElement) {
+      const type = this.getAttribute("data-view-item");
+      const idx = type ? ALL_NINE.indexOf(type as AppearanceViewType) : -1;
+      if (idx < 0) {
+        return {
+          left: 0,
+          top: 0,
+          right: 0,
+          bottom: 0,
+          width: 0,
+          height: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      const left = (idx % 4) * 60;
+      const top = Math.floor(idx / 4) * 60;
+      return {
+        left,
+        top,
+        right: left + 44,
+        bottom: top + 44,
+        width: 44,
+        height: 44,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      } as DOMRect;
+    });
+    const visible = ALL_NINE.filter((type) => type !== "podcast");
+    const { onUpdateViewLayout } = renderEditableSwitcher(visible);
+    const classic = screen.getByTestId("view-switcher-classic");
+    const recommendedTile = within(classic)
+      .getAllByRole("radio")
+      .find((el) => el.getAttribute("data-type") === "recommended")!;
+    // 长按 recommended（槽位 0：中心 22,22），不松手继续拖
+    longPress(recommendedTile, 22, 22, false);
+    expect(screen.getByTestId("view-switcher-drag-ghost")).toBeTruthy();
+    const editGrid = screen.getByTestId("view-switcher-classic-edit");
+    // 拖到 video 的槽位（ALL_NINE 第 5 个 → 第 2 行第 1 列，中心 22,82）
+    fireEvent.pointerMove(window, {
+      pointerId: 1,
+      clientX: 22,
+      clientY: 82,
+    });
+    const movedOrder = [
+      "article",
+      "social",
+      "picture",
+      "video",
+      "recommended",
+      "podcast",
+      "notification",
+      "allview",
+      "favorites",
+    ];
+    const renderedOrder = Array.from(
+      editGrid.querySelectorAll<HTMLElement>("[data-view-item]"),
+    ).map((el) => el.getAttribute("data-view-item"));
+    expect(renderedOrder).toEqual(movedOrder);
+    expect(onUpdateViewLayout).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(onUpdateViewLayout).toHaveBeenCalledTimes(1);
+    expect(onUpdateViewLayout).toHaveBeenCalledWith(
+      movedOrder.filter((type) => type !== "podcast"),
+      movedOrder,
+    );
+    expect(screen.queryByTestId("view-switcher-drag-ghost")).toBeNull();
+    expect(screen.getByTestId("view-switcher-classic-edit")).toBeTruthy();
+  });
+
+  it("拖动换位时其它瓦片做 FLIP 平滑过渡，拖动态标题带占位描边且跳过被拖项", () => {
+    uiState.viewSwitcherStyle = "classic";
+    const zeroRect = () => ({
+      left: 0,
+      top: 0,
+      right: 0,
+      bottom: 0,
+      width: 0,
+      height: 0,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(
+      HTMLElement.prototype,
+      "getBoundingClientRect",
+    ).mockImplementation(function (this: HTMLElement) {
+      if (!this.hasAttribute("data-view-item") || !this.parentElement) {
+        return zeroRect() as DOMRect;
+      }
+      const siblings = Array.from(this.parentElement.children).filter((el) =>
+        el.hasAttribute("data-view-item"),
+      );
+      const idx = siblings.indexOf(this);
+      const left = (idx % 4) * 60;
+      const top = Math.floor(idx / 4) * 60;
+      return {
+        ...zeroRect(),
+        left,
+        top,
+        right: left + 44,
+        bottom: top + 44,
+        width: 44,
+        height: 44,
+        x: left,
+        y: top,
+      } as DOMRect;
+    });
+    const animateCalls: Array<{
+      el: Element;
+      keyframes: Keyframe[];
+      options: KeyframeAnimationOptions;
+    }> = [];
+    const hadAnimate = Object.prototype.hasOwnProperty.call(
+      Element.prototype,
+      "animate",
+    );
+    const originalAnimate = Element.prototype.animate;
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      writable: true,
+      value: function (
+        this: Element,
+        keyframes: Keyframe[],
+        options: KeyframeAnimationOptions,
+      ) {
+        animateCalls.push({ el: this, keyframes, options });
+        return { cancel: vi.fn() } as unknown as Animation;
+      },
+    });
+    try {
+      const visible = ALL_NINE.filter((type) => type !== "podcast");
+      renderEditableSwitcher(visible);
+      const classic = screen.getByTestId("view-switcher-classic");
+      const recommendedTile = within(classic)
+        .getAllByRole("radio")
+        .find((el) => el.getAttribute("data-type") === "recommended")!;
+      longPress(recommendedTile, 22, 22, false);
+      const ghost = screen.getByTestId("view-switcher-drag-ghost");
+      expect(ghost.querySelector(".krss-view-drag-lifted")).toBeTruthy();
+      const editGrid = screen.getByTestId("view-switcher-classic-edit");
+      const draggingSlot = editGrid.querySelector<HTMLElement>(
+        '[data-view-item="recommended"]',
+      )!;
+      expect(draggingSlot.getAttribute("data-dragging")).toBe("true");
+      expect(draggingSlot.className).toContain("border-dashed");
+
+      // 把 recommended（槽位 0）拖到 video（槽位 4：第二行第一列，中心 22,82）
+      fireEvent.pointerMove(window, {
+        pointerId: 1,
+        clientX: 22,
+        clientY: 82,
+      });
+      expect(animateCalls.length).toBeGreaterThan(0);
+      expect(
+        animateCalls.some((call) => call.el === draggingSlot),
+      ).toBe(false);
+      const articleCall = animateCalls.find(
+        (call) =>
+          call.el.getAttribute("data-view-item") === "article",
+      );
+      expect(articleCall).toBeTruthy();
+      expect(animateCalls[0]!.options.duration).toBe(220);
+      expect(JSON.stringify(animateCalls[0]!.keyframes)).toContain(
+        "translate3d(",
+      );
+      expect(JSON.stringify(articleCall!.keyframes)).toContain(
+        "translate3d(60px, 0px, 0)",
+      );
+      fireEvent.pointerUp(window, { pointerId: 1 });
+    } finally {
+      if (hadAnimate) {
+        Object.defineProperty(Element.prototype, "animate", {
+          configurable: true,
+          writable: true,
+          value: originalAnimate,
+        });
+      } else {
+        delete (Element.prototype as unknown as Record<string, unknown>)
+          .animate;
+      }
+    }
+  });
+
+  it("隐藏项变灰后仍可拖动排序，拖动松手不会误触发恢复，单击仍可恢复", () => {
+    uiState.viewSwitcherStyle = "classic";
+    const zeroRect = () => ({
+      left: 0,
+      top: 0,
+      right: 0,
+      bottom: 0,
+      width: 0,
+      height: 0,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(
+      HTMLElement.prototype,
+      "getBoundingClientRect",
+    ).mockImplementation(function (this: HTMLElement) {
+      const type = this.getAttribute("data-view-item");
+      const idx = type ? ALL_NINE.indexOf(type as AppearanceViewType) : -1;
+      if (idx < 0) return zeroRect() as DOMRect;
+      const left = (idx % 4) * 60;
+      const top = Math.floor(idx / 4) * 60;
+      return {
+        ...zeroRect(),
+        left,
+        top,
+        right: left + 44,
+        bottom: top + 44,
+        width: 44,
+        height: 44,
+        x: left,
+        y: top,
+      } as DOMRect;
+    });
+    const visible = ALL_NINE.filter((type) => type !== "podcast");
+    const { onUpdateViewLayout } = renderEditableSwitcher(visible);
+    const classic = screen.getByTestId("view-switcher-classic");
+    const articleTile = within(classic)
+      .getAllByRole("radio")
+      .find((el) => el.getAttribute("data-type") === "article")!;
+    // 与 mock 槽位坐标对齐（article 在 ALL_NINE 索引 1：left 60, top 0，中心 82,22）
+    longPress(articleTile, 82, 22);
+    const editGrid = screen.getByTestId("view-switcher-classic-edit");
+    const podcastItem = editGrid.querySelector<HTMLElement>(
+      '[data-view-item="podcast"]',
+    )!;
+    const podcastTile = podcastItem.querySelector<HTMLButtonElement>(
+      '[data-view-tile="podcast"]',
+    )!;
+    expect(podcastItem.getAttribute("data-hidden")).toBe("true");
+    expect(podcastItem.querySelector('[data-action="show"]')).not.toBeNull();
+
+    // 直接按住变灰的隐藏项（中心 82,82）拖到 recommended 槽位（22,22）
+    fireEvent.pointerDown(podcastTile, {
+      pointerType: "mouse",
+      button: 0,
+      pointerId: 7,
+      clientX: 82,
+      clientY: 82,
+    });
+    // 按下先挂起：不动的单击不能先切成 invisible，否则浏览器不会把 click 派回按钮
+    expect(screen.queryByTestId("view-switcher-drag-ghost")).toBeNull();
+    expect(podcastTile.className).not.toContain("invisible");
+    fireEvent.pointerMove(window, {
+      pointerId: 7,
+      clientX: 22,
+      clientY: 22,
+    });
+    const ghost = screen.getByTestId("view-switcher-drag-ghost");
+    expect(ghost.querySelector(".krss-view-drag-lifted")).toBeTruthy();
+    expect(ghost.querySelector(".grayscale")).toBeTruthy();
+    expect(podcastItem.querySelector('[data-action="show"]')).toBeNull();
+    const movedOrder: AppearanceViewType[] = [
+      "podcast",
+      "recommended",
+      "article",
+      "social",
+      "picture",
+      "video",
+      "notification",
+      "allview",
+      "favorites",
+    ];
+    expect(
+      Array.from(editGrid.querySelectorAll<HTMLElement>("[data-view-item]")).map(
+        (el) => el.getAttribute("data-view-item"),
+      ),
+    ).toEqual(movedOrder);
+    fireEvent.pointerUp(window, { pointerId: 7 });
+    expect(onUpdateViewLayout).toHaveBeenCalledTimes(1);
+    expect(onUpdateViewLayout).toHaveBeenLastCalledWith(
+      movedOrder.filter((type) => type !== "podcast"),
+      movedOrder,
+    );
+    expect(
+      editGrid.querySelector('[data-view-item="podcast"]')?.getAttribute(
+        "data-hidden",
+      ),
+    ).toBe("true");
+    // 浏览器在 pointerup 后会派发 click：拖动后的这一次点击必须被吞掉，不能把隐藏项恢复
+    fireEvent.click(podcastItem.querySelector('[data-view-tile="podcast"]')!);
+    expect(onUpdateViewLayout).toHaveBeenCalledTimes(1);
+    expect(
+      editGrid.querySelector('[data-view-item="podcast"]')?.getAttribute(
+        "data-hidden",
+      ),
+    ).toBe("true");
+
+    // 不带位移的单击（pointerdown → pointerup → click）仍应恢复隐藏项
+    const hiddenTile = editGrid.querySelector<HTMLButtonElement>(
+      '[data-view-item="podcast"] [data-view-tile="podcast"]',
+    )!;
+    fireEvent.pointerDown(hiddenTile, {
+      pointerType: "mouse",
+      button: 0,
+      pointerId: 8,
+      clientX: 22,
+      clientY: 22,
+    });
+    fireEvent.pointerUp(window, { pointerId: 8, clientX: 22, clientY: 22 });
+    fireEvent.click(hiddenTile);
+    expect(onUpdateViewLayout).toHaveBeenCalledTimes(2);
+    expect(onUpdateViewLayout).toHaveBeenLastCalledWith(movedOrder, movedOrder);
+    expect(
+      editGrid.querySelector('[data-view-item="podcast"]')?.getAttribute(
+        "data-hidden",
+      ),
+    ).toBeNull();
+  });
+
+  it("点空白处 / Esc 退出编辑态", () => {
+    uiState.viewSwitcherStyle = "classic";
+    const visible = ALL_NINE.filter((type) => type !== "podcast");
+    renderEditableSwitcher(visible);
+    const classic = screen.getByTestId("view-switcher-classic");
+    const articleTile = within(classic)
+      .getAllByRole("radio")
+      .find((el) => el.getAttribute("data-type") === "article")!;
+    longPress(articleTile);
+    expect(screen.getByTestId("view-switcher-classic-edit")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("view-switcher-classic-edit")).toBeNull();
+    expect(screen.getByTestId("view-switcher-classic")).toBeTruthy();
+
+    const articleTileAgain = within(screen.getByTestId("view-switcher-classic"))
+      .getAllByRole("radio")
+      .find((el) => el.getAttribute("data-type") === "article")!;
+    vi.useFakeTimers();
+    fireEvent.pointerDown(articleTileAgain, {
+      pointerType: "mouse",
+      button: 0,
+      pointerId: 1,
+      clientX: 20,
+      clientY: 20,
+    });
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(screen.getByTestId("view-switcher-classic-edit")).toBeTruthy();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByTestId("view-switcher-classic-edit")).toBeNull();
+  });
+
+  it("面板样式：长按视图面板里的项进入编辑态，隐藏项变灰并保留完整顺序", () => {
+    uiState.viewSwitcherStyle = "panel";
+    const visible = ALL_NINE.filter((type) => type !== "podcast");
+    const { onUpdateViewLayout } = renderEditableSwitcher(visible);
+    fireEvent.click(screen.getByTestId("view-switcher-trigger"));
+    const board = screen.getByTestId("view-switcher-board");
+    const items = within(board).getAllByTestId("view-switcher-board-item");
+    longPress(items[0]!);
+    const editBoard = screen.getByTestId("view-switcher-board-edit");
+    const order = Array.from(
+      editBoard.querySelectorAll<HTMLElement>("[data-view-item]"),
+    ).map((el) => el.getAttribute("data-view-item"));
+    expect(order).toEqual(ALL_NINE);
+    const videoItem = editBoard.querySelector<HTMLElement>(
+      '[data-view-item="video"]',
+    )!;
+    fireEvent.click(
+      within(videoItem).getByRole("button", { name: /edit_hide_view/ }),
+    );
+    expect(onUpdateViewLayout).toHaveBeenLastCalledWith(
+      visible.filter((type) => type !== "video"),
+      ALL_NINE,
+    );
+  });
+
+  it("面板样式：只剩 1 个可见视图时仍能点开触发条直接进入编辑态恢复隐藏视图", async () => {
+    uiState.viewSwitcherStyle = "panel";
+    const { onUpdateViewLayout } = renderEditableSwitcher(["article"]);
+    fireEvent.click(screen.getByTestId("view-switcher-trigger"));
+    const editBoard = await screen.findByTestId("view-switcher-board-edit");
+    expect(editBoard.querySelectorAll("[data-view-item]").length).toBe(
+      ALL_NINE.length,
+    );
+    const podcastItem = editBoard.querySelector<HTMLElement>(
+      '[data-view-item="podcast"]',
+    )!;
+    expect(podcastItem.getAttribute("data-hidden")).toBe("true");
+    fireEvent.click(
+      podcastItem.querySelector('[data-action="show"]') as HTMLElement,
+    );
+    expect(onUpdateViewLayout).toHaveBeenLastCalledWith(
+      ["article", "podcast"],
+      ALL_NINE,
+    );
+  });
+
+  it("长按等待期间在切换器外松手或 pointercancel 不会误进入编辑态，也不触发选中", () => {
+    uiState.viewSwitcherStyle = "classic";
+    vi.useFakeTimers();
+    try {
+      const visible = ALL_NINE.filter((type) => type !== "podcast");
+      const { onSelect } = renderEditableSwitcher(visible);
+      const articleTile = within(screen.getByTestId("view-switcher-classic"))
+        .getAllByRole("radio")
+        .find((el) => el.getAttribute("data-type") === "article")!;
+
+      fireEvent.pointerDown(articleTile, {
+        pointerType: "mouse",
+        button: 0,
+        pointerId: 1,
+        clientX: 20,
+        clientY: 20,
+      });
+      // 指针移出切换器后在 window 上松手：清理长按计时，不进入编辑态。
+      fireEvent.pointerMove(document.body, {
+        pointerId: 1,
+        clientX: 300,
+        clientY: 300,
+      });
+      fireEvent.pointerUp(window, { pointerId: 1, clientX: 300, clientY: 300 });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(screen.queryByTestId("view-switcher-classic-edit")).toBeNull();
+
+      fireEvent.pointerDown(articleTile, {
+        pointerType: "mouse",
+        button: 0,
+        pointerId: 2,
+        clientX: 20,
+        clientY: 20,
+      });
+      fireEvent.pointerCancel(window, { pointerId: 2 });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(screen.queryByTestId("view-switcher-classic-edit")).toBeNull();
+      expect(onSelect).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("经典样式 scroll 排布：进入/退出编辑态后横滑箭头监听重新挂到新轨道", () => {
+    uiState.viewSwitcherStyle = "classic";
+    uiState.viewSwitcherOverflow = "scroll";
+    const proto = HTMLDivElement.prototype;
+    Object.defineProperty(proto, "scrollWidth", {
+      configurable: true,
+      get: () => 404,
+    });
+    Object.defineProperty(proto, "clientWidth", {
+      configurable: true,
+      get: () => 248,
+    });
+    try {
+      const visible = ALL_NINE.filter((type) => type !== "podcast");
+      renderEditableSwitcher(visible);
+      let classic = screen.getByTestId("view-switcher-classic");
+      expect(screen.getByTestId("view-switcher-arrow-right")).toBeTruthy();
+      expect(screen.queryByTestId("view-switcher-arrow-left")).toBeNull();
+      Object.defineProperty(classic, "scrollLeft", {
+        value: 78,
+        configurable: true,
+      });
+      fireEvent.scroll(classic);
+      expect(screen.getByTestId("view-switcher-arrow-left")).toBeTruthy();
+
+      const articleTile = within(classic)
+        .getAllByRole("radio")
+        .find((el) => el.getAttribute("data-type") === "article")!;
+      longPress(articleTile);
+      expect(screen.getByTestId("view-switcher-classic-edit")).toBeTruthy();
+      fireEvent.keyDown(window, { key: "Escape" });
+
+      classic = screen.getByTestId("view-switcher-classic");
+      // 新轨道 scrollLeft 回到 0：必须是新监听算出的状态（右箭头显示、左箭头不残留）。
+      expect(screen.getByTestId("view-switcher-arrow-right")).toBeTruthy();
+      expect(screen.queryByTestId("view-switcher-arrow-left")).toBeNull();
+      Object.defineProperty(classic, "scrollLeft", {
+        value: 78,
+        configurable: true,
+      });
+      fireEvent.scroll(classic);
+      expect(screen.getByTestId("view-switcher-arrow-left")).toBeTruthy();
+      expect(screen.getByTestId("view-switcher-arrow-right")).toBeTruthy();
+    } finally {
+      delete (proto as unknown as Record<string, unknown>).scrollWidth;
+      delete (proto as unknown as Record<string, unknown>).clientWidth;
+    }
+  });
+
+  it("保存失败父级数据回滚时，编辑态本地草稿跟着回到最新 props", () => {
+    uiState.viewSwitcherStyle = "classic";
+    const onUpdateViewLayout = vi.fn();
+    const renderTree = (visible: AppearanceViewType[]) => (
+      <ContentTypeSwitcher
+        contentType="article"
+        counts={counts}
+        recommendedCount={77}
+        onSelect={vi.fn()}
+        visibleViewTypes={visible}
+        allViewTypes={[...ALL_NINE]}
+        onUpdateViewLayout={onUpdateViewLayout}
+        favoritesActive={false}
+        favoritesCount={19}
+        onSelectFavorites={vi.fn()}
+      />
+    );
+    const { rerender } = render(renderTree([...ALL_NINE]));
+    const articleTile = within(screen.getByTestId("view-switcher-classic"))
+      .getAllByRole("radio")
+      .find((el) => el.getAttribute("data-type") === "article")!;
+    longPress(articleTile);
+    const editGrid = screen.getByTestId("view-switcher-classic-edit");
+    const podcastItem = editGrid.querySelector<HTMLElement>(
+      '[data-view-item="podcast"]',
+    )!;
+    fireEvent.click(
+      within(podcastItem).getByRole("button", { name: /edit_hide_view/ }),
+    );
+    expect(podcastItem.getAttribute("data-hidden")).toBe("true");
+
+    // 乐观缓存写入后：props 与本地草稿一致。
+    rerender(renderTree(ALL_NINE.filter((type) => type !== "podcast")));
+    expect(podcastItem.getAttribute("data-hidden")).toBe("true");
+    // 保存失败 + invalidate 回滚：props 回到完整列表，本地草稿也要恢复。
+    rerender(renderTree([...ALL_NINE]));
+    expect(podcastItem.getAttribute("data-hidden")).toBeNull();
+    expect(
+      podcastItem.querySelector('[data-action="show"]'),
+    ).toBeNull();
+    expect(
+      within(podcastItem).getByRole("button", { name: /edit_hide_view/ }),
+    ).toBeTruthy();
+  });
+
+  it("键盘 F2 进入编辑态、焦点移入编辑组、方向键换位并提交", () => {
+    uiState.viewSwitcherStyle = "classic";
+    const { onUpdateViewLayout } = renderEditableSwitcher([...ALL_NINE]);
+    const articleTile = within(screen.getByTestId("view-switcher-classic"))
+      .getAllByRole("radio")
+      .find((el) => el.getAttribute("data-type") === "article")!;
+    fireEvent.keyDown(articleTile, { key: "F2" });
+    const editGrid = screen.getByTestId("view-switcher-classic-edit");
+    expect(document.activeElement).toBe(editGrid);
+
+    const recommendedTile = editGrid.querySelector<HTMLButtonElement>(
+      '[data-view-tile="recommended"]',
+    )!;
+    expect(recommendedTile.title).toBe("content_type.recommended");
+    recommendedTile.focus();
+    fireEvent.keyDown(recommendedTile, { key: "ArrowRight" });
+    const swapped: AppearanceViewType[] = [
+      "article",
+      "recommended",
+      "social",
+      "picture",
+      "video",
+      "podcast",
+      "notification",
+      "allview",
+      "favorites",
+    ];
+    expect(onUpdateViewLayout).toHaveBeenLastCalledWith(swapped, swapped);
+    expect(
+      Array.from(editGrid.querySelectorAll<HTMLElement>("[data-view-item]")).map(
+        (el) => el.getAttribute("data-view-item"),
+      ),
+    ).toEqual(swapped);
+    expect(document.activeElement).toBe(recommendedTile);
+  });
+
+  it("面板样式：长按顶部触发条直接打开面板并进入编辑态", async () => {
+    uiState.viewSwitcherStyle = "panel";
+    const visible = ALL_NINE.filter((type) => type !== "podcast");
+    renderEditableSwitcher(visible);
+    const trigger = screen.getByTestId("view-switcher-trigger");
+    await act(async () => {
+      vi.useFakeTimers();
+      fireEvent.pointerDown(trigger, {
+        pointerType: "mouse",
+        button: 0,
+        pointerId: 1,
+        clientX: 12,
+        clientY: 12,
+      });
+      vi.advanceTimersByTime(600);
+    });
+    expect(screen.getByTestId("view-switcher-board-edit")).toBeTruthy();
   });
 });

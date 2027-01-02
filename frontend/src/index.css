@@ -1377,3 +1377,45 @@ html[data-icon-radius] [data-slot="feed-icon"] {
 .entry-content .prose .bilingual-pair .bilingual-source > :where(:last-child) {
   margin-bottom: 0;
 }
+
+/* 第一栏视图切换器长按编辑态（2027-01-02）：所有视图瓦片轻微交替抖动，
+   像桌面图标进入排序模式；拖动中的占位瓦片不抖，跟手的幽灵瓦片单独渲染。 */
+@keyframes krss-view-jiggle {
+  0% {
+    transform: rotate(-1.8deg);
+  }
+  50% {
+    transform: rotate(1.8deg);
+  }
+  100% {
+    transform: rotate(-1.8deg);
+  }
+}
+.krss-view-jiggle {
+  animation: krss-view-jiggle 0.3s ease-in-out infinite;
+  animation-delay: var(--jiggle-delay, 0s);
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+/* 拖动中的幽灵瓦片：浮起放大并轻微倾斜；换位时槽位瓦片用 WAAPI FLIP 平滑滑到新位置 */
+@keyframes krss-view-drag-lift {
+  0% {
+    transform: scale(0.98) rotate(0deg);
+  }
+  100% {
+    transform: scale(1.06) rotate(-1.5deg);
+  }
+}
+.krss-view-drag-lifted {
+  animation: krss-view-drag-lift 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+@media (prefers-reduced-motion: reduce) {
+  .krss-view-jiggle {
+    animation: none;
+  }
+  .krss-view-drag-lifted {
+    animation: none;
+  }
+}
