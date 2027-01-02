@@ -1189,18 +1189,31 @@ func (s *filterService) ReconcileQualityRules(ctx context.Context, entryIDs []in
 			logger.Warn("reconcile quality apply state failed", "module", "service", "action", "apply", "resource", "filter", "result", "failed", "filter_id", matchedID, "entry_id", entry.ID, "error", applyErr)
 			continue
 		}
-		if recErr := s.filters.RecordMatch(ctx, model.FilterMatch{
-			FilterID:  matchedID,
-			EntryID:   entry.ID,
-			Actions:   matchedEff,
-			CreatedAt: now,
-		}); recErr != nil {
-			logger.Warn("reconcile quality record match failed", "module", "service", "action", "record", "resource", "filter", "result", "failed", "filter_id", matchedID, "entry_id", entry.ID, "error", recErr)
+		// 幂等：这条 entry 曾命中过该规则（如撤销后再纠错回摆）时，只恢复条目状态，
+		// 不重复写匹配记录/统计，也不再重复触发 webhook / 插件 / 通知。
+		alreadyMatched := false
+		if records, listErr := s.filters.ListMatchedEntryIDs(ctx, matchedID, 20000); listErr == nil {
+			for _, record := range records {
+				if record.EntryID == entry.ID {
+					alreadyMatched = true
+					break
+				}
+			}
 		}
-		s.dispatchWebhook(ctx, matchedFilter, feed, entry, matchedEff, now)
-		s.dispatchPluginActions(ctx, matchedFilter, feed, entry, matchedEff, now)
-		s.dispatchNotifyProvider(ctx, feed, entry)
-		stats[matchedID]++
+		if !alreadyMatched {
+			if recErr := s.filters.RecordMatch(ctx, model.FilterMatch{
+				FilterID:  matchedID,
+				EntryID:   entry.ID,
+				Actions:   matchedEff,
+				CreatedAt: now,
+			}); recErr != nil {
+				logger.Warn("reconcile quality record match failed", "module", "service", "action", "record", "resource", "filter", "result", "failed", "filter_id", matchedID, "entry_id", entry.ID, "error", recErr)
+			}
+			s.dispatchWebhook(ctx, matchedFilter, feed, entry, matchedEff, now)
+			s.dispatchPluginActions(ctx, matchedFilter, feed, entry, matchedEff, now)
+			s.dispatchNotifyProvider(ctx, feed, entry)
+			stats[matchedID]++
+		}
 		changed++
 	}
 

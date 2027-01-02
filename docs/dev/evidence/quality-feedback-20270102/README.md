@@ -91,11 +91,19 @@ PATH="$HOME/go/bin:$PATH" go run ./cmd/qualityeval \
 
 输出每行一个 JSON 对象：`id, entryId, action, reason, note, aiOriginal, beforeState, afterState, rubricVersion, scoreVersion, stateChange, createdAt`（旧 → 新）。可与 `samples-*.jsonl` / 人工标签模板合并做离线回归、分数偏差统计与后续校准；本轮**不做自动重训，也不因一次点击静默修改全局 rubric**。
 
-## 四、本轮明确没做
+## 四、验证记录（2027-01-02）
+
+- 后端：`go test ./...` 全绿（service 83.9s）；新增纠错相关测试 `go test -race ./internal/service -run 'TestQualityFeedback|TestRecommendService_InvalidateOrderCache'` 全绿（8.6s）；`golangci-lint run` 0 issues；SDK `go test ./...` 全绿；说明：本机执行全包 `go test ./... -race` 时 service 包 1642 个测试在默认 10m 超时边界上被宿主机上另一会话同时运行的 make test 抢占 CPU，超时点在既有插件互操作用例（非本轮改动），本轮新增测试单独 `-race` 8.6s 通过；
+- 前端：`bunx tsc -b` 通过；`bun run test` 432 文件 / 4576 用例全绿（其中质量徽章 33 条、toast-store 11 条）；
+- 真实浏览器（内置浏览器打开本机预览，dev/dev）：在条目质量徽章旁点铅笔 →「分偏高」61→51、原因 chip「信息量低」+备注「只是演示片段」、改分类为「教程」→ toast 撤销回「评测」、重新打开浮层看到 AI 原判/原因备注并「恢复 AI 原判」61 → 撤销恢复回 51；另一条推广条目验证「不是推广」按钮与 toast 撤销后标记恢复；「不是标题党」按钮/徽章移除/提示同样在浏览器点验（该项用 preview DB 临时未提交标记验证，验证后已恢复原值并清理测试流水，不计入证据）。预览中保留一条已纠正示例用于验收；`feedback-live-20270102.jsonl` 为真实的 7 条动作流水（AI 原判 61 → 51 等）。
+- 独立审查：`4df36b67..e1c9f852` 判定可合入（P0/P1/P2 = 0）；审查提出 4 条 P3 已修并补测：撤销「恢复 AI」后重复 undo 不再重复写流水、原因 code 后端白名单（仅 5 个合法 code，其他写 note）、质量规则回摆不重复写匹配历史/不重复触发 webhook/插件/通知、取消原因/空备注不再发空 annotate 请求。遗留 1 条 P3：本地单用户无并发乐观锁（SQLite 串行化 + 前端 busy 防重，留待多端场景再补版本校验）。
+
+## 五、本轮明确没做
 
 - 不自动根据纠错在线改写 rubric / 全局提示词，不自动重训模型；
 - 不新增设置项、不做动态标签（分类固定 5 类）；
 - 不扩散到同来源/同作者后续条目（无来源级/画像级反馈）；
 - 不做在线画像或跨用户汇总学习；
 - 不做多步撤销栈（撤销只回退最新一次状态变化；要回到更早请用「恢复 AI 原判」或再次纠错）；
+- 不做并发写入乐观锁/多端协同冲突版本校验（本地单用户 + SQLite 串行写 + 前端防重）；
 - 不改 main、不发版、不改版本号，等待预览验收与合并授权。

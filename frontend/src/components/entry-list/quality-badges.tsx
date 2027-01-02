@@ -472,13 +472,15 @@ function QualityFeedbackPanel({
   };
 
   const pickReason = (key: string) => {
-    const next = reason === key ? undefined : key;
-    setReason(next);
-    void annotate(next, note.trim() || undefined);
+    if (reason === key) return;
+    setReason(key);
+    void annotate(key, note.trim() || undefined);
   };
 
   const saveNote = () => {
-    void annotate(reason, note.trim() || undefined);
+    const trimmed = note.trim();
+    if (!reason && !trimmed) return;
+    void annotate(reason, trimmed || undefined);
   };
 
   const oneClickActions = [

@@ -151,6 +151,15 @@ func TestQualityFeedback_CorrectionsPreserveOriginalAndRestoreAI(t *testing.T) {
 	require.Equal(t, "评测", res.Quality.Category)
 	require.False(t, res.Quality.IsAd)
 	require.False(t, res.Quality.IsClickbait)
+
+	// 撤销「恢复 AI」后再撤销（陈旧客户端重复点击）应 noop，不重复写 undo 流水。
+	logsBefore, err := feedbackRepo.ListFeedback(ctx, entryID, 100)
+	require.NoError(t, err)
+	_, err = svc.Apply(ctx, service.QualityFeedbackRequest{EntryID: entryID, Action: service.QualityFeedbackUndo})
+	require.ErrorIs(t, err, service.ErrQualityFeedbackNoop)
+	logsAfter, err := feedbackRepo.ListFeedback(ctx, entryID, 100)
+	require.NoError(t, err)
+	require.Len(t, logsAfter, len(logsBefore))
 }
 
 // seedEntryForQuality 造 feed+entry 并保存一条初始质量记录（带 AI 快照），返回 entryID。
@@ -194,6 +203,8 @@ func TestQualityFeedback_InvalidActionsAndBounds(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrQualityFeedbackNoop)
 	_, err = svc.Apply(ctx, service.QualityFeedbackRequest{EntryID: entryID, Action: service.QualityFeedbackSetCategory, Category: "评测"})
 	require.ErrorIs(t, err, service.ErrQualityFeedbackNoop)
+	_, err = svc.Apply(ctx, service.QualityFeedbackRequest{EntryID: entryID, Action: service.QualityFeedbackTooHigh, Reason: "not_a_reason_code"})
+	require.ErrorIs(t, err, service.ErrInvalid, "原因只接受 5 个固定 code，其他说明走 note")
 
 	// 偏低：95 → 100（封顶）；再点偏低 noop。
 	res, err := svc.Apply(ctx, service.QualityFeedbackRequest{EntryID: entryID, Action: service.QualityFeedbackTooLow})
@@ -332,4 +343,14 @@ func TestQualityFeedback_ReconcilesQualityRulesAndInvalidatesRecommend(t *testin
 	require.False(t, reverted.Muted, "撤销后分数回到 45 应解除静音")
 	require.False(t, reverted.Read, "撤销后应恢复未读")
 	require.Nil(t, reverted.FilterID)
+
+	// 再次纠错回到 35：规则重新生效（静音/已读恢复），但不重复写匹配历史。
+	_, err = svc.Apply(ctx, service.QualityFeedbackRequest{EntryID: entry.ID, Action: service.QualityFeedbackTooHigh})
+	require.NoError(t, err)
+	reapplied := fixture.reload(t, entry.ID)
+	require.True(t, reapplied.Muted)
+	require.True(t, reapplied.Read)
+	matches, err = fixture.service.ListMatches(ctx, rule.ID, 10)
+	require.NoError(t, err)
+	require.Len(t, matches, 1, "同一 entry+rule 不应重复记录匹配历史/重复触发通知")
 }

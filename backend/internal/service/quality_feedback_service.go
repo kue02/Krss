@@ -30,6 +30,13 @@ const (
 	QualityFeedbackUndo        = "undo"
 	QualityFeedbackRestoreAI   = "restore_ai"
 
+	// 原因 code：与前端原因 chip 对齐，只允许这 5 个；其他说明写 note。
+	QualityFeedbackReasonLowInfo          = "low_info"
+	QualityFeedbackReasonClickbait        = "clickbait"
+	QualityFeedbackReasonSoftAd           = "soft_ad"
+	QualityFeedbackReasonCategoryMismatch = "category_mismatch"
+	QualityFeedbackReasonOther            = "other"
+
 	qualityFeedbackStep       = 10
 	qualityFeedbackMaxNote    = 240
 	qualityFeedbackMaxReason  = 80
@@ -170,6 +177,9 @@ func (s *qualityFeedbackService) Apply(ctx context.Context, req QualityFeedbackR
 	note := strings.TrimSpace(req.Note)
 	if utf8.RuneCountInString(reason) > qualityFeedbackMaxReason {
 		return nil, fmt.Errorf("%w: reason too long", ErrInvalid)
+	}
+	if reason != "" && !isQualityFeedbackReason(reason) {
+		return nil, fmt.Errorf("%w: unknown quality feedback reason %q", ErrInvalid, reason)
 	}
 	if utf8.RuneCountInString(note) > qualityFeedbackMaxNote {
 		return nil, fmt.Errorf("%w: note too long", ErrInvalid)
@@ -390,6 +400,17 @@ func QualityCorrectionFor(q model.EntryAIQuality) *QualityCorrectionView {
 		}
 	}
 	return view
+}
+
+// isQualityFeedbackReason 限定与前端原因 chip 一致的 5 个原因 code；自由文本走 note。
+func isQualityFeedbackReason(reason string) bool {
+	switch reason {
+	case QualityFeedbackReasonLowInfo, QualityFeedbackReasonClickbait, QualityFeedbackReasonSoftAd,
+		QualityFeedbackReasonCategoryMismatch, QualityFeedbackReasonOther:
+		return true
+	default:
+		return false
+	}
 }
 
 func isFixedQualityCategory(value string) bool {
