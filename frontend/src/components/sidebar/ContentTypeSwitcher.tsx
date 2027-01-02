@@ -209,6 +209,7 @@ export function ContentTypeSwitcher({
     rootRef,
     pressHandlers,
     handleEditPointerDown,
+    handleEditClickCapture,
     handleEditTileKeyDown,
     toggleHidden,
     enterEditing,
@@ -510,6 +511,7 @@ export function ContentTypeSwitcher({
     (type) => !hiddenSet.has(type),
   ).length;
   const ghostItem = ghost ? resolveViewItem(ghost.type) : null;
+  const ghostHidden = ghost ? hiddenSet.has(ghost.type) : false;
 
   const renderEditAction = (
     type: AppearanceViewType,
@@ -580,6 +582,7 @@ export function ContentTypeSwitcher({
                 data-editing="true"
                 className="flex w-full flex-wrap items-center gap-x-1 gap-y-2 rounded-xl bg-secondary/50 p-1.5 pt-2"
                 onPointerDown={handleEditPointerDown}
+                onClickCapture={handleEditClickCapture}
                 onContextMenu={(event) => event.preventDefault()}
               >
                 {editOrder.map((type, index) => {
@@ -598,7 +601,11 @@ export function ContentTypeSwitcher({
                           "--jiggle-delay": `${-(index % 5) * 0.07}s`,
                         } as CSSProperties
                       }
-                      className="relative flex h-11 w-11 shrink-0 touch-none select-none items-center justify-center [-webkit-touch-callout:none]"
+                      className={cn(
+                        "relative flex h-11 w-11 shrink-0 touch-none select-none items-center justify-center [-webkit-touch-callout:none]",
+                        isDragging &&
+                          "rounded-lg border border-dashed border-primary/40 bg-primary/5",
+                      )}
                     >
                       <button
                         type="button"
@@ -853,6 +860,7 @@ export function ContentTypeSwitcher({
                     data-editing="true"
                     className="grid max-h-[min(60vh,18rem)] grid-cols-2 gap-1 overflow-y-auto overscroll-contain p-0.5"
                     onPointerDown={handleEditPointerDown}
+                    onClickCapture={handleEditClickCapture}
                     onContextMenu={(event) => event.preventDefault()}
                   >
                     {editOrder.map((type, index) => {
@@ -871,7 +879,11 @@ export function ContentTypeSwitcher({
                               "--jiggle-delay": `${-(index % 5) * 0.07}s`,
                             } as CSSProperties
                           }
-                          className="relative min-w-0 touch-none select-none [-webkit-touch-callout:none]"
+                          className={cn(
+                            "relative min-w-0 touch-none select-none [-webkit-touch-callout:none]",
+                            isDragging &&
+                              "rounded-xl border border-dashed border-primary/40 bg-primary/5",
+                          )}
                         >
                           <button
                             type="button"
@@ -1011,7 +1023,12 @@ export function ContentTypeSwitcher({
             }}
           >
             {isClassic ? (
-              <div className="flex h-full w-full flex-col items-center justify-center gap-0.5 rounded-lg bg-card text-foreground shadow-nf ring-1 ring-border">
+              <div
+                className={cn(
+                  "krss-view-drag-lifted flex h-full w-full flex-col items-center justify-center gap-0.5 rounded-lg bg-card text-foreground shadow-xl ring-2 ring-primary/30",
+                  ghostHidden && "opacity-60 grayscale",
+                )}
+              >
                 <ghostItem.Icon
                   className={cn(
                     "m-0 size-[1.125rem] shrink-0",
@@ -1023,7 +1040,12 @@ export function ContentTypeSwitcher({
                 </div>
               </div>
             ) : (
-              <div className="flex h-full w-full items-center gap-2 rounded-xl bg-secondary px-2 py-2 shadow-nf ring-1 ring-border">
+              <div
+                className={cn(
+                  "krss-view-drag-lifted flex h-full w-full items-center gap-2 rounded-xl bg-secondary px-2 py-2 shadow-xl ring-2 ring-primary/30",
+                  ghostHidden && "opacity-60 grayscale",
+                )}
+              >
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-card text-primary shadow-nf">
                   <ghostItem.Icon className="size-[1.125rem]" />
                 </span>

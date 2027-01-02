@@ -1397,8 +1397,25 @@ html[data-icon-radius] [data-slot="feed-icon"] {
   transform-origin: 50% 50%;
   will-change: transform;
 }
+/* 拖动中的幽灵瓦片：浮起放大并轻微倾斜；换位时槽位瓦片用 WAAPI FLIP 平滑滑到新位置 */
+@keyframes krss-view-drag-lift {
+  0% {
+    transform: scale(0.98) rotate(0deg);
+  }
+  100% {
+    transform: scale(1.06) rotate(-1.5deg);
+  }
+}
+.krss-view-drag-lifted {
+  animation: krss-view-drag-lift 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
 @media (prefers-reduced-motion: reduce) {
   .krss-view-jiggle {
+    animation: none;
+  }
+  .krss-view-drag-lifted {
     animation: none;
   }
 }

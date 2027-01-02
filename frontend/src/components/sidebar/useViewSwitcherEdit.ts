@@ -39,6 +39,8 @@ interface DragState {
   lastY: number;
   /** 进入拖动时各槽位的屏幕矩形（槽位数量/尺寸固定，实时重排也用这份快照做命中） */
   slotRects: DOMRect[] | null;
+  /** 是否发生过实际位移（用于区分「点一下恢复隐藏项」和「拖动后松手」） */
+  moved: boolean;
 }
 
 export interface GhostTileState {
@@ -72,8 +74,8 @@ export interface ViewSwitcherEditOptions {
 /**
  * 第一栏视图切换器的「长按抖动编辑态」：
  * - 长按任一视图项（经典瓦片 / 面板面板 / 面板触发条）进入编辑态；
- * - 编辑态内拖动瓦片实时换位（槽位固定，按落点槽位序号重排）；
- * - 右上角按钮隐藏/恢复视图（至少保留一个可见视图），隐藏项留在原位变灰；
+ * - 编辑态内拖动瓦片实时换位（槽位固定，按落点槽位序号重排），换位用 FLIP 动画过渡；
+ * - 隐藏项原地变灰但仍可拖动排序；右上角按钮隐藏/恢复视图（至少保留一个可见视图）；
  * - 键盘：F2 / ContextMenu 进入编辑态，编辑瓦片方向键换位；
  * - 点空白处 / Esc 退出编辑态。
  */
@@ -100,8 +102,10 @@ export function useViewSwitcherEdit({
     onClickCapture: (event: ReactMouseEvent<HTMLElement>) => void;
     onContextMenuCapture: (event: ReactMouseEvent<HTMLElement>) => void;
   };
-  /** 编辑态瓦片 pointerdown：非 × 按钮返回 true 并由调用方继续冒泡到容器处理 */
+  /** 编辑态瓦片 pointerdown：非 × 按钮开始拖动/点击恢复 */
   handleEditPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  /** 编辑态拖动松手后的 click 抑制（避免拖动隐藏项后误触发恢复） */
+  handleEditClickCapture: (event: ReactMouseEvent<HTMLDivElement>) => void;
   /** 编辑态瓦片键盘操作：方向键换位 */
   handleEditTileKeyDown: (
     event: ReactKeyboardEvent<HTMLButtonElement>,
@@ -140,8 +144,28 @@ export function useViewSwitcherEdit({
   const pressRef = useRef<PressState | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const dragWindowCleanupRef = useRef<(() => void) | null>(null);
+  /** 隐藏项等待超过位移阈值才真正开始拖动，保证不带位移的单击仍能恢复隐藏项 */
+  const pendingHiddenDragCleanupRef = useRef<(() => void) | null>(null);
   const suppressClickRef = useRef(false);
   const suppressTimerRef = useRef<number | null>(null);
+  const suppressEditClickRef = useRef(false);
+  const suppressEditClickTimerRef = useRef<number | null>(null);
+  /** 拖动换位前的各瓦片视觉矩形（含进行中的 FLIP 视觉位置），供 layout effect 做 FLIP */
+  const flipFromRectsRef = useRef<Map<AppearanceViewType, DOMRect> | null>(
+    null,
+  );
+  const flipAnimationsRef = useRef<Animation[]>([]);
+
+  const cancelFlipAnimations = useCallback(() => {
+    for (const animation of flipAnimationsRef.current) {
+      try {
+        animation.cancel();
+      } catch {
+        // 动画已结束
+      }
+    }
+    flipAnimationsRef.current = [];
+  }, []);
 
   const clearPress = useCallback(() => {
     const press = pressRef.current;
@@ -164,6 +188,10 @@ export function useViewSwitcherEdit({
 
   const exitEditing = useCallback(() => {
     clearPress();
+    pendingHiddenDragCleanupRef.current?.();
+    pendingHiddenDragCleanupRef.current = null;
+    cancelFlipAnimations();
+    flipFromRectsRef.current = null;
     const cleanup = dragWindowCleanupRef.current;
     dragWindowCleanupRef.current = null;
     cleanup?.();
@@ -178,7 +206,7 @@ export function useViewSwitcherEdit({
     hiddenSetRef.current = empty;
     setHiddenSet(empty);
     initialOrderRef.current = [];
-  }, [clearPress]);
+  }, [cancelFlipAnimations, clearPress]);
 
   const enterEditing = useCallback(() => {
     const order = allTypesRef.current;
@@ -202,6 +230,24 @@ export function useViewSwitcherEdit({
     ghostEl.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
   }, []);
 
+  /** 记录当前 DOM 里各瓦片的屏幕矩形（getBoundingClientRect 包含进行中的动画位移） */
+  const captureFlipRects = useCallback(
+    (): Map<AppearanceViewType, DOMRect> | null => {
+      const container = editContainerRef.current;
+      if (!container) return null;
+      const rects = new Map<AppearanceViewType, DOMRect>();
+      for (const el of container.querySelectorAll<HTMLElement>(
+        "[data-view-item]",
+      )) {
+        const raw = el.getAttribute("data-view-item") ?? "";
+        if (!isAppearanceViewType(raw)) continue;
+        rects.set(raw, el.getBoundingClientRect());
+      }
+      return rects.size > 0 ? rects : null;
+    },
+    [],
+  );
+
   const applyDragAtRef = useRef<(clientX: number, clientY: number) => void>(
     () => undefined,
   );
@@ -210,6 +256,11 @@ export function useViewSwitcherEdit({
     if (!drag) return;
     drag.lastX = clientX;
     drag.lastY = clientY;
+    if (!drag.moved) {
+      const movedDx = clientX - drag.startX;
+      const movedDy = clientY - drag.startY;
+      if (Math.hypot(movedDx, movedDy) > 4) drag.moved = true;
+    }
     applyGhostTransform(drag);
     const slotRects = drag.slotRects;
     if (!slotRects || slotRects.length === 0) return;
@@ -249,9 +300,52 @@ export function useViewSwitcherEdit({
     const next = [...order];
     next.splice(from, 1);
     next.splice(Math.min(targetIndex, next.length), 0, drag.type);
+    drag.moved = true;
+    flipFromRectsRef.current = captureFlipRects();
     draftOrderRef.current = next;
     setEditOrder(next);
   };
+
+  // 拖动换位后的 FLIP：每个瓦片从上一帧视觉位置平滑滑到新槽位；拖动中的占位瓦片跳过。
+  useLayoutEffect(() => {
+    const from = flipFromRectsRef.current;
+    flipFromRectsRef.current = null;
+    if (!editing || !from) return;
+    cancelFlipAnimations();
+    const container = editContainerRef.current;
+    if (!container) return;
+    const reduceMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduceMotion) return;
+    const animations: Animation[] = [];
+    for (const el of container.querySelectorAll<HTMLElement>(
+      "[data-view-item]",
+    )) {
+      const raw = el.getAttribute("data-view-item") ?? "";
+      if (!isAppearanceViewType(raw)) continue;
+      if (el.getAttribute("data-dragging") === "true") continue;
+      const oldRect = from.get(raw);
+      if (!oldRect) continue;
+      const newRect = el.getBoundingClientRect();
+      const dx = oldRect.left - newRect.left;
+      const dy = oldRect.top - newRect.top;
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+      if (typeof el.animate !== "function") continue;
+      const animation = el.animate(
+        [
+          { transform: `translate3d(${dx}px, ${dy}px, 0)` },
+          { transform: "translate3d(0, 0, 0)" },
+        ],
+        {
+          duration: 220,
+          easing: "cubic-bezier(0.22, 0.8, 0.24, 1)",
+        },
+      );
+      animations.push(animation);
+    }
+    flipAnimationsRef.current = animations;
+  }, [cancelFlipAnimations, editOrder, editing]);
 
   const captureSlots = useCallback((): DOMRect[] | null => {
     const container = editContainerRef.current;
@@ -284,6 +378,17 @@ export function useViewSwitcherEdit({
     }
     setDraggingType(null);
     setGhost(null);
+    if (commit && drag.moved) {
+      // 松手后浏览器还会派发一次 click（命中隐藏瓦片会触发「恢复」）：吞掉这一次 click。
+      suppressEditClickRef.current = true;
+      if (suppressEditClickTimerRef.current !== null) {
+        window.clearTimeout(suppressEditClickTimerRef.current);
+      }
+      suppressEditClickTimerRef.current = window.setTimeout(() => {
+        suppressEditClickRef.current = false;
+        suppressEditClickTimerRef.current = null;
+      }, 150);
+    }
     if (!commit) return;
     const order = draftOrderRef.current;
     const initial = initialOrderRef.current;
@@ -313,6 +418,7 @@ export function useViewSwitcherEdit({
         lastX: clientX,
         lastY: clientY,
         slotRects: rects,
+        moved: false,
       };
       dragRef.current = drag;
       setDraggingType(type);
@@ -378,13 +484,19 @@ export function useViewSwitcherEdit({
   useEffect(
     () => () => {
       clearPress();
+      pendingHiddenDragCleanupRef.current?.();
+      pendingHiddenDragCleanupRef.current = null;
       dragWindowCleanupRef.current?.();
       dragWindowCleanupRef.current = null;
       if (suppressTimerRef.current !== null) {
         window.clearTimeout(suppressTimerRef.current);
       }
+      if (suppressEditClickTimerRef.current !== null) {
+        window.clearTimeout(suppressEditClickTimerRef.current);
+      }
+      cancelFlipAnimations();
     },
-    [clearPress],
+    [cancelFlipAnimations, clearPress],
   );
 
   // 外部保存失败 / 服务端数据回滚时，编辑态本地草稿跟着回到最新 props，
@@ -591,15 +703,62 @@ export function useViewSwitcherEdit({
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (!editingRef.current) return;
       suppressClickRef.current = false;
+      if (suppressEditClickTimerRef.current !== null) {
+        window.clearTimeout(suppressEditClickTimerRef.current);
+        suppressEditClickTimerRef.current = null;
+      }
+      suppressEditClickRef.current = false;
       if (event.pointerType === "mouse" && event.button !== 0) return;
       const target = event.target as Element | null;
       if (!target || target.closest("[data-view-x]")) return;
       const itemEl = target.closest<HTMLElement>("[data-view-item]");
       const raw = itemEl?.getAttribute("data-view-item") ?? "";
       if (!raw || !isAppearanceViewType(raw)) return;
-      if (hiddenSetRef.current.has(raw)) return; // 隐藏项点击是「恢复」，不启动拖动
-      event.preventDefault();
       if (dragRef.current) finishDragRef.current(true);
+      pendingHiddenDragCleanupRef.current?.();
+      pendingHiddenDragCleanupRef.current = null;
+
+      const hidden = hiddenSetRef.current.has(raw);
+      if (hidden) {
+        // 隐藏项既要支持单击恢复，又要支持拖动：按下先挂起，位移超过 4px 才真正开始拖，
+        // 这样不动的单击不会把瓦片切成 invisible，浏览器仍会把 click 派发回按钮。
+        const pointerId = event.pointerId ?? 0;
+        const startX = event.clientX;
+        const startY = event.clientY;
+        const cleanup = () => {
+          window.removeEventListener("pointermove", onPendingMove);
+          window.removeEventListener("pointerup", onPendingEnd);
+          window.removeEventListener("pointercancel", onPendingEnd);
+          if (pendingHiddenDragCleanupRef.current === cleanup) {
+            pendingHiddenDragCleanupRef.current = null;
+          }
+        };
+        const onPendingMove = (moveEvent: PointerEvent) => {
+          if ((moveEvent.pointerId ?? 0) !== pointerId) return;
+          if (
+            Math.hypot(
+              moveEvent.clientX - startX,
+              moveEvent.clientY - startY,
+            ) <= 4
+          ) {
+            return;
+          }
+          cleanup();
+          startDrag(pointerId, raw, startX, startY);
+          applyDragAtRef.current(moveEvent.clientX, moveEvent.clientY);
+        };
+        const onPendingEnd = (endEvent: PointerEvent) => {
+          if ((endEvent.pointerId ?? 0) !== pointerId) return;
+          cleanup();
+        };
+        window.addEventListener("pointermove", onPendingMove);
+        window.addEventListener("pointerup", onPendingEnd);
+        window.addEventListener("pointercancel", onPendingEnd);
+        pendingHiddenDragCleanupRef.current = cleanup;
+        return;
+      }
+
+      event.preventDefault();
       const container = editContainerRef.current;
       let rects: DOMRect[] | null = null;
       if (container) {
@@ -611,6 +770,20 @@ export function useViewSwitcherEdit({
       startDrag(event.pointerId ?? 0, raw, event.clientX, event.clientY, rects);
     },
     [startDrag],
+  );
+
+  const handleEditClickCapture = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (!suppressEditClickRef.current) return;
+      suppressEditClickRef.current = false;
+      if (suppressEditClickTimerRef.current !== null) {
+        window.clearTimeout(suppressEditClickTimerRef.current);
+        suppressEditClickTimerRef.current = null;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    [],
   );
 
   const moveDraftType = useCallback(
@@ -686,6 +859,7 @@ export function useViewSwitcherEdit({
       onContextMenuCapture: handleContextMenuCapture,
     },
     handleEditPointerDown,
+    handleEditClickCapture,
     handleEditTileKeyDown,
     toggleHidden,
     enterEditing,
