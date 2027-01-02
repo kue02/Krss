@@ -181,3 +181,10 @@ func isEntirelyNoise(s string) bool {
 	}
 	return true
 }
+
+// IsNoiseOnly 判断一段清洗后文本是否为空或纯噪声（URL/邮箱占位、站点套话、互动引导、
+// 寒暄祝福、纯装饰等），没有任何可读内容。供服务层质量打分 / 判定等共享护栏调用；
+// 与摘要内部使用的 isEntirelyNoise 同一套口径，不改现有摘要行为。
+func IsNoiseOnly(s string) bool {
+	return isEntirelyNoise(s)
+}

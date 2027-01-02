@@ -54,7 +54,7 @@ func ScoreEntryToRepo(ctx context.Context, ai qualityJudgeAI, repo repository.En
 	if entry.Title != nil {
 		title = *entry.Title
 	}
-	content := scoringContent(entry)
+	content, inputSource := scoringContent(entry)
 	if IsErrorOrEmptyContent(title, content) {
 		return nil, ErrEntryContentUnavailable
 	}
@@ -64,6 +64,9 @@ func ScoreEntryToRepo(ctx context.Context, ai qualityJudgeAI, repo repository.En
 	}
 	details := ""
 	if len(score.Details) > 0 {
+		if inputSource != "" {
+			score.Details["inputSource"] = inputSource
+		}
 		if raw, marshalErr := json.Marshal(score.Details); marshalErr == nil {
 			details = string(raw)
 		}
@@ -88,16 +91,16 @@ func ScoreEntryToRepo(ctx context.Context, ai qualityJudgeAI, repo repository.En
 	return score, nil
 }
 
-// scoringContent 取打分用的正文：优先 ReadableContent（抓全文后的干净正文），
-// 否则回退 Content。入库时 ReadableContent 为空，行为与旧版一致（issue #12 阶段三 B）。
-func scoringContent(entry model.Entry) string {
+// scoringContent 取打分用的正文及其来源：优先 ReadableContent（抓全文后的干净正文），
+// 否则回退 Content。返回 source 写入 Details.inputSource（readable / content）。
+func scoringContent(entry model.Entry) (content, source string) {
 	if entry.ReadableContent != nil && *entry.ReadableContent != "" {
-		return *entry.ReadableContent
+		return *entry.ReadableContent, "readable"
 	}
 	if entry.Content != nil {
-		return *entry.Content
+		return *entry.Content, "content"
 	}
-	return ""
+	return "", ""
 }
 
 // entryGetter 读单条条目（重打分需要拿到含 ReadableContent 的完整条目）。
@@ -187,7 +190,7 @@ func (s *qualityAutoScorer) scoreEntries(ctx context.Context, feed model.Feed, e
 		if e.Title != nil {
 			title = *e.Title
 		}
-		if IsErrorOrEmptyContent(title, scoringContent(e)) {
+		if content, _ := scoringContent(e); IsErrorOrEmptyContent(title, content) {
 			continue
 		}
 		if !needsFullTextBeforeScore(e) {
@@ -368,7 +371,7 @@ func (s *qualityAutoScorer) runRescore(ctx context.Context, entryID int64, respe
 	if entry.Title != nil {
 		rescoreTitle = *entry.Title
 	}
-	if IsErrorOrEmptyContent(rescoreTitle, scoringContent(entry)) {
+	if content, _ := scoringContent(entry); IsErrorOrEmptyContent(rescoreTitle, content) {
 		return
 	}
 	feedEnabled := false

@@ -91,7 +91,10 @@ type qualityHistoryResponse struct {
 var qualityDetailKeys = []string{
 	"dimensions", "weights", "dimensionsMax", "weighted", "final", "overall",
 	"overall_raw", "source", "confidence", "evidence", "reason", "rubric",
-	"provider", "fallback", "modelWeighted",
+	"provider", "fallback", "scoreVersion", "input", "inputSource",
+	"adEvidence", "clickbaitEvidence", "probSource", "evidenceRejected",
+	"evidenceStats", "evidenceGrounded", "evidenceCapApplied", "categoryRaw",
+	"guardrails", "overallInvalid", "modelWeightedIgnored", "scoreScale", "scoreRaw",
 }
 
 func pickQualityDetails(all map[string]any) map[string]any {
@@ -121,6 +124,10 @@ func pickQualityDetails(all map[string]any) map[string]any {
 		for answerKey, detailKey := range map[string]string{"is_ad": "adEvidence", "is_clickbait": "clickbaitEvidence"} {
 			raw, ok := answers[answerKey].(map[string]any)
 			if !ok {
+				continue
+			}
+			// 模型路径直接写在 Details 里的同名证据优先；answers 提取只在缺省时补，避免被覆盖丢失。
+			if _, exists := out[detailKey]; exists {
 				continue
 			}
 			ev := make(map[string]any, 2)

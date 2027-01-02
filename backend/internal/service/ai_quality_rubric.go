@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"unicode"
 )
 
 // —— 质量打分的多维 rubric（issue #12） ——
@@ -137,17 +138,43 @@ var qualityRubricOverallLevels = []string{
 }
 
 // qualityRubricVersion 写进 Details.rubric，方便以后回溯「这批分是哪版标准打的」。
-const qualityRubricVersion = "krss-quality-rubric-v1"
+const qualityRubricVersion = "krss-quality-rubric-v2"
+
+// qualityScoreVersion 写进 Details.scoreVersion：算分口径版本（rubric v2 起模型不再参与加权，
+// weighted / final 全部由代码计算）。
+const qualityScoreVersion = "krss-quality-score-v2"
+
+// qualityCategoryOrder rubric v2 固定的 5 个内容形态分类（顺序即展示顺序）。
+// 旧版「推广软文」分类已删除：是否推广由 is_ad 独立判断，是否标题党由 is_clickbait 独立判断；
+// 旧库已有记录按原样保留，不迁移、不静默重打。
+var qualityCategoryOrder = []string{
+	"货真价实的干货", "新闻资讯", "教程", "评测", "观点评论",
+}
+
+// normalizeQualityCategory 归一模型 / 插件给的分类：trim 后必须精确命中 5 个固定值；
+// 空值 / 非法值 / 旧「推广软文」一律落「未分类」，原始非空值由调用方记入 Details.categoryRaw。
+func normalizeQualityCategory(raw string) (category, rawOut string) {
+	rawOut = strings.TrimSpace(raw)
+	if rawOut == "" {
+		return qualityCategoryUnknown, ""
+	}
+	for _, c := range qualityCategoryOrder {
+		if c == rawOut {
+			return c, ""
+		}
+	}
+	return qualityCategoryUnknown, rawOut
+}
 
 // weightQualityScore 把各维分合成最终 0-100（rubric 标准的唯一换算公式）：
 //   - 每维先归一化到 0..1（promotion 为反向维度，取 1 - x/4）；
 //   - 加权求和 × 100 得 weighted（缺维度时权重按剩余维度归一）；
-//   - 给了整体分 overall（0-100）时，最终 final = (weighted + overall) / 2 —— 整体档位由模型单独给，
+//   - 给了整体分 overall（0-100）时，最终 final = (weighted + overall) / 2 —— 整体档由模型单独给，
 //     和加权分取平均可抵消「逐维挑刺但整体好评」或「各维一般但整体惊艳」的偏差
 //     （LLM-Rubric 型校准思路）；没给整体分时 final = weighted。
-//   - **一个维度分都没有（len(scores)==0）但有整体分时，直接令 weighted = final = overall**：
-//     此时加权分无从谈起，不能拿缺省的 weighted=0 去和整体分平均，否则整体分会被腰斩
-//     （TypeSafe 真实响应常只答 category/quality、不给各维度分，曾因此把 68 分打成 34）。
+//   - rubric v2 起模型不再输出 weighted：模型返回的 weighted 一律忽略，weighted 与 final 都由本函数算。
+//   - 一个维度分都没有（len(scores)==0）但有整体分时，直接令 weighted = final = overall：
+//     此时加权分无从谈起，不能拿缺省的 weighted=0 去和整体分平均。
 func weightQualityScore(dims []QualityDimension, scores map[string]float64, overall *int) (weighted, final int) {
 	weights, _ := rescaleQualityWeights(dims, scores)
 	weightedF := 0.0
@@ -241,8 +268,11 @@ func qualityRubricPromptBlock() string {
 			fmt.Fprintf(&b, "  %d = %s\n", i, anchor)
 		}
 	}
-	b.WriteString("最终分 weighted = Σ(维度分 / 4 × 权重) × 100（promotion 反向：用 1 - 维度分/4 参与计算），范围 0-100。\n")
-	b.WriteString("证据：每个维度给出简短理由 why，并在 evidence 里给出 1-3 条原文引文（逐字摘自正文，不超过 80 字）。\n")
+	b.WriteString("\n整体档 overall：0-5 整数，对照下列 6 档整体印象（仅作整体参考，加权与最终分由系统计算，你不要输出 weighted）：\n")
+	for i, level := range qualityRubricOverallLevels {
+		fmt.Fprintf(&b, "  %d = %s\n", i, level)
+	}
+	b.WriteString("证据：每个维度给出简短理由 why，并在 evidence 里给出 1-3 条原文引文（逐字摘自正文，不超过 80 字）；引文必须能在标题或正文中找到。\n")
 	return b.String()
 }
 
@@ -288,4 +318,95 @@ func dimensionDetailMap(scores map[string]float64) map[string]float64 {
 		out[k] = v
 	}
 	return out
+}
+
+// normalizeEvidenceText 把引文 / 标题 / 正文规范化为可匹配的纯字符序列：
+// 去空白、标点、零宽字符，统一小写；便于做「空格 / 标点 / 大小写差异」下的落地匹配。
+func normalizeEvidenceText(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
+		if unicode.IsSpace(r) || unicode.IsPunct(r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// groundQualityEvidence 把引文与标题 + 清洗后正文做规范化匹配：
+// 规范化后能在正文/标题里找到的进 supported，找不到的进 rejected；
+// 同时返回 total / supported / rejected 计数，供 Details.evidenceStats 记录。
+func groundQualityEvidence(evidence []string, title, body string) (supported, rejected []string, total, supportedN, rejectedN int) {
+	hay := normalizeEvidenceText(title + " " + body)
+	for _, e := range evidence {
+		quote := strings.TrimSpace(e)
+		if quote == "" {
+			continue
+		}
+		norm := normalizeEvidenceText(quote)
+		if norm == "" {
+			continue
+		}
+		total++
+		if strings.Contains(hay, norm) {
+			supported = append(supported, quote)
+		} else {
+			rejected = append(rejected, quote)
+		}
+	}
+	return supported, rejected, total, len(supported), len(rejected)
+}
+
+// guardrail 名常量：写进 Details.guardrails，便于前端 / 排查识别触发了哪条保守纠偏。
+const (
+	// guardrailPromotionRaisedAd：判为广告但 promotion 维度 ≤1（模型认为几乎不推广），提到 3。
+	guardrailPromotionRaisedAd = "promotion-raised-ad"
+	// guardrailRelevanceLoweredClickbait：判为标题党但 relevance 维度 ≥4（标题正文高度一致），降到 2。
+	guardrailRelevanceLoweredClickbait = "relevance-lowered-clickbait"
+	// guardrailPromotionAdFinalCap：广告且 promotion ≥3（纯推广），final 上限 40。
+	guardrailPromotionAdFinalCap = "promotion-ad-final-cap"
+)
+
+// applyConservativeGuardrails 在模型打分之上做保守硬护栏（不替代模型，只纠偏明显矛盾）：
+// 返回触发的护栏名与调整后的维度分（复制，不改入参）。是否触发只看广告 / 标题党判定结果，
+// 不随意改权重；纯推广的 final 上限由调用方在算完 weighted/final 后套用。
+func applyConservativeGuardrails(scores map[string]float64, isAd, isClickbait bool) ([]string, map[string]float64) {
+	guards := make([]string, 0, 3)
+	adjusted := make(map[string]float64, len(scores))
+	for k, v := range scores {
+		adjusted[k] = v
+	}
+	if isAd {
+		if p, ok := adjusted[qualityDimPromotion]; ok && p <= 1 {
+			adjusted[qualityDimPromotion] = 3
+			guards = append(guards, guardrailPromotionRaisedAd)
+		}
+		if p, ok := adjusted[qualityDimPromotion]; ok && p >= 3 {
+			guards = append(guards, guardrailPromotionAdFinalCap)
+		}
+	}
+	if isClickbait {
+		if rel, ok := adjusted[qualityDimRelevance]; ok && rel >= 4 {
+			adjusted[qualityDimRelevance] = 2
+			guards = append(guards, guardrailRelevanceLoweredClickbait)
+		}
+	}
+	return guards, adjusted
+}
+
+// applyQualityGuards 套保守护栏后重算 weighted/final：护栏调整了维度分就按新分重新加权；
+// 纯推广护栏触发时把 final 压到上限 40。返回 guards、调整后维度分与重算后的 weighted/final。
+func applyQualityGuards(scores map[string]float64, overall *int, isAd, isClickbait bool) (guards []string, adjusted map[string]float64, weighted, final int) {
+	guards, adjusted = applyConservativeGuardrails(scores, isAd, isClickbait)
+	if len(guards) == 0 {
+		weighted, final := weightQualityScore(qualityRubricDimensions, scores, overall)
+		return guards, scores, weighted, final
+	}
+	weighted, final = weightQualityScore(qualityRubricDimensions, adjusted, overall)
+	for _, g := range guards {
+		if g == guardrailPromotionAdFinalCap && final > 40 {
+			final = 40
+		}
+	}
+	return guards, adjusted, weighted, final
 }
