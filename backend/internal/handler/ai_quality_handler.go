@@ -91,7 +91,7 @@ type qualityHistoryResponse struct {
 var qualityDetailKeys = []string{
 	"dimensions", "weights", "dimensionsMax", "weighted", "final", "overall",
 	"overall_raw", "source", "confidence", "evidence", "reason", "rubric",
-	"provider", "fallback", "scoreVersion", "input", "inputSource",
+	"provider", "fallback", "modelWeighted", "scoreVersion", "input", "inputSource",
 	"adEvidence", "clickbaitEvidence", "probSource", "evidenceRejected",
 	"evidenceStats", "evidenceGrounded", "evidenceCapApplied", "categoryRaw",
 	"guardrails", "overallInvalid", "modelWeightedIgnored", "scoreScale", "scoreRaw",

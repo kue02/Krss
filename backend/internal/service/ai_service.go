@@ -1679,23 +1679,23 @@ var qualityCategoryOptions = map[string]string{
 
 // qualityPreparedInput JudgeQuality 入口统一准备好的打分输入：标题单独传，正文已清洗 + 结构感知截断。
 type qualityPreparedInput struct {
-	Title       string
-	Content     string
-	RawChars    int
+	Title        string
+	Content      string
+	RawChars     int
 	CleanedChars int
-	InputChars  int
-	Truncated   bool
-	Truncation  string
+	InputChars   int
+	Truncated    bool
+	Truncation   string
 }
 
 // qualityInputDetails 把输入元数据写成 Details.input（原/清洗后/截断后字符数、是否截断、策略）。
 func qualityInputDetails(p qualityPreparedInput) map[string]any {
 	return map[string]any{
-		"rawChars":    p.RawChars,
+		"rawChars":     p.RawChars,
 		"cleanedChars": p.CleanedChars,
-		"inputChars":  p.InputChars,
-		"truncated":   p.Truncated,
-		"truncation":  p.Truncation,
+		"inputChars":   p.InputChars,
+		"truncated":    p.Truncated,
+		"truncation":   p.Truncation,
 	}
 }
 
@@ -1725,9 +1725,16 @@ func truncateQualityBody(cleaned string, budget int) (body string, truncated boo
 	if len(runes) <= budget {
 		return cleaned, false, "full"
 	}
-	headN := budget * 2 / 5
-	tailN := budget * 2 / 5
-	midN := budget - headN - tailN
+	const separator = "\n……\n"
+	sepRunes := utf8.RuneCountInString(separator)
+	if budget <= sepRunes*2+3 {
+		return truncateRunes(cleaned, budget), true, "head-only"
+	}
+	// 预留两处省略号分隔符，保证三段拼接后严格不超过预算且不被截掉尾部结论。
+	usable := budget - sepRunes*2
+	headN := usable * 2 / 5
+	tailN := usable * 2 / 5
+	midN := usable - headN - tailN
 
 	head := strings.TrimSpace(string(cutAtSentenceBoundary(runes[:headN], true)))
 	tail := strings.TrimSpace(string(cutAtSentenceBoundary(runes[len(runes)-tailN:], false)))
@@ -1743,9 +1750,13 @@ func truncateQualityBody(cleaned string, budget int) (body string, truncated boo
 	if tail != "" {
 		parts = append(parts, tail)
 	}
-	out := strings.Join(parts, "\n……\n")
+	out := strings.Join(parts, separator)
 	if utf8.RuneCountInString(out) > budget {
-		out = truncateRunes(out, budget)
+		// 防御：正常情况下三段各自有上限不会走到这里；若触发也只收中间/头部，保留尾部。
+		out = strings.TrimSpace(head) + separator + strings.TrimSpace(tail)
+		if utf8.RuneCountInString(out) > budget {
+			out = truncateRunes(out, budget)
+		}
 	}
 	return out, true, "head-tail-middle"
 }
@@ -1797,7 +1808,15 @@ func qualityMiddleExcerpts(runes []rune, start, end, budget int) string {
 		if sent == "" {
 			continue
 		}
-		if n+utf8.RuneCountInString(sent) > budget && len(excerpts) > 0 {
+		remain := budget - n
+		if remain <= 0 {
+			break
+		}
+		if utf8.RuneCountInString(sent) > remain {
+			if len(excerpts) == 0 {
+				excerpts = append(excerpts, truncateRunes(sent, remain))
+				n = budget
+			}
 			break
 		}
 		excerpts = append(excerpts, sent)
@@ -1867,12 +1886,12 @@ func (s *aiService) judgeQualityViaProvider(ctx context.Context, title, content 
 
 	category, rawCategory := normalizeQualityCategory(resp.Label)
 	details := map[string]any{
-		"provider":    "plugin",
-		"rubric":      qualityRubricVersion,
+		"provider":     "plugin",
+		"rubric":       qualityRubricVersion,
 		"scoreVersion": qualityScoreVersion,
-		"reason":      strings.TrimSpace(resp.Reason),
-		"scoreRaw":    raw,
-		"input":       qualityInputDetails(prepared),
+		"reason":       strings.TrimSpace(resp.Reason),
+		"scoreRaw":     raw,
+		"input":        qualityInputDetails(prepared),
 	}
 	if scaleDefault {
 		details["scoreScale"] = "default-0-100"
@@ -2062,7 +2081,7 @@ func composeQualityScore(answers map[string]ai.SystemOneAnswer, isAd, isClickbai
 	details := map[string]any{
 		"rubric":        qualityRubricVersion,
 		"scoreVersion":  qualityScoreVersion,
-		"dimensions":   dimensionDetailMap(adjusted),
+		"dimensions":    dimensionDetailMap(adjusted),
 		"weights":       weights,
 		"dimensionsMax": 4,
 		"weighted":      weighted,
@@ -2136,10 +2155,10 @@ func (s *aiService) judgeQualityModel(ctx context.Context, cfg ai.Config, prepar
 
 	details := map[string]any{
 		"provider":     cfg.Provider,
-		"rubric":      qualityRubricVersion,
+		"rubric":       qualityRubricVersion,
 		"scoreVersion": qualityScoreVersion,
-		"reason":      strings.TrimSpace(payload.Reason),
-		"input":       qualityInputDetails(prepared),
+		"reason":       strings.TrimSpace(payload.Reason),
+		"input":        qualityInputDetails(prepared),
 	}
 	if overallInvalid {
 		details["overallInvalid"] = true

@@ -99,10 +99,12 @@ export function FlagWhy({
   labelKey,
   defKey,
   evidence,
+  probSource,
 }: {
   labelKey: string;
   defKey: string;
   evidence?: EntryQualityFlagEvidence;
+  probSource?: string;
 }) {
   const { t } = useTranslation();
   const prob = percent(evidence?.noul);
@@ -128,12 +130,12 @@ export function FlagWhy({
           {t("entry.quality_flag_conf", { conf: confidence })}
         </div>
       ) : null}
-      {evidence && !prob ? (
+      {!prob && (evidence || probSource === "boolean-only" || probSource === "invalid") ? (
         <div className="text-[11px] leading-relaxed text-muted-foreground">
           {t("entry.quality_flag_bool_only")}
         </div>
       ) : null}
-      {!evidence ? (
+      {!prob && !evidence && probSource !== "boolean-only" && probSource !== "invalid" ? (
         <div className="text-[11px] leading-relaxed text-muted-foreground">
           {t("entry.quality_flag_no_detail")}
         </div>
@@ -163,10 +165,12 @@ function WarningChip({
   labelKey,
   defKey,
   evidence,
+  probSource,
 }: {
   labelKey: string;
   defKey: string;
   evidence?: EntryQualityFlagEvidence;
+  probSource?: string;
 }) {
   const { t } = useTranslation();
   return (
@@ -185,7 +189,7 @@ function WarningChip({
         align="start"
         className="max-w-[320px] whitespace-normal rounded-xl px-3 py-2.5 text-left"
       >
-        <FlagWhy labelKey={labelKey} defKey={defKey} evidence={evidence} />
+        <FlagWhy labelKey={labelKey} defKey={defKey} evidence={evidence} probSource={probSource} />
       </TooltipContent>
     </Tooltip>
   );
@@ -284,6 +288,16 @@ export function QualityWhy({ item }: { item: EntryQualityItem }) {
   );
 }
 
+/** 从 details.probSource 取指定判定字段的概率来源（兼容旧版纯字符串）。 */
+function probSourceOf(
+  source: string | Record<string, string> | undefined,
+  field: "is_ad" | "is_clickbait",
+): string | undefined {
+  if (!source) return undefined;
+  if (typeof source === "string") return source;
+  return source[field];
+}
+
 /**
  * 文章上的 AI 质量标记（issue #12 阶段二 B）：已打分才显示，未打分返回 null。
  * 质量分徽章（语义分档）+ 分类 Chip + 疑似推广 / 疑似标题党警示 Chip。
@@ -357,6 +371,7 @@ export function QualityBadges({
           labelKey="entry.quality_ad"
           defKey="entry.quality_ad_def"
           evidence={label.details?.adEvidence}
+          probSource={probSourceOf(label.details?.probSource, "is_ad")}
         />
       ) : null}
       {label.isClickbait ? (
@@ -364,6 +379,7 @@ export function QualityBadges({
           labelKey="entry.quality_clickbait"
           defKey="entry.quality_clickbait_def"
           evidence={label.details?.clickbaitEvidence}
+          probSource={probSourceOf(label.details?.probSource, "is_clickbait")}
         />
       ) : null}
     </span>

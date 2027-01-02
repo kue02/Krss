@@ -164,16 +164,22 @@ export interface EntryQualityDetails {
   evidenceGrounded?: boolean;
   /** 引文未核对时是否已封顶（未按整体印象加分）。 */
   evidenceCapApplied?: boolean;
-  /** 判定概率来源：model / boolean-only / invalid 等。 */
-  probSource?: string;
+  /** 判定概率来源：model / boolean-only / invalid 等（按判定字段分列，兼容旧版纯字符串）。 */
+  probSource?: string | Record<string, string>;
   /** 分类原始返回（后端归一化前的原文）。 */
   categoryRaw?: string;
   /** 评分规则名称 / 版本标识。 */
   rubric?: string;
   scoreVersion?: string;
-  input?: string;
+  input?: {
+    rawChars?: number;
+    cleanedChars?: number;
+    inputChars?: number;
+    truncated?: boolean;
+    truncation?: string;
+  };
   inputSource?: string;
-  guardrails?: Record<string, unknown>;
+  guardrails?: string[];
   categoryEvidence?: EntryQualityCategoryEvidence;
   adEvidence?: EntryQualityFlagEvidence;
   clickbaitEvidence?: EntryQualityFlagEvidence;
