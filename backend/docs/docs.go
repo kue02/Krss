@@ -8554,7 +8554,7 @@ const docTemplate = `{
         },
         "/settings/appearance": {
             "get": {
-                "description": "Get appearance settings including visible content types",
+                "description": "Get appearance settings including visible content types and full view order",
                 "produces": [
                     "application/json"
                 ],
@@ -8578,7 +8578,7 @@ const docTemplate = `{
                 }
             },
             "put": {
-                "description": "Update appearance settings including visible content types",
+                "description": "Update appearance settings including visible content types and optional full view order",
                 "consumes": [
                     "application/json"
                 ],
@@ -9562,6 +9562,12 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "viewOrder": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -9569,6 +9575,12 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "contentTypes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "viewOrder": {
                     "type": "array",
                     "items": {
                         "type": "string"

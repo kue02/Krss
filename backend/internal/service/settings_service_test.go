@@ -274,6 +274,69 @@ func TestSettingsService_AppearanceSettings_PreservesOrder(t *testing.T) {
 	require.Equal(t, []string{"video", "article"}, settings.ContentTypes)
 }
 
+func TestSettingsService_AppearanceSettings_ViewOrderDefaults(t *testing.T) {
+	repo := newSettingsRepoStub()
+	svc := service.NewSettingsService(repo, ai.NewRateLimiter(0))
+
+	settings, err := svc.GetAppearanceSettings(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, service.DefaultAppearanceContentTypes, settings.ContentTypes)
+	require.Equal(t, service.DefaultAppearanceContentTypes, settings.ViewOrder)
+	require.Len(t, settings.ViewOrder, len(service.DefaultAppearanceContentTypes))
+}
+
+func TestSettingsService_AppearanceSettings_ViewOrderKeepsHiddenSlot(t *testing.T) {
+	repo := newSettingsRepoStub()
+	svc := service.NewSettingsService(repo, ai.NewRateLimiter(0))
+
+	// 隐藏 podcast 但它在完整顺序里夹在 article 与 social 中间：可见列表去掉它，顺序保持原位。
+	contentTypes := []string{"recommended", "article", "social", "picture", "video", "notification", "allview", "favorites"}
+	viewOrder := []string{"recommended", "article", "podcast", "social", "picture", "video", "notification", "allview", "favorites"}
+	require.NoError(t, svc.SetAppearanceSettings(context.Background(), &service.AppearanceSettings{
+		ContentTypes: contentTypes,
+		ViewOrder:    viewOrder,
+	}))
+
+	settings, err := svc.GetAppearanceSettings(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, contentTypes, settings.ContentTypes)
+	require.Equal(t, viewOrder, settings.ViewOrder)
+
+	// 旧前端 / 设置页只提交 contentTypes：隐藏项仍留在原位。
+	require.NoError(t, svc.SetAppearanceSettings(context.Background(), &service.AppearanceSettings{
+		ContentTypes: []string{"video", "recommended", "article", "social", "picture", "notification", "allview", "favorites"},
+	}))
+	settings, err = svc.GetAppearanceSettings(context.Background())
+	require.NoError(t, err)
+	require.NotContains(t, settings.ContentTypes, "podcast")
+	// 可见项顺序改变 → 隐藏项跟到可见项之后，但仍完整保留且不丢失。
+	require.Equal(t, []string{"video", "recommended", "article", "social", "picture", "notification", "allview", "favorites", "podcast"}, settings.ViewOrder)
+}
+
+func TestSettingsService_AppearanceSettings_ViewOrderReconcilesContentTypes(t *testing.T) {
+	repo := newSettingsRepoStub()
+	svc := service.NewSettingsService(repo, ai.NewRateLimiter(0))
+
+	// 脏数据 / 不一致：以 contentTypes 的可见顺序为准，再补齐缺失视图。
+	require.NoError(t, svc.SetAppearanceSettings(context.Background(), &service.AppearanceSettings{
+		ContentTypes: []string{"article", "video"},
+		ViewOrder:    []string{"video", "invalid", "video", "article"},
+	}))
+	settings, err := svc.GetAppearanceSettings(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, []string{"article", "video"}, settings.ContentTypes)
+	require.Len(t, settings.ViewOrder, len(service.DefaultAppearanceContentTypes))
+	require.Equal(t, []string{"article", "video"}, settings.ViewOrder[:2])
+	seen := map[string]bool{}
+	for _, value := range settings.ViewOrder {
+		require.False(t, seen[value], "viewOrder should not contain duplicates")
+		seen[value] = true
+	}
+	for _, value := range service.DefaultAppearanceContentTypes {
+		require.True(t, seen[value], "viewOrder should include %s", value)
+	}
+}
+
 func TestSettingsService_GetNetworkSettings_StoredValues(t *testing.T) {
 	repo := newSettingsRepoStub()
 	repo.data[service.KeyNetworkEnabled] = "true"

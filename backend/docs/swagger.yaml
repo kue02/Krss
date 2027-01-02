@@ -226,10 +226,18 @@ definitions:
         items:
           type: string
         type: array
+      viewOrder:
+        items:
+          type: string
+        type: array
     type: object
   internal_handler.appearanceSettingsResponse:
     properties:
       contentTypes:
+        items:
+          type: string
+        type: array
+      viewOrder:
         items:
           type: string
         type: array
@@ -11617,7 +11625,8 @@ paths:
       - settings
   /settings/appearance:
     get:
-      description: Get appearance settings including visible content types
+      description: Get appearance settings including visible content types and full
+        view order
       produces:
       - application/json
       responses:
@@ -11635,7 +11644,8 @@ paths:
     put:
       consumes:
       - application/json
-      description: Update appearance settings including visible content types
+      description: Update appearance settings including visible content types and
+        optional full view order
       parameters:
       - description: Appearance settings
         in: body

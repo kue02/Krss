@@ -186,10 +186,12 @@ type networkTestResponse struct {
 
 type appearanceSettingsResponse struct {
 	ContentTypes []string `json:"contentTypes"`
+	ViewOrder    []string `json:"viewOrder"`
 }
 
 type appearanceSettingsRequest struct {
 	ContentTypes []string `json:"contentTypes"`
+	ViewOrder    []string `json:"viewOrder"`
 }
 
 // ---------- 21 批：界面设置整包 + 设置导出/导入 ----------
@@ -808,7 +810,7 @@ func (h *SettingsHandler) UpdateNetworkSettings(c echo.Context) error {
 
 // GetAppearanceSettings returns the appearance settings.
 // @Summary Get appearance settings
-// @Description Get appearance settings including visible content types
+// @Description Get appearance settings including visible content types and full view order
 // @Tags settings
 // @Produce json
 // @Success 200 {object} appearanceSettingsResponse
@@ -821,12 +823,12 @@ func (h *SettingsHandler) GetAppearanceSettings(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "failed to get settings"})
 	}
 
-	return c.JSON(http.StatusOK, appearanceSettingsResponse{ContentTypes: settings.ContentTypes})
+	return c.JSON(http.StatusOK, appearanceSettingsResponse{ContentTypes: settings.ContentTypes, ViewOrder: settings.ViewOrder})
 }
 
 // UpdateAppearanceSettings updates the appearance settings.
 // @Summary Update appearance settings
-// @Description Update appearance settings including visible content types
+// @Description Update appearance settings including visible content types and optional full view order
 // @Tags settings
 // @Accept json
 // @Produce json
@@ -841,7 +843,7 @@ func (h *SettingsHandler) UpdateAppearanceSettings(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
 	}
 
-	settings := &service.AppearanceSettings{ContentTypes: req.ContentTypes}
+	settings := &service.AppearanceSettings{ContentTypes: req.ContentTypes, ViewOrder: req.ViewOrder}
 	if err := h.service.SetAppearanceSettings(c.Request().Context(), settings); err != nil {
 		logger.Error("appearance settings update failed", "module", "handler", "action", "update", "resource", "settings", "result", "failed", "error", err)
 		return writeServiceError(c, err)

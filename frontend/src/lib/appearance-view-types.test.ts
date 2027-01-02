@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_APPEARANCE_VIEW_TYPES,
   contentTypesFromViewTypes,
+  normalizeAppearanceViewOrder,
   normalizeAppearanceViewTypes,
+  resolveAppearanceViewOrder,
 } from "./appearance-view-types";
 
 describe("appearance-view-types", () => {
@@ -50,5 +52,55 @@ describe("appearance-view-types", () => {
         "video",
       ]),
     ).toEqual(["social", "video"]);
+  });
+
+  it("normalizeAppearanceViewOrder 只保留合法视图并去重，不补默认", () => {
+    expect(
+      normalizeAppearanceViewOrder([
+        "video",
+        "bogus",
+        "video",
+        "recommended",
+      ]),
+    ).toEqual(["video", "recommended"]);
+    expect(normalizeAppearanceViewOrder(undefined)).toEqual([]);
+  });
+
+  it("resolveAppearanceViewOrder：可见项子序列一致时保留隐藏项原位", () => {
+    const visible = DEFAULT_APPEARANCE_VIEW_TYPES.filter(
+      (type) => type !== "podcast",
+    );
+    expect(resolveAppearanceViewOrder(visible, DEFAULT_APPEARANCE_VIEW_TYPES)).toEqual(
+      DEFAULT_APPEARANCE_VIEW_TYPES,
+    );
+  });
+
+  it("resolveAppearanceViewOrder：没有/不一致的 viewOrder 时可见项在前、隐藏项按旧序跟在后面、缺失项按默认补", () => {
+    const visible = ["video", "recommended", "article"] as const;
+    expect(
+      resolveAppearanceViewOrder(
+        [...visible],
+        ["recommended", "article", "podcast", "video", "social"],
+      ),
+    ).toEqual([
+      "video",
+      "recommended",
+      "article",
+      "podcast",
+      "social",
+      "picture",
+      "notification",
+      "allview",
+      "favorites",
+    ]);
+    expect(resolveAppearanceViewOrder([...visible], undefined)).toEqual([
+      ...visible,
+      "social",
+      "picture",
+      "podcast",
+      "notification",
+      "allview",
+      "favorites",
+    ]);
   });
 });
