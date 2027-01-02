@@ -8547,7 +8547,7 @@
         },
         "/settings/appearance": {
             "get": {
-                "description": "Get appearance settings including visible content types",
+                "description": "Get appearance settings including visible content types and full view order",
                 "produces": [
                     "application/json"
                 ],
@@ -8571,7 +8571,7 @@
                 }
             },
             "put": {
-                "description": "Update appearance settings including visible content types",
+                "description": "Update appearance settings including visible content types and optional full view order",
                 "consumes": [
                     "application/json"
                 ],
@@ -9555,6 +9555,12 @@
                     "items": {
                         "type": "string"
                     }
+                },
+                "viewOrder": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -9562,6 +9568,12 @@
             "type": "object",
             "properties": {
                 "contentTypes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "viewOrder": {
                     "type": "array",
                     "items": {
                         "type": "string"

@@ -74,15 +74,16 @@ import {
   useSidebarHotkeys,
   type SidebarTarget,
 } from "@/hooks/useSidebarHotkeys";
-import { isRefreshInProgress, refreshFeeds, updateFeed as updateFeedApi, updateFolder as updateFolderApi } from "@/api";
+import { isRefreshInProgress, refreshFeeds, updateAppearanceSettings, updateFeed as updateFeedApi, updateFolder as updateFolderApi } from "@/api";
 import { showToast, showKeyedToast } from "@/stores/toast-store";
 import { REFRESH_TOAST_KEY } from "@/stores/refresh-report-store";
 import { queryClient } from "@/lib/queryClient";
 import { requestEntriesHeadSync } from "@/lib/entries-head-sync";
-import type { AppearanceSettings } from "@/types/settings";
+import type { AppearanceSettings, AppearanceViewType } from "@/types/settings";
 import {
   contentTypesFromViewTypes,
   normalizeAppearanceViewTypes,
+  resolveAppearanceViewOrder,
 } from "@/lib/appearance-view-types";
 import {
   SidebarDndProvider,
@@ -245,6 +246,54 @@ function SidebarImpl({
   const visibleViewTypes = useMemo(
     () => normalizeAppearanceViewTypes(appearanceSettings?.contentTypes),
     [appearanceSettings],
+  );
+  const appearanceViewOrder = useMemo(
+    () =>
+      resolveAppearanceViewOrder(visibleViewTypes, appearanceSettings?.viewOrder),
+    [visibleViewTypes, appearanceSettings?.viewOrder],
+  );
+  // 第一栏视图切换器的长按编辑态（排序 / 隐藏）：乐观写缓存后 PUT 外观设置；
+  // 用递增序号忽略过期响应，失败时失效缓存回滚并提示。
+  const viewLayoutSeqRef = useRef(0);
+  const viewLayoutQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const handleUpdateViewLayout = useCallback(
+    (nextVisible: AppearanceViewType[], nextOrder: AppearanceViewType[]) => {
+      const seq = ++viewLayoutSeqRef.current;
+      queryClient.setQueryData<AppearanceSettings>(
+        ["appearanceSettings"],
+        (prev) => ({
+          ...(prev ?? { contentTypes: nextVisible }),
+          contentTypes: nextVisible,
+          viewOrder: nextOrder,
+        }),
+      );
+      // 串行排队：连续点 × 时避免先后两个 PUT 在网络上乱序落库
+      viewLayoutQueueRef.current = viewLayoutQueueRef.current.then(() =>
+        updateAppearanceSettings({
+          contentTypes: nextVisible,
+          viewOrder: nextOrder,
+        })
+          .then((saved) => {
+            if (seq !== viewLayoutSeqRef.current) return;
+            queryClient.setQueryData<AppearanceSettings>(
+              ["appearanceSettings"],
+              saved,
+            );
+          })
+          .catch(() => {
+            if (seq !== viewLayoutSeqRef.current) return;
+            void queryClient.invalidateQueries({
+              queryKey: ["appearanceSettings"],
+            });
+            showToast(
+              t("settings.sync_failed_toast", {
+                reason: t("settings.sync_failed_unknown"),
+              }),
+            );
+          }),
+      );
+    },
+    [queryClient, t],
   );
   const visibleContentTypes = useMemo(
     () => contentTypesFromViewTypes(visibleViewTypes),
@@ -1271,6 +1320,8 @@ function SidebarImpl({
           onSelect={(type) => onSelectAll?.(type)}
           onPrefetchView={onPrefetchView}
           visibleViewTypes={visibleViewTypes}
+          allViewTypes={appearanceViewOrder}
+          onUpdateViewLayout={handleUpdateViewLayout}
           pluginViews={pluginViews}
           activePluginView={activePluginView}
           onSelectPluginView={onSelectPluginView}

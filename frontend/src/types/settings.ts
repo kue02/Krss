@@ -246,6 +246,8 @@ export type AppearanceViewType =
 
 export interface AppearanceSettings {
   contentTypes: AppearanceViewType[];
+  /** 全部一级视图（含已隐藏）的完整顺序，供第一栏切换器长按编辑态保持隐藏项原位变灰 */
+  viewOrder?: AppearanceViewType[];
 }
 
 /** 拉取设置（11-20）：定时频率 / 全局并发 / 同主机并发 / 单源超时 */

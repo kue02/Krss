@@ -134,6 +134,9 @@ type NetworkSettings struct {
 // AppearanceSettings holds appearance configuration.
 type AppearanceSettings struct {
 	ContentTypes []string `json:"contentTypes"`
+	// ViewOrder 是全部一级视图（含已隐藏的）的完整顺序，供第一栏视图切换器
+	// 长按编辑态保持隐藏项在原位变灰；规范形态下 ContentTypes 是它在可见项上的子序列。
+	ViewOrder []string `json:"viewOrder"`
 }
 
 // ---------- 21 批（2026-09-18）：界面设置搬到服务端，跨设备/换浏览器/清缓存都不丢 ----------
@@ -273,6 +276,8 @@ const (
 	keyNetworkIPStack   = "network.ip_stack"
 
 	keyAppearanceContentTypes = "appearance.content_types"
+	// keyAppearanceViewOrder 保存含隐藏项在内的完整视图顺序（与 content_types 配套）。
+	keyAppearanceViewOrder = "appearance.view_order"
 
 	// 拉取（11-20）：频率与并发可配置。四个值都是「下一轮生效」的读法（不缓存到进程里），
 	// 用户改完不用重启；空值一律回落默认，越界值在写入时就夹紧。
@@ -1629,20 +1634,24 @@ func (s *settingsService) GetAppearanceSettings(ctx context.Context) (*Appearanc
 	}
 	raw, err := s.getString(ctx, keyAppearanceContentTypes)
 	if err != nil || raw == "" {
+		settings.ViewOrder = reconcileAppearanceViewOrder(settings.ContentTypes, nil)
 		return settings, err
 	}
 
 	var contentTypes []string
 	if err := json.Unmarshal([]byte(raw), &contentTypes); err != nil {
+		settings.ViewOrder = reconcileAppearanceViewOrder(settings.ContentTypes, nil)
 		return settings, nil
 	}
 	contentTypes = normalizeContentTypes(contentTypes)
 	if len(contentTypes) == 0 {
+		settings.ViewOrder = reconcileAppearanceViewOrder(settings.ContentTypes, nil)
 		return settings, nil
 	}
 	// podcast / recommended 的补回只分别在迁移 68、69 里对老库做一次；
 	// GET 不再自动补 —— 用户隐藏任一类型后，已保存的列表原样返回。
 	settings.ContentTypes = contentTypes
+	settings.ViewOrder = reconcileAppearanceViewOrder(contentTypes, s.readStoredViewOrder(ctx))
 	return settings, nil
 }
 
@@ -1651,6 +1660,14 @@ func (s *settingsService) SetAppearanceSettings(ctx context.Context, settings *A
 	if len(contentTypes) == 0 {
 		return ErrInvalid
 	}
+	// 旧前端 / 设置页只提交 contentTypes：沿用已存 view_order 里的隐藏项顺序，
+	// 再按「可见项顺序以 contentTypes 为准」合并成规范完整顺序。
+	order := normalizeAppearanceViewOrder(settings.ViewOrder)
+	if len(order) == 0 {
+		order = s.readStoredViewOrder(ctx)
+	}
+	viewOrder := reconcileAppearanceViewOrder(contentTypes, order)
+
 	payload, err := json.Marshal(contentTypes)
 	if err != nil {
 		return fmt.Errorf("marshal content types: %w", err)
@@ -1658,7 +1675,91 @@ func (s *settingsService) SetAppearanceSettings(ctx context.Context, settings *A
 	if err := s.repo.Set(ctx, keyAppearanceContentTypes, string(payload)); err != nil {
 		return fmt.Errorf("set appearance content types: %w", err)
 	}
+	orderPayload, err := json.Marshal(viewOrder)
+	if err != nil {
+		return fmt.Errorf("marshal appearance view order: %w", err)
+	}
+	if err := s.repo.Set(ctx, keyAppearanceViewOrder, string(orderPayload)); err != nil {
+		return fmt.Errorf("set appearance view order: %w", err)
+	}
 	return nil
+}
+
+// readStoredViewOrder 读取已保存的完整视图顺序；没存过 / 坏数据都返回空（交给重建）。
+func (s *settingsService) readStoredViewOrder(ctx context.Context) []string {
+	raw, err := s.getString(ctx, keyAppearanceViewOrder)
+	if err != nil || raw == "" {
+		return nil
+	}
+	var order []string
+	if err := json.Unmarshal([]byte(raw), &order); err != nil {
+		return nil
+	}
+	return normalizeAppearanceViewOrder(order)
+}
+
+// normalizeAppearanceViewOrder 只保留合法视图类型并去重，不补默认、不改顺序。
+func normalizeAppearanceViewOrder(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	ordered := make([]string, 0, len(values))
+	for _, value := range values {
+		if !isValidAppearanceContentType(value) {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		ordered = append(ordered, value)
+	}
+	return ordered
+}
+
+// reconcileAppearanceViewOrder 把「可见项 contentTypes + 已存完整顺序 order」合并成
+// 规范完整顺序（包含全部 9 个一级视图）：
+//   - order 里的可见项相对顺序与 contentTypes 一致 → 原样保留（隐藏项可夹在中间保持原位）；
+//   - 不一致或缺失（例如设置页只改了 contentTypes 顺序）→ 可见项按 contentTypes 排前，
+//     隐藏项按 order 中的相对顺序跟在后面；
+//   - 最后按默认顺序补齐缺失的视图类型。
+func reconcileAppearanceViewOrder(contentTypes []string, order []string) []string {
+	visibleSet := make(map[string]struct{}, len(contentTypes))
+	for _, value := range contentTypes {
+		visibleSet[value] = struct{}{}
+	}
+	order = normalizeAppearanceViewOrder(order)
+	matches := true
+	nextVisible := 0
+	for _, value := range order {
+		if _, ok := visibleSet[value]; !ok {
+			continue
+		}
+		if nextVisible >= len(contentTypes) || contentTypes[nextVisible] != value {
+			matches = false
+			break
+		}
+		nextVisible++
+	}
+	if !matches || nextVisible != len(contentTypes) {
+		rebuilt := make([]string, 0, len(defaultAppearanceContentTypes))
+		rebuilt = append(rebuilt, contentTypes...)
+		for _, value := range order {
+			if _, ok := visibleSet[value]; !ok {
+				rebuilt = append(rebuilt, value)
+			}
+		}
+		order = rebuilt
+	}
+	present := make(map[string]struct{}, len(order))
+	for _, value := range order {
+		present[value] = struct{}{}
+	}
+	for _, value := range defaultAppearanceContentTypes {
+		if _, ok := present[value]; ok {
+			continue
+		}
+		order = append(order, value)
+	}
+	return order
 }
 
 func normalizeContentTypes(values []string) []string {
@@ -2026,6 +2127,7 @@ func importableSettingKeys() []string {
 		keyNetworkIPStack,
 		// 外观 + 界面设置（21 批）
 		keyAppearanceContentTypes,
+		keyAppearanceViewOrder,
 		keyUISettings,
 		keyUITheme,
 		keyUILang,
