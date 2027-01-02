@@ -182,9 +182,26 @@ func isEntirelyNoise(s string) bool {
 	return true
 }
 
-// IsNoiseOnly 判断一段清洗后文本是否为空或纯噪声（URL/邮箱占位、站点套话、互动引导、
-// 寒暄祝福、纯装饰等），没有任何可读内容。供服务层质量打分 / 判定等共享护栏调用；
-// 与摘要内部使用的 isEntirelyNoise 同一套口径，不改现有摘要行为。
+// IsNoiseOnly 判断一段文本是否为空或纯噪声（URL/邮箱占位、站点套话、互动引导、
+// 寒暄祝福、纯装饰等），没有任何可读内容。供服务层质量打分 / 判定等共享护栏调用。
+// 内部先 CleanText 保留段落结构，再按 splitSentences 的句级噪声规则判断——不能把整篇
+// 正文压成一行后套 containsNoiseRe（否则正文里只要出现一次「限时优惠」「版权」等词，
+// 整篇长文都会被误判成纯噪声，也不会误伤「教程：Go 并发入门」这类短真实正文）。
 func IsNoiseOnly(s string) bool {
-	return isEntirelyNoise(s)
+	cleaned := CleanText(s)
+	if strings.TrimSpace(cleaned) == "" {
+		return true
+	}
+	if len(splitSentences(cleaned)) > 0 {
+		return false
+	}
+	// splitSentences 会丢掉 <8 rune 的短句；这里逐个原文行再判一次，
+	// 让「正文」这类短真实片段不被当成噪声，而纯装饰/纯套话仍返回 true。
+	for _, line := range strings.Split(cleaned, "\n") {
+		n := normalizeSentence(line)
+		if n != "" && !isNoiseSentence(n) {
+			return false
+		}
+	}
+	return true
 }

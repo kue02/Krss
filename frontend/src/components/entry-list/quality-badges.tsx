@@ -202,9 +202,13 @@ export function QualityWhy({ item }: { item: EntryQualityItem }) {
   const dimensions = details?.dimensions ?? {};
   const weights = details?.weights ?? {};
   const max = details?.dimensionsMax ?? 4;
-  const rows = QUALITY_DIMENSIONS.filter(
-    (dim) => typeof dimensions[dim.key] === "number",
-  );
+  const dimScore = (key: string): number | null => {
+    const raw = dimensions[key];
+    if (typeof raw === "number") return raw;
+    if (raw && typeof raw.score === "number") return raw.score;
+    return null;
+  };
+  const rows = QUALITY_DIMENSIONS.filter((dim) => dimScore(dim.key) !== null);
   const rejectedCount = details?.evidenceRejected?.length ?? 0;
   const version = details?.scoreVersion || details?.rubric;
 
@@ -223,7 +227,7 @@ export function QualityWhy({ item }: { item: EntryQualityItem }) {
               <div key={dim.key} className="flex items-baseline justify-between gap-3 text-[11px]">
                 <span className="text-muted-foreground">{t(dim.labelKey)}</span>
                 <span className="shrink-0 tabular-nums">
-                  {dimensions[dim.key]}/{max}
+                  {dimScore(dim.key)}/{max}
                   {typeof weights[dim.key] === "number"
                     ? ` · ${t("entry.quality_why_weight", {
                         weight: Math.round((weights[dim.key] ?? 0) * 100),

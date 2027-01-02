@@ -35,7 +35,7 @@ func IsErrorOrEmptyContent(title, content string) bool {
 	if runes == 0 {
 		return true
 	}
-	if localsummary.IsNoiseOnly(text) {
+	if localsummary.IsNoiseOnly(content) {
 		return true
 	}
 	titleTrim := strings.TrimSpace(title)

@@ -146,6 +146,44 @@ func TestQuality_NoiseContent(t *testing.T) {
 	}
 }
 
+// TestQualityModel_EvidenceMixed 部分引文落地、部分编造：只保留落地引文，剔除编造项。
+func TestQualityModel_EvidenceMixed(t *testing.T) {
+	content := `{
+		"dimensions":{"value":{"score":3},"originality":{"score":3},"readability":{"score":3},"relevance":{"score":3},"promotion":{"score":0}},
+		"category":"教程",
+		"evidence":["包含具体细节","完全编造不存在的句子XYZ"]
+	}`
+	srv := newFakeModelServer(t, content)
+	svc := newQualityServiceStub(t, srv.srv.URL)
+	score, err := svc.JudgeQuality(context.Background(), "标题", "一段足以构成正文的真实内容，包含具体细节。")
+	require.NoError(t, err)
+	ev, _ := score.Details["evidence"].([]string)
+	require.Equal(t, []string{"包含具体细节"}, ev)
+	rej, _ := score.Details["evidenceRejected"].([]string)
+	require.Equal(t, []string{"完全编造不存在的句子XYZ"}, rej)
+	require.Equal(t, true, score.Details["evidenceGrounded"])
+	_, capped := score.Details["evidenceCapApplied"]
+	require.False(t, capped)
+}
+
+// TestQualityModel_LegacyZeroQualityIsNoSignal 旧最小 JSON {"quality":0} 视为无有效信号（未打分 ≠ 0 分）。
+func TestQualityModel_LegacyZeroQualityIsNoSignal(t *testing.T) {
+	srv := newFakeModelServer(t, `{"quality":0,"category":"教程"}`)
+	svc := newQualityServiceStub(t, srv.srv.URL)
+	_, err := svc.JudgeQuality(context.Background(), "标题", "一段足以构成正文的真实内容。")
+	require.ErrorIs(t, err, service.ErrQualityNoValidSignal)
+}
+
+// TestQualityModel_OverallOnlySource 普通模型只有 overall 时标明 source=overall-only。
+func TestQualityModel_OverallOnlySource(t *testing.T) {
+	srv := newFakeModelServer(t, `{"overall":4,"category":"教程"}`)
+	svc := newQualityServiceStub(t, srv.srv.URL)
+	score, err := svc.JudgeQuality(context.Background(), "标题", "一段足以构成正文的真实内容。")
+	require.NoError(t, err)
+	require.Equal(t, 80, score.Quality)
+	require.Equal(t, "overall-only", score.Details["source"])
+}
+
 // TestQualityModel_InputCleanedAndTruncated 送模型的正文经过清洗；details.input 记录字符数与截断策略。
 func TestQualityModel_InputCleanedAndTruncated(t *testing.T) {
 	content := `{

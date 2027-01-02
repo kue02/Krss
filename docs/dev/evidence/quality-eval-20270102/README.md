@@ -111,29 +111,36 @@ python3 extract_samples.py \
   - `human_is_ad` / `human_is_clickbait`：是否广告推广、是否标题党（是/否）。
   - `notes`：边界疑点、证据存疑、重复搬运等备注。
 
-## 6. 离线评测工具与指标口径（待集成后运行）
+## 6. 离线评测工具与实际基线（已集成 `backend/cmd/qualityeval`）
 
-> 集成树后续提供 `backend/cmd/qualityeval`（CLI 尚未在本分支落地，**当前没有跑出任何离线指标数字**，不得编造运行结果）。工具就绪后，拟用样本集与口径如下。
-
-拟用命令（示例，路径/参数以集成树最终实现为准）：
+集成树提供 `backend/cmd/qualityeval` CLI：读取本目录 `samples-240.jsonl`，用 DB 副本里的质量打分设置（本次为 TypeSafe `xxx/jev-latest`，走本机代理）离线重跑 `JudgeQuality`，输出逐条结果 JSONL 与汇总 JSON；`--labels` 填好人工标注后可计算相关性/准确率/精确率召回率。
 
 ```bash
-cd <集成树>
-go run ./backend/cmd/qualityeval \
-  --samples docs/dev/evidence/quality-eval-20270102/samples-240.jsonl \
-  --labels  docs/dev/evidence/quality-eval-20270102/labels-template.csv \
-  --out     docs/dev/evidence/quality-eval-20270102/results.json
+cd <集成树>/backend
+HTTPS_PROXY=http://127.0.0.1:10808 HTTP_PROXY=http://127.0.0.1:10808 go run ./cmd/qualityeval \
+  --db /path/to/krss.db \
+  --samples ../docs/dev/evidence/quality-eval-20270102/samples-240.jsonl \
+  --out ../docs/dev/evidence/quality-eval-20270102/results-v2-live-20270102.jsonl \
+  --summary ../docs/dev/evidence/quality-eval-20270102/summary-v2-live-20270102.json \
+  --labels ../docs/dev/evidence/quality-eval-20270102/labels-template.csv \
+  --concurrency 6 --repeat 1
 ```
 
-**拟统计指标**（人工标注完成后才可计算）：
+### 6.1 2027-01-02 实跑结果（rubric v2，227 条有效 / 13 条未打分）
 
-- 档位相关性：模型分数/档位与人工 0–3 档位的Spearman/Kendall 相关；
-- 相邻档准确率：预测档与人工档相同或相差 ≤1 的比例；
-- 广告/标题党：`is_ad`、`is_clickbait` 的精确率、召回率、F1（样本标题党正例少，需注明召回置信度）；
-- 回归一致性：同一 bracelet 重复打分（重复跑）分差 ≤5 的占比；
-- 清洗/截断影响：清洗与结构截断前后分数差、截断前后档位漂移率；
-- 成本：平均耗时、输入字符数分布、超 30000 字符样本占比；
-- v1→v2 对照：47 条旧打分样本上 v2 分数与 v1 `weighted/final` 的差异分布（仅作趋势对照，不作优劣判定）。
+- 样本 240 条中 **227 条成功打分、13 条未打分**（9 条空正文 + 4 条仅图片/iframe 等无可用正文，返回 `ErrEntryContentUnavailable`，不落 0 分）；0 条超时、0 条解析失败。
+- 分数分布：min **10** / max **96** / 均值 **62.44** / 中位 **67**；桶 `<40:22`、`40-59:70`、`60-69:34`、`70-85:84`、`>85:17`（相比 v1 的 39/47 挤在 70–85，v2 在真实样本上区分度明显拉开，但 70–85 仍有 37% 集中，列为后续校准观察项）。
+- 分类：新闻资讯 97、观点评论 58、货真价实的干货 32、评测 28、教程 12（无「未分类」/旧「推广软文」产出）。
+- 标记：`is_ad` 30 条、`is_clickbait` 4 条；触发硬护栏 24 条（全部为纯推广 `promotion-ad-final-cap`，无证据封顶）。
+- 输入清洗/截断：平均原文字符 3761.2 → 清洗后 1213.6 → 送入 1128.5；225 条全文、8 条触发结构感知截断（`head-tail-middle`；含 3 条 30000 字符截断样本）。
+- 耗时：平均 1746ms、P50 1464ms、P95 3892ms、max 6920ms（6 并发，含网络往返）。
+- **v1→v2 对照（47 条旧打分样本全部成功）**：v1 均值 73.87 → v2 均值 67.53，平均绝对差 7.06、中位差 5、同桶 30/47（按脚本五桶口径 `sameBucket=30`）；分类一致 36/47；广告一致 43/47、标题党一致 47/47。旧「推广软文」5 条在 v2 下按内容落入新闻资讯/评测/干货等并保留 `categoryRaw`，未迁移旧记录。
+- **重复稳定性（每 8 条抽 1 条共 30 条，`--repeat 2`）**：29 条有效，精确一致 58.62%，分差 ≤5 占比 **100%**，平均最大分差 0.45，最大分差 **2**（`summary-repeat30-live-20270102.json`）。
+- **人工标注指标尚未产出**：`labels-template.csv` 的 `human_*` 列全空，`humanLabels.labeledQuality=0`，工具按设计跳过相关性与准确率计算；需人工填写后再跑（不伪造人标）。
+
+原始产物：`results-v2-live-20270102.jsonl`、`summary-v2-live-20270102.json`、`summary-repeat30-live-20270102.json`。
+
+**指标口径**（`--labels` 填写后自动计算）：档位 Spearman 相关、档位精确/相邻档（≤1）准确率、广告/标题党精确率召回率、重复打分分差、输入清洗/截断统计、v1→v2 分数变化、耗时。
 
 ## 7. 可复现 SQL（v1 校准）
 
@@ -177,7 +184,7 @@ GROUP BY f.title ORDER BY 2 DESC;
 6. **非法规格概率**：返回的概率不落在 [0,1]、概率和不为 1、类别名不在枚举内时的校验与拒识。
 7. **未落地证据**：正文主张无事实/数据/步骤支撑（空话、口号、情绪），价值维度应反映低信息量。
 8. **纯噪声 / 纯推广**：无信息量噪声帖、纯引流推广帖，应落入低分/广告正例。
-9. **旧分类兼容**：v1 旧类别（推广软文、货真价实的干货等）映射到 v2 分类时不丢标签、不错位。
+9. **旧分类兼容**：v1 旧类别（推广软文等）在新 rubric 下不冒出新分类：新打分落入「未分类」并保留 `categoryRaw`；前端历史记录仍可正常显示旧分类，不做迁移、不静默重打。
 10. **空正文 / 极短条目**：正文为空或不足 200 字符时的打分与置信度表现（本批含 9 条空正文、37 条 short）。
 11. **语言覆盖**：纯中文、纯英文、中英混合样本各有代表，检查语言相关阈值不因语言趋中。
 12. **超长截断**：>30000 字符样本截断后分数/档位是否与清洗前可比，截断本身不引入档位跳变。

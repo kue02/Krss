@@ -145,7 +145,7 @@ export interface EntryQualityCategoryEvidence {
 
 /** 打分明细：各维分/权重/整体档/证据，用于悬浮解释「为什么是这个分」。 */
 export interface EntryQualityDetails {
-  dimensions?: Record<string, number>;
+  dimensions?: Record<string, number | { score?: number; why?: string }>;
   weights?: Record<string, number>;
   dimensionsMax?: number;
   weighted?: number;

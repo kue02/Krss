@@ -7,8 +7,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/stretchr/testify/require"
 	"github.com/kue02/krss/sdk/plugin"
+	"github.com/stretchr/testify/require"
 	"krss/backend/internal/service/ai"
 )
 
@@ -16,9 +16,9 @@ import (
 
 func TestNormalizeQualityCategory(t *testing.T) {
 	cases := []struct {
-		raw       string
-		category  string
-		rawOut    string
+		raw      string
+		category string
+		rawOut   string
 	}{
 		{"教程", "教程", ""},
 		{" 评测 ", "评测", ""},
@@ -249,4 +249,16 @@ func TestQualityPlugin_RejectsBadResult(t *testing.T) {
 			require.Nil(t, score)
 		})
 	}
+}
+
+func TestQualityPlugin_RejectsNonNumericPayload(t *testing.T) {
+	inv := &qualityV2Invoker{selected: true, payload: plugin.CapabilityResult{
+		Payload: json.RawMessage(`{"score":1e999,"scoreScale":"0-100"}`),
+	}}
+	SetProviderInvoker(inv)
+	defer SetProviderInvoker(nil)
+	svc := newQualityV2Service()
+	score, ok := svc.judgeQualityViaProvider(context.Background(), "标题", "正文", qualityPreparedInput{Title: "标题", Content: "正文"})
+	require.False(t, ok)
+	require.Nil(t, score)
 }

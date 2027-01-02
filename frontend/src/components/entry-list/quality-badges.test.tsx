@@ -187,6 +187,19 @@ describe("FlagWhy 概率语义", () => {
     expect(screen.queryByText("entry.quality_flag_prob")).toBeNull();
   });
 
+  it("后端 probSource 为 boolean-only 但无 evidence 时也显示无概率说明", () => {
+    render(
+      <FlagWhy
+        labelKey="entry.quality_ad"
+        defKey="entry.quality_ad_def"
+        evidence={undefined}
+        probSource="boolean-only"
+      />,
+    );
+    expect(screen.getByText("entry.quality_flag_bool_only")).not.toBeNull();
+    expect(screen.queryByText("entry.quality_flag_no_detail")).toBeNull();
+  });
+
   it("evidence 缺失时显示无明细提示", () => {
     render(
       <FlagWhy
@@ -201,6 +214,24 @@ describe("FlagWhy 概率语义", () => {
 });
 
 describe("QualityWhy 证据落地", () => {
+  it("普通模型的嵌套维度对象（{score, why}）也能显示分项分", () => {
+    render(
+      <QualityWhy
+        item={label({
+          details: {
+            dimensions: {
+              value: { score: 4, why: "信息密度高" },
+              promotion: { score: 0, why: "无推广" },
+            },
+            weights: { value: 0.45, promotion: 0.15 },
+          },
+        })}
+      />,
+    );
+    expect(screen.getByText(/4\/4/)).toBeTruthy();
+    expect(screen.getByText(/0\/4/)).toBeTruthy();
+  });
+
   it("展示已核对引文", () => {
     render(
       <QualityWhy

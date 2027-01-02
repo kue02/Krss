@@ -1812,10 +1812,17 @@ func qualityMiddleExcerpts(runes []rune, start, end, budget int) string {
 		if remain <= 0 {
 			break
 		}
+		if len(excerpts) > 0 {
+			// 换行分隔符也计入预算，避免多条短摘录拼起来略超中段额度后被整体丢弃。
+			remain--
+			if remain <= 0 {
+				break
+			}
+			n++
+		}
 		if utf8.RuneCountInString(sent) > remain {
 			if len(excerpts) == 0 {
 				excerpts = append(excerpts, truncateRunes(sent, remain))
-				n = budget
 			}
 			break
 		}
@@ -2184,7 +2191,8 @@ func (s *aiService) judgeQualityModel(ctx context.Context, cfg ai.Config, prepar
 	var quality int
 	switch {
 	case payload.Quality > 0 && !rubricShaped && overall == nil && !hasScores:
-		// 回退：旧的最小 JSON（quality 0-4）。
+		// 回退：旧的最小 JSON（quality 0-4）。quality=0 视为无有效信号而非合法 0 分，
+		// 避免空响应/脏 JSON 被当成真实 0 分落库（未打分 ≠ 0 分）。
 		quality = clampQuality(payload.Quality * 25)
 		details["fallback"] = "legacy-minimal-json"
 	case hasScores || overall != nil:
@@ -2221,6 +2229,10 @@ func (s *aiService) judgeQualityModel(ctx context.Context, cfg ai.Config, prepar
 		details["final"] = final
 		if overall != nil {
 			details["overall"] = *overall
+		}
+		if !hasScores && overall != nil {
+			// 与 TypeSafe 路径一致：一个维度分都没有、直接采用整体分时标明来源。
+			details["source"] = "overall-only"
 		}
 		quality = final
 	default:
