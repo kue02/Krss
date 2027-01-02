@@ -7,7 +7,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useQualityStore } from "@/stores/quality-store";
-import type { EntryQualityItem } from "@/types/settings";
+import type { EntryQualityFlagEvidence, EntryQualityItem } from "@/types/settings";
 import { cn } from "@/lib/utils";
 
 /** 质量分 → HeroUI Chip 语义色：≥75 好（绿）/ 40–74 中（黄）/ <40 差（红）。 */
@@ -25,7 +25,10 @@ function percent(value?: number): string | null {
   return String(Math.round(raw * 10) / 10);
 }
 
-/** 固定六类 → 分类定义 i18n key。 */
+/**
+ * 固定五类内容形态 → 分类定义 i18n key。
+ * 「推广软文」是旧版分类，仅用于解释历史记录，不再作为新分类产出；旧库记录仍可能带该值，前端不能崩。
+ */
 const CATEGORY_DEF_KEYS: Record<string, string> = {
   货真价实的干货: "entry.quality_cat_def_value",
   新闻资讯: "entry.quality_cat_def_news",
@@ -36,14 +39,17 @@ const CATEGORY_DEF_KEYS: Record<string, string> = {
 };
 
 /** 悬浮分类标签：为什么归到这一类——定义 + 各选项概率 + 置信度。 */
-function CategoryWhy({ item }: { item: EntryQualityItem }) {
+export function CategoryWhy({ item }: { item: EntryQualityItem }) {
   const { t } = useTranslation();
   const category = item.category?.trim() ?? "";
   const evidence = item.details?.categoryEvidence;
   const defKey = CATEGORY_DEF_KEYS[category];
   const probabilities = evidence?.probabilities
     ? Object.entries(evidence.probabilities)
-        .filter((entry): entry is [string, number] => typeof entry[1] === "number")
+        .filter(
+          (entry): entry is [string, number] =>
+            typeof entry[1] === "number" && percent(entry[1]) !== null,
+        )
         .sort((a, b) => b[1] - a[1])
     : [];
   const confidence = percent(evidence?.confidence);
@@ -88,15 +94,15 @@ function CategoryWhy({ item }: { item: EntryQualityItem }) {
   );
 }
 
-/** 悬浮警示标签：为什么判疑似推广 / 标题党——判定标准 + 概率。 */
-function FlagWhy({
+/** 悬浮警示标签：为什么判疑似推广 / 标题党——判定标准 + 概率（无有效概率时不显示伪置信度）。 */
+export function FlagWhy({
   labelKey,
   defKey,
   evidence,
 }: {
   labelKey: string;
   defKey: string;
-  evidence?: { noul?: number; confidence?: number };
+  evidence?: EntryQualityFlagEvidence;
 }) {
   const { t } = useTranslation();
   const prob = percent(evidence?.noul);
@@ -120,6 +126,11 @@ function FlagWhy({
       {confidence ? (
         <div className="text-[11px] text-muted-foreground">
           {t("entry.quality_flag_conf", { conf: confidence })}
+        </div>
+      ) : null}
+      {evidence && !prob ? (
+        <div className="text-[11px] leading-relaxed text-muted-foreground">
+          {t("entry.quality_flag_bool_only")}
         </div>
       ) : null}
       {!evidence ? (
@@ -155,7 +166,7 @@ function WarningChip({
 }: {
   labelKey: string;
   defKey: string;
-  evidence?: { noul?: number; confidence?: number };
+  evidence?: EntryQualityFlagEvidence;
 }) {
   const { t } = useTranslation();
   return (
@@ -181,7 +192,7 @@ function WarningChip({
 }
 
 /** 悬浮面板：逐维分 + 权重 + 合成公式 + 证据。 */
-function QualityWhy({ item }: { item: EntryQualityItem }) {
+export function QualityWhy({ item }: { item: EntryQualityItem }) {
   const { t } = useTranslation();
   const details = item.details;
   const dimensions = details?.dimensions ?? {};
@@ -190,6 +201,8 @@ function QualityWhy({ item }: { item: EntryQualityItem }) {
   const rows = QUALITY_DIMENSIONS.filter(
     (dim) => typeof dimensions[dim.key] === "number",
   );
+  const rejectedCount = details?.evidenceRejected?.length ?? 0;
+  const version = details?.scoreVersion || details?.rubric;
 
   return (
     <div className="space-y-1.5 text-left">
@@ -230,24 +243,43 @@ function QualityWhy({ item }: { item: EntryQualityItem }) {
             ) : null}
             {details?.reason ? <div className="mt-1">{details.reason}</div> : null}
           </div>
-          {details?.evidence?.length ? (
-            <div className="space-y-0.5 border-t border-border/50 pt-1.5">
-              <div className="text-[11px] font-medium text-muted-foreground">
-                {t("entry.quality_why_evidence")}
-              </div>
-              {details.evidence.slice(0, 3).map((quote, index) => (
-                <div key={index} className="text-[11px] leading-snug text-foreground/80">
-                  “{quote}”
-                </div>
-              ))}
-            </div>
-          ) : null}
         </>
       ) : (
         <div className="text-[11px] leading-relaxed text-muted-foreground">
           {t("entry.quality_why_none")}
         </div>
       )}
+      {details?.evidence?.length ? (
+        <div className="space-y-0.5 border-t border-border/50 pt-1.5">
+          <div className="text-[11px] font-medium text-muted-foreground">
+            {t("entry.quality_why_evidence")}
+          </div>
+          {details.evidence.slice(0, 3).map((quote, index) => (
+            <div key={index} className="text-[11px] leading-snug text-foreground/80">
+              “{quote}”
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {rejectedCount > 0 ? (
+        <div className="text-[11px] leading-relaxed text-warning">
+          {t("entry.quality_why_evidence_rejected", { count: rejectedCount })}
+        </div>
+      ) : details?.evidenceGrounded === false ? (
+        <div className="text-[11px] leading-relaxed text-warning">
+          {t("entry.quality_why_evidence_rejected_generic")}
+        </div>
+      ) : null}
+      {details?.evidenceCapApplied ? (
+        <div className="text-[11px] leading-relaxed text-muted-foreground">
+          {t("entry.quality_why_evidence_capped")}
+        </div>
+      ) : null}
+      {version ? (
+        <div className="text-[11px] text-muted-foreground">
+          {t("entry.quality_why_version", { version })}
+        </div>
+      ) : null}
     </div>
   );
 }
