@@ -360,11 +360,10 @@ function FeedbackAdjustTrayContent({
   };
 
   const trayOptions = buildOptions(options, t);
-  const appliedCount = Object.keys(applied).length;
-  const defaultHint =
-    appliedCount > 0
-      ? t("feedback.adjust_tray_default_with_rules")
-      : t("feedback.adjust_tray_default_hint");
+  const hasAppliedOption = trayOptions.some((option) => Boolean(applied[option.key]));
+  const defaultHint = hasAppliedOption
+    ? t("feedback.adjust_tray_default_with_rules")
+    : t("feedback.adjust_tray_default_hint");
 
   return (
     <div

@@ -244,6 +244,19 @@ describe("FeedbackAdjustTray 行内调整少看范围", () => {
     ).toBeTruthy();
   });
 
+  it("全局存在与本篇无关的少看约束时，「仅这篇」仍显示默认说明", async () => {
+    hoisted.listRecommendConstraints.mockResolvedValue({
+      items: [{ id: 5, dimension: "tag", value: "other-tag", label: "别的标签" }],
+    });
+    activate();
+    await screen.findByTestId("feedback-adjust-option-tag-t1");
+    const tray = screen.getByTestId("feedback-adjust-tray");
+    expect(tray.querySelector('[title="feedback.adjust_tray_default_hint"]')).toBeTruthy();
+    expect(
+      tray.querySelector('[title="feedback.adjust_tray_default_with_rules"]'),
+    ).toBeNull();
+  });
+
   it("创建失败时 toast 提示且不把 chip 标成已选", async () => {
     hoisted.createRecommendConstraint.mockRejectedValueOnce(new Error("网络错误"));
     activate();
