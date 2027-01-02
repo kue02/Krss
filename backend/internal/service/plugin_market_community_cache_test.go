@@ -394,10 +394,15 @@ func TestSearchMarket_ReusesCommunityCacheWithoutExtraSearchRequests(t *testing.
 func TestMarket_OfficialFailureDoesNotWaitTopicAndTopicOffSkipsRequests(t *testing.T) {
 	release := make(chan struct{})
 	var topicHits atomic.Int32
-	slowTopic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	var topicCanceled atomic.Int32
+	slowTopic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		topicHits.Add(1)
-		<-release
-		_, _ = w.Write([]byte(`{"items":[]}`))
+		select {
+		case <-r.Context().Done():
+			topicCanceled.Add(1)
+		case <-release:
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		}
 	}))
 	badOfficial := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -413,6 +418,11 @@ func TestMarket_OfficialFailureDoesNotWaitTopicAndTopicOffSkipsRequests(t *testi
 	_, err := svc.Market(context.Background())
 	require.Error(t, err)
 	require.Less(t, time.Since(start), 500*time.Millisecond, "官方源失败应立即返回，不等 topic")
+	// 官方失败后社区拉取应被立即取消（若已发出请求），不能在后台继续等 topic。
+	require.Eventually(t, func() bool {
+		return topicHits.Load() == 0 || topicCanceled.Load() >= 1
+	}, time.Second, 5*time.Millisecond, "官方源失败后应取消社区拉取")
+	require.LessOrEqual(t, topicHits.Load(), int32(1), "官方失败后不应继续重发社区请求")
 
 	// topic 关闭：只走官方 registry，不发起任何社区请求。
 	var offHits atomic.Int32
@@ -617,4 +627,143 @@ func TestCommunityMarketCache_WaitingCallerCancelReturnsPromptly(t *testing.T) {
 func TestCommunityMarketCache_TTLIsLongerThanOfficialMarket(t *testing.T) {
 	require.Greater(t, communityMarketCacheTTL, marketCacheTTL)
 	require.GreaterOrEqual(t, communityMarketCacheTTL, 30*time.Minute)
+}
+
+// 社区仓 registry 拉取退化失败（500/网络错误）时：不能把仓库占位条目当成功结果覆盖 last-known-good。
+func TestCommunityMarketCache_DegradedRawKeepsLastKnownGoodAndCoolsDown(t *testing.T) {
+	var rawHits atomic.Int32
+	var failingRaw atomic.Bool
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/topic":
+			_, _ = w.Write([]byte(topicRepoSearchJSON("alice/community")))
+		case "/raw/alice/community/main/registry.json":
+			rawHits.Add(1)
+			if failingRaw.Load() {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			_, _ = w.Write([]byte(`{"version":1,"plugins":[{"id":"hello","name":"Hello","version":"1.0.0"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+	client := ts.Client()
+	storeDir := t.TempDir()
+	svc := &pluginService{
+		marketClient:   client,
+		communityStore: newCommunityMarketCacheStore(storeDir),
+	}
+	topicURL, rawBase := ts.URL+"/topic", ts.URL+"/raw"
+
+	items, err := svc.loadCommunityPlugins(context.Background(), client, topicURL, "", rawBase)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.Equal(t, "hello", items[0].ID)
+
+	state := svc.communityMarketCacheStateFor(topicURL, rawBase)
+	state.mu.Lock()
+	state.fetched = time.Now().Add(-2 * communityMarketCacheTTL)
+	state.mu.Unlock()
+	failingRaw.Store(true)
+
+	got, err := svc.loadCommunityPlugins(context.Background(), client, topicURL, "", rawBase)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, "hello", got[0].ID, "registry 退化失败时应保留旧条目")
+	require.Eventually(t, func() bool {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		return state.inflight == nil && state.refreshFailed && state.loaded
+	}, 2*time.Second, 5*time.Millisecond)
+	state.mu.Lock()
+	cached := cloneMarketItems(state.items)
+	state.mu.Unlock()
+	require.Len(t, cached, 1)
+	require.Equal(t, "hello", cached[0].ID, "退化失败不能用仓库占位覆盖内存缓存")
+
+	persisted, ok := svc.communityStore.get(topicURL, rawBase)
+	require.True(t, ok)
+	require.Len(t, persisted.Items, 1)
+	require.Equal(t, "hello", persisted.Items[0].ID, "退化失败不能覆盖磁盘 last-known-good")
+
+	// 失败冷却期内不重复请求。
+	hitsAfterFail := rawHits.Load()
+	got, err = svc.loadCommunityPlugins(context.Background(), client, topicURL, "", rawBase)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, "hello", got[0].ID)
+	time.Sleep(30 * time.Millisecond)
+	require.Equal(t, hitsAfterFail, rawHits.Load())
+}
+
+// 冷启动时调用方在 raw registry 拉取阶段取消：必须返回错误，不缓存成功结果、不写盘、不进入失败冷却。
+func TestCommunityMarketCache_RawStageCallerCancelDoesNotCacheOrCoolDown(t *testing.T) {
+	rawStarted := make(chan struct{})
+	var startOnce sync.Once
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/topic":
+			_, _ = w.Write([]byte(topicRepoSearchJSON("alice/community")))
+		case "/raw/alice/community/main/registry.json":
+			startOnce.Do(func() { close(rawStarted) })
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+	client := ts.Client()
+	svc := &pluginService{
+		marketClient:   client,
+		communityStore: newCommunityMarketCacheStore(t.TempDir()),
+	}
+	topicURL, rawBase := ts.URL+"/topic", ts.URL+"/raw"
+
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := svc.loadCommunityPlugins(ctx, client, topicURL, "", rawBase)
+		errCh <- err
+	}()
+	select {
+	case <-rawStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("未发出 raw registry 请求")
+	}
+	cancel()
+	select {
+	case err := <-errCh:
+		require.Error(t, err, "raw 阶段取消必须返回错误而不是空成功结果")
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(2 * time.Second):
+		t.Fatal("取消后 loadCommunityPlugins 未及时返回")
+	}
+	state := svc.communityMarketCacheStateFor(topicURL, rawBase)
+	state.mu.Lock()
+	loaded, refreshFailed, inflight := state.loaded, state.refreshFailed, state.inflight
+	state.mu.Unlock()
+	require.False(t, loaded, "取消不能把结果写成成功缓存")
+	require.False(t, refreshFailed, "调用方取消不应进入失败冷却")
+	require.Nil(t, inflight)
+	_, ok := svc.communityStore.get(topicURL, rawBase)
+	require.False(t, ok, "取消不能落盘")
+}
+
+// 时钟回拨导致缓存年龄为负时按过期处理；落盘只保留当前 key，文件条目有界。
+func TestCommunityMarketCache_ClockRollbackAndBoundedStore(t *testing.T) {
+	require.False(t, withinCacheWindow(-time.Minute, communityMarketCacheTTL))
+	require.False(t, withinCacheWindow(-time.Minute, communityMarketRefreshFailCooldown))
+	store := newCommunityMarketCacheStore(t.TempDir())
+	store.put("https://example.test/old-topic", "https://example.test/raw", []MarketItem{{ID: "old"}}, time.Now())
+	store.put("https://example.test/new-topic", "https://example.test/raw", []MarketItem{{ID: "new"}}, time.Now())
+	root, err := os.ReadFile(store.filePath)
+	require.NoError(t, err)
+	var disk communityMarketCacheDiskFile
+	require.NoError(t, json.Unmarshal(root, &disk))
+	require.Len(t, disk.Entries, 1)
+	require.Equal(t, "https://example.test/new-topic", disk.Entries[0].TopicURL)
+	_, ok := store.get("https://example.test/old-topic", "https://example.test/raw")
+	require.False(t, ok)
 }

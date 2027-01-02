@@ -7,7 +7,12 @@ vi.mock("@/api", () => ({
   request: requestMock,
 }));
 
-import { setPluginEnabled, uninstallPlugin } from "./api";
+import {
+  fetchPlugins,
+  removeInstalledPluginBundle,
+  setPluginEnabled,
+  uninstallPlugin,
+} from "./api";
 import {
   getPluginCatalogSnapshot,
   setPluginCatalogSnapshot,
@@ -50,5 +55,32 @@ describe("插件清单接口同步目录快照", () => {
     requestMock.mockResolvedValue({ plugins: [] });
     await uninstallPlugin("paper-screen");
     expect(getPluginCatalogSnapshot()).toEqual([]);
+  });
+
+  it("慢的 fetchPlugins 晚到不覆盖刚回来的启停清单", async () => {
+    let resolveFetch: (value: unknown) => void = () => {};
+    requestMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFetch = resolve;
+      }),
+    );
+    requestMock.mockResolvedValueOnce({ plugins: [{ ...META, enabled: false }] });
+
+    const slowFetch = fetchPlugins();
+    await setPluginEnabled("paper-screen", false);
+    expect(getPluginCatalogSnapshot()?.[0]?.enabled).toBe(false);
+
+    resolveFetch({ plugins: [{ ...META, enabled: true }] });
+    const staleList = await slowFetch;
+    expect(staleList[0]?.enabled).toBe(true);
+    expect(getPluginCatalogSnapshot()?.[0]?.enabled).toBe(false);
+  });
+
+  it("移除包响应缺 plugins 时不清空目录快照", async () => {
+    setPluginCatalogSnapshot([META]);
+    requestMock.mockResolvedValue({ plugins: null, failed: [] });
+    const result = await removeInstalledPluginBundle("bundle", true);
+    expect(result.plugins).toEqual([]);
+    expect(getPluginCatalogSnapshot()).toEqual([META]);
   });
 });

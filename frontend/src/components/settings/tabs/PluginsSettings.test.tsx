@@ -372,6 +372,21 @@ describe("设置 → 插件（55-8）", () => {
     unmount();
   });
 
+  it("字典命中且译文恰好等于原始 key 时保留译文，不误回落插件名", async () => {
+    mocks.dictionaries = { "literal-title": { zh: { title: "title" } } };
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({
+        id: "literal-title",
+        name: "原始插件名",
+        title: { $t: "title" },
+      }),
+    ]);
+
+    render(<PluginsSettings />);
+    expect(await screen.findByText("title")).toBeTruthy();
+    expect(screen.queryByText("原始插件名")).toBeNull();
+  });
+
   it("已安装页不被市场请求阻塞：市场清单还没回来时，本机插件列表先渲染", async () => {
     // 市场请求一直挂着：旧实现下已安装页会因为 market === null 一直停在「加载中」。
     mocks.fetchPluginMarket.mockImplementation(() => new Promise(() => {}));

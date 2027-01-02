@@ -82,6 +82,14 @@ func githubURLCandidates(raw string) []string {
 
 // doWithGitHubMirrors 依次尝试官方与镜像地址，返回首个 2xx 响应及实际使用的地址。
 // 4xx/5xx 与网络错误都继续试下一个；全部失败返回最后一个错误（或状态码错误）。
+type httpStatusError struct {
+	code int
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("返回 %d", e.code)
+}
+
 func doWithGitHubMirrors(ctx context.Context, client *http.Client, rawURL string, headers map[string]string) (*http.Response, string, error) {
 	candidates := githubURLCandidates(rawURL)
 	var lastErr error
@@ -111,7 +119,7 @@ func doWithGitHubMirrors(ctx context.Context, client *http.Client, rawURL string
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 		_ = resp.Body.Close()
-		lastErr = fmt.Errorf("返回 %d", resp.StatusCode)
+		lastErr = &httpStatusError{code: resp.StatusCode}
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("没有可用地址")

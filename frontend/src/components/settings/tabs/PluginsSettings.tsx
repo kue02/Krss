@@ -2693,17 +2693,21 @@ export function PluginsSettings() {
                       <div className="space-y-3">
                   {plugins.map((plugin) => {
                     // 卡片标题走插件字典（manifest 的可选 title：`{"$t":"key"}` 或字符串），缺省回落 name。
-                    // 停用插件后 /api/plugins/areas 不再带该插件的字典，resolveText 对未命中的 $t 会回落成
-                    // 原始 key（如 "title"）——这种未解析结果必须退回 plugin.name，不能把 key 当标题显示。
+                    // 停用插件后 /api/plugins/areas 不再带该插件的字典：此时按字典里是否真的存在该 key 判定
+                    // 未命中并回落 plugin.name，不能把原始 key（如 "title"）当标题，也不能误伤译文恰好等于 key 的插件。
+                    const cardLang = pluginLang(i18n?.language);
                     const resolvedTitle = resolveText(plugin.title, {
                       dictionaries,
                       plugin: plugin.id,
-                      lang: pluginLang(i18n?.language),
+                      lang: cardLang,
                     });
-                    const cardTitle =
-                      (isTextRef(plugin.title) && resolvedTitle === plugin.title.$t
-                        ? ""
-                        : resolvedTitle) || plugin.name;
+                    const titleHit =
+                      !isTextRef(plugin.title) ||
+                      (() => {
+                        const hit = dictionaries[plugin.id]?.[cardLang]?.[plugin.title.$t];
+                        return typeof hit === "string" && hit !== "";
+                      })();
+                    const cardTitle = (titleHit ? resolvedTitle : "") || plugin.name;
                     const collapsed = !expandedPlugins[plugin.id];
                     const panelId = `plugin-panel-${plugin.id}`;
                     return (

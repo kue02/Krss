@@ -33,6 +33,18 @@ const (
 // errCommunityMarketCacheCooling 社区发现刚失败、仍在冷却期内（没有可用旧数据时返回，调用方不再出网）。
 var errCommunityMarketCacheCooling = errors.New("社区插件发现缓存失败冷却中")
 
+// withinCacheWindow 判定缓存年龄是否在有效窗口内。时间回拨导致负数年龄时按过期处理，
+// 避免旧缓存被当成长期新鲜（社区 TTL 被异常拉长）或失败冷却永不结束。
+func withinCacheWindow(age, window time.Duration) bool {
+	return age >= 0 && age < window
+}
+
+func (c *communityMarketCacheState) hasLoadedItems() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.loaded && len(c.items) > 0
+}
+
 // communityMarketCacheState 单个社区发现源（topicURL + rawBase）的缓存状态。
 // 与官方 registry 的 marketCache 分开：社区接口失败 / 限流只影响社区条目，绝不把「官方-only」
 // 结果当作社区成功结果覆盖掉 last-known-good。
@@ -64,14 +76,14 @@ func (c *communityMarketCacheState) get(
 ) ([]MarketItem, error) {
 	for {
 		c.mu.Lock()
-		if c.loaded && time.Since(c.fetched) < ttl {
+		if c.loaded && withinCacheWindow(time.Since(c.fetched), ttl) {
 			items := cloneMarketItems(c.items)
 			c.mu.Unlock()
 			return items, nil
 		}
 		if c.loaded {
 			items := cloneMarketItems(c.items)
-			cooling := c.refreshFailed && time.Since(c.refreshFailedAt) < failCooldown
+			cooling := c.refreshFailed && withinCacheWindow(time.Since(c.refreshFailedAt), failCooldown)
 			if c.inflight == nil && !cooling {
 				done := make(chan struct{})
 				c.inflight = done
@@ -92,7 +104,7 @@ func (c *communityMarketCacheState) get(
 				return nil, ctx.Err()
 			}
 		}
-		if c.refreshFailed && time.Since(c.refreshFailedAt) < failCooldown {
+		if c.refreshFailed && withinCacheWindow(time.Since(c.refreshFailedAt), failCooldown) {
 			c.mu.Unlock()
 			return nil, errCommunityMarketCacheCooling
 		}
@@ -275,11 +287,15 @@ func (s *communityMarketCacheStore) put(topicURL, rawBase string, items []Market
 	defer s.mu.Unlock()
 	s.loadLocked()
 	key := communityMarketCacheKey(topicURL, rawBase)
-	s.entries[key] = communityMarketCacheDiskEntry{
-		TopicURL: strings.TrimSpace(topicURL),
-		RawBase:  strings.TrimRight(strings.TrimSpace(rawBase), "/"),
-		Fetched:  fetched,
-		Items:    cloneMarketItems(items),
+	// 每个缓存目录只服务当前配置的社区发现源，落盘时只保留当前 key，
+	// 避免配置换源/历史上多个 key 时文件条目只增不减（缓存文件保持有界）。
+	s.entries = map[string]communityMarketCacheDiskEntry{
+		key: {
+			TopicURL: strings.TrimSpace(topicURL),
+			RawBase:  strings.TrimRight(strings.TrimSpace(rawBase), "/"),
+			Fetched:  fetched,
+			Items:    cloneMarketItems(items),
+		},
 	}
 	all := make([]communityMarketCacheDiskEntry, 0, len(s.entries))
 	for _, e := range s.entries {

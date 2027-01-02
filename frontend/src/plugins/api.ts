@@ -55,16 +55,37 @@ export function normalize(item: PluginMeta): PluginMeta {
   };
 }
 
-function normalizeList(data: { plugins?: PluginMeta[] | null }): PluginMeta[] {
-  const list = (data.plugins ?? []).map(normalize);
-  // 所有返回整份清单的接口（列表 / 启停 / 卸载 / 安装 / 上传 / 重扫）都同步目录快照，
-  // 依赖快照做生效门控的组件（如整页效果层）才能随启停立刻更新，而不用等目录查询重新拉。
-  setPluginCatalogSnapshot(list);
+let pluginListRequestSeq = 0;
+let appliedPluginListSeq = 0;
+
+function normalizeList(
+  data: { plugins?: PluginMeta[] | null },
+  requestSeq?: number,
+): PluginMeta[] {
+  // 缺字段 / null 不视为「空清单」去清目录快照，避免异常响应或移除包返回空值时短暂清空。
+  if (!Array.isArray(data.plugins)) return [];
+  const list = data.plugins.map(normalize);
+  const seq = requestSeq ?? ++pluginListRequestSeq;
+  // 只允许最新一次请求更新快照：慢的 fetchPlugins 晚到不能覆盖刚启停/安装后的新状态。
+  if (seq >= appliedPluginListSeq) {
+    appliedPluginListSeq = seq;
+    // 所有返回整份清单的接口（列表 / 启停 / 卸载 / 安装 / 上传 / 重扫）都同步目录快照，
+    // 依赖快照做生效门控的组件（如整页效果层）才能随启停立刻更新，而不用等目录查询重新拉。
+    setPluginCatalogSnapshot(list);
+  }
   return list;
 }
 
+/** 为返回整份清单的请求分配序号，只让最新请求响应更新目录快照。 */
+function requestPluginList(
+  req: Promise<{ plugins?: PluginMeta[] | null }>,
+): Promise<PluginMeta[]> {
+  const seq = ++pluginListRequestSeq;
+  return req.then((data) => normalizeList(data, seq));
+}
+
 export function fetchPlugins(): Promise<PluginMeta[]> {
-  return request<{ plugins: PluginMeta[] }>("/api/plugins").then(normalizeList);
+  return requestPluginList(request<{ plugins: PluginMeta[] }>("/api/plugins"));
 }
 
 /**
@@ -79,10 +100,10 @@ export function setPluginEnabled(
   id: string,
   enabled: boolean,
 ): Promise<PluginMeta[]> {
-  return request<{ plugins: PluginMeta[] }>(`/api/plugins/${id}`, {
+  return requestPluginList(request<{ plugins: PluginMeta[] }>(`/api/plugins/${id}`, {
     method: "PATCH",
     body: JSON.stringify({ enabled }),
-  }).then(normalizeList);
+  }));
 }
 
 /**
@@ -93,10 +114,10 @@ export function setPluginEnabled(
  * 路径参数 encodeURIComponent：插件 id 来自 manifest 文件名，可能带 `.` / 空格 / 中文。
  */
 export function uninstallPlugin(id: string): Promise<PluginMeta[]> {
-  return request<{ plugins: PluginMeta[] }>(
+  return requestPluginList(request<{ plugins: PluginMeta[] }>(
     `/api/plugins/${encodeURIComponent(id)}`,
     { method: "DELETE" },
-  ).then(normalizeList);
+  ));
 }
 
 /**
@@ -115,10 +136,10 @@ export function uploadPlugin(
   const form = new FormData();
   form.append("file", file);
   form.append("acknowledgeUnsigned", acknowledgeUnsigned ? "true" : "false");
-  return request<{ plugins: PluginMeta[] }>("/api/plugins/upload", {
+  return requestPluginList(request<{ plugins: PluginMeta[] }>("/api/plugins/upload", {
     method: "POST",
     body: form,
-  }).then(normalizeList);
+  }));
 }
 
 /** 网络代抓的请求体（对应后端 POST /api/plugins/:id/net 的 body） */
@@ -321,9 +342,9 @@ export function testPluginAction(id: string, actionId: string): Promise<void> {
  * 等不及就点这个 —— 后端 Catalog 链上会 ensureExternal）。
  */
 export function rescanPlugins(): Promise<PluginMeta[]> {
-  return request<{ plugins: PluginMeta[] }>("/api/plugins/rescan", {
+  return requestPluginList(request<{ plugins: PluginMeta[] }>("/api/plugins/rescan", {
     method: "POST",
-  }).then(normalizeList);
+  }));
 }
 
 /**
@@ -782,11 +803,12 @@ export function removeInstalledPluginBundle(
     id,
     uninstallMembers: uninstallMembers ? "true" : "false",
   });
+  const seq = ++pluginListRequestSeq;
   return request<{ plugins?: PluginMeta[] | null; failed?: BundleMemberFailure[] | null }>(
     `/api/plugins/market/bundles/installed?${params.toString()}`,
     { method: "DELETE" },
   ).then((data) => ({
-    plugins: normalizeList(data),
+    plugins: normalizeList(data, seq),
     failed: Array.isArray(data.failed) ? data.failed : [],
   }));
 }
@@ -847,11 +869,11 @@ export function installFromMarket(
 ): Promise<PluginMeta[]> {
   const body: Record<string, string> = { id, version: version ?? "" };
   if (source) body.source = source;
-  return request<{ plugins: PluginMeta[] }>("/api/plugins/market/install", {
+  return requestPluginList(request<{ plugins: PluginMeta[] }>("/api/plugins/market/install", {
     method: "POST",
     body: JSON.stringify(body),
     timeoutMs: MARKET_INSTALL_TIMEOUT_MS,
-  }).then(normalizeList);
+  }));
 }
 
 // ---- P4-3 异步任务 ----

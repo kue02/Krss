@@ -56,16 +56,17 @@ export function useHostEffectOwnerActive(
     });
   }, [candidate?.id]);
 
-  const grantKey =
-    candidate && !candidate.builtin
-      ? `${candidate.id}\u0000${capability}\u0000${grantsEpoch}`
-      : null;
+  const candidateId = candidate?.id;
+  const candidateNeedsGrants = Boolean(candidate && !candidate.builtin);
+  const grantKey = candidateNeedsGrants && candidateId
+    ? `${candidateId}\u0000${capability}\u0000${grantsEpoch}`
+    : null;
 
   useEffect(() => {
-    if (!candidate || candidate.builtin) return;
+    if (!candidateNeedsGrants || !candidateId) return;
     let cancelled = false;
-    const key = `${candidate.id}\u0000${capability}\u0000${grantsEpoch}`;
-    fetchPluginGrants(candidate.id)
+    const key = `${candidateId}\u0000${capability}\u0000${grantsEpoch}`;
+    fetchPluginGrants(candidateId)
       .then((grants) => {
         if (cancelled) return;
         const ok =
@@ -82,7 +83,7 @@ export function useHostEffectOwnerActive(
     return () => {
       cancelled = true;
     };
-  }, [candidate, capability, grantsEpoch]);
+  }, [candidateId, candidateNeedsGrants, capability, grantsEpoch]);
 
   const granted = candidate
     ? candidate.builtin ||

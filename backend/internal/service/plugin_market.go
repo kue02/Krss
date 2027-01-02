@@ -281,7 +281,7 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 		"User-Agent":    "krss-plugin-market",
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%w: 拉取市场索引失败: %v", ErrPluginMarketUnavailable, err)
+		return nil, fmt.Errorf("%w: 拉取市场索引失败: %w", ErrPluginMarketUnavailable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
@@ -1272,19 +1272,38 @@ func fetchCommunityPlugins(ctx context.Context, client *http.Client, url, token,
 }
 
 func fetchCommunityPluginsGuarded(ctx context.Context, client *http.Client, url, token, rawBase string, guard bool) ([]MarketItem, error) {
+	items, _, err := fetchCommunityPluginsWithStatus(ctx, client, url, token, rawBase, guard)
+	return items, err
+}
+
+// fetchCommunityPluginsWithStatus 拉取 topic 社区发现结果，并报告是否存在「仓库内容拉取退化」：
+// 除单仓 registry.json 返回 404（仓库本来就没有索引，退化为仓库级条目属正常）外，
+// 其它 registry 拉取失败（网络错误、超时、5xx/限流、解析失败等）都会把 degraded 置为 true，
+// 缓存层据此在已有 last-known-good 时保留旧缓存而不是用占位条目覆盖。
+// 调用方自己的 ctx 被取消/超时则直接返回错误，不算成功结果。
+func fetchCommunityPluginsWithStatus(ctx context.Context, client *http.Client, url, token, rawBase string, guard bool) ([]MarketItem, bool, error) {
 	repos, err := fetchTopicRepos(ctx, client, url, token, guard)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
 	}
 	if rawBase = strings.TrimRight(strings.TrimSpace(rawBase), "/"); rawBase == "" {
 		rawBase = defaultGitHubRawBase
 	}
-	return fetchCommunityRepos(ctx, client, repos, rawBase, guard, true), nil
+	items, degraded := fetchCommunityRepos(ctx, client, repos, rawBase, guard, true)
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	return items, degraded, nil
 }
 
-// fetchCommunityRepos 并发读取每个仓库的社区条目；单个仓库失败只退化/跳过，不影响其它仓库。
-func fetchCommunityRepos(ctx context.Context, client *http.Client, repos []topicRepo, rawBase string, guard, probeBundles bool) []MarketItem {
+// fetchCommunityRepos 并发读取每个仓库的社区条目；单个仓库失败只退化/跳过，不影响其它仓库；
+// 第二个返回值表示是否有仓库的 registry 拉取发生退化失败（供缓存层决定是否保留旧值）。
+func fetchCommunityRepos(ctx context.Context, client *http.Client, repos []topicRepo, rawBase string, guard, probeBundles bool) ([]MarketItem, bool) {
 	results := make([][]MarketItem, len(repos))
+	degraded := make([]bool, len(repos))
 	// 仓库可能很多，registry.json 拉取并发进行并限制同时请求数。
 	sem := make(chan struct{}, 6)
 	var wg sync.WaitGroup
@@ -1292,19 +1311,32 @@ func fetchCommunityRepos(ctx context.Context, client *http.Client, repos []topic
 		wg.Add(1)
 		go func(i int, repo topicRepo) {
 			defer wg.Done()
-			sem <- struct{}{}
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
 			defer func() { <-sem }()
 			rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
-			results[i] = fetchTopicRepoItems(rctx, client, repo, rawBase, guard, probeBundles)
+			results[i], degraded[i] = fetchTopicRepoItems(rctx, client, repo, rawBase, guard, probeBundles)
 		}(i, repo)
 	}
 	wg.Wait()
 	out := make([]MarketItem, 0, len(repos))
-	for _, items := range results {
+	anyDegraded := false
+	for i, items := range results {
 		out = append(out, items...)
+		if degraded[i] {
+			anyDegraded = true
+		}
 	}
-	return out
+	return out, anyDegraded
+}
+
+func isRegistryNotFound(err error) bool {
+	var statusErr *httpStatusError
+	return errors.As(err, &statusErr) && statusErr.code == http.StatusNotFound
 }
 
 // fetchTopicRepos 调 GitHub 搜索接口拿 topic 仓库元信息。
@@ -1363,9 +1395,10 @@ func guardCommunityClient(ctx context.Context, client *http.Client, rawURL strin
 
 // fetchTopicRepoItems 读一个 topic 仓库的 registry.json；没有可读索引时退化为仓库级条目。
 // probeBundle 为 true 时额外探测仓库根 bundle.json，合法插件包替换仓库级占位或追加到 registry 条目之后。
-func fetchTopicRepoItems(ctx context.Context, client *http.Client, repo topicRepo, rawBase string, guard, probeBundle bool) []MarketItem {
+func fetchTopicRepoItems(ctx context.Context, client *http.Client, repo topicRepo, rawBase string, guard, probeBundle bool) ([]MarketItem, bool) {
 	regURL := rawRepoFileURL(rawBase, repo.FullName, repo.DefaultBranch, "registry.json")
 	regExists := false
+	degraded := false
 	var items []MarketItem
 	if regURL != "" {
 		if regClient, ok := guardCommunityClient(ctx, client, regURL, guard); ok {
@@ -1389,11 +1422,16 @@ func fetchTopicRepoItems(ctx context.Context, client *http.Client, repo topicRep
 						items[i].ReadmeURL = readmeURL
 					}
 				}
-			} else if ctx.Err() != nil {
-				return nil
 			} else {
+				// 404 表示仓库本来就没有 registry.json，退化为仓库级占位是正常发现结果；
+				// 其它错误（网络、超时、限流、5xx、解析失败等）属于退化失败。
+				if !isRegistryNotFound(err) {
+					degraded = true
+				}
 				slog.Debug("plugin market: 社区仓 registry.json 不可用，退化为仓库级条目", "repo", repo.FullName, "err", err)
 			}
+		} else {
+			degraded = true
 		}
 	}
 	if probeBundle {
@@ -1403,16 +1441,16 @@ func fetchTopicRepoItems(ctx context.Context, client *http.Client, repo topicRep
 			bundleItem, ok := probeCommunityBundle(probeCtx, client, bundleURL, repo, guard)
 			cancel()
 			if ok {
-				return mergeCommunityBundleItem(items, repo.FullName, bundleItem)
+				return mergeCommunityBundleItem(items, repo.FullName, bundleItem), degraded
 			}
 		}
 	}
 	if regExists {
 		// registry 存在但为空：不是可发现的插件仓，不塞占位条目。
 		if len(items) == 0 {
-			return nil
+			return nil, degraded
 		}
-		return items
+		return items, degraded
 	}
 	name := strings.TrimSpace(repo.Name)
 	if name == "" {
@@ -1428,7 +1466,7 @@ func fetchTopicRepoItems(ctx context.Context, client *http.Client, repo topicRep
 		Homepage:    repo.HTMLURL,
 		ReadmeURL:   rawRepoFileURL(rawBase, repo.FullName, repo.DefaultBranch, "README.md"),
 		Platforms:   map[string]MarketPlatform{},
-	}}
+	}}, degraded
 }
 
 // mergeCommunityBundleItem 合并仓库根 bundle.json 探测结果：无 registry 时替换仓库级占位，
@@ -1530,7 +1568,16 @@ func (s *pluginService) loadCommunityPlugins(ctx context.Context, client *http.C
 	}
 	state := s.communityMarketCacheStateFor(topicURL, rawBase)
 	fetch := func(fctx context.Context) ([]MarketItem, error) {
-		return fetchCommunityPluginsGuarded(fctx, client, topicURL, token, rawBase, s.marketClient == nil)
+		items, degraded, err := fetchCommunityPluginsWithStatus(fctx, client, topicURL, token, rawBase, s.marketClient == nil)
+		if err != nil {
+			return nil, err
+		}
+		// 有仓库的 registry 拉取退化失败时：已有旧缓存则保留旧值（进入失败冷却，下次再试）；
+		// 冷启动且没有任何可用条目时也不写成空成功结果。
+		if degraded && (state.hasLoadedItems() || len(items) == 0) {
+			return nil, fmt.Errorf("%w: 社区仓索引拉取不完整，保留已有社区缓存", ErrPluginMarketUnavailable)
+		}
+		return items, nil
 	}
 	var persist func([]MarketItem, time.Time)
 	if s.communityStore != nil {
@@ -1632,12 +1679,14 @@ func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 		err   error
 	}
 	var communityCh chan communityLoadResult
+	communityCtx, cancelCommunity := context.WithCancel(ctx)
+	defer cancelCommunity()
 	if topicURL := s.topicAPIURL(ctx); topicURL != "" {
 		communityCh = make(chan communityLoadResult, 1)
 		go func() {
-			client := s.marketHTTPClient(ctx, 20*time.Second)
+			client := s.marketHTTPClient(communityCtx, 20*time.Second)
 			rawBase := strings.TrimRight(strings.TrimSpace(s.resolveRawBase()), "/")
-			items, err := s.loadCommunityPlugins(ctx, client, topicURL, s.githubToken(ctx), rawBase)
+			items, err := s.loadCommunityPlugins(communityCtx, client, topicURL, s.githubToken(communityCtx), rawBase)
 			communityCh <- communityLoadResult{items: items, err: err}
 		}()
 	}
@@ -1647,6 +1696,8 @@ func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 		return FetchPluginMarkets(fctx, client, urls)
 	}, marketCacheTTL)
 	if regErr != nil {
+		// 官方源失败时不会再消费社区结果，立即取消社区拉取，避免白跑请求/写入缓存。
+		cancelCommunity()
 		// 来源整体不可用时，只要还有导入包 / 本地安装记录，就降级展示这些条目，
 		// 不让已安装的插件包因为市场源短暂故障而从「已安装」里消失。
 		if len(imported) == 0 && len(records) == 0 {
