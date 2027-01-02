@@ -1658,22 +1658,20 @@ func probeCommunityBundle(ctx context.Context, client *http.Client, rawURL strin
 	if !ok {
 		return MarketItem{}, false
 	}
-	resp, _, err := doWithGitHubMirrors(ctx, probeClient, rawURL, map[string]string{
+	// 逐候选校验 bundle.json：失效镜像 302 到首页返回的 200 HTML 直接视为失败，
+	// 继续尝试下一个镜像 / 官方地址，而不是中断社区插件包发现。
+	var manifest bundleManifest
+	_, _, err := doWithGitHubMirrorsBytes(ctx, probeClient, rawURL, map[string]string{
 		"Accept":     "application/json",
 		"User-Agent": "krss-plugin-market",
+	}, bundleManifestMaxBytes, func(body []byte) error {
+		parsed, perr := parseBundleManifestBytes(body)
+		if perr != nil {
+			return perr
+		}
+		manifest = parsed
+		return nil
 	})
-	if err != nil {
-		return MarketItem{}, false
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return MarketItem{}, false
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, bundleManifestMaxBytes+1))
-	if err != nil || int64(len(body)) > bundleManifestMaxBytes {
-		return MarketItem{}, false
-	}
-	manifest, err := parseBundleManifestBytes(body)
 	if err != nil {
 		return MarketItem{}, false
 	}

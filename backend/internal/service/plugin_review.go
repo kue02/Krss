@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/url"
 	"os"
@@ -314,29 +313,32 @@ func (s *pluginService) fetchReviewedList(ctx context.Context) reviewedList {
 		return out
 	}
 	client := s.marketHTTPClient(ctx, 10*time.Second)
-	resp, _, err := doWithGitHubMirrors(ctx, client, reviewedURL, map[string]string{
+	var entries []reviewedEntry
+	var bundleEntries []reviewedBundleEntry
+	var validationErr error
+	_, _, err := doWithGitHubMirrorsBytes(ctx, client, reviewedURL, map[string]string{
 		"Cache-Control": "no-cache",
 		"Pragma":        "no-cache",
 		"User-Agent":    "krss-plugin-review",
+	}, reviewedMaxBytes, func(raw []byte) error {
+		parsedEntries, parsedBundles, perr := parseReviewedList(raw)
+		if perr != nil {
+			validationErr = perr
+			return perr
+		}
+		validationErr = nil
+		entries, bundleEntries = parsedEntries, parsedBundles
+		return nil
 	})
 	if err != nil {
-		slog.Warn("plugin review: 审核清单拉取失败，按未审核降级", "url", reviewedURL, "err", err)
-		out.failed = true
-		return out
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, reviewedMaxBytes+1))
-	if err != nil || int64(len(raw)) > reviewedMaxBytes {
-		slog.Warn("plugin review: 审核清单读取失败，按未审核降级", "url", reviewedURL, "err", err)
-		out.failed = true
-		return out
-	}
-	entries, bundleEntries, err := parseReviewedList(raw)
-	if err != nil {
-		if errors.Is(err, errUnsupportedReviewedVersion) {
-			slog.Warn("plugin review: 审核清单版本不受支持，按未审核降级", "url", reviewedURL, "err", err)
+		if validationErr != nil {
+			if errors.Is(validationErr, errUnsupportedReviewedVersion) {
+				slog.Warn("plugin review: 审核清单版本不受支持，按未审核降级", "url", reviewedURL, "err", validationErr)
+			} else {
+				slog.Warn("plugin review: 审核清单解析失败，按未审核降级", "url", reviewedURL, "err", validationErr)
+			}
 		} else {
-			slog.Warn("plugin review: 审核清单解析失败，按未审核降级", "url", reviewedURL, "err", err)
+			slog.Warn("plugin review: 审核清单拉取失败，按未审核降级", "url", reviewedURL, "err", err)
 		}
 		out.failed = true
 		return out
