@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -176,23 +175,16 @@ func (s *pluginService) fetchExternalBundle(ctx context.Context, normalizedURL s
 	fetchCtx, cancel := context.WithTimeout(ctx, importedBundleFetchTimeout)
 	defer cancel()
 	// GitHub 链接的插件包同样走镜像优先、官方兜底；非 GitHub 链接候选只有原地址。
-	resp, _, err := doWithGitHubMirrors(fetchCtx, client, normalizedURL, map[string]string{
+	// 逐候选校验为合法 JSON：失效镜像返回的 200 HTML 会被跳过，再试后续候选。
+	body, _, err := doWithGitHubMirrorsBytes(fetchCtx, client, normalizedURL, map[string]string{
 		"Accept":     "application/json",
 		"User-Agent": "krss-plugin-market",
+	}, bundleManifestMaxBytes, func(raw []byte) error {
+		var probe map[string]any
+		return json.Unmarshal(raw, &probe)
 	})
 	if err != nil {
 		return MarketItem{}, fmt.Errorf("%w: %v", ErrPluginBundleUnavailable, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return MarketItem{}, fmt.Errorf("%w: 返回 %d", ErrPluginBundleUnavailable, resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, bundleManifestMaxBytes+1))
-	if err != nil {
-		return MarketItem{}, fmt.Errorf("%w: %v", ErrPluginBundleUnavailable, err)
-	}
-	if int64(len(body)) > bundleManifestMaxBytes {
-		return MarketItem{}, fmt.Errorf("%w: 响应超过大小上限", ErrPluginBundleUnavailable)
 	}
 	manifest, err := parseBundleManifestBytes(body)
 	if err != nil {

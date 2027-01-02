@@ -314,3 +314,24 @@ func TestFetchTopicRepos_SkipsHTMLMirrorResponse(t *testing.T) {
 	require.Len(t, repos, 1)
 	require.Equal(t, "alice/community", repos[0].FullName)
 }
+
+// 社区仓库根 bundle.json 探测同样跳过失效镜像的 200 HTML，继续尝试后续候选。
+func TestProbeCommunityBundle_SkipsHTMLMirrorResponse(t *testing.T) {
+	withRuntimeMirrors(t, []string{"https://html-mirror.test", "https://good-mirror.test"})
+	var seen []string
+	client := &http.Client{Transport: mirrorTestTransport(func(req *http.Request) (*http.Response, error) {
+		seen = append(seen, req.URL.String())
+		body := `{"id":"starter","name":"社区组合","plugins":[{"url":"https://example.test/registry.json#hello"}]}`
+		if strings.HasPrefix(req.URL.Host, "html-mirror.test") {
+			body = "<html><body>proxy homepage</body></html>"
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	})}
+	repo := communityRepo{FullName: "alice/demo", Name: "demo", DefaultBranch: "main", HTMLURL: "https://github.com/alice/demo"}
+	item, ok := probeCommunityBundle(context.Background(), client, "https://raw.githubusercontent.com/alice/demo/main/bundle.json", repo, false)
+	require.True(t, ok)
+	require.Equal(t, "alice/demo", item.ID)
+	require.Len(t, item.Plugins, 1)
+	require.Len(t, seen, 2, "HTML 镜像校验失败后应继续尝试下一个镜像")
+	require.Contains(t, seen[1], "good-mirror.test")
+}
