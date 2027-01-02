@@ -125,28 +125,62 @@ func (s *pluginService) fetchRemotePluginIcon(ctx context.Context, rawURL string
 	}
 	client = &guarded
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, "", errPluginIconRemote
+	// 图标地址同样走镜像优先级：镜像在前、官方兜底；总预算 10s，按剩余候选均分，
+	// 避免第一个不可用镜像挂住导致后面的源完全没机会。非 https 候选直接跳过（重定向同样禁降级）。
+	fetchCtx, cancelFetch := context.WithTimeout(ctx, pluginIconRemoteTimeout)
+	defer cancelFetch()
+	candidates := githubURLCandidates(rawURL)
+	deadline, _ := fetchCtx.Deadline()
+	for i, candidate := range candidates {
+		if fetchCtx.Err() != nil {
+			break
+		}
+		if !strings.HasPrefix(strings.ToLower(candidate), "https://") {
+			continue
+		}
+		reqCtx := fetchCtx
+		cancelAttempt := func() {}
+		if len(candidates) > 1 {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				break
+			}
+			share := remaining / time.Duration(len(candidates)-i)
+			if share < 50*time.Millisecond {
+				share = 50 * time.Millisecond
+			}
+			reqCtx, cancelAttempt = context.WithTimeout(fetchCtx, share)
+		}
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, candidate, nil)
+		if err != nil {
+			cancelAttempt()
+			continue
+		}
+		req.Header.Set("User-Agent", "krss-plugin-market")
+		resp, err := client.Do(req)
+		if err != nil {
+			cancelAttempt()
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+			_ = resp.Body.Close()
+			cancelAttempt()
+			continue
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, pluginIconMaxBytes+1))
+		_ = resp.Body.Close()
+		cancelAttempt()
+		if readErr != nil || int64(len(body)) > pluginIconMaxBytes {
+			continue
+		}
+		contentType := iconRemoteContentType(resp.Header.Get("Content-Type"), body)
+		if contentType == "" {
+			continue
+		}
+		return body, contentType, nil
 	}
-	req.Header.Set("User-Agent", "krss-plugin-market")
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, "", errPluginIconRemote
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, "", errPluginIconRemote
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, pluginIconMaxBytes+1))
-	if err != nil || int64(len(body)) > pluginIconMaxBytes {
-		return nil, "", errPluginIconRemote
-	}
-	contentType := iconRemoteContentType(resp.Header.Get("Content-Type"), body)
-	if contentType == "" {
-		return nil, "", errPluginIconRemote
-	}
-	return body, contentType, nil
+	return nil, "", errPluginIconRemote
 }
 
 // iconRemoteContentType 按响应头判定图片类型；缺省 / octet-stream 时按内容嗅探 SVG。

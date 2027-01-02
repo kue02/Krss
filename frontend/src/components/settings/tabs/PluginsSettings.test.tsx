@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   searchPluginMarket: vi.fn(),
   installFromMarket: vi.fn(),
   importPluginBundle: vi.fn(),
+  importLocalPluginBundle: vi.fn(),
   removeImportedPluginBundle: vi.fn(),
   addInstalledPluginBundle: vi.fn(),
   removeInstalledPluginBundle: vi.fn(),
@@ -32,12 +33,25 @@ const mocks = vi.hoisted(() => ({
   savePluginGrants: vi.fn(),
   fetchPluginSettings: vi.fn(),
   savePluginSettings: vi.fn(),
-  fetchPluginMirrors: vi.fn(() => Promise.resolve({ enabled: true, prefixes: ["https://gh-proxy.com"] })),
+  fetchPluginMirrors: vi.fn(() =>
+    Promise.resolve({
+      enabled: true,
+      prefixes: ["https://gh-proxy.com"],
+      defaults: [
+        "https://gh-proxy.com",
+        "https://gh-proxy.org",
+        "https://githubproxy.cc",
+        "https://ghfast.top",
+      ],
+    }),
+  ),
   savePluginMirrors: vi.fn((cfg: unknown) => Promise.resolve(cfg)),
   fetchPluginCredentials: vi.fn(() => Promise.resolve({})),
   savePluginCredential: vi.fn(() => Promise.resolve({})),
   fetchPluginReadme: vi.fn(() => Promise.resolve("")),
+  renderPluginReadme: vi.fn(() => Promise.resolve("")),
   invokePluginAction: vi.fn(),
+  showToast: vi.fn(),
   fetchProviders: vi.fn(),
   selectProvider: vi.fn(),
   fetchSyncSourceStatus: vi.fn(),
@@ -69,6 +83,21 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
+vi.mock("@/lib/proxy-image-scheduler", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/lib/proxy-image-scheduler")
+  >();
+  return {
+    ...actual,
+    scheduleProxyImage: vi.fn((url: string) => Promise.resolve(url)),
+  };
+});
+
+vi.mock("@/stores/toast-store", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/stores/toast-store")>();
+  return { ...actual, showToast: mocks.showToast };
+});
+
 vi.mock("@/plugins/api", () => ({
   fetchPlugins: mocks.fetchPlugins,
   fetchPluginDiagnostics: mocks.fetchPluginDiagnostics,
@@ -80,6 +109,7 @@ vi.mock("@/plugins/api", () => ({
   searchPluginMarket: mocks.searchPluginMarket,
   installFromMarket: mocks.installFromMarket,
   importPluginBundle: mocks.importPluginBundle,
+  importLocalPluginBundle: mocks.importLocalPluginBundle,
   removeImportedPluginBundle: mocks.removeImportedPluginBundle,
   addInstalledPluginBundle: mocks.addInstalledPluginBundle,
   removeInstalledPluginBundle: mocks.removeInstalledPluginBundle,
@@ -92,6 +122,7 @@ vi.mock("@/plugins/api", () => ({
   fetchPluginCredentials: mocks.fetchPluginCredentials,
   savePluginCredential: mocks.savePluginCredential,
   fetchPluginReadme: mocks.fetchPluginReadme,
+  renderPluginReadme: mocks.renderPluginReadme,
   invokePluginAction: mocks.invokePluginAction,
   fetchProviders: mocks.fetchProviders,
   selectProvider: mocks.selectProvider,
@@ -242,6 +273,13 @@ function cardSwitch(id: string) {
   return within(screen.getByTestId(`plugin-item-${id}`)).getByRole("switch");
 }
 
+/** 从已安装卡片的行尾「⋯」菜单里点开诊断信息。 */
+async function openPluginDiagnostics(id: string) {
+  const card = await screen.findByTestId(`plugin-item-${id}`);
+  fireEvent.click(within(card).getByTestId(`plugin-menu-button-${id}`));
+  fireEvent.click(await screen.findByText("plugins.diag_open"));
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   useSettingsModalStore.setState({ open: false, initialTab: null, focusPluginId: null });
@@ -265,6 +303,7 @@ beforeEach(() => {
     plugins: [],
     failed: [],
   });
+  mocks.renderPluginReadme.mockResolvedValue("");
   mocks.fetchPluginSettings.mockResolvedValue({});
   mocks.savePluginSettings.mockResolvedValue({});
   mocks.fetchPluginGrants.mockResolvedValue({
@@ -616,7 +655,14 @@ describe("设置 → 插件（55-8）", () => {
     await screen.findByText("plugins.install_permissions");
     fireEvent.click(screen.getByText("actions.confirm"));
 
-    await waitFor(() => expect(mocks.installFromMarket).toHaveBeenCalledWith("bark", "0.0.1"));
+    await waitFor(() =>
+      expect(mocks.installFromMarket).toHaveBeenCalledWith(
+        "bark",
+        "0.0.1",
+        undefined,
+        expect.any(Function),
+      ),
+    );
     // 新装不自动弹权限确认：停用态先落在已安装列表里
     expect(screen.queryByText("plugins.consent_title")).toBeNull();
 
@@ -672,7 +718,7 @@ describe("设置 → 插件（55-8）", () => {
     await screen.findByText("plugins.install_permissions");
     fireEvent.click(screen.getByText("actions.confirm"));
 
-    await waitFor(() => expect(mocks.installFromMarket).toHaveBeenCalledWith("bark", "0.0.2"));
+    await waitFor(() => expect(mocks.installFromMarket).toHaveBeenCalledWith("bark", "0.0.2", undefined, expect.any(Function)));
     await screen.findByText("plugins.consent_title");
   });
 
@@ -1025,7 +1071,7 @@ describe("设置 → 插件（55-8）", () => {
     expect(await screen.findByText("刷新全部")).toBeTruthy();
   });
 
-  it("内置插件没有「卸载」入口（内置不能卸载）", async () => {
+  it("内置插件保留诊断入口，但没有「卸载」项（内置不能卸载）", async () => {
     mocks.fetchPlugins.mockResolvedValue([
       plugin({ id: "demo", builtin: true, transport: "builtin" }),
     ]);
@@ -1033,10 +1079,10 @@ describe("设置 → 插件（55-8）", () => {
     render(<PluginsSettings />);
     const card = await screen.findByTestId("plugin-item-demo");
 
-    // 卸载收在行尾「⋯」菜单里：内置插件连菜单都不给（断言限定在插件卡内，
-    // 避免与内置分享卡片的行尾菜单混淆）
-    expect(within(card).queryByLabelText("automation.more_actions")).toBeNull();
-    expect(within(card).queryByText("plugins.uninstall")).toBeNull();
+    // 诊断与卸载都收在行尾「⋯」菜单：内置插件菜单有诊断、没有卸载。
+    fireEvent.click(within(card).getByTestId("plugin-menu-button-demo"));
+    expect(await screen.findByText("plugins.diag_open")).toBeTruthy();
+    expect(screen.queryByText("plugins.uninstall")).toBeNull();
   });
 
   it("外部插件：点「卸载」弹二次确认，确认后调 DELETE 一次并用返回清单刷新", async () => {
@@ -1059,7 +1105,9 @@ describe("设置 → 插件（55-8）", () => {
     fireEvent.click(screen.getByLabelText("automation.more_actions"));
     const uninstallLabel = await screen.findByText("plugins.uninstall");
     const uninstallItem = uninstallLabel.closest('[role="menuitem"]');
-    expect(uninstallItem?.querySelector("svg")).toBeTruthy();
+    const uninstallIcon = uninstallItem?.querySelector("svg");
+    expect(uninstallIcon).toBeTruthy();
+    expect(uninstallIcon?.getAttribute("class")).toContain("text-destructive");
     fireEvent.click(uninstallLabel);
     expect(
       await screen.findByText("plugins.uninstall_confirm_title"),
@@ -1157,7 +1205,233 @@ describe("设置 → 插件（55-8）", () => {
     fireEvent.click(screen.getByText("actions.confirm"));
 
     await waitFor(() =>
-      expect(mocks.installFromMarket).toHaveBeenCalledWith("bark", "0.0.1"),
+      expect(mocks.installFromMarket).toHaveBeenCalledWith(
+        "bark",
+        "0.0.1",
+        undefined,
+        expect.any(Function),
+      ),
+    );
+  });
+
+  it("发现：安装 A 中仍可继续安装 B，按钮按真实下载进度填充且完成各自弹 toast", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    const a = marketItem({ id: "alpha", name: "插件 A", version: "1.0.0" });
+    const b = marketItem({ id: "beta", name: "插件 B", version: "1.0.0" });
+    mocks.fetchPluginMarket.mockResolvedValue([a, b]);
+    let resolveA!: (value: unknown) => void;
+    let resolveB!: (value: unknown) => void;
+    let progressA!: (progress: {
+      stage: string;
+      percent: number;
+      downloadedBytes?: number;
+      totalBytes?: number;
+    }) => void;
+    mocks.installFromMarket.mockImplementation(
+      (
+        id: string,
+        _version?: string,
+        _source?: string,
+        onProgress?: (progress: {
+          stage: string;
+          percent: number;
+          downloadedBytes?: number;
+          totalBytes?: number;
+        }) => void,
+      ) =>
+        new Promise((resolve) => {
+          if (id === "alpha") {
+            resolveA = resolve;
+            progressA = onProgress ?? (() => undefined);
+          } else resolveB = resolve;
+        }),
+    );
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("插件 A");
+
+    // 点 A 的安装并确认
+    fireEvent.click(
+      within(screen.getByTestId("plugin-market-item-alpha")).getByText(
+        "plugins.market_install",
+      ),
+    );
+    await screen.findByText("plugins.install_permissions");
+    fireEvent.click(screen.getByText("actions.confirm"));
+    await waitFor(() =>
+      expect(mocks.installFromMarket).toHaveBeenCalledWith(
+        "alpha",
+        "1.0.0",
+        undefined,
+        expect.any(Function),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("plugins.install_permissions")).toBeNull(),
+    );
+
+    // A 安装中：按钮内出现填充进度，初始为准备阶段
+    const aButton = await screen.findByTestId("plugin-market-action-alpha");
+    await waitFor(() =>
+      expect(aButton.getAttribute("data-installing")).toBe("true"),
+    );
+    const fill = () =>
+      aButton.querySelector('[data-slot="install-progress-fill"]') as HTMLElement;
+    expect(fill()).toBeTruthy();
+    expect(
+      within(aButton).getByText(
+        "plugins.install_progress_percent(stage=plugins.install_stage_locating,percent=2)",
+      ),
+    ).toBeTruthy();
+    expect(within(aButton).queryByText("plugins.market_updating")).toBeNull();
+
+    // 后端推送真实下载字节进度 → 填充宽度与百分比文案同步更新
+    await act(async () => {
+      progressA({
+        stage: "downloading",
+        percent: 42,
+        downloadedBytes: 420,
+        totalBytes: 1000,
+      });
+    });
+    await waitFor(() => expect(fill().style.width).toBe("42%"));
+    expect(
+      within(aButton).getByText(
+        "plugins.install_progress_percent(stage=plugins.install_stage_downloading,percent=42)",
+      ),
+    ).toBeTruthy();
+
+    // A 还在装时，B 的安装按钮没有被全局禁用，可以接着点并确认
+    const bButton = await screen.findByTestId("plugin-market-action-beta");
+    expect(bButton.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(bButton);
+    await screen.findByText("plugins.install_permissions");
+    fireEvent.click(screen.getByText("actions.confirm"));
+    await waitFor(() =>
+      expect(mocks.installFromMarket).toHaveBeenCalledWith(
+        "beta",
+        "1.0.0",
+        undefined,
+        expect.any(Function),
+      ),
+    );
+
+    // 各自完成后弹各自的小框提示
+    await act(async () => {
+      resolveA([
+        plugin({ id: "alpha", name: "插件 A", builtin: false, transport: "http" }),
+      ]);
+    });
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith(
+        "plugins.install_success(name=插件 A)",
+      ),
+    );
+    await act(async () => {
+      resolveB([
+        plugin({ id: "alpha", name: "插件 A", builtin: false, transport: "http" }),
+        plugin({ id: "beta", name: "插件 B", builtin: false, transport: "http" }),
+      ]);
+    });
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith(
+        "plugins.install_success(name=插件 B)",
+      ),
+    );
+  });
+
+  it("发现：漏斗筛选可切换 全部 / 忽略已安装 / 插件包 / 官方 / 社区", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({
+        id: "installed-official",
+        name: "本机已装官方",
+        builtin: false,
+        transport: "http",
+      }),
+    ]);
+    mocks.fetchPluginMarket.mockResolvedValue([
+      marketItem({
+        id: "installed-official",
+        name: "市场已装官方",
+        tier: "official",
+        installed: true,
+      }),
+      marketItem({
+        id: "community-one",
+        name: "社区插件一",
+        tier: "community",
+      }),
+      marketBundle({ id: "bundle-one", name: "开箱插件包" }),
+    ]);
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("社区插件一");
+    // 默认「忽略已安装」：隐藏已装且最新的官方单插件，保留插件包与社区
+    expect(screen.queryByText("市场已装官方")).toBeNull();
+    expect(screen.getByText("开箱插件包")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("plugin-market-filter"));
+    for (const value of ["all", "uninstalled", "bundle", "official", "community"]) {
+      const option = await screen.findByTestId(`plugin-market-filter-${value}`);
+      expect(option.querySelector("svg")).toBeTruthy();
+    }
+    fireEvent.click(screen.getByTestId("plugin-market-filter-bundle"));
+    await waitFor(() => expect(screen.queryByText("社区插件一")).toBeNull());
+    expect(screen.getByText("开箱插件包")).toBeTruthy();
+
+    const pickFilter = async (value: string) => {
+      fireEvent.click(screen.getByTestId("plugin-market-filter"));
+      fireEvent.click(await screen.findByTestId(`plugin-market-filter-${value}`));
+    };
+    await pickFilter("official");
+    await waitFor(() => expect(screen.getByText("市场已装官方")).toBeTruthy());
+    expect(screen.queryByText("社区插件一")).toBeNull();
+    expect(screen.queryByText("开箱插件包")).toBeNull();
+
+    await pickFilter("community");
+    await waitFor(() => expect(screen.getByText("社区插件一")).toBeTruthy());
+    expect(screen.queryByText("市场已装官方")).toBeNull();
+
+    await pickFilter("all");
+    await waitFor(() => expect(screen.getByText("市场已装官方")).toBeTruthy());
+    expect(screen.getByText("社区插件一")).toBeTruthy();
+    expect(screen.getByText("开箱插件包")).toBeTruthy();
+  });
+
+  it("发现：README 相对图片按 README 源地址解析并走宿主图片代理", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    const readmeUrl =
+      "https://raw.githubusercontent.com/kue02/krss-plugins/main/plugins/paper-screen/README.md";
+    const readmeHtml =
+      '<p><img src="docs/screenshots/linen.png" alt="纸感截图"></p>';
+    mocks.fetchPluginMarket.mockResolvedValue([
+      marketItem({
+        id: "paper-screen",
+        name: "纸感屏幕",
+        readmeUrl,
+        readmeHtml,
+      }),
+    ]);
+    mocks.fetchPluginReadme.mockResolvedValue(readmeHtml);
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("纸感屏幕");
+    fireEvent.click(screen.getByTestId("plugin-market-item-paper-screen"));
+
+    const img = await screen.findByAltText("纸感截图");
+    await waitFor(() =>
+      expect(img.getAttribute("src") ?? "").toContain("/api/proxy/image/"),
+    );
+    const src = img.getAttribute("src") ?? "";
+    const encoded = src.split("/api/proxy/image/")[1]?.split("?")[0] ?? "";
+    const decoded = atob(
+      encoded.replace(/-/g, "+").replace(/_/g, "/"),
+    );
+    expect(decoded).toBe(
+      "https://raw.githubusercontent.com/kue02/krss-plugins/main/plugins/paper-screen/docs/screenshots/linen.png",
     );
   });
 
@@ -1188,6 +1462,7 @@ describe("设置 → 插件（55-8）", () => {
     // README 是后端转好的 HTML，前端消毒后渲染 —— 标题/正文/行内代码都要在
     expect(await screen.findByText("配置")).toBeTruthy();
     expect(screen.getByText("device_key")).toBeTruthy();
+    expect(mocks.renderPluginReadme).not.toHaveBeenCalled();
     const link = screen.getByText("plugins.detail_homepage").closest("a");
     expect(link?.getAttribute("href")).toBe(
       "https://github.com/kue02/krss/tree/main/plugins/bark",
@@ -1218,6 +1493,130 @@ describe("设置 → 插件（55-8）", () => {
     fireEvent.click(screen.getByTestId("plugin-market-item-bare"));
 
     expect(await screen.findByText("plugins.detail_empty")).toBeTruthy();
+  });
+
+  it("发现：历史清单只给 Markdown 原文时走后端渲染，不直接露出 md 源码", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "legacy",
+        name: "旧清单插件",
+        description: "只带 readme 原文",
+        version: "0.0.1",
+        readme: "# 旧说明\n\n- 第一项\n- **第二项**",
+        tier: "official",
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1 } },
+        installed: false,
+        updateAvailable: false,
+      },
+    ]);
+    mocks.renderPluginReadme.mockResolvedValue(
+      "<h1>旧说明</h1><ul><li>第一项</li><li><strong>第二项</strong></li></ul>",
+    );
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("旧清单插件");
+    fireEvent.click(screen.getByTestId("plugin-market-item-legacy"));
+
+    expect(await screen.findByText("旧说明")).toBeTruthy();
+    expect(screen.getByText("第一项")).toBeTruthy();
+    expect(screen.getByText("第二项")).toBeTruthy();
+    expect(mocks.renderPluginReadme).toHaveBeenCalledWith(
+      "# 旧说明\n\n- 第一项\n- **第二项**",
+    );
+    expect(screen.queryByText(/^# 旧说明$/)).toBeNull();
+  });
+
+  it("发现：readme 原文含 HTML 标签时仍按 Markdown 走后端渲染", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    const raw =
+      '<p align="center"><img src="https://x/badge.svg"></p>\n\n# 带徽章标题\n\n- **第一项**';
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "legacy-html",
+        name: "带 HTML 的旧清单",
+        description: "readme 里带 HTML 徽章",
+        version: "0.0.1",
+        readme: raw,
+        tier: "official",
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1 } },
+        installed: false,
+        updateAvailable: false,
+      },
+    ]);
+    mocks.renderPluginReadme.mockResolvedValue(
+      "<h1>带徽章标题</h1><ul><li><strong>第一项</strong></li></ul>",
+    );
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("带 HTML 的旧清单");
+    fireEvent.click(screen.getByTestId("plugin-market-item-legacy-html"));
+
+    expect(await screen.findByText("带徽章标题")).toBeTruthy();
+    expect(screen.getByText("第一项")).toBeTruthy();
+    expect(mocks.renderPluginReadme).toHaveBeenCalledWith(raw);
+    expect(screen.queryByText(/# 带徽章标题/)).toBeNull();
+  });
+
+  it("发现：Markdown 后备渲染返回空内容时显示空态而不是读取失败", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "legacy-empty",
+        name: "空 Markdown 插件",
+        description: "渲染结果为空",
+        version: "0.0.1",
+        readme: "# 只有空白输出",
+        tier: "official",
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1 } },
+        installed: false,
+        updateAvailable: false,
+      },
+    ]);
+    mocks.renderPluginReadme.mockResolvedValue("");
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("空 Markdown 插件");
+    fireEvent.click(screen.getByTestId("plugin-market-item-legacy-empty"));
+
+    expect(await screen.findByText("plugins.detail_empty")).toBeTruthy();
+    expect(screen.queryByText("plugins.detail_read_failed")).toBeNull();
+  });
+
+  it("发现：Markdown 后备渲染失败时显示读取失败，同一内容可手动重试", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "legacy-fail",
+        name: "渲染失败插件",
+        description: "后端渲染失败",
+        version: "0.0.1",
+        readme: "# 会失败",
+        tier: "official",
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1 } },
+        installed: false,
+        updateAvailable: false,
+      },
+    ]);
+    mocks.renderPluginReadme
+      .mockRejectedValueOnce(new Error("render failed"))
+      .mockResolvedValueOnce("<h1>重试成功</h1>");
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("渲染失败插件");
+    fireEvent.click(screen.getByTestId("plugin-market-item-legacy-fail"));
+
+    expect(await screen.findByText("plugins.detail_read_failed")).toBeTruthy();
+    expect(mocks.renderPluginReadme).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText("actions.retry"));
+    expect(await screen.findByText("重试成功")).toBeTruthy();
+    expect(mocks.renderPluginReadme).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("plugins.detail_read_failed")).toBeNull();
   });
 
   it("已安装分组：默认全部折叠，卡头展示大小 / SDK / Krss 要求，展开后可见说明且保留开关", async () => {
@@ -1756,6 +2155,7 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
           "bili",
           "0.0.1",
           REGISTRY_A,
+          expect.any(Function),
         ),
       );
       await waitFor(() =>
@@ -1903,6 +2303,13 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       expect(header.querySelector('[data-slot="plugin-row-kind"]')!.className).toContain(
         "inline-flex",
       );
+      // 插件包自己没版本号时版本槽位 hidden 不占位，避免在计数后产生多余尾部间隙
+      expect(header.querySelector('[data-slot="plugin-row-version"]')!.className).toContain(
+        "hidden",
+      );
+      expect(single.querySelector('[data-slot="plugin-row-version"]')!.className).toContain(
+        "inline-flex",
+      );
       for (const row of [member, single, header]) {
         const tier = row.querySelector('[data-slot="plugin-row-tier"]')!;
         expect(tier.className).toContain("flex-nowrap");
@@ -1984,6 +2391,12 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
 
       render(<PluginsSettings />);
       fireEvent.click(screen.getByText("plugins.tab_discover"));
+      const toggle = await screen.findByTestId("plugin-market-search-submit");
+      // 搜索框默认收起，点搜索按钮才出现
+      expect(
+        screen.queryByPlaceholderText("plugins.market_search_placeholder"),
+      ).toBeNull();
+      fireEvent.click(toggle);
       const input = await screen.findByPlaceholderText(
         "plugins.market_search_placeholder",
       );
@@ -1994,6 +2407,43 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       expect(within(card).getByText("plugins.tier_community")).toBeTruthy();
       expect(within(card).getByText("plugins.tier_reviewed")).toBeTruthy();
       expect(mocks.searchPluginMarket).toHaveBeenCalledWith("bili");
+    });
+
+    it("搜索按钮再次点击可收起搜索框并清空关键词", async () => {
+      mocks.fetchPlugins.mockResolvedValue([]);
+      mocks.fetchPluginMarket.mockResolvedValue([]);
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      const toggle = await screen.findByTestId("plugin-market-search-submit");
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(toggle);
+      const input = await screen.findByPlaceholderText(
+        "plugins.market_search_placeholder",
+      );
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.change(input, { target: { value: "bili" } });
+      fireEvent.click(toggle);
+      await waitFor(() =>
+        expect(
+          screen.queryByPlaceholderText("plugins.market_search_placeholder"),
+        ).toBeNull(),
+      );
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      // 收起时恢复完整市场列表
+      await waitFor(() => expect(mocks.fetchPluginMarket).toHaveBeenCalled());
+    });
+
+    it("已安装页头部是单个操作菜单，含重新扫描插件目录选项", async () => {
+      mocks.fetchPlugins.mockResolvedValue([]);
+      mocks.rescanPlugins.mockResolvedValue([]);
+
+      render(<PluginsSettings />);
+      await screen.findByText("plugins.installed_empty_title");
+      expect(screen.getByTestId("plugin-installed-actions").textContent).toBe("");
+      fireEvent.click(screen.getByTestId("plugin-installed-actions"));
+      fireEvent.click(await screen.findByTestId("plugin-installed-rescan"));
+      await waitFor(() => expect(mocks.rescanPlugins).toHaveBeenCalled());
     });
 
     it("官方 / 社区发现包不提供移除来源入口；仅手动导入的包显示", async () => {
@@ -2142,8 +2592,22 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       expect(bundleBadge).toBeTruthy();
       // 「插件包」徽章带 Package 图标，与官方/社区/审核徽章的图标规格一致
       expect(bundleBadge.querySelector("svg")).toBeTruthy();
+      const membersCount = within(card).getByText(
+        "plugins.bundle_members_count(count=3)",
+      );
+      expect(membersCount).toBeTruthy();
+      // 「包含 N 个插件」在标签行（插件包 / 官方 之后），不在描述里
+      const metaRow = card.querySelector('[data-slot="plugin-row-meta"]');
+      const tierSlot = card.querySelector('[data-slot="plugin-row-tier"]');
+      const descSlot = card.querySelector('[data-slot="plugin-row-desc"]');
+      expect(metaRow?.contains(membersCount)).toBe(true);
+      expect(tierSlot?.contains(membersCount)).toBe(false);
+      expect(descSlot?.contains(membersCount)).toBe(false);
       expect(
-        within(card).getByText("plugins.bundle_members_count(count=3)"),
+        tierSlot &&
+          membersCount &&
+          tierSlot.compareDocumentPosition(membersCount) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       await waitFor(() =>
         expect(
@@ -2301,6 +2765,64 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       expect(installB?.disabled).toBe(false);
     });
 
+    it("导入插件包下拉含「粘贴链接导入」与「从本地导入」，本地 JSON 导入后切到发现并展开", async () => {
+      const imported = marketBundle({
+        id: "imported:starter",
+        name: "本地包",
+        tier: "imported",
+        imported: true,
+        source: "local:abc:starter",
+        plugins: [bundleMember("bili", { name: "B站评论" })],
+      });
+      mocks.fetchPlugins.mockResolvedValue([]);
+      mocks.fetchPluginMarket
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([imported]);
+      mocks.importLocalPluginBundle.mockResolvedValue(imported);
+
+      const { container } = render(<PluginsSettings />);
+      await screen.findByText("plugins.installed_empty_title");
+      const importTrigger = screen.getByTestId("plugin-installed-actions");
+      // 已安装页把重扫与导入合并为一个图标按钮：不显示文字，无障碍名称仍保留。
+      expect(importTrigger.textContent).toBe("");
+      expect(importTrigger.getAttribute("aria-label")).toBe("plugins.installed_actions");
+      fireEvent.click(importTrigger);
+      expect(await screen.findByTestId("plugin-installed-rescan")).toBeTruthy();
+      expect(await screen.findByTestId("plugin-import-link")).toBeTruthy();
+      expect(screen.getByTestId("plugin-import-local")).toBeTruthy();
+      // 隐藏 input 同时接受插件 zip 与插件包 JSON。
+      const input = container.querySelector(
+        'input[type="file"]',
+      ) as HTMLInputElement;
+      expect(input.accept).toContain(".zip");
+      expect(input.accept).toContain(".json");
+
+      const file = new File([`{"id":"starter"}`], "bundle.json", {
+        type: "application/json",
+      });
+      fireEvent.change(input, { target: { files: [file] } });
+
+      await waitFor(() =>
+        expect(mocks.importLocalPluginBundle).toHaveBeenCalledWith(file),
+      );
+      await screen.findByTestId("bundle-member-bili");
+      expect(mocks.showToast).toHaveBeenCalledWith(
+        "plugins.bundle_import_success(name=本地包)",
+      );
+      expect(screen.getByText("plugins.tab_discover")).toBeTruthy();
+    });
+
+    it("链接导入入口在导入插件包下拉里，点击后打开弹窗", async () => {
+      mocks.fetchPlugins.mockResolvedValue([]);
+      render(<PluginsSettings />);
+      await screen.findByText("plugins.installed_empty_title");
+      fireEvent.click(screen.getByTestId("plugin-installed-actions"));
+      fireEvent.click(await screen.findByTestId("plugin-import-link"));
+      expect(
+        await screen.findByPlaceholderText("plugins.bundle_import_placeholder"),
+      ).toBeTruthy();
+    });
+
     it("导入插件包成功后留在列表并自动原位展开成员", async () => {
       const imported = marketBundle({
         id: "imported:starter",
@@ -2318,7 +2840,8 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       render(<PluginsSettings />);
       fireEvent.click(screen.getByText("plugins.tab_discover"));
       await screen.findByText("plugins.market_empty");
-      fireEvent.click(screen.getByText("plugins.bundle_import"));
+      fireEvent.click(screen.getByTestId("plugin-import-menu"));
+      fireEvent.click(await screen.findByTestId("plugin-import-link"));
 
       const input = await screen.findByPlaceholderText(
         "plugins.bundle_import_placeholder",
@@ -2352,7 +2875,8 @@ describe("设置 → 插件 · 声明式面板（settings.section panel 贡献�
       render(<PluginsSettings />);
       fireEvent.click(screen.getByText("plugins.tab_discover"));
       await screen.findByText("plugins.market_empty");
-      fireEvent.click(screen.getByText("plugins.bundle_import"));
+      fireEvent.click(screen.getByTestId("plugin-import-menu"));
+      fireEvent.click(await screen.findByTestId("plugin-import-link"));
       fireEvent.change(
         await screen.findByPlaceholderText(
           "plugins.bundle_import_placeholder",
@@ -2846,8 +3370,7 @@ describe("设置 → 插件 · 依赖与诊断（宿主能力补齐）", () => {
     });
 
     render(<PluginsSettings />);
-    const button = await screen.findByTestId("plugin-diagnostics-button-demo");
-    fireEvent.click(button);
+    await openPluginDiagnostics("demo");
     await waitFor(() => expect(mocks.fetchPluginDiagnostics).toHaveBeenCalledWith("demo"));
     expect(await screen.findByTestId("plugin-diagnostics-content")).toBeTruthy();
     expect(screen.getByText("plugins.diag_title(name=Demo 插件)")).toBeTruthy();
@@ -2925,7 +3448,8 @@ describe("设置 → 插件 · 依赖与诊断（宿主能力补齐）", () => {
     expect(
       within(card).getByTestId("plugin-missing-deps-ext-local").textContent,
     ).toBe("plugins.dep_missing_header_more(names=Aplugins.dep_list_sepB,count=1)");
-    fireEvent.click(within(card).getByTestId("plugin-diagnostics-button-ext-local"));
+    fireEvent.click(within(card).getByTestId("plugin-menu-button-ext-local"));
+    fireEvent.click(await screen.findByText("plugins.diag_open"));
     expect(await screen.findByTestId("plugin-diagnostics-content")).toBeTruthy();
     const sourceRow = screen.getByText("plugins.diag_source").closest("div");
     expect(sourceRow?.textContent).toBe("plugins.diag_sourceplugins.tier_local");
@@ -2967,7 +3491,7 @@ describe("设置 → 插件 · 依赖与诊断（宿主能力补齐）", () => {
       });
 
     render(<PluginsSettings />);
-    fireEvent.click(await screen.findByTestId("plugin-diagnostics-button-demo"));
+    await openPluginDiagnostics("demo");
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("plugins.diag_load_failed");
     fireEvent.click(screen.getByText("plugins.diag_retry"));
@@ -3028,9 +3552,9 @@ describe("设置 → 插件 · 诊断弹窗竞态与复制下载", () => {
         : new Promise((r) => (resolveB = r)),
     );
     render(<PluginsSettings />);
-    fireEvent.click(await screen.findByTestId("plugin-diagnostics-button-pa"));
+    await openPluginDiagnostics("pa");
     await waitFor(() => expect(mocks.fetchPluginDiagnostics).toHaveBeenCalledWith("pa"));
-    fireEvent.click(screen.getByTestId("plugin-diagnostics-button-pb"));
+    await openPluginDiagnostics("pb");
     await waitFor(() => expect(mocks.fetchPluginDiagnostics).toHaveBeenCalledWith("pb"));
 
     resolveB(diagFor("pb", "2.0.0"));
@@ -3058,7 +3582,7 @@ describe("设置 → 插件 · 诊断弹窗竞态与复制下载", () => {
       });
 
     render(<PluginsSettings />);
-    fireEvent.click(await screen.findByTestId("plugin-diagnostics-button-demo"));
+    await openPluginDiagnostics("demo");
     expect(await screen.findByTestId("plugin-diagnostics-content")).toBeTruthy();
     fireEvent.click(screen.getByText("plugins.diag_copy"));
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
@@ -3155,5 +3679,82 @@ describe("设置 → 插件 · 诊断弹窗竞态与复制下载", () => {
     fireEvent.click(screen.getByTestId("plugin-group-toggle-legacy-denied"));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("插件没有声明 credentials 权限");
+  });
+
+  it("发现页镜像设置展示内置多源并支持自定义地址与恢复默认", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockResolvedValue([]);
+    mocks.fetchPluginMirrors.mockResolvedValueOnce({
+      enabled: true,
+      prefixes: ["https://gh-proxy.com", "https://ghfast.top"],
+      defaults: [
+        "https://gh-proxy.com",
+        "https://gh-proxy.org",
+        "https://githubproxy.cc",
+        "https://ghfast.top",
+      ],
+    });
+    mocks.savePluginMirrors.mockImplementation(async (cfg: unknown) => cfg);
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByTestId("plugin-mirror-settings");
+    // 默认折叠：先只显示标题（前面带 GitHub 图标）与源数量摘要，不直接铺开地址输入框。
+    expect(screen.queryByTestId("plugin-mirror-prefixes")).toBeNull();
+    const toggle = screen.getByTestId("plugin-mirror-toggle");
+    expect(toggle.querySelector("svg")).toBeTruthy();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("plugins.mirror_status_on(count=2)");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const area = (await screen.findByTestId(
+      "plugin-mirror-prefixes",
+    )) as HTMLTextAreaElement;
+    await waitFor(() =>
+      expect(area.value).toBe("https://gh-proxy.com\nhttps://ghfast.top"),
+    );
+    expect(screen.getByTestId("plugin-mirror-restore")).toBeTruthy();
+
+    // 自定义添加一个地址并保存
+    fireEvent.change(area, {
+      target: {
+        value:
+          "https://gh-proxy.com\nhttps://ghfast.top\nhttps://my-mirror.example/",
+      },
+    });
+    fireEvent.click(screen.getByTestId("plugin-mirror-save"));
+    await waitFor(() =>
+      expect(mocks.savePluginMirrors).toHaveBeenCalledWith(
+        expect.objectContaining({
+          enabled: true,
+          prefixes: [
+            "https://gh-proxy.com",
+            "https://ghfast.top",
+            "https://my-mirror.example",
+          ],
+        }),
+      ),
+    );
+
+    // 非法地址不保存并提示
+    fireEvent.change(area, { target: { value: "ftp://bad.example" } });
+    fireEvent.click(screen.getByTestId("plugin-mirror-save"));
+    await screen.findByText("plugins.mirror_invalid");
+    expect(mocks.savePluginMirrors).toHaveBeenCalledTimes(1);
+
+    // 恢复默认：把内置四源重新写回并保存
+    fireEvent.click(screen.getByTestId("plugin-mirror-restore"));
+    await waitFor(() =>
+      expect(mocks.savePluginMirrors).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          prefixes: [
+            "https://gh-proxy.com",
+            "https://gh-proxy.org",
+            "https://githubproxy.cc",
+            "https://ghfast.top",
+          ],
+        }),
+      ),
+    );
   });
 });

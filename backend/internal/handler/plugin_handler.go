@@ -111,13 +111,16 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/market", h.Market)
 	g.GET("/plugins/market/search", h.SearchMarket)
 	g.GET("/plugins/market/readme", h.MarketReadme)
+	g.POST("/plugins/market/readme/render", h.RenderReadme)
 	g.GET("/plugins/market/icon/:id", h.MarketIcon)
 	g.GET("/plugins/market/mirrors", h.MarketMirrors)
 	g.PUT("/plugins/market/mirrors", h.MarketMirrors)
 	g.POST("/plugins/market/install", h.InstallFromMarket)
+	g.POST("/plugins/market/install/stream", h.InstallFromMarketStream)
 	// （已移除）POST /plugins/market/bundles/install：默认包成员专用自动授权启用链路。
-	// 插件包：导入链接（记住后留在发现列表）与移除导入；安装记录 / 移除记录。
+	// 插件包：导入链接（记住后留在发现列表）、从本地导入 bundle JSON，以及移除导入；安装记录 / 移除记录。
 	g.POST("/plugins/market/bundles/import", h.ImportBundle)
+	g.POST("/plugins/market/bundles/import-local", h.ImportLocalBundle)
 	g.DELETE("/plugins/market/bundles/imported", h.RemoveImportedBundle)
 	g.POST("/plugins/market/bundles/installed", h.AddInstalledBundle)
 	g.DELETE("/plugins/market/bundles/installed", h.RemoveInstalledBundle)
@@ -486,6 +489,8 @@ type pluginMirrorSettings interface {
 type pluginMirrorSettingsResponse struct {
 	Enabled  bool     `json:"enabled"`
 	Prefixes []string `json:"prefixes"`
+	// Defaults 内置加速源（设置页展示与「恢复默认」使用；不受当前启用状态影响）。
+	Defaults []string `json:"defaults"`
 }
 
 type pluginMirrorSettingsRequest struct {
@@ -495,7 +500,7 @@ type pluginMirrorSettingsRequest struct {
 
 // MarketMirrors godoc
 // @Summary GitHub 镜像加速设置
-// @Description GET 返回开关与生效前缀（未配置时给内置默认）；PUT 保存（关闭写 off，重启后仍生效）。
+// @Description GET 返回开关、生效前缀与内置默认源（未配置时给内置默认）；PUT 保存（关闭写 off，重启后仍生效）。
 // @Tags plugins
 // @Accept json
 // @Produce json
@@ -523,7 +528,11 @@ func (h *PluginHandler) MarketMirrors(c echo.Context) error {
 	if prefixes == nil {
 		prefixes = []string{}
 	}
-	return c.JSON(http.StatusOK, pluginMirrorSettingsResponse{Enabled: enabled, Prefixes: prefixes})
+	return c.JSON(http.StatusOK, pluginMirrorSettingsResponse{
+		Enabled:  enabled,
+		Prefixes: prefixes,
+		Defaults: service.DefaultGitHubMirrors(),
+	})
 }
 
 type pluginSettingsResponse struct {
@@ -1994,6 +2003,45 @@ func (h *PluginHandler) ImportBundle(c echo.Context) error {
 	return c.JSON(http.StatusOK, pluginBundleResponse{Bundle: item})
 }
 
+type pluginBundleLocalImporter interface {
+	ImportLocalBundle(ctx context.Context, filename string, raw []byte) (service.MarketItem, error)
+}
+
+// ImportLocalBundle godoc
+// @Summary 从本地导入插件包 JSON（multipart file）
+// @Description 解析并持久化本地 bundle.json 文件；不依赖远端链接，可在发现列表查看与移除来源。
+// @Tags plugins
+// @Accept multipart/form-data
+// @Produce json
+// @Param file formData file true "插件包 JSON 文件"
+// @Success 200 {object} pluginBundleResponse
+// @Failure 400 {object} errorResponse "文件缺失或插件包内容不合法"
+// @Router /api/plugins/market/bundles/import-local [post]
+func (h *PluginHandler) ImportLocalBundle(c echo.Context) error {
+	importer, ok := h.service.(pluginBundleLocalImporter)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持导入插件包"})
+	}
+	fh, err := c.FormFile("file")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "请选择一个 JSON 插件包文件（表单字段名 file）"})
+	}
+	f, err := fh.Open()
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "读取上传文件失败"})
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "读取上传文件失败"})
+	}
+	item, err := importer.ImportLocalBundle(c.Request().Context(), fh.Filename, raw)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, pluginBundleResponse{Bundle: item})
+}
+
 // RemoveImportedBundle godoc
 // @Summary 移除导入的插件包（?url=）
 // @Description 只删除记住的导入链接与发现列表里的导入卡片，不动任何已安装插件。
@@ -2142,6 +2190,40 @@ func (h *PluginHandler) MarketReadme(c echo.Context) error {
 	return c.JSON(http.StatusOK, pluginReadmeResponse{HTML: html})
 }
 
+// pluginReadmeRenderer 由真实现提供：把 Markdown 原文渲染成 HTML（详情弹窗后备）。
+type pluginReadmeRenderer interface {
+	RenderPluginReadme(src string) string
+}
+
+type pluginReadmeRenderRequest struct {
+	Markdown string `json:"markdown"`
+}
+
+// RenderReadme godoc
+// @Summary 把插件 README 的 Markdown 原文渲染成 HTML
+// @Description 详情弹窗的后备渲染入口：历史清单或第三方来源可能只带 Markdown 原文，
+// @Description 前端把原文 POST 到这里，用与市场 README 相同的 goldmark 管线转成 HTML 后再展示，避免露出 md 源码。
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param request body pluginReadmeRenderRequest true "README 的 Markdown 原文"
+// @Success 200 {object} pluginReadmeResponse
+// @Failure 400 {object} errorResponse "请求体不合法或超过大小限制"
+// @Router /api/plugins/market/readme/render [post]
+func (h *PluginHandler) RenderReadme(c echo.Context) error {
+	m, ok := h.service.(pluginReadmeRenderer)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持渲染插件说明"})
+	}
+	// README 原文上限与市场侧一致（registry 4 MiB / 内联 2 MiB），并预留 JSON 转义后的体积膨胀。
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 8<<20)
+	var req pluginReadmeRenderRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "请求体不合法或超过大小限制"})
+	}
+	return c.JSON(http.StatusOK, pluginReadmeResponse{HTML: m.RenderPluginReadme(req.Markdown)})
+}
+
 type pluginMarketInstallRequest struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
@@ -2181,4 +2263,103 @@ func (h *PluginHandler) InstallFromMarket(c echo.Context) error {
 		return writeServiceError(c, err)
 	}
 	return c.JSON(http.StatusCreated, h.catalogResponse(items))
+}
+
+type pluginInstallStreamEvent struct {
+	Type            string              `json:"type"`
+	Stage           string              `json:"stage,omitempty"`
+	Percent         int                 `json:"percent,omitempty"`
+	DownloadedBytes int64               `json:"downloadedBytes,omitempty"`
+	TotalBytes      int64               `json:"totalBytes,omitempty"`
+	Error           string              `json:"error,omitempty"`
+	Plugins         []pluginCatalogItem `json:"plugins,omitempty"`
+}
+
+// pluginInstallStreamErrorMessage 对齐 writeServiceError 的口径：市场/插件包类错误透出可读原因，
+// 其余未预期错误只回 internal error，不把底层网络或存储细节写进流式错误事件。
+func pluginInstallStreamErrorMessage(err error) string {
+	switch {
+	case errors.Is(err, service.ErrPluginMarketNotFound),
+		errors.Is(err, service.ErrPluginMarketNotPublished),
+		errors.Is(err, service.ErrPluginMarketNoPlatform),
+		errors.Is(err, service.ErrPluginMarketChecksum),
+		errors.Is(err, service.ErrPluginMarketUnavailable),
+		errors.Is(err, service.ErrPluginSignatureMissing),
+		errors.Is(err, service.ErrPluginSignatureInvalid),
+		errors.Is(err, service.ErrPluginSignatureUnknownKey),
+		errors.Is(err, service.ErrPluginDowngradeBlocked),
+		errors.Is(err, service.ErrPluginPackageInvalid),
+		errors.Is(err, service.ErrPluginPackageExists),
+		errors.Is(err, service.ErrPluginIncompatibleSDK),
+		errors.Is(err, service.ErrPluginIncompatibleHost),
+		errors.Is(err, service.ErrPluginDependencyUnsatisfied),
+		errors.Is(err, service.ErrPluginDependencyCycle):
+		return err.Error()
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "plugin is unreachable"
+	default:
+		return "internal error"
+	}
+}
+
+// InstallFromMarketStream godoc
+// @Summary 流式从插件市场安装或更新一个插件（NDJSON 进度）
+// @Description 与 POST /api/plugins/market/install 同一安装流程，但响应为 application/x-ndjson：
+// @Description 依次推送 progress 事件（stage: locating|downloading|verifying|installing|finalizing|done；percent: 0-100；下载阶段附 downloadedBytes/totalBytes），
+// @Description 结束推送 done（带最新 plugins 清单）或 error（带可读原因）。
+// @Description 下载阶段按实际读取字节数与包总大小计算真实进度；totalBytes 为 0 表示服务端与索引都未提供包大小。
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param body body pluginMarketInstallRequest true "插件 id、版本（version 留空 = 最新）与可选来源 source"
+// @Success 200 {string} string "NDJSON 进度事件流（最后一行 type 为 done 或 error）"
+// @Failure 400 {object} errorResponse "参数不合法"
+// @Router /api/plugins/market/install/stream [post]
+func (h *PluginHandler) InstallFromMarketStream(c echo.Context) error {
+	m, ok := h.service.(pluginMarket)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持插件市场"})
+	}
+	var req pluginMarketInstallRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "请求体不合法"})
+	}
+	if strings.TrimSpace(req.ID) == "" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "缺少插件 id"})
+	}
+
+	c.Response().Header().Set(echo.HeaderContentType, "application/x-ndjson")
+	c.Response().WriteHeader(http.StatusOK)
+	var mu sync.Mutex
+	enc := json.NewEncoder(c.Response().Writer)
+	send := func(event pluginInstallStreamEvent) {
+		mu.Lock()
+		defer mu.Unlock()
+		if err := enc.Encode(event); err == nil {
+			if flusher, ok := c.Response().Writer.(http.Flusher); ok {
+				flusher.Flush()
+			}
+		}
+	}
+
+	ctx := service.WithInstallProgress(c.Request().Context(), func(p service.InstallProgress) {
+		send(pluginInstallStreamEvent{
+			Type:            "progress",
+			Stage:           p.Stage,
+			Percent:         p.Percent,
+			DownloadedBytes: p.DownloadedBytes,
+			TotalBytes:      p.TotalBytes,
+		})
+	})
+	items, err := m.InstallFromMarketSource(ctx, req.ID, req.Version, req.Source)
+	if err != nil {
+		logger.Error("plugin market install stream failed", "module", "handler", "action", "install", "resource", "plugin", "result", "failed", "id", req.ID, "error", err)
+		send(pluginInstallStreamEvent{Type: "error", Error: pluginInstallStreamErrorMessage(err)})
+		return nil
+	}
+	send(pluginInstallStreamEvent{
+		Type:    "done",
+		Plugins: h.catalogResponse(items).Plugins,
+	})
+	return nil
 }

@@ -520,6 +520,92 @@ export async function request<T>(
   return data as T;
 }
 
+/**
+ * 通用 NDJSON 流式请求器：按行解析后端逐条 flush 的 JSON 事件。
+ *
+ * 与 request 复用同一套地址拼接 / 认证头 / 超时与错误映射；调用方用 for await 消费。
+ * 服务端在流转中途失败时约定发一条业务 error 事件，由调用方按协议处理。
+ */
+export async function* requestNDJSON<T>(
+  path: string,
+  options: RequestOptions = {},
+): AsyncGenerator<T> {
+  const { timeoutMs = REQUEST_TIMEOUT_MS, ...init } = options;
+  const url = `${API_BASE_URL}${path}`;
+  const headers = new Headers(init.headers);
+  const body = init.body;
+  if (body && !(body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const token = getAuthToken();
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...init,
+      headers,
+      signal: withTimeout(init.signal, timeoutMs),
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      throw new ApiError(
+        `请求超时：${timeoutMs / 1000} 秒内没有响应（后端可能正卡在某个外部依赖上）`,
+        0,
+      );
+    }
+    throw error;
+  }
+
+  if (!response.ok) {
+    const data = await parseResponse(response);
+    if (response.status === 401 && onUnauthorized) {
+      onUnauthorized();
+    }
+    const message =
+      extractErrorMessage(data, response.statusText, response.status, response.statusText) ||
+      "Request failed";
+    throw new ApiError(message, response.status, errorCodeOf(data));
+  }
+
+  if (!response.body) {
+    throw new ApiError("No response body", 500);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          yield JSON.parse(line) as T;
+        } catch {
+          // 忽略无法解析的残片；协议完整性由调用方检查最终事件。
+        }
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      try {
+        yield JSON.parse(buffer) as T;
+      } catch {
+        // 同上。
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 // Auth API types
 export interface AuthUser {
   username: string;

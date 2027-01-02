@@ -306,6 +306,36 @@ body.mobile-document-scroll-locked {
   }
 }
 
+/* 插件安装/更新按钮内的填充进度条（单插件为不确定进度循环填充，插件包按百分比静态填充） */
+@keyframes plugin-install-fill {
+  0% {
+    transform: scaleX(0);
+    opacity: 0.9;
+  }
+
+  70% {
+    transform: scaleX(0.86);
+    opacity: 0.9;
+  }
+
+  100% {
+    transform: scaleX(1);
+    opacity: 0.55;
+  }
+}
+
+.plugin-install-fill {
+  transform-origin: left center;
+  animation: plugin-install-fill 1.25s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plugin-install-fill {
+    animation: none;
+    transform: scaleX(0.72);
+  }
+}
+
 /* AI Summary Box Animation */
 @keyframes summary-reveal {
   from {

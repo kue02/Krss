@@ -23,19 +23,19 @@ type feedDocument struct {
 
 // feedRelease feed 里的一个 Release 快照。
 type feedRelease struct {
-	Tag           string               `json:"tag"`
-	Version       string               `json:"version"`
-	Name          string               `json:"name"`
-	HTMLURL       string               `json:"htmlUrl"`
-	PublishedAt   string               `json:"publishedAt"`
-	NotesMarkdown string               `json:"notesMarkdown"`
-	NotesHTML     string               `json:"notesHtml"`
+	Tag           string `json:"tag"`
+	Version       string `json:"version"`
+	Name          string `json:"name"`
+	HTMLURL       string `json:"htmlUrl"`
+	PublishedAt   string `json:"publishedAt"`
+	NotesMarkdown string `json:"notesMarkdown"`
+	NotesHTML     string `json:"notesHtml"`
 	// Prerelease 预发布标记：stable 通道只允许 false（后端二次校验兜底）。
 	Prerelease bool `json:"prerelease"`
 	// Draft 草稿标记：feed 不应包含草稿，stable 通道二次过滤兜底。
-	Draft   bool                  `json:"draft"`
+	Draft    bool                 `json:"draft"`
 	Manifest *selfupdate.Manifest `json:"manifest"`
-	Assets   []feedAsset           `json:"assets"`
+	Assets   []feedAsset          `json:"assets"`
 }
 
 // feedAsset feed 里的一个资产快照。
@@ -127,7 +127,7 @@ func (s *updateService) candidateFromFeedRelease(rel *feedRelease, channel strin
 	if err != nil {
 		return nil, fmt.Errorf("%w: manifest: %v", ErrUpdateCheckFailed, err)
 	}
-	if m.Channel != channel {
+	if !manifestChannelAccepted(channel, m.Channel) {
 		return nil, fmt.Errorf("%w: manifest channel %q does not match %q", ErrUpdateCheckFailed, m.Channel, channel)
 	}
 	// stable 通道双保险：预发布/草稿快照不得作为稳定候选；版本形态带预发布后缀
@@ -305,7 +305,7 @@ func (s *updateService) fetchFeedStable(ctx context.Context) (*UpdateInfo, *upda
 		ReleaseName:      latestName,
 		ReleaseURL:       latest.HTMLURL,
 		PublishedAt:      latest.PublishedAt,
-		ReleaseNotesHTML:  feedNotesHTML(latest),
+		ReleaseNotesHTML: feedNotesHTML(latest),
 		Assets:           latestAssets,
 		Releases:         newer,
 		CurrentRelease:   currentRelease,
@@ -314,25 +314,49 @@ func (s *updateService) fetchFeedStable(ctx context.Context) (*UpdateInfo, *upda
 	return info, cand, nil
 }
 
-// fetchFeedDev 开发通道：feed.latest 的 manifest 驱动更新判定（与 GitHub dev 路径同语义）。
+// fetchFeedDev 开发通道：dev feed 的 manifest 是开发版更新源；同时比较 stable feed，
+// 稳定版版本号更高时（稳定版发布后高于当前开发版）改用稳定版作为更新目标。
 func (s *updateService) fetchFeedDev(ctx context.Context) (*UpdateInfo, *updateCandidate, error) {
+	// 稳定版 feed 先取一份（缺省/不可达不影响 dev 通道），dev feed 保持最后请求。
+	var stableRel *feedRelease
+	if stableDoc, serr := s.loadFeed(ctx, updateChannelStable); serr == nil {
+		stableRel = feedLatestRelease(stableDoc)
+	}
 	doc, err := s.loadFeed(ctx, updateChannelDev)
 	if err != nil {
 		return nil, nil, err
 	}
-	rel := doc.Latest
-	if rel == nil && len(doc.Releases) > 0 {
-		rel = &doc.Releases[0]
-	}
-	if rel == nil {
+	devRel := feedLatestRelease(doc)
+	if devRel == nil {
 		return nil, nil, fmt.Errorf("%w: dev feed has no release", ErrUpdateCheckFailed)
 	}
-	cand, err := s.candidateFromFeedRelease(rel, updateChannelDev)
+	rel := devRel
+	feedChannel := updateChannelDev
+	if stableRel != nil && selfupdate.CompareVersions(feedReleaseVersion(stableRel), feedReleaseVersion(devRel)) > 0 {
+		rel = stableRel
+		feedChannel = updateChannelStable
+	}
+	cand, err := s.candidateFromFeedRelease(rel, feedChannel)
+	if feedChannel == updateChannelStable && (err != nil || cand == nil || cand.manifest == nil) {
+		// 稳定版快照不可用（缺 manifest / 校验失败）时不拖垮 dev 通道：退回开发版快照。
+		rel = devRel
+		feedChannel = updateChannelDev
+		cand, err = s.candidateFromFeedRelease(rel, feedChannel)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
 	if cand == nil || cand.manifest == nil {
 		return nil, nil, fmt.Errorf("%w: dev release has no manifest.json", ErrUpdateCheckFailed)
+	}
+	// dev 预发布版本号更高但不满足 dev 更新条件（commit 相同或构建时间不更晚）时，
+	// 若稳定版版本号仍高于当前开发版，改选稳定版快照。
+	if feedChannel == updateChannelDev && !s.devChannelHasUpdate(cand.manifest) &&
+		stableRel != nil && selfupdate.CompareVersions(feedReleaseVersion(stableRel), s.currentVersion) > 0 {
+		if stableCand, serr := s.candidateFromFeedRelease(stableRel, updateChannelStable); serr == nil &&
+			stableCand != nil && stableCand.manifest != nil && s.devChannelHasUpdate(stableCand.manifest) {
+			rel, cand = stableRel, stableCand
+		}
 	}
 	m := cand.manifest
 	assets := manifestAssetsToUpdateAssets(m, cand.assetURLs)
@@ -354,7 +378,7 @@ func (s *updateService) fetchFeedDev(ctx context.Context) (*UpdateInfo, *updateC
 		Assets:           assets,
 		Releases:         []UpdateRelease{},
 	}
-	info.HasUpdate = s.devHasUpdate(m)
+	info.HasUpdate = s.devChannelHasUpdate(m)
 	if info.HasUpdate {
 		info.Releases = []UpdateRelease{{
 			Version:     m.Version,
@@ -367,6 +391,42 @@ func (s *updateService) fetchFeedDev(ctx context.Context) (*UpdateInfo, *updateC
 	}
 	s.decorateInfo(ctx, info, updateChannelDev, cand, m.Version)
 	return info, cand, nil
+}
+
+// feedLatestRelease 取 feed 的最新一版快照：遍历 releases 按版本号取最大（稳定通道排除预发布/草稿），
+// 缺失时回退 latest，与 fetchFeedStable 的版本排序口径一致。
+func feedLatestRelease(doc *feedDocument) *feedRelease {
+	if doc == nil {
+		return nil
+	}
+	var best *feedRelease
+	for i := range doc.Releases {
+		rel := &doc.Releases[i]
+		if rel.Draft {
+			continue
+		}
+		if doc.Channel == updateChannelStable && (rel.Prerelease || isPrereleaseReleaseVersion(rel)) {
+			continue
+		}
+		if best == nil || selfupdate.CompareVersions(feedReleaseVersion(rel), feedReleaseVersion(best)) > 0 {
+			best = rel
+		}
+	}
+	if best != nil {
+		return best
+	}
+	return doc.Latest
+}
+
+// feedReleaseVersion 取 feed 快照的版本号（version 为空时回退 tag），用于 dev/stable 比较。
+func feedReleaseVersion(rel *feedRelease) string {
+	if rel == nil {
+		return ""
+	}
+	if v := strings.TrimSpace(rel.Version); v != "" {
+		return v
+	}
+	return strings.TrimSpace(rel.Tag)
 }
 
 // isPrereleaseReleaseVersion 判断 feed 快照的版本形态是否带预发布后缀（-dev.46 / -alpha.1 等）；

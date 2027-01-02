@@ -320,3 +320,239 @@ func TestUpdateService_NonAPI_ManifestURLRejectedByWhitelist(t *testing.T) {
 		})
 	}
 }
+
+// TestUpdateService_Check_NonAPIDev_SeesNewerStable：非 API 兜底的开发通道同时比较 atom 里的
+// 最新 dev 预发布与 releases/latest 的最新稳定版，稳定版更高时选稳定版。
+func TestUpdateService_Check_NonAPIDev_SeesNewerStable(t *testing.T) {
+	dataDir := t.TempDir()
+	stableVersion := "1.5.0"
+	devVersion := "1.5.0-dev.20+abc1234"
+	stableTag := "v" + stableVersion
+	stableAsset := "krss-" + stableVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	stablePkg := buildUpdateTarball(t, fakeUpdateBinary(stableVersion, "stable150", "2027-01-01T10:00:00Z", "stable", db.SchemaVersion))
+	stableManifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: stableVersion, commit: "stable150",
+		builtAt: "2027-01-01T10:00:00Z", schema: db.SchemaVersion,
+		assetName: stableAsset, pkg: stablePkg,
+	})
+	atom := `<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <title>` + devVersion + `</title>
+    <link rel="alternate" href="/` + nonAPIRepoPath + `/releases/tag/v` + devVersion + `"/>
+  </entry>
+</feed>`
+
+	var apiHits, atomHits, latestHits, stableManifestHits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/releases"):
+			atomic.AddInt32(&apiHits, 1)
+			http.NotFound(w, r)
+		case strings.HasSuffix(r.URL.Path, "/releases.atom"):
+			atomic.AddInt32(&atomHits, 1)
+			_, _ = w.Write([]byte(atom))
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/latest":
+			atomic.AddInt32(&latestHits, 1)
+			http.Redirect(w, r, "/"+nonAPIRepoPath+"/releases/tag/"+stableTag, http.StatusFound)
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/tag/"+stableTag:
+			w.WriteHeader(http.StatusOK)
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/download/"+stableTag+"/manifest.json":
+			atomic.AddInt32(&stableManifestHits, 1)
+			_, _ = w.Write(stableManifest)
+		case strings.HasSuffix(r.URL.Path, stableAsset):
+			_, _ = w.Write(stablePkg)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateAPIBase(srv.URL),
+		service.WithUpdateNonAPIEnabled(true),
+		service.WithUpdateNonAPIBase(srv.URL),
+		service.WithUpdateDataDir(dataDir),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion(devVersion),
+		service.WithUpdateCurrentBuild("abc1234", "2026-12-31T10:00:00Z", "dev"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "dev", info.Channel)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, stableVersion, info.LatestVersion)
+	require.Equal(t, stableVersion, info.TargetVersion)
+	require.Equal(t, "stable150", info.LatestCommit)
+	require.Equal(t, srv.URL+"/"+nonAPIRepoPath+"/releases/tag/"+stableTag, info.ReleaseURL)
+	require.True(t, info.CanSelfUpdate)
+	require.Empty(t, info.BlockedReason)
+	require.Equal(t, int32(1), atomic.LoadInt32(&atomHits))
+	require.Equal(t, int32(1), atomic.LoadInt32(&latestHits))
+	require.Equal(t, int32(1), atomic.LoadInt32(&stableManifestHits))
+	require.Greater(t, atomic.LoadInt32(&apiHits), int32(0))
+}
+
+// TestUpdateService_Check_NonAPIDev_FallsBackToStableWhenNewerDevIneligible：
+// atom 里更高的 dev 预发布（1.5.1-dev.1）不满足 dev 更新条件时，回退到 releases/latest 的稳定版 1.5.0。
+func TestUpdateService_Check_NonAPIDev_FallsBackToStableWhenNewerDevIneligible(t *testing.T) {
+	dataDir := t.TempDir()
+	currentVersion := "1.5.0-dev.20+abc1234"
+	stableVersion := "1.5.0"
+	devVersion := "1.5.1-dev.1+def5678"
+	devTag := "v1.5.1-dev.1"
+	stableTag := "v" + stableVersion
+	stableAsset := "krss-" + stableVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	devAsset := "krss-" + devVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	stablePkg := buildUpdateTarball(t, fakeUpdateBinary(stableVersion, "stable150", "2027-01-01T10:05:00Z", "stable", db.SchemaVersion))
+	devPkg := buildUpdateTarball(t, fakeUpdateBinary(devVersion, "def5678", "2027-01-01T09:00:00Z", "dev", db.SchemaVersion))
+	stableManifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: stableVersion, commit: "stable150",
+		builtAt: "2027-01-01T10:05:00Z", schema: db.SchemaVersion,
+		assetName: stableAsset, pkg: stablePkg,
+	})
+	devManifest := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: devVersion, commit: "def5678",
+		builtAt: "2027-01-01T09:00:00Z", schema: db.SchemaVersion,
+		assetName: devAsset, pkg: devPkg,
+	})
+	atom := `<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <title>` + devVersion + `</title>
+    <link rel="alternate" href="/` + nonAPIRepoPath + `/releases/tag/` + devTag + `"/>
+  </entry>
+</feed>`
+
+	var apiHits, atomHits, latestHits, stableManifestHits, devManifestHits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/releases"):
+			atomic.AddInt32(&apiHits, 1)
+			http.NotFound(w, r)
+		case strings.HasSuffix(r.URL.Path, "/releases.atom"):
+			atomic.AddInt32(&atomHits, 1)
+			_, _ = w.Write([]byte(atom))
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/latest":
+			atomic.AddInt32(&latestHits, 1)
+			http.Redirect(w, r, "/"+nonAPIRepoPath+"/releases/tag/"+stableTag, http.StatusFound)
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/tag/"+stableTag:
+			w.WriteHeader(http.StatusOK)
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/download/"+devTag+"/manifest.json":
+			atomic.AddInt32(&devManifestHits, 1)
+			_, _ = w.Write(devManifest)
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/download/"+stableTag+"/manifest.json":
+			atomic.AddInt32(&stableManifestHits, 1)
+			_, _ = w.Write(stableManifest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateAPIBase(srv.URL),
+		service.WithUpdateNonAPIEnabled(true),
+		service.WithUpdateNonAPIBase(srv.URL),
+		service.WithUpdateDataDir(dataDir),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion(currentVersion),
+		service.WithUpdateCurrentBuild("abc1234", "2027-01-01T10:00:00Z", "dev"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "dev", info.Channel)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, stableVersion, info.LatestVersion)
+	require.Equal(t, stableVersion, info.TargetVersion)
+	require.Equal(t, "stable150", info.LatestCommit)
+	require.Equal(t, srv.URL+"/"+nonAPIRepoPath+"/releases/tag/"+stableTag, info.ReleaseURL)
+	require.Equal(t, int32(1), atomic.LoadInt32(&atomHits))
+	require.Equal(t, int32(1), atomic.LoadInt32(&devManifestHits))
+	require.Equal(t, int32(1), atomic.LoadInt32(&stableManifestHits))
+	require.GreaterOrEqual(t, atomic.LoadInt32(&latestHits), int32(1))
+	require.Greater(t, atomic.LoadInt32(&apiHits), int32(0))
+}
+
+// TestUpdateService_Check_NonAPIDev_FallsBackToDevWhenStableManifestUnavailable：
+// 非 API 开发通道首选稳定版但稳定版 manifest 不可用时，回退 atom 里的 dev 候选。
+func TestUpdateService_Check_NonAPIDev_FallsBackToDevWhenStableManifestUnavailable(t *testing.T) {
+	dataDir := t.TempDir()
+	devVersion := "1.5.0-dev.30+def5678"
+	stableVersion := "1.5.0"
+	devTag := "v1.5.0-dev.30"
+	stableTag := "v" + stableVersion
+	devAsset := "krss-" + devVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	devPkg := buildUpdateTarball(t, fakeUpdateBinary(devVersion, "def5678", "2027-01-01T11:00:00Z", "dev", db.SchemaVersion))
+	devManifest := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: devVersion, commit: "def5678",
+		builtAt: "2027-01-01T11:00:00Z", schema: db.SchemaVersion,
+		assetName: devAsset, pkg: devPkg,
+	})
+	atom := `<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <title>` + devVersion + `</title>
+    <link rel="alternate" href="/` + nonAPIRepoPath + `/releases/tag/` + devTag + `"/>
+  </entry>
+</feed>`
+
+	var stableManifestHits, devManifestHits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/releases"):
+			http.NotFound(w, r)
+		case strings.HasSuffix(r.URL.Path, "/releases.atom"):
+			_, _ = w.Write([]byte(atom))
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/latest":
+			http.Redirect(w, r, "/"+nonAPIRepoPath+"/releases/tag/"+stableTag, http.StatusFound)
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/tag/"+stableTag:
+			w.WriteHeader(http.StatusOK)
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/download/"+stableTag+"/manifest.json":
+			atomic.AddInt32(&stableManifestHits, 1)
+			http.Error(w, "stable manifest unavailable", http.StatusInternalServerError)
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/download/"+devTag+"/manifest.json":
+			atomic.AddInt32(&devManifestHits, 1)
+			_, _ = w.Write(devManifest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateAPIBase(srv.URL),
+		service.WithUpdateNonAPIEnabled(true),
+		service.WithUpdateNonAPIBase(srv.URL),
+		service.WithUpdateDataDir(dataDir),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion("1.5.0-dev.20+abc1234"),
+		service.WithUpdateCurrentBuild("abc1234", "2027-01-01T10:00:00Z", "dev"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, devVersion, info.LatestVersion)
+	require.Equal(t, "def5678", info.LatestCommit)
+	require.Equal(t, srv.URL+"/"+nonAPIRepoPath+"/releases/tag/"+devTag, info.ReleaseURL)
+	require.Equal(t, int32(1), atomic.LoadInt32(&stableManifestHits))
+	require.Equal(t, int32(1), atomic.LoadInt32(&devManifestHits))
+}

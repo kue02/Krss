@@ -21,7 +21,9 @@ import (
 	"time"
 
 	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/text"
 
 	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/repository"
@@ -274,7 +276,7 @@ func platformKey() string {
 func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]MarketItem, error) {
 	// registry.json 每次发版都会被改写，但同一个 URL。中间代理/CDN 会缓存旧副本，
 	// 导致「索引里的 sha256」和「实际下载到的包」对不上（装插件必失败）。强制每次回源。
-	// 直连 GitHub 不通时按配置的镜像前缀重试（官方地址永远排第一）。
+	// 开启了镜像加速就优先走镜像前缀，全部不可用时回退官方直连。
 	resp, _, err := doWithGitHubMirrors(ctx, client, url, map[string]string{
 		"Cache-Control": "no-cache",
 		"Pragma":        "no-cache",
@@ -337,7 +339,7 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 			Homepage:       it.Homepage,
 			ReadmeURL:      it.ReadmeURL,
 			Readme:         it.Readme,
-			ReadmeHTML:     renderReadme(it.Readme),
+			ReadmeHTML:     renderReadmeWithBase(it.Readme, it.ReadmeURL),
 			Tier:           tier,
 			Permissions:    it.Permissions,
 			Hosts:          marketHosts(it),
@@ -734,6 +736,12 @@ func downloadAndVerify(ctx context.Context, client *http.Client, platform Market
 }
 
 func downloadAndVerifyWithTimeouts(ctx context.Context, client *http.Client, platform MarketPlatform, requireChecksum bool, timeouts pluginDownloadTimeouts) ([]byte, error) {
+	return downloadAndVerifyWithProgress(ctx, client, platform, requireChecksum, timeouts, nil)
+}
+
+// downloadAndVerifyWithProgress 与 downloadAndVerifyWithTimeouts 相同，额外在读取响应体时回报
+// 已下载字节数（真实下载进度；total<=0 表示服务端与索引都没给出包大小）。
+func downloadAndVerifyWithProgress(ctx context.Context, client *http.Client, platform MarketPlatform, requireChecksum bool, timeouts pluginDownloadTimeouts, onProgress func(downloaded, total int64)) ([]byte, error) {
 	if strings.TrimSpace(platform.URL) == "" {
 		return nil, fmt.Errorf("%w: 该插件没有当前平台的包", ErrPluginMarketNoPlatform)
 	}
@@ -747,7 +755,7 @@ func downloadAndVerifyWithTimeouts(ctx context.Context, client *http.Client, pla
 		downloadCtx, cancelTotal = context.WithTimeout(ctx, timeouts.Total)
 		defer cancelTotal()
 	}
-	// 官方地址在前，失败再按镜像前缀逐个重试；每个候选都要过 sha256（有的话）。
+	// 镜像前缀按配置顺序在前（开启镜像时优先走加速源），官方地址兜底；每个候选都要过 sha256（有的话）。
 	var (
 		sawTimeout  bool
 		sawStatus   int
@@ -755,7 +763,8 @@ func downloadAndVerifyWithTimeouts(ctx context.Context, client *http.Client, pla
 		tooLargeErr string
 		networkErr  string
 	)
-	for idx, u := range githubURLCandidates(platform.URL) {
+	candidates := githubURLCandidates(platform.URL)
+	for idx, u := range candidates {
 		if downloadCtx.Err() != nil {
 			if errors.Is(downloadCtx.Err(), context.DeadlineExceeded) {
 				sawTimeout = true
@@ -763,10 +772,29 @@ func downloadAndVerifyWithTimeouts(ctx context.Context, client *http.Client, pla
 			break
 		}
 		// 单候选预算用「无进展超时」：timer 到点取消 attemptCtx；body 每次读到字节就重置 timer。
+		// 有总预算且还有多个候选时，按剩余候选数均分剩余总预算，避免前面的镜像挂住把官方兜底饿死。
+		attemptBudget := timeouts.Attempt
+		if attemptBudget > 0 && timeouts.Total > 0 {
+			if deadline, ok := downloadCtx.Deadline(); ok {
+				remaining := time.Until(deadline)
+				remainingCandidates := len(candidates) - idx
+				if remainingCandidates > 1 {
+					if share := remaining / time.Duration(remainingCandidates); share < attemptBudget {
+						attemptBudget = share
+					}
+				} else if remaining < attemptBudget {
+					attemptBudget = remaining
+				}
+			}
+		}
+		if timeouts.Total > 0 && attemptBudget <= 0 {
+			sawTimeout = true
+			break
+		}
 		attemptCtx, cancelAttempt := context.WithCancelCause(downloadCtx)
 		var idleTimer *time.Timer
-		if timeouts.Attempt > 0 {
-			idleTimer = time.AfterFunc(timeouts.Attempt, func() {
+		if attemptBudget > 0 {
+			idleTimer = time.AfterFunc(attemptBudget, func() {
 				cancelAttempt(context.DeadlineExceeded)
 			})
 		}
@@ -798,13 +826,13 @@ func downloadAndVerifyWithTimeouts(ctx context.Context, client *http.Client, pla
 			_ = resp.Body.Close()
 			stopAttempt()
 			if status == http.StatusNotFound || status == http.StatusGone {
-				// 官方地址明确 404/410 = 发布包根本不存在，镜像只是代理同一个 GitHub 地址，
-				// 不必再等镜像（免得镜像挂住拖到反向代理超时）。
-				if idx == 0 {
+				// 官方地址明确 404/410 = 发布包根本不存在；镜像只是代理同一个 GitHub 地址，
+				// 镜像 404 不能说明未发布，继续试下一个候选。
+				if u == platform.URL {
 					return nil, fmt.Errorf("%w: %w", ErrPluginMarketUnavailable, ErrPluginMarketNotPublished)
 				}
-				// 镜像返回 404 不能说明插件未发布（可能是镜像路径/缓存问题），只记作普通失败，
-				// 最终文案优先报真正的超时 / 5xx，避免把直连超时误报成「尚未发布」。
+				// 镜像返回 404 只记作普通失败，最终文案优先报真正的超时 / 5xx，
+				// 避免把镜像问题或直连超时误报成「尚未发布」。
 				networkErr = fmt.Sprintf("下载地址返回 HTTP %d", status)
 			} else if status >= 500 {
 				sawStatus = status
@@ -818,11 +846,48 @@ func downloadAndVerifyWithTimeouts(ctx context.Context, client *http.Client, pla
 			body = &resetOnReadReader{
 				r:       body,
 				timer:   idleTimer,
-				timeout: timeouts.Attempt,
+				timeout: attemptBudget,
 			}
 		}
-		raw, readErr := io.ReadAll(body)
+		total := resp.ContentLength
+		if total <= 0 {
+			total = platform.Size
+		}
+		var (
+			raw          bytes.Buffer
+			downloaded   int64
+			lastReportAt = time.Now()
+		)
+		if onProgress != nil {
+			onProgress(0, total)
+		}
+		buf := make([]byte, 32*1024)
+		var readErr error
+		for {
+			n, err := body.Read(buf)
+			if n > 0 {
+				raw.Write(buf[:n])
+				downloaded += int64(n)
+				if onProgress != nil && time.Since(lastReportAt) >= 120*time.Millisecond {
+					onProgress(downloaded, total)
+					lastReportAt = time.Now()
+				}
+				if int64(raw.Len()) > marketPlatformMaxBytes {
+					break
+				}
+			}
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				readErr = err
+				break
+			}
+		}
 		_ = resp.Body.Close()
+		if onProgress != nil {
+			onProgress(downloaded, total)
+		}
 		readTimedOut := readErr != nil && isDownloadTimeout(attemptCtx, readErr)
 		stopAttempt()
 		if readErr != nil {
@@ -833,18 +898,19 @@ func downloadAndVerifyWithTimeouts(ctx context.Context, client *http.Client, pla
 			}
 			continue
 		}
-		if int64(len(raw)) > marketPlatformMaxBytes {
+		if int64(raw.Len()) > marketPlatformMaxBytes {
 			tooLargeErr = fmt.Sprintf("插件包超过 %d MB", marketPlatformMaxBytes>>20)
 			continue
 		}
+		rawBytes := raw.Bytes()
 		if want != "" {
-			sum := sha256.Sum256(raw)
+			sum := sha256.Sum256(rawBytes)
 			if got := hex.EncodeToString(sum[:]); got != want {
 				checksumErr = fmt.Sprintf("插件包 sha256 不匹配（期望 %s，实际 %s）", want, got)
 				continue
 			}
 		}
-		return raw, nil
+		return rawBytes, nil
 	}
 	if checksumErr != "" {
 		return nil, fmt.Errorf("%w: %s", ErrPluginMarketChecksum, checksumErr)
@@ -904,14 +970,65 @@ func isDownloadTimeout(attemptCtx context.Context, err error) bool {
 var readmeRenderer = goldmark.New(goldmark.WithExtensions(extension.GFM))
 
 func renderReadme(src string) string {
+	return renderReadmeWithBase(src, "")
+}
+
+// renderReadmeWithBase 按 README 的源地址把相对图片/链接补成绝对地址。
+// 插件仓 README 里的截图大多是 `docs/screenshots/xxx.png` 这类相对路径；
+// 不解析的话浏览器会把它拼到 Krss 自己的页面上，全部 404。
+func renderReadmeWithBase(src, baseURL string) string {
 	if strings.TrimSpace(src) == "" {
 		return ""
 	}
+	source := []byte(src)
+	doc := readmeRenderer.Parser().Parse(text.NewReader(source))
+	base, baseErr := url.Parse(strings.TrimSpace(baseURL))
+	if baseErr == nil && base != nil && base.Scheme != "" && base.Host != "" {
+		_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+			if !entering {
+				return ast.WalkContinue, nil
+			}
+			switch node := n.(type) {
+			case *ast.Image:
+				node.Destination = resolveReadmeRelativeURL(base, node.Destination)
+			case *ast.Link:
+				node.Destination = resolveReadmeRelativeURL(base, node.Destination)
+			}
+			return ast.WalkContinue, nil
+		})
+	}
 	var buf bytes.Buffer
-	if err := readmeRenderer.Convert([]byte(src), &buf); err != nil {
+	if err := readmeRenderer.Renderer().Render(&buf, source, doc); err != nil {
 		return ""
 	}
 	return buf.String()
+}
+
+// resolveReadmeRelativeURL 只改写相对路径；绝对地址、协议相对地址、页内锚点保持原样。
+func resolveReadmeRelativeURL(base *url.URL, dest []byte) []byte {
+	if len(dest) == 0 {
+		return dest
+	}
+	raw := strings.TrimSpace(string(dest))
+	if raw == "" || strings.HasPrefix(raw, "#") || strings.HasPrefix(raw, "//") {
+		return dest
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.IsAbs() {
+		return dest
+	}
+	resolved := base.ResolveReference(u)
+	if resolved.Scheme != "http" && resolved.Scheme != "https" {
+		return dest
+	}
+	return []byte(resolved.String())
+}
+
+// RenderPluginReadme 把一段 Markdown 原文渲染成 HTML。
+// 详情弹窗的后备渲染入口：当历史/第三方来源直接把 Markdown 原文交给前端时，
+// 前端不再把原文当 HTML 展示（否则会露出 md 源码），而是回到这里用同一套 goldmark 转换。
+func (s *pluginService) RenderPluginReadme(src string) string {
+	return renderReadme(src)
 }
 
 // ErrPluginReadmeUnavailable README 拉取失败（网络/404/不是允许的主机）。
@@ -991,7 +1108,7 @@ func (s *pluginService) FetchPluginReadme(ctx context.Context, rawURL string) (s
 	if err != nil || int64(len(body)) > readmeMaxBytes {
 		return "", ErrPluginReadmeUnavailable
 	}
-	html := renderReadme(string(body))
+	html := renderReadmeWithBase(string(body), u.String())
 	readmeCache.mu.Lock()
 	readmeCache.m[u.String()] = readmeCacheEntry{html: html, fetched: time.Now()}
 	readmeCache.mu.Unlock()
@@ -1345,16 +1462,27 @@ func fetchTopicRepos(ctx context.Context, client *http.Client, url, token string
 	if !ok {
 		return nil, fmt.Errorf("%w: 社区仓发现地址被 SSRF 守卫拒绝", ErrPluginMarketUnavailable)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
+	headers := map[string]string{
+		"Accept":     "application/vnd.github+json",
+		"User-Agent": "krss-plugin-market",
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "krss-plugin-market")
+	var resp *http.Response
+	var err error
 	if token = strings.TrimSpace(token); token != "" {
+		// 带 GitHub token 时只直连官方：不能把 Authorization 交给第三方加速源。
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if reqErr != nil {
+			return nil, reqErr
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
 		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err = reqClient.Do(req)
+	} else {
+		// 未带 token：镜像优先走加速源，全部失败再回退官方。
+		resp, _, err = doWithGitHubMirrors(ctx, reqClient, url, headers)
 	}
-	resp, err := reqClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: 社区仓发现失败: %v", ErrPluginMarketUnavailable, err)
 	}
@@ -1514,12 +1642,10 @@ func probeCommunityBundle(ctx context.Context, client *http.Client, rawURL strin
 	if !ok {
 		return MarketItem{}, false
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return MarketItem{}, false
-	}
-	req.Header.Set("User-Agent", "krss-plugin-market")
-	resp, err := probeClient.Do(req)
+	resp, _, err := doWithGitHubMirrors(ctx, probeClient, rawURL, map[string]string{
+		"Accept":     "application/json",
+		"User-Agent": "krss-plugin-market",
+	})
 	if err != nil {
 		return MarketItem{}, false
 	}
@@ -1666,7 +1792,8 @@ func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 	for _, rec := range records {
 		recordByID[rec.ID] = rec
 	}
-	imported := s.importedBundleItems(ctx)
+	// 导入来源包含本地 JSON 持久化的插件包与远端 URL 导入的插件包；本地包不依赖网络，排前面。
+	imported := append(s.localBundleItems(ctx), s.importedBundleItems(ctx)...)
 	importedURLs := s.installedBundleURLSet(ctx)
 
 	// 审核清单与市场清单并行预热：冷启动时少等一轮网络；过期时 loadReviewed 走 stale 立即返回。
@@ -1912,11 +2039,13 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 // source 非空时只拉取该 registry 定位 id 对应条目，tier 按官方源地址精确匹配实时判定，
 // 兼容 / 降级 / 平台 / sha256 / 签名 / 安装与启用策略全部复用普通单插件流程。
 func (s *pluginService) InstallFromMarketSource(ctx context.Context, id, version, source string) ([]plugin.CatalogItem, error) {
+	reportInstallProgress(ctx, InstallProgress{Stage: InstallStageLocating, Percent: 2})
 	s.applyMirrorSettings(ctx)
 	target, err := s.locateMarketTarget(ctx, id, version, source)
 	if err != nil {
 		return nil, err
 	}
+	reportInstallProgress(ctx, InstallProgress{Stage: InstallStageLocating, Percent: 6})
 	return s.installMarketTarget(ctx, target)
 }
 
@@ -2091,14 +2220,31 @@ func (s *pluginService) installMarketTarget(ctx context.Context, target *MarketI
 	}
 	// 官方包必须带 sha256：索引被替换就等于「远程直接执行任意二进制」，不能因为字段缺了就放行。
 	// 空 / 未标注 tier 按官方严格路径（isOfficialTier），与签名豁免口径一致。
-	raw, err := downloadAndVerify(ctx, client, pf, isOfficialTier(target.Tier))
+	reportInstallProgress(ctx, InstallProgress{Stage: InstallStageDownloading, Percent: 8})
+	raw, err := downloadAndVerifyWithProgress(ctx, client, pf, isOfficialTier(target.Tier), defaultPluginDownloadTimeouts(), func(downloaded, total int64) {
+		percent := 8
+		if total > 0 {
+			if downloaded > total {
+				downloaded = total
+			}
+			percent = 8 + int(float64(downloaded)/float64(total)*67) // 下载阶段占整体 8%~75%
+		}
+		reportInstallProgress(ctx, InstallProgress{
+			Stage:           InstallStageDownloading,
+			Percent:         percent,
+			DownloadedBytes: downloaded,
+			TotalBytes:      total,
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
 	// 签名校验在归档旧版本之前：验不过就直接返回，已装版本原样保留，不进安装/回滚流程。
+	reportInstallProgress(ctx, InstallProgress{Stage: InstallStageVerifying, Percent: 78})
 	if err := s.verifyMarketPackage(ctx, pf, id, target.Version, target.Tier, raw); err != nil {
 		return nil, err
 	}
+	reportInstallProgress(ctx, InstallProgress{Stage: InstallStageInstalling, Percent: 86})
 	// 已安装（更新场景）：只归档旧目录，不走 Uninstall。
 	// Uninstall 会删 plugin_data 和 plugin.<id>.* 设置，更新一次用户数据就没了；
 	// 归档只改名（插件自己的 settings.json 跟着目录进归档），装完再回灌。
@@ -2114,6 +2260,7 @@ func (s *pluginService) installMarketTarget(ctx context.Context, target *MarketI
 	}
 	filename := fmt.Sprintf("%s-%s-%s.zip", id, target.Version, platformKey())
 	// 包内 manifest.ID 必须与索引声明的 id 一致：否则点「bark」可能装成别的插件（并被启用）。
+	reportInstallProgress(ctx, InstallProgress{Stage: InstallStageInstalling, Percent: 92})
 	catalog, err := s.installPackageAs(ctx, id, filename, bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		// 更新失败：把归档的旧目录挪回去，别让用户更新一次就没了插件。
@@ -2150,6 +2297,7 @@ func (s *pluginService) installMarketTarget(ctx context.Context, target *MarketI
 			}
 		}
 	}
+	reportInstallProgress(ctx, InstallProgress{Stage: InstallStageFinalizing, Percent: 96})
 	// 启用策略（迁移 52）：
 	//   - 新装：保持停用，用户点「启用」时走权限确认弹窗（确认后全量授权再启用）；
 	//   - 更新：保留已有授权行与设置；声明未变（不需要再确认）时沿用原行为自动启用；
@@ -2186,6 +2334,7 @@ func (s *pluginService) installMarketTarget(ctx context.Context, target *MarketI
 			slog.Warn("plugin market: 清理旧版本归档失败", "plugin", id, "err", cerr)
 		}
 	}
+	reportInstallProgress(ctx, InstallProgress{Stage: InstallStageDone, Percent: 100})
 	return catalog, nil
 }
 

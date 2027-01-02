@@ -1066,3 +1066,80 @@ func (mr *MockpluginBundleManagerMockRecorder) RemoveInstalledBundle(ctx, id, un
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoveInstalledBundle", reflect.TypeOf((*MockpluginBundleManager)(nil).RemoveInstalledBundle), ctx, id, uninstallMembers)
 }
+
+// MockpluginBundleLocalImporter is a mock of pluginBundleLocalImporter interface.
+type MockpluginBundleLocalImporter struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginBundleLocalImporterMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginBundleLocalImporterMockRecorder is the mock recorder for MockpluginBundleLocalImporter.
+type MockpluginBundleLocalImporterMockRecorder struct {
+	mock *MockpluginBundleLocalImporter
+}
+
+// NewMockpluginBundleLocalImporter creates a new mock instance.
+func NewMockpluginBundleLocalImporter(ctrl *gomock.Controller) *MockpluginBundleLocalImporter {
+	mock := &MockpluginBundleLocalImporter{ctrl: ctrl}
+	mock.recorder = &MockpluginBundleLocalImporterMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginBundleLocalImporter) EXPECT() *MockpluginBundleLocalImporterMockRecorder {
+	return m.recorder
+}
+
+// ImportLocalBundle mocks base method.
+func (m *MockpluginBundleLocalImporter) ImportLocalBundle(ctx context.Context, filename string, raw []byte) (service.MarketItem, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ImportLocalBundle", ctx, filename, raw)
+	ret0, _ := ret[0].(service.MarketItem)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ImportLocalBundle indicates an expected call of ImportLocalBundle.
+func (mr *MockpluginBundleLocalImporterMockRecorder) ImportLocalBundle(ctx, filename, raw any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ImportLocalBundle", reflect.TypeOf((*MockpluginBundleLocalImporter)(nil).ImportLocalBundle), ctx, filename, raw)
+}
+
+// MockpluginReadmeRenderer is a mock of pluginReadmeRenderer interface.
+type MockpluginReadmeRenderer struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginReadmeRendererMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginReadmeRendererMockRecorder is the mock recorder for MockpluginReadmeRenderer.
+type MockpluginReadmeRendererMockRecorder struct {
+	mock *MockpluginReadmeRenderer
+}
+
+// NewMockpluginReadmeRenderer creates a new mock instance.
+func NewMockpluginReadmeRenderer(ctrl *gomock.Controller) *MockpluginReadmeRenderer {
+	mock := &MockpluginReadmeRenderer{ctrl: ctrl}
+	mock.recorder = &MockpluginReadmeRendererMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginReadmeRenderer) EXPECT() *MockpluginReadmeRendererMockRecorder {
+	return m.recorder
+}
+
+// RenderPluginReadme mocks base method.
+func (m *MockpluginReadmeRenderer) RenderPluginReadme(src string) string {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RenderPluginReadme", src)
+	ret0, _ := ret[0].(string)
+	return ret0
+}
+
+// RenderPluginReadme indicates an expected call of RenderPluginReadme.
+func (mr *MockpluginReadmeRendererMockRecorder) RenderPluginReadme(src any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RenderPluginReadme", reflect.TypeOf((*MockpluginReadmeRenderer)(nil).RenderPluginReadme), src)
+}
