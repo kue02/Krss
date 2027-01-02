@@ -142,9 +142,12 @@ type pluginService struct {
 	importedCache map[string]importedBundleCacheEntry
 	// bundlesMu 保护 plugins.bundles 设置（已安装插件包记录）的读改写。
 	bundlesMu sync.Mutex
-	// communityMu 保护 communityCache：GitHub topic 社区发现（含 bundle.json 探测）的短缓存。
+	// communityMu 保护 communityCache：GitHub topic 社区发现（含 bundle.json 探测）的独立缓存状态。
+	// 与官方 registry 的 marketCache 分开，社区失败不会覆盖官方+社区合并结果。
 	communityMu    sync.Mutex
-	communityCache map[string]communityCacheEntry
+	communityCache map[string]*communityMarketCacheState
+	// communityStore 社区发现 last-known-good 持久化（nil = 仅内存缓存，不落盘）。
+	communityStore *communityMarketCacheStore
 	// memberRegistryMu 保护 memberRegistryCache：成员链接指向的来源 registry 解析缓存。
 	memberRegistryMu    sync.Mutex
 	memberRegistryCache map[string]memberRegistryCacheEntry
@@ -282,6 +285,13 @@ func WithPluginMarket(url string, client *http.Client) PluginServiceOption {
 // WithPluginTopic 覆盖 GitHub topic 发现接口（测试 / 关闭用 "off"）。
 func WithPluginTopic(url string) PluginServiceOption {
 	return func(s *pluginService) { s.topicURL = url }
+}
+
+// WithPluginMarketCacheDir 插件市场持久化缓存目录（生产传 $KRSS_DATA_DIR；空 = 仅内存缓存）。
+// 目前用于持久化社区发现 last-known-good（plugin-market-community.json），跨重启保留社区条目，
+// 避免 Search API 限流 / 暂时失败时发现页只剩官方插件。
+func WithPluginMarketCacheDir(dir string) PluginServiceOption {
+	return func(s *pluginService) { s.communityStore = newCommunityMarketCacheStore(dir) }
 }
 
 // WithPluginBundleRawBase 覆盖社区插件包 bundle.json 的 raw 基地址（测试用）。

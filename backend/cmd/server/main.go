@@ -338,6 +338,8 @@ func main() {
 	favoriteAIRepo := repository.NewFavoriteAIRepository(dbConn)
 	pluginService := service.NewPluginService(pluginRegistry, pluginRepo, settingsRepo,
 		service.WithPluginHost(pluginHost),
+		// 插件市场持久化缓存目录（社区发现 last-known-good 落盘到数据目录，Search API 限流时不丢社区插件）。
+		service.WithPluginMarketCacheDir(cfg.DataDir),
 		// 界面直调（56-5）要按选择补条目/订阅/规则明细；只读 GetByID，走现成仓储。
 		service.WithInvokeRepos(entryRepo, feedRepo, filterRepo),
 		// settings 动作全量 feeds 注入 + hostOps（feed.updateUrl/feed.merge）写执行（契约 v2 §4.3.1）。

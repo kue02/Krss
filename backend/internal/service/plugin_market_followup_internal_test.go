@@ -19,8 +19,8 @@ import (
 	"krss/backend/internal/repository/testutil"
 )
 
-// 官方源与 topic 社区仓并行拉取：官方优先、同 id 不覆盖、社区补缺。
-func TestFetchMarketRegistryAndTopic_MergesTopicAndPrefersOfficial(t *testing.T) {
+// 官方 registry 与社区发现分开拉取后合并：官方优先、同 id 不覆盖、社区补缺。
+func TestCommunityMarketCache_MergesWithOfficialPrefersOfficial(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/registry.json":
@@ -36,8 +36,11 @@ func TestFetchMarketRegistryAndTopic_MergesTopicAndPrefersOfficial(t *testing.T)
 	defer ts.Close()
 
 	svc := &pluginService{marketClient: ts.Client(), marketRawBase: ts.URL + "/raw", topicURL: ts.URL + "/topic"}
-	items, err := svc.fetchMarketRegistryAndTopic(context.Background(), ts.Client(), []string{ts.URL + "/registry.json"})
+	official, err := FetchPluginMarkets(context.Background(), ts.Client(), []string{ts.URL + "/registry.json"})
 	require.NoError(t, err)
+	community, err := svc.loadCommunityPlugins(context.Background(), ts.Client(), ts.URL+"/topic", "", ts.URL+"/raw")
+	require.NoError(t, err)
+	items := mergeTopicMarketItems(official, community)
 	byID := make(map[string]MarketItem, len(items))
 	order := make([]string, 0, len(items))
 	for _, it := range items {
@@ -59,90 +62,6 @@ func TestMergeTopicMarketItems(t *testing.T) {
 	require.Equal(t, "1", merged[1].Version)
 	require.Equal(t, "c", merged[2].ID)
 	require.Equal(t, base, mergeTopicMarketItems(base, nil))
-}
-
-// 官方源失败时立刻返回错误，不等挂起的 topic 请求。
-func TestFetchMarketRegistryAndTopic_OfficialFailureDoesNotWaitTopic(t *testing.T) {
-	release := make(chan struct{})
-	topicSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		<-release
-		_, _ = w.Write([]byte(`{"items":[]}`))
-	}))
-	badSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer func() {
-		close(release)
-		topicSrv.Close()
-		badSrv.Close()
-	}()
-
-	svc := &pluginService{marketClient: topicSrv.Client(), topicURL: topicSrv.URL}
-	start := time.Now()
-	_, err := svc.fetchMarketRegistryAndTopic(context.Background(), topicSrv.Client(), []string{badSrv.URL + "/registry.json"})
-	require.Error(t, err)
-	require.Less(t, time.Since(start), 500*time.Millisecond, "官方源失败应立即返回，不等 topic")
-}
-
-// topic 失败不影响官方清单返回。
-func TestFetchMarketRegistryAndTopic_TopicFailureIgnored(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/registry.json":
-			_, _ = w.Write([]byte(`{"version":1,"plugins":[{"id":"official-only","name":"O","version":"1.0.0"}]}`))
-		case "/topic":
-			w.WriteHeader(http.StatusInternalServerError)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer ts.Close()
-
-	svc := &pluginService{marketClient: ts.Client(), marketRawBase: ts.URL + "/raw", topicURL: ts.URL + "/topic"}
-	items, err := svc.fetchMarketRegistryAndTopic(context.Background(), ts.Client(), []string{ts.URL + "/registry.json"})
-	require.NoError(t, err)
-	require.Len(t, items, 1)
-	require.Equal(t, "official-only", items[0].ID)
-}
-
-// topic 关闭时只返回官方清单，不发起任何 topic 请求。
-func TestFetchMarketRegistryAndTopic_TopicDisabled(t *testing.T) {
-	var topicHits int32
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/registry.json":
-			_, _ = w.Write([]byte(`{"version":1,"plugins":[{"id":"official-only","name":"O","version":"1.0.0"}]}`))
-		case "/topic":
-			atomic.AddInt32(&topicHits, 1)
-			_, _ = w.Write([]byte(`{"items":[]}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer ts.Close()
-
-	svc := &pluginService{marketClient: ts.Client(), marketRawBase: ts.URL + "/raw", topicURL: "off"}
-	items, err := svc.fetchMarketRegistryAndTopic(context.Background(), ts.Client(), []string{ts.URL + "/registry.json"})
-	require.NoError(t, err)
-	require.Len(t, items, 1)
-	time.Sleep(30 * time.Millisecond)
-	require.Equal(t, int32(0), atomic.LoadInt32(&topicHits), "topic 关闭时不应发起 topic 请求")
-}
-
-// 没有任何市场源时直接报错，并且不先起 topic goroutine 白跑出网。
-func TestFetchMarketRegistryAndTopic_NoSourcesDoesNotStartTopic(t *testing.T) {
-	var topicHits int32
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		atomic.AddInt32(&topicHits, 1)
-		_, _ = w.Write([]byte(`{"items":[]}`))
-	}))
-	defer ts.Close()
-
-	svc := &pluginService{marketClient: ts.Client(), topicURL: ts.URL}
-	_, err := svc.fetchMarketRegistryAndTopic(context.Background(), ts.Client(), []string{"  "})
-	require.Error(t, err)
-	time.Sleep(50 * time.Millisecond)
-	require.Equal(t, int32(0), atomic.LoadInt32(&topicHits), "没有市场源时不应先发起 topic 请求")
 }
 
 // 成员来源后台刷新失败：保留旧成功值，fed 不动；冷却期内不重复打网络；冷却过后可重试成功。
