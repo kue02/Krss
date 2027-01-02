@@ -173,13 +173,13 @@ func (s *pluginService) fetchExternalBundle(ctx context.Context, normalizedURL s
 		guarded.CheckRedirect = bundleRedirectGuard
 		client = &guarded
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, normalizedURL, nil)
-	if err != nil {
-		return MarketItem{}, fmt.Errorf("%w: %v", ErrPluginBundleInvalid, err)
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "krss-plugin-market")
-	resp, err := client.Do(req)
+	fetchCtx, cancel := context.WithTimeout(ctx, importedBundleFetchTimeout)
+	defer cancel()
+	// GitHub 链接的插件包同样走镜像优先、官方兜底；非 GitHub 链接候选只有原地址。
+	resp, _, err := doWithGitHubMirrors(fetchCtx, client, normalizedURL, map[string]string{
+		"Accept":     "application/json",
+		"User-Agent": "krss-plugin-market",
+	})
 	if err != nil {
 		return MarketItem{}, fmt.Errorf("%w: %v", ErrPluginBundleUnavailable, err)
 	}
@@ -327,6 +327,7 @@ func (s *pluginService) importedBundleItems(ctx context.Context) []MarketItem {
 // ImportBundle 解析一个插件包链接并记住它：之后每次打开发现列表都会重新拉取（有缓存），
 // 卡片带「导入」标记留在列表里，直到用户移除。
 func (s *pluginService) ImportBundle(ctx context.Context, rawURL string) (MarketItem, error) {
+	s.applyMirrorSettings(ctx)
 	normalized, err := normalizeBundleImportURL(rawURL)
 	if err != nil {
 		return MarketItem{}, err
@@ -342,7 +343,8 @@ func (s *pluginService) ImportBundle(ctx context.Context, rawURL string) (Market
 			break
 		}
 	}
-	if !found && len(urls) >= maxImportedBundles {
+	// URL 导入与本地导入共用导入来源上限，避免两边各自记满把市场拖慢一倍。
+	if !found && len(urls)+len(s.localBundleRecords(ctx)) >= maxImportedBundles {
 		return MarketItem{}, fmt.Errorf("%w: 最多保存 %d 个导入的插件包，请先移除不用的", ErrPluginBundleInvalid, maxImportedBundles)
 	}
 	item, err := s.fetchExternalBundle(ctx, normalized)
@@ -364,8 +366,12 @@ func (s *pluginService) ImportBundle(ctx context.Context, rawURL string) (Market
 	return item, nil
 }
 
-// RemoveImportedBundle 只移除记住的导入链接与该卡片，不动任何已安装插件。
+// RemoveImportedBundle 只移除记住的导入来源与该卡片，不动任何已安装插件。
+// 来源可以是 URL 导入链接，也可以是本地 JSON 导入的 local: 标识。
 func (s *pluginService) RemoveImportedBundle(ctx context.Context, rawURL string) error {
+	if source := strings.TrimSpace(rawURL); strings.HasPrefix(source, localBundleSourcePrefix) {
+		return s.removeLocalImportedBundle(ctx, source)
+	}
 	normalized, err := normalizeBundleImportURL(rawURL)
 	if err != nil {
 		return err

@@ -244,6 +244,9 @@ func (s *pluginService) installedBundleURLSet(ctx context.Context) map[string]bo
 	for _, u := range urls {
 		out[u] = true
 	}
+	for _, rec := range s.localBundleRecords(ctx) {
+		out[rec.Source] = true
+	}
 	return out
 }
 

@@ -1,8 +1,10 @@
 package handler_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -90,7 +92,7 @@ func TestPluginBundleHandler_ImportAndRemove(t *testing.T) {
 	}))
 	defer registry.Close()
 	bundle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"id":"starter","name":"开箱即用","description":"常用组合","plugins":[{"url":"`+registry.URL+`#bark"}]}`))
+		_, _ = w.Write([]byte(`{"id":"starter","name":"开箱即用","description":"常用组合","plugins":[{"url":"` + registry.URL + `#bark"}]}`))
 	}))
 	defer bundle.Close()
 	e := newBundleHandlerServer(t)
@@ -156,7 +158,7 @@ func TestPluginBundleHandler_InstalledRecordAndRemove(t *testing.T) {
 	}))
 	defer registry.Close()
 	bundle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"schemaVersion":1,"id":"combo","name":"测试组合","description":"组合包","plugins":[{"url":"`+registry.URL+`#bark"}]}`))
+		_, _ = w.Write([]byte(`{"schemaVersion":1,"id":"combo","name":"测试组合","description":"组合包","plugins":[{"url":"` + registry.URL + `#bark"}]}`))
 	}))
 	defer bundle.Close()
 	e := newBundleHandlerServer(t)
@@ -214,4 +216,95 @@ func TestPluginBundleHandler_InstalledRecordAndRemove(t *testing.T) {
 	delRec = httptest.NewRecorder()
 	e.ServeHTTP(delRec, req)
 	require.Equal(t, http.StatusBadRequest, delRec.Code, delRec.Body.String())
+}
+
+func TestPluginBundleHandler_ImportLocalAndRemove(t *testing.T) {
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":1,"plugins":[
+			{"id":"bark","name":"Bark 推送","description":"推送到手机","version":"1.1.0","platforms":{}}
+		]}`))
+	}))
+	defer registry.Close()
+	e := newBundleHandlerServer(t)
+	manifest := []byte(`{"id":"local-pack","name":"本地导入包","plugins":[{"url":"` + registry.URL + `#bark"}]}`)
+
+	postFile := func(name string, content []byte) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		fw, err := mw.CreateFormFile("file", name)
+		require.NoError(t, err)
+		_, err = fw.Write(content)
+		require.NoError(t, err)
+		require.NoError(t, mw.Close())
+		req := httptest.NewRequest(http.MethodPost, "/api/plugins/market/bundles/import-local", &body)
+		req.Header.Set(echo.HeaderContentType, mw.FormDataContentType())
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := postFile("local-pack.json", manifest)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp struct {
+		Bundle service.MarketItem `json:"bundle"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.True(t, strings.HasPrefix(resp.Bundle.Source, "local:"), resp.Bundle.Source)
+	require.True(t, resp.Bundle.Imported)
+	require.True(t, resp.Bundle.SourceRemovable)
+	require.True(t, strings.HasPrefix(resp.Bundle.ID, "imported:"))
+	require.True(t, strings.HasSuffix(resp.Bundle.ID, ":local-pack"))
+
+	// 不依赖网络即可在市场清单里找到本地导入包。
+	rec = doGET(t, e, "/api/plugins/market")
+	require.Equal(t, http.StatusOK, rec.Code)
+	var market struct {
+		Plugins []service.MarketItem `json:"plugins"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &market))
+	found := false
+	for _, it := range market.Plugins {
+		if it.ID == resp.Bundle.ID {
+			found = true
+		}
+	}
+	require.True(t, found, "本地导入包应进入市场清单")
+
+	// 移除来源（local: 标识）后清单里不再出现，已装记录另测。
+	req := httptest.NewRequest(http.MethodDelete, "/api/plugins/market/bundles/imported?url="+url.QueryEscape(resp.Bundle.Source), nil)
+	delRec := httptest.NewRecorder()
+	e.ServeHTTP(delRec, req)
+	require.Equal(t, http.StatusNoContent, delRec.Code)
+	rec = doGET(t, e, "/api/plugins/market")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &market))
+	for _, it := range market.Plugins {
+		require.NotEqual(t, resp.Bundle.ID, it.ID)
+	}
+
+	// 非法 JSON / 缺少文件：400 且给可读原因。
+	rec = postFile("bad.json", []byte(`{not json`))
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "解析 JSON 失败")
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/plugins/market/bundles/import-local", strings.NewReader(""))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "请选择一个 JSON 插件包文件")
+}
+
+func TestPluginHandler_MarketMirrorsIncludesDefaults(t *testing.T) {
+	e := newBundleHandlerServer(t)
+	rec := doGET(t, e, "/api/plugins/market/mirrors")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp struct {
+		Enabled  bool     `json:"enabled"`
+		Prefixes []string `json:"prefixes"`
+		Defaults []string `json:"defaults"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.GreaterOrEqual(t, len(resp.Defaults), 4)
+	require.Contains(t, resp.Defaults, "https://gh-proxy.com")
+	require.Contains(t, resp.Defaults, "https://ghfast.top")
 }

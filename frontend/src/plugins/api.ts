@@ -1,4 +1,4 @@
-import { ApiError, request } from "@/api";
+import { ApiError, request, requestNDJSON } from "@/api";
 import { setPluginCatalogSnapshot } from "./plugin-catalog-store";
 import type {
   PluginCompatibility,
@@ -741,6 +741,16 @@ export function importPluginBundle(rawUrl: string): Promise<MarketPlugin> {
   }).then((data) => normalizeMarketItem(data.bundle));
 }
 
+/** 从本地导入插件包 JSON（bundle.json）：内容直接持久化到后端，不依赖远端链接。 */
+export function importLocalPluginBundle(file: File): Promise<MarketPlugin> {
+  const form = new FormData();
+  form.append("file", file);
+  return request<{ bundle: MarketPlugin }>(
+    "/api/plugins/market/bundles/import-local",
+    { method: "POST", body: form },
+  ).then((data) => normalizeMarketItem(data.bundle));
+}
+
 /** 移除导入来源链接（只删记住的来源；已有安装记录的包会保留为本地快照）。 */
 export function removeImportedPluginBundle(rawUrl: string): Promise<void> {
   return request<void>(
@@ -803,24 +813,30 @@ export function renderPluginReadme(markdown: string): Promise<string> {
 export interface PluginMirrorSettings {
   enabled: boolean;
   prefixes: string[];
+  /** 后端内置加速源（只读，用于展示与「恢复默认」）；旧接口缺省时为空数组。 */
+  defaults?: string[];
 }
 
-/** GitHub 镜像设置：默认开启（内置 gh-proxy.com），前缀可自定义。 */
-export function fetchPluginMirrors(): Promise<PluginMirrorSettings> {
-  return request<PluginMirrorSettings>("/api/plugins/market/mirrors").then((d) => ({
+function normalizeMirrorSettings(d: Partial<PluginMirrorSettings> | null | undefined): PluginMirrorSettings {
+  const prefixes = Array.isArray(d?.prefixes) ? d.prefixes : [];
+  const defaults = Array.isArray(d?.defaults) ? d.defaults : [];
+  return {
     enabled: Boolean(d?.enabled),
-    prefixes: Array.isArray(d?.prefixes) ? d.prefixes : [],
-  }));
+    prefixes,
+    defaults,
+  };
+}
+
+/** GitHub 镜像设置：开启后优先走加速源、失败回退官方；前缀可多选/自定义。 */
+export function fetchPluginMirrors(): Promise<PluginMirrorSettings> {
+  return request<PluginMirrorSettings>("/api/plugins/market/mirrors").then(normalizeMirrorSettings);
 }
 
 export function savePluginMirrors(settings: PluginMirrorSettings): Promise<PluginMirrorSettings> {
   return request<PluginMirrorSettings>("/api/plugins/market/mirrors", {
     method: "PUT",
-    body: JSON.stringify(settings),
-  }).then((d) => ({
-    enabled: Boolean(d?.enabled),
-    prefixes: Array.isArray(d?.prefixes) ? d.prefixes : [],
-  }));
+    body: JSON.stringify({ enabled: settings.enabled, prefixes: settings.prefixes }),
+  }).then(normalizeMirrorSettings);
 }
 
 /** 在官方市场里按关键字搜索。 */
@@ -836,25 +852,76 @@ export function searchPluginMarket(query: string): Promise<MarketPlugin[]> {
  */
 const MARKET_INSTALL_TIMEOUT_MS = 120_000;
 
+/** 安装阶段进度：由后端流式接口按真实流程推送，下载阶段带真实字节数。 */
+export interface PluginInstallProgress {
+  stage:
+    | "locating"
+    | "downloading"
+    | "verifying"
+    | "installing"
+    | "finalizing"
+    | "done"
+    | string;
+  percent: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
+}
+
+type MarketInstallStreamEvent =
+  | {
+      type: "progress";
+      stage: string;
+      percent: number;
+      downloadedBytes?: number;
+      totalBytes?: number;
+    }
+  | { type: "done"; plugins: PluginMeta[] | null }
+  | { type: "error"; error: string };
+
 /**
  * 从市场安装（或更新）一个插件：后端下载当前平台包 → 校验 sha256 → 安装。
- * 与上传一样回整份插件清单，页面直接 setState。
+ * 走 NDJSON 流式接口，按后端真实阶段与下载字节数更新进度；done 事件带回最新插件清单。
  *
  * `source` 为条目所属 registry 地址（链接化成员 / 第三方来源）：非空时后端只拉取该
  * registry 定位条目；缺省保持旧的按 id 安装行为（兼容旧调用 / 测试）。
  */
-export function installFromMarket(
+export async function installFromMarket(
   id: string,
   version?: string,
   source?: string,
+  onProgress?: (progress: PluginInstallProgress) => void,
 ): Promise<PluginMeta[]> {
   const body: Record<string, string> = { id, version: version ?? "" };
   if (source) body.source = source;
-  return request<{ plugins: PluginMeta[] }>("/api/plugins/market/install", {
-    method: "POST",
-    body: JSON.stringify(body),
-    timeoutMs: MARKET_INSTALL_TIMEOUT_MS,
-  }).then(normalizeList);
+  let result: PluginMeta[] | null = null;
+  for await (const event of requestNDJSON<MarketInstallStreamEvent>(
+    "/api/plugins/market/install/stream",
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+      timeoutMs: MARKET_INSTALL_TIMEOUT_MS,
+    },
+  )) {
+    if (event.type === "progress") {
+      onProgress?.({
+        stage: event.stage,
+        percent: event.percent,
+        downloadedBytes: event.downloadedBytes,
+        totalBytes: event.totalBytes,
+      });
+      continue;
+    }
+    if (event.type === "error") {
+      throw new ApiError(event.error || "安装失败", 502);
+    }
+    if (event.type === "done") {
+      result = normalizeList({ plugins: event.plugins ?? [] });
+    }
+  }
+  if (!result) {
+    throw new ApiError("安装连接中断：未收到完成结果，请重试", 502);
+  }
+  return result;
 }
 
 // ---- P4-3 异步任务 ----

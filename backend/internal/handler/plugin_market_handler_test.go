@@ -190,6 +190,86 @@ func TestPluginMarketHandler_Install_Success(t *testing.T) {
 	require.True(t, found, "201 响应应包含新装插件 bark")
 }
 
+// TestPluginMarketHandler_InstallStream_ProgressAndDone 流式安装：NDJSON 推送真实阶段进度并以 done 事件带最新清单收尾。
+func TestPluginMarketHandler_InstallStream_ProgressAndDone(t *testing.T) {
+	e := newInstallableMarketServer(t)
+	rec := doPOSTJSON(t, e, "/api/plugins/market/install/stream", `{"id":"bark","version":""}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Header().Get(echo.HeaderContentType), "application/x-ndjson")
+
+	type streamEvent struct {
+		Type            string `json:"type"`
+		Stage           string `json:"stage"`
+		Percent         int    `json:"percent"`
+		DownloadedBytes int64  `json:"downloadedBytes"`
+		TotalBytes      int64  `json:"totalBytes"`
+		Error           string `json:"error"`
+		Plugins         []struct {
+			ID      string `json:"id"`
+			Version string `json:"version"`
+		} `json:"plugins"`
+	}
+	var events []streamEvent
+	for _, line := range strings.Split(strings.TrimSpace(rec.Body.String()), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var ev streamEvent
+		require.NoError(t, json.Unmarshal([]byte(line), &ev), "line=%s", line)
+		events = append(events, ev)
+	}
+	require.NotEmpty(t, events)
+	require.Equal(t, "done", events[len(events)-1].Type, "最后一行必须是 done 事件")
+	stages := make(map[string]bool)
+	lastPercent := 0
+	var downloaded, total int64
+	for _, ev := range events {
+		if ev.Type != "progress" {
+			continue
+		}
+		stages[ev.Stage] = true
+		require.GreaterOrEqual(t, ev.Percent, lastPercent, "进度百分比不应回退")
+		lastPercent = ev.Percent
+		if ev.Stage == "downloading" {
+			if ev.DownloadedBytes > downloaded {
+				downloaded = ev.DownloadedBytes
+			}
+			if ev.TotalBytes > total {
+				total = ev.TotalBytes
+			}
+		}
+	}
+	for _, want := range []string{service.InstallStageLocating, service.InstallStageDownloading, service.InstallStageVerifying, service.InstallStageInstalling, service.InstallStageFinalizing, service.InstallStageDone} {
+		require.True(t, stages[want], "缺少阶段进度 %s，events=%+v", want, events)
+	}
+	require.Greater(t, total, int64(0), "应回报包总大小")
+	require.Equal(t, total, downloaded, "下载结束时已下载字节应等于总大小")
+	require.Equal(t, 100, lastPercent)
+	found := false
+	for _, p := range events[len(events)-1].Plugins {
+		if p.ID == "bark" && p.Version == "1.1.0" {
+			found = true
+		}
+	}
+	require.True(t, found, "done 事件应携带最新插件清单")
+}
+
+// TestPluginMarketHandler_InstallStream_ErrorEvent 定位不到插件时流式接口回 error 事件，不伪装成安装成功。
+func TestPluginMarketHandler_InstallStream_ErrorEvent(t *testing.T) {
+	e := newMarketServer(t)
+	rec := doPOSTJSON(t, e, "/api/plugins/market/install/stream", `{"id":"nope"}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	lines := strings.Split(strings.TrimSpace(rec.Body.String()), "\n")
+	require.NotEmpty(t, lines)
+	var last struct {
+		Type  string `json:"type"`
+		Error string `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(lines[len(lines)-1]), &last))
+	require.Equal(t, "error", last.Type)
+	require.Contains(t, last.Error, "市场里没有这个插件")
+}
+
 // TestPluginMarketHandler_Install_NotFound 市场里没有该插件 → 404。
 func TestPluginMarketHandler_Install_NotFound(t *testing.T) {
 	e := newMarketServer(t)

@@ -1928,6 +1928,44 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/plugins/market/bundles/import-local": {
+            "post": {
+                "description": "解析并持久化本地 bundle.json 文件；不依赖远端链接，可在发现列表查看与移除来源。",
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "从本地导入插件包 JSON（multipart file）",
+                "parameters": [
+                    {
+                        "type": "file",
+                        "description": "插件包 JSON 文件",
+                        "name": "file",
+                        "in": "formData",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginBundleResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "文件缺失或插件包内容不合法",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/market/bundles/imported": {
             "delete": {
                 "description": "只删除记住的导入链接与发现列表里的导入卡片，不动任何已安装插件。",
@@ -2138,9 +2176,49 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/plugins/market/install/stream": {
+            "post": {
+                "description": "与 POST /api/plugins/market/install 同一安装流程，但响应为 application/x-ndjson：\n依次推送 progress 事件（stage: locating|downloading|verifying|installing|finalizing|done；percent: 0-100；下载阶段附 downloadedBytes/totalBytes），\n结束推送 done（带最新 plugins 清单）或 error（带可读原因）。\n下载阶段按实际读取字节数与包总大小计算真实进度；totalBytes 为 0 表示服务端与索引都未提供包大小。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "流式从插件市场安装或更新一个插件（NDJSON 进度）",
+                "parameters": [
+                    {
+                        "description": "插件 id、版本（version 留空 = 最新）与可选来源 source",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginMarketInstallRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "NDJSON 进度事件流（最后一行 type 为 done 或 error）",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "参数不合法",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/market/mirrors": {
             "get": {
-                "description": "GET 返回开关与生效前缀（未配置时给内置默认）；PUT 保存（关闭写 off，重启后仍生效）。",
+                "description": "GET 返回开关、生效前缀与内置默认源（未配置时给内置默认）；PUT 保存（关闭写 off，重启后仍生效）。",
                 "consumes": [
                     "application/json"
                 ],
@@ -12108,6 +12186,13 @@ const docTemplate = `{
         "internal_handler.pluginMirrorSettingsResponse": {
             "type": "object",
             "properties": {
+                "defaults": {
+                    "description": "Defaults 内置加速源（设置页展示与「恢复默认」使用；不受当前启用状态影响）。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "enabled": {
                     "type": "boolean"
                 },

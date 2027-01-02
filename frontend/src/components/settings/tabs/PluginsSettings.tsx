@@ -17,6 +17,7 @@ import {
   Radio,
   RadioGroup,
   Tabs,
+  TextArea,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -27,12 +28,16 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  CircleSlash,
   Compass,
   Download,
   ExternalLink,
+  FileJson,
   Filter,
   FolderOpen,
-  FolderPlus,
+  LayoutGrid,
+  Link2,
+  LoaderCircle,
   MoreHorizontal,
   Package,
   Search,
@@ -51,6 +56,7 @@ import {
   fetchPluginSettings,
   addInstalledPluginBundle,
   fetchPlugins,
+  importLocalPluginBundle,
   importPluginBundle,
   installFromMarket,
   removeImportedPluginBundle,
@@ -69,7 +75,8 @@ import {
   uninstallPlugin,
   uploadPlugin,
 } from "@/plugins/api";
-import type { MarketPlugin } from "@/plugins/api";
+import type { MarketPlugin, PluginInstallProgress } from "@/plugins/api";
+import { GithubMark } from "@/plugins/brand-icons";
 import {
   bundleProgress,
   resolveBundleMembers,
@@ -1011,16 +1018,23 @@ function CredentialSitesForm({ plugin }: { plugin: PluginMeta }) {
 
 /**
  * GitHub 镜像开关（设置页可见，写在服务端设置里，重启仍生效）：
- * 默认开启并带内置 gh-proxy.com；用户可换/加前缀，关掉则完全直连。
+ * 开启后优先走镜像加速（多个内置源 + 可自定义地址，按行顺序尝试），全部失败回退官方；关闭则只走官方。
  */
 function MirrorSettingsBar() {
   const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
   const [enabled, setEnabled] = useState(true);
-  const [prefixes, setPrefixes] = useState("");
+  const [prefixesText, setPrefixesText] = useState("");
+  const [defaults, setDefaults] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const [inputError, setInputError] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(
     null,
   );
+  const sourceCount = prefixesText
+    .split(/[\n,]+/)
+    .map((prefix) => prefix.trim())
+    .filter(Boolean).length;
 
   useEffect(() => {
     let alive = true;
@@ -1028,7 +1042,8 @@ function MirrorSettingsBar() {
       .then((cfg) => {
         if (!alive) return;
         setEnabled(cfg.enabled);
-        setPrefixes(cfg.prefixes.join(", "));
+        setPrefixesText(cfg.prefixes.join("\n"));
+        setDefaults(cfg.defaults?.length ? cfg.defaults : cfg.prefixes);
       })
       .catch(() => {});
     return () => {
@@ -1037,17 +1052,28 @@ function MirrorSettingsBar() {
   }, []);
 
   const persist = useCallback(
-    async (nextEnabled: boolean, nextPrefixes: string) => {
+    async (nextEnabled: boolean, nextPrefixesText: string) => {
+      const list = nextPrefixesText
+        .split(/[\n,]+/)
+        .map((p) => p.trim().replace(/\/+$/, ""))
+        .filter(Boolean);
+      if (nextEnabled && list.some((p) => !/^https?:\/\//i.test(p))) {
+        setInputError(t("plugins.mirror_invalid"));
+        return;
+      }
+      const deduped = Array.from(new Set(list));
       setSaving(true);
       setMessage(null);
+      setInputError(null);
       try {
-        const list = nextPrefixes
-          .split(",")
-          .map((p) => p.trim())
-          .filter(Boolean);
-        const cfg = await savePluginMirrors({ enabled: nextEnabled, prefixes: list });
+        const cfg = await savePluginMirrors({
+          enabled: nextEnabled,
+          prefixes: deduped,
+          defaults,
+        });
         setEnabled(cfg.enabled);
-        setPrefixes(cfg.prefixes.join(", "));
+        setPrefixesText(cfg.prefixes.join("\n"));
+        if (cfg.defaults?.length) setDefaults(cfg.defaults);
         setMessage({ kind: "ok", text: t("plugins.settings_saved") });
       } catch (error) {
         setMessage({
@@ -1058,62 +1084,124 @@ function MirrorSettingsBar() {
         setSaving(false);
       }
     },
-    [t],
+    [defaults, t],
   );
 
   return (
-    <div className="mb-3 rounded-lg border border-border/60 p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div className="text-xs font-medium">{t("plugins.mirror_title")}</div>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
-            {t("plugins.mirror_hint")}
-          </p>
-        </div>
-        <HeroSwitch
-          isSelected={enabled}
-          isDisabled={saving}
-          onChange={(next: boolean) => {
-            // 打开时若输入框为空，用内置默认前缀，避免后端把「空前缀 + 开启」当成关闭。
-            const value = next && !prefixes.trim() ? "https://gh-proxy.com" : prefixes;
-            if (next && !prefixes.trim()) setPrefixes(value);
-            void persist(next, value);
-          }}
-          aria-label={t("plugins.mirror_title")}
+    <div
+      data-testid="plugin-mirror-settings"
+      className="mb-3 rounded-lg border border-border/60"
+    >
+      <button
+        type="button"
+        data-testid="plugin-mirror-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((value) => !value)}
+        className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left outline-none transition-colors hover:bg-default/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <GithubMark className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="text-xs font-medium">{t("plugins.mirror_title")}</span>
+          <span className="truncate text-[11px] text-muted-foreground">
+            {enabled
+              ? t("plugins.mirror_status_on", { count: sourceCount })
+              : t("plugins.mirror_status_off")}
+          </span>
+        </span>
+        <ChevronDown
+          className={cn(
+            "size-4 shrink-0 text-muted-foreground transition-transform",
+            expanded && "rotate-180",
+          )}
+          aria-hidden
         />
-      </div>
-      {enabled && (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <input
-            value={prefixes}
-            onChange={(event) => setPrefixes(event.target.value)}
-            placeholder="https://gh-proxy.com"
-            className="min-w-0 flex-1 rounded-md border border-border/60 bg-background px-2.5 py-1.5 text-xs outline-none focus:border-primary"
-            aria-label={t("plugins.mirror_prefixes")}
-          />
-          <Button
-            size="sm"
-            variant="outline"
-            isDisabled={saving}
-            onPress={() => void persist(enabled, prefixes)}
-          >
-            {t("actions.save")}
-          </Button>
+      </button>
+      {expanded && (
+        <div className="border-t border-border/60 px-3 py-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-[11px] text-muted-foreground">
+              {t("plugins.mirror_hint")}
+            </p>
+            <HeroSwitch
+              isSelected={enabled}
+              isDisabled={saving}
+              onChange={(next: boolean) => {
+                // 打开时若输入框为空，用内置默认源，避免后端把「空前缀 + 开启」当成关闭。
+                const value = next && !prefixesText.trim() ? defaults.join("\n") : prefixesText;
+                if (next && !prefixesText.trim() && defaults.length) setPrefixesText(value);
+                void persist(next, value);
+              }}
+              aria-label={t("plugins.mirror_title")}
+            />
+          </div>
+          {enabled && (
+            <div className="mt-2 space-y-1.5">
+              <TextArea
+                value={prefixesText}
+                onChange={(event) => {
+                  setPrefixesText(event.target.value);
+                  setInputError(null);
+                }}
+                placeholder={defaults.join("\n") || "https://gh-proxy.com"}
+                rows={Math.min(6, Math.max(3, prefixesText.split("\n").length))}
+                className="min-h-[72px] w-full rounded-md border border-border/60 bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary"
+                aria-label={t("plugins.mirror_prefixes")}
+                data-testid="plugin-mirror-prefixes"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                {t("plugins.mirror_sources_hint")}
+              </p>
+              {inputError && (
+                <p className="text-[11px] text-destructive">{inputError}</p>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  isDisabled={saving}
+                  onPress={() => void persist(enabled, prefixesText)}
+                  data-testid="plugin-mirror-save"
+                >
+                  {t("actions.save")}
+                </Button>
+                {defaults.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    isDisabled={saving}
+                    onPress={() => {
+                      const value = defaults.join("\n");
+                      setPrefixesText(value);
+                      void persist(enabled, value);
+                    }}
+                    data-testid="plugin-mirror-restore"
+                  >
+                    {t("plugins.mirror_restore_defaults")}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+          {message && (
+            <p
+              className={
+                message.kind === "ok"
+                  ? "mt-1 text-[11px] text-muted-foreground"
+                  : "mt-1 text-[11px] text-destructive"
+              }
+            >
+              {message.text}
+            </p>
+          )}
         </div>
-      )}
-      {message && (
-        <p
-          className={
-            message.kind === "ok"
-              ? "mt-1 text-[11px] text-muted-foreground"
-              : "mt-1 text-[11px] text-destructive"
-          }
-        >
-          {message.text}
-        </p>
       )}
     </div>
   );
+}
+
+/** 本地导入文件类型判断：.json（或 JSON MIME）按插件包 JSON 解析，其余按 zip 插件包走未签名确认上传。 */
+function isJsonPluginBundleFile(file: File): boolean {
+  return file.name.toLowerCase().endsWith(".json") || file.type === "application/json";
 }
 
 /**
@@ -1471,17 +1559,60 @@ function PluginRowMenu({
 
 type MarketFilter = "all" | "uninstalled" | "bundle" | "official" | "community";
 
-const MARKET_FILTER_OPTIONS: { value: MarketFilter; labelKey: string }[] = [
-  { value: "all", labelKey: "plugins.market_filter_all" },
-  { value: "uninstalled", labelKey: "plugins.market_hide_installed" },
-  { value: "bundle", labelKey: "plugins.bundle_badge" },
-  { value: "official", labelKey: "plugins.tier_official" },
-  { value: "community", labelKey: "plugins.tier_community" },
+const MARKET_FILTER_OPTIONS: {
+  value: MarketFilter;
+  labelKey: string;
+  icon: LucideIcon;
+}[] = [
+  { value: "all", labelKey: "plugins.market_filter_all", icon: LayoutGrid },
+  {
+    value: "uninstalled",
+    labelKey: "plugins.market_hide_installed",
+    icon: CircleSlash,
+  },
+  { value: "bundle", labelKey: "plugins.bundle_badge", icon: Package },
+  { value: "official", labelKey: "plugins.tier_official", icon: BadgeCheck },
+  { value: "community", labelKey: "plugins.tier_community", icon: Users },
 ];
+
+const INSTALL_STAGE_LABEL_KEYS: Record<string, string> = {
+  locating: "plugins.install_stage_locating",
+  downloading: "plugins.install_stage_downloading",
+  verifying: "plugins.install_stage_verifying",
+  installing: "plugins.install_stage_installing",
+  finalizing: "plugins.install_stage_finalizing",
+  done: "plugins.install_stage_done",
+};
+
+function installProgressFraction(
+  progress: PluginInstallProgress | undefined,
+): number | undefined {
+  if (!progress) return undefined;
+  // 下载阶段不知道包大小时保持不确定动画（不编造百分比）；其余阶段都有真实阶段百分比。
+  if (progress.stage === "downloading" && !progress.totalBytes) return undefined;
+  return Math.max(0, Math.min(100, progress.percent)) / 100;
+}
+
+function installProgressLabel(
+  t: TFunction,
+  progress: PluginInstallProgress | undefined,
+  fallbackKey = "plugins.market_installing",
+): string {
+  if (!progress) return t(fallbackKey);
+  const stageKey =
+    INSTALL_STAGE_LABEL_KEYS[progress.stage] ?? "plugins.install_stage_installing";
+  const stage = t(stageKey);
+  if (progress.stage === "downloading" && !progress.totalBytes) {
+    return t("plugins.install_progress_indeterminate", { stage });
+  }
+  const percent = Math.max(0, Math.min(100, Math.round(progress.percent)));
+  return t("plugins.install_progress_percent", { stage, percent });
+}
 
 /**
  * 安装/更新/添加记录按钮统一形态：安装中保留按钮宽度，用按钮内填充表示进度
- * （单个插件为流动填充，插件包可按已完成成员数填充），不再显示「处理中」文案。
+ * （单个插件按后端流式接口回报的真实阶段/下载字节进度填充，插件包按已完成成员数 + 当前成员进度填充），
+ * 不再显示「处理中」文案。
  */
 function InstallActionButton({
   label,
@@ -1592,6 +1723,8 @@ export function PluginsSettings() {
   // 发现页：当前展示的市场清单（搜索时是过滤结果）、搜索词、正在安装的插件 id 集合
   const [market, setMarket] = useState<MarketPlugin[] | null>(null);
   const [marketQuery, setMarketQuery] = useState("");
+  // 搜索框默认收起，点搜索按钮才展开；展开后再点按钮 / 回车触发搜索。
+  const [marketSearchOpen, setMarketSearchOpen] = useState(false);
   // 发现页漏斗筛选：默认忽略已安装（留着的只有可更新项）；也可按插件包 / 官方 / 社区筛。
   const [marketFilter, setMarketFilter] = useState<MarketFilter>("uninstalled");
   // 每个插件独立跟踪安装中状态：装 A 时仍可继续点 B，互不阻塞。
@@ -1599,6 +1732,11 @@ export function PluginsSettings() {
     () => new Set(),
   );
   const installingIdsRef = useRef<Set<string>>(new Set());
+  // 安装进度（按 UI 行 key：市场单插件=插件 id，插件包成员=成员 key）：
+  // 由流式安装接口按真实阶段与下载字节推送，安装结束即清理。
+  const [installProgress, setInstallProgress] = useState<
+    Record<string, PluginInstallProgress>
+  >({});
   // 安装前先确认：把插件申请的权限与代抓主机亮出来，用户点头再装（对应契约 v2 §1.1）。
   const [pendingInstall, setPendingInstall] = useState<MarketPlugin | null>(null);
   // 启用前权限确认：需要确认的插件点启用时先落这里，允许后全量授权再启用。
@@ -1797,6 +1935,7 @@ export function PluginsSettings() {
     setListError(null);
     try {
       setPlugins(await uploadPlugin(file, true));
+      setTab("installed");
       // 新插件可能带界面贡献与视图；与启停/重扫同一套失效口径。
       void queryClient.invalidateQueries({
         queryKey: PLUGIN_CONTRIBUTIONS_QUERY_KEY,
@@ -1840,17 +1979,43 @@ export function PluginsSettings() {
     });
   }, []);
 
+  const updateInstallProgress = useCallback(
+    (key: string, progress: PluginInstallProgress) => {
+      setInstallProgress((prev) => ({
+        ...prev,
+        [key]: {
+          ...progress,
+          percent: Math.max(0, Math.min(100, progress.percent)),
+        },
+      }));
+    },
+    [],
+  );
+
+  const clearInstallProgress = useCallback((key: string) => {
+    setInstallProgress((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, []);
+
   // 安装 / 更新一个市场插件：后端下载→校验→安装；完成后刷新本地清单与市场状态。
   // 每个插件 id 独立记录安装中，多个插件可同时安装；完成的插件在底部弹 toast。
   // 新装保持停用；更新若新增了声明权限也保持停用 —— 这里看它是否需要权限确认，需要就弹同一确认弹窗。
   const installFromMarketItem = useCallback(
     async (item: MarketPlugin) => {
       if (!beginInstalling(item.id)) return;
+      updateInstallProgress(item.id, { stage: "locating", percent: 2 });
       setMarketError(null);
       try {
-        const list = item.source
-          ? await installFromMarket(item.id, item.version, item.source)
-          : await installFromMarket(item.id, item.version);
+        const list = await installFromMarket(
+          item.id,
+          item.version,
+          item.source,
+          (progress) => updateInstallProgress(item.id, progress),
+        );
         setPlugins(list);
         void queryClient.invalidateQueries({
           queryKey: PLUGIN_CONTRIBUTIONS_QUERY_KEY,
@@ -1895,9 +2060,17 @@ export function PluginsSettings() {
         );
       } finally {
         endInstalling(item.id);
+        clearInstallProgress(item.id);
       }
     },
-    [beginInstalling, endInstalling, refreshMarket, t],
+    [
+      beginInstalling,
+      clearInstallProgress,
+      endInstalling,
+      refreshMarket,
+      t,
+      updateInstallProgress,
+    ],
   );
 
   const runMarketSearch = useCallback(async () => {
@@ -2115,11 +2288,15 @@ export function PluginsSettings() {
             ...prev,
             [bundleId]: { memberId: memberKey },
           }));
+          updateInstallProgress(memberKey, { stage: "locating", percent: 2 });
           try {
             const memberSource = res.source ?? plugin.source;
-            const list = memberSource
-              ? await installFromMarket(plugin.id, plugin.version, memberSource)
-              : await installFromMarket(plugin.id, plugin.version);
+            const list = await installFromMarket(
+              plugin.id,
+              plugin.version,
+              memberSource,
+              (progress) => updateInstallProgress(memberKey, progress),
+            );
             setPlugins(list);
             installedAny = true;
             installedNames.push(plugin.name || plugin.id);
@@ -2130,6 +2307,8 @@ export function PluginsSettings() {
               memberKey,
               e instanceof Error ? e.message : String(e),
             );
+          } finally {
+            clearInstallProgress(memberKey);
           }
         }
         if (installedNames.length > 0) {
@@ -2152,7 +2331,14 @@ export function PluginsSettings() {
         });
       }
     },
-    [invalidateAfterChange, refreshMarket, setBundleMemberError, t],
+    [
+      clearInstallProgress,
+      invalidateAfterChange,
+      refreshMarket,
+      setBundleMemberError,
+      t,
+      updateInstallProgress,
+    ],
   );
 
   const requestBundleInstall = useCallback(
@@ -2262,16 +2448,10 @@ export function PluginsSettings() {
     uninstallBundleMode,
   ]);
 
-  const submitImportBundle = useCallback(async () => {
-    const raw = importUrl.trim();
-    if (!raw || importing) return;
-    setImporting(true);
-    setImportError(null);
-    try {
-      const imported = await importPluginBundle(raw);
-      setImportOpen(false);
-      setImportUrl("");
-      // 导入后清掉搜索词并整表重拉，保证导入的包作为发现列表一项出现；拉取失败也先把返回项放前面。
+  // 链接导入与本地 JSON 导入共用收尾：切到发现页、清搜索重拉，并原位展开导入的包。
+  const completeBundleImport = useCallback(
+    async (imported: MarketPlugin) => {
+      setTab("discover");
       setMarketQuery("");
       let next: MarketPlugin[];
       try {
@@ -2291,6 +2471,21 @@ export function PluginsSettings() {
       });
       // 导入成功后自动展开该包，方便立即查看成员并安装。
       setExpandedBundles((prev) => new Set(prev).add(imported.id));
+      showToast(t("plugins.bundle_import_success", { name: imported.name }));
+    },
+    [market, t],
+  );
+
+  const submitImportBundle = useCallback(async () => {
+    const raw = importUrl.trim();
+    if (!raw || importing) return;
+    setImporting(true);
+    setImportError(null);
+    try {
+      const imported = await importPluginBundle(raw);
+      setImportOpen(false);
+      setImportUrl("");
+      await completeBundleImport(imported);
     } catch (e: unknown) {
       setImportError(
         t("plugins.bundle_import_failed", {
@@ -2300,7 +2495,30 @@ export function PluginsSettings() {
     } finally {
       setImporting(false);
     }
-  }, [importUrl, importing, market, t]);
+  }, [completeBundleImport, importUrl, importing]);
+
+  // 从本地导入 bundle.json：直接上传并持久化，不依赖链接；失败用底部 toast 给出可读原因。
+  const importLocalBundleFile = useCallback(
+    async (file: File) => {
+      if (importing) return;
+      setImporting(true);
+      setListError(null);
+      setMarketError(null);
+      try {
+        const imported = await importLocalPluginBundle(file);
+        await completeBundleImport(imported);
+      } catch (e: unknown) {
+        showToast(
+          t("plugins.bundle_import_failed", {
+            reason: e instanceof Error ? e.message : String(e),
+          }),
+        );
+      } finally {
+        setImporting(false);
+      }
+    },
+    [completeBundleImport, importing, t],
+  );
 
   // 发现页里「已装 / 可更新」的判断以本机清单为准，后端 marketState 只做兜底：
   // 刚在已安装页卸载或启停过，市场那份缓存还可能是旧的。
@@ -2337,6 +2555,26 @@ export function PluginsSettings() {
     const hasRecord = Boolean(item.bundleInstalled);
     const busyHere = bundleBusy[item.id] !== undefined;
     const installing = busyHere;
+    const currentMemberKey = bundleBusy[item.id]?.memberId;
+    const currentMemberProgress = currentMemberKey
+      ? installProgress[currentMemberKey]
+      : undefined;
+    const currentMemberFraction = installProgressFraction(currentMemberProgress);
+    // 插件包整体进度 = (已完成成员数 + 当前成员真实进度) / 成员总数；当前成员尚无线程进度时按已完成数算。
+    const overallProgress =
+      progress.total > 0
+        ? Math.max(
+            0,
+            Math.min(
+              1,
+              (progress.done +
+                (installing && currentMemberFraction !== undefined
+                  ? currentMemberFraction
+                  : 0)) /
+                progress.total,
+            ),
+          )
+        : undefined;
     const recordBusy = bundleRecordBusyId === item.id;
     const actionsDisabled = installing || recordBusy;
     const removingSource = Boolean(
@@ -2411,13 +2649,19 @@ export function PluginsSettings() {
           variant="primary"
           className="h-11 sm:h-8"
           installing={installing}
-          installingLabel={t("plugins.bundle_installing_progress", {
-            done: progress.done,
-            total: progress.total,
-          })}
-          progress={
-            progress.total > 0 ? progress.done / progress.total : undefined
+          installingLabel={
+            currentMemberProgress
+              ? t("plugins.bundle_installing_with_progress", {
+                  done: progress.done,
+                  total: progress.total,
+                  label: installProgressLabel(t, currentMemberProgress),
+                })
+              : t("plugins.bundle_installing_progress", {
+                  done: progress.done,
+                  total: progress.total,
+                })
           }
+          progress={overallProgress}
           disabled={actionsDisabled}
           label={installLabel}
           onPress={() => requestBundleInstall(item, progress.pending, true)}
@@ -2567,6 +2811,7 @@ export function PluginsSettings() {
                   const memberKey = bundleMemberKey(res);
                   const memberInstalling =
                     busyHere && bundleBusy[item.id]?.memberId === memberKey;
+                  const memberProgress = installProgress[memberKey];
                   const error = errors[memberKey];
                   const clickable = Boolean(res.plugin);
                   const reasonDesc = (() => {
@@ -2673,11 +2918,14 @@ export function PluginsSettings() {
                               }
                               className="h-11 px-3 sm:h-8"
                               installing={memberInstalling}
-                              installingLabel={
+                              installingLabel={installProgressLabel(
+                                t,
+                                memberProgress,
                                 res.needsUpdate
-                                  ? t("plugins.market_updating")
-                                  : t("plugins.market_installing")
-                              }
+                                  ? "plugins.market_updating"
+                                  : "plugins.market_installing",
+                              )}
+                              progress={installProgressFraction(memberProgress)}
                               disabled={actionsDisabled}
                               label={
                                 res.needsUpdate
@@ -2772,8 +3020,8 @@ export function PluginsSettings() {
   return (
     <div className="space-y-4">
       <section className="overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm">
-        {/* 卡头：左页签、右操作 —— 两个页签共用一张卡，不叠卡片 */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/50 px-4 py-3">
+        {/* 卡头：左页签 + 同一行的操作区（筛选/搜索/导入下拉）；宽度不足时自动换行 */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/50 px-4 py-3">
           <div className="shrink-0">
             <Tabs.Root
               selectedKey={tab}
@@ -2801,48 +3049,43 @@ export function PluginsSettings() {
             </Tabs.Root>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+            {/* 本地导入文件：.zip 是插件包（走未签名确认上传），.json 是插件包清单（直接持久化）。 */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".zip,.json,application/zip,application/json"
+              className="hidden"
+              data-testid="plugin-import-file"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                // 清空 value：同一个文件重选一次也要能触发 onChange
+                event.target.value = "";
+                if (!file) return;
+                if (isJsonPluginBundleFile(file)) {
+                  void importLocalBundleFile(file);
+                } else {
+                  requestUpload(file);
+                }
+              }}
+            />
             {tab === "installed" ? (
-              <>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".zip,application/zip"
-                  className="hidden"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    // 清空 value：同一个包重选一次也要能触发 onChange
-                    event.target.value = "";
-                    if (file) requestUpload(file);
-                  }}
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="shrink-0"
-                  isDisabled={rescanning || uploading}
-                  onPress={() => void rescan()}
-                >
-                  {rescanning ? t("plugins.rescanning") : t("plugins.rescan")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  className="shrink-0"
-                  isDisabled={uploading || rescanning}
-                  onPress={() => fileInputRef.current?.click()}
-                >
-                  <Upload className="size-4" />
-                  {uploading ? t("plugins.uploading") : t("plugins.add_plugin")}
-                </Button>
-              </>
+              <Button
+                size="sm"
+                variant="outline"
+                className="shrink-0"
+                isDisabled={rescanning || uploading || importing}
+                onPress={() => void rescan()}
+              >
+                {rescanning ? t("plugins.rescanning") : t("plugins.rescan")}
+              </Button>
             ) : (
               <>
                 <Dropdown>
                   <Dropdown.Trigger
                     aria-label={t("plugins.market_filter")}
                     data-testid="plugin-market-filter"
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground outline-none transition-colors hover:bg-default/40 data-[pressed]:bg-default/60"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs font-medium text-foreground outline-none transition-colors hover:bg-default/40 data-[pressed]:bg-default/60"
                   >
                     <Filter
                       className={cn(
@@ -2879,6 +3122,10 @@ export function PluginsSettings() {
                           textValue={t(option.labelKey)}
                           data-testid={`plugin-market-filter-${option.value}`}
                         >
+                          <option.icon
+                            className="size-4 shrink-0 text-muted-foreground"
+                            aria-hidden
+                          />
                           <Label>{t(option.labelKey)}</Label>
                           {marketFilter === option.value && (
                             <Check
@@ -2891,42 +3138,100 @@ export function PluginsSettings() {
                     </Dropdown.Menu>
                   </Dropdown.Popover>
                 </Dropdown>
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <input
-                    type="search"
-                    value={marketQuery}
-                    placeholder={t("plugins.market_search_placeholder")}
-                    aria-label={t("plugins.market_search")}
-                    onChange={(event) => setMarketQuery(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") void runMarketSearch();
-                    }}
-                    className="h-8 w-52 rounded-md border border-border bg-background pl-7 pr-2 text-xs text-foreground outline-none focus:border-primary"
-                  />
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="shrink-0"
-                  onPress={() => void runMarketSearch()}
-                >
-                  {t("plugins.market_search")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="shrink-0"
-                  onPress={() => {
-                    setImportError(null);
-                    setImportOpen(true);
-                  }}
-                >
-                  <FolderPlus className="size-4" />
-                  {t("plugins.bundle_import")}
-                </Button>
+                {marketSearchOpen && (
+                  <div className="relative min-w-[7rem] max-w-60 flex-1">
+                    <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                      type="search"
+                      autoFocus
+                      value={marketQuery}
+                      placeholder={t("plugins.market_search_placeholder")}
+                      aria-label={t("plugins.market_search")}
+                      onChange={(event) => setMarketQuery(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") void runMarketSearch();
+                        if (event.key === "Escape") {
+                          setMarketQuery("");
+                          setMarketSearchOpen(false);
+                        }
+                      }}
+                      className="h-8 w-full rounded-md border border-border bg-background pl-7 pr-2 text-xs text-foreground outline-none focus:border-primary"
+                    />
+                  </div>
+                )}
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      isIconOnly
+                      className="shrink-0"
+                      aria-label={t("plugins.market_search")}
+                      aria-expanded={marketSearchOpen}
+                      data-testid="plugin-market-search-submit"
+                      onPress={() => {
+                        if (!marketSearchOpen) {
+                          setMarketSearchOpen(true);
+                          return;
+                        }
+                        void runMarketSearch();
+                      }}
+                    >
+                      <Search className="size-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{t("plugins.market_search")}</TooltipContent>
+                </Tooltip>
               </>
             )}
+            <Dropdown>
+              <Dropdown.Trigger
+                aria-label={t("plugins.bundle_import")}
+                data-testid="plugin-import-menu"
+                aria-disabled={uploading || importing}
+                className={cn(
+                  "inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-foreground outline-none transition-colors hover:bg-default/40 data-[pressed]:bg-default/60",
+                  (uploading || importing) && "pointer-events-none opacity-60",
+                )}
+              >
+                {uploading || importing ? (
+                  <LoaderCircle className="size-3.5 shrink-0 animate-spin" aria-hidden />
+                ) : (
+                  <Upload className="size-3.5 shrink-0" aria-hidden />
+                )}
+              </Dropdown.Trigger>
+              <Dropdown.Popover placement="bottom end" className="min-w-[11rem]">
+                <Dropdown.Menu
+                  aria-label={t("plugins.bundle_import")}
+                  onAction={(key) => {
+                    if (uploading || importing) return;
+                    if (key === "link") {
+                      setImportError(null);
+                      setImportOpen(true);
+                    } else if (key === "local") {
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                >
+                  <Dropdown.Item
+                    id="link"
+                    textValue={t("plugins.import_link")}
+                    data-testid="plugin-import-link"
+                  >
+                    <Link2 className="size-4 shrink-0" aria-hidden />
+                    <Label>{t("plugins.import_link")}</Label>
+                  </Dropdown.Item>
+                  <Dropdown.Item
+                    id="local"
+                    textValue={t("plugins.import_local")}
+                    data-testid="plugin-import-local"
+                  >
+                    <FileJson className="size-4 shrink-0" aria-hidden />
+                    <Label>{t("plugins.import_local")}</Label>
+                  </Dropdown.Item>
+                </Dropdown.Menu>
+              </Dropdown.Popover>
+            </Dropdown>
           </div>
         </div>
 
@@ -3226,6 +3531,7 @@ export function PluginsSettings() {
                           ? item.compatibility.issues
                           : undefined;
                         const blocked = item.compatibility?.compatible === false;
+                        const installProgressState = installProgress[item.id];
                         const installedNote =
                           isInstalled && localVersion
                             ? item.updateAvailable && item.version
@@ -3302,11 +3608,16 @@ export function PluginsSettings() {
                                   }
                                   testId={`plugin-market-action-${item.id}`}
                                   installing={installingIds.has(item.id)}
-                                  installingLabel={
+                                  installingLabel={installProgressLabel(
+                                    t,
+                                    installProgressState,
                                     item.updateAvailable
-                                      ? t("plugins.market_updating")
-                                      : t("plugins.market_installing")
-                                  }
+                                      ? "plugins.market_updating"
+                                      : "plugins.market_installing",
+                                  )}
+                                  progress={installProgressFraction(
+                                    installProgressState,
+                                  )}
                                   label={
                                     item.updateAvailable
                                       ? t("plugins.market_update")
