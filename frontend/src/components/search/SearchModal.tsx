@@ -235,13 +235,28 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
     };
   }, [open, tab, trimmed, isComposing, buildOptions, t]);
 
-  /** 加载更多：offset = 已有条数，追加到当前列表 */
+  /**
+   * 加载更多的服务端 offset：不能直接用本地 entries.length —— 未读范围里点「不感兴趣 / 感兴趣」
+   * 的条目被标已读后仍留在本地列表（用户要求不消失），但服务端未读查询已不再返回它；
+   * 用本地长度会把下一条正常结果跳过 1 条。按当前范围仍符合服务端条件的条数算 offset。
+   */
+  const loadedServerCount = useMemo(() => {
+    if (effectiveScope === "unread") {
+      return entries.filter((entry) => !entry.read).length;
+    }
+    if (effectiveScope === "starred") {
+      return entries.filter((entry) => entry.starred).length;
+    }
+    return entries.length;
+  }, [effectiveScope, entries]);
+
+  /** 加载更多：offset = 当前本地结果里仍符合服务端范围的条数，追加到当前列表 */
   const handleLoadMore = useCallback(async () => {
     if (searching || loadingMore || !hasMore) return;
     const gen = searchGenRef.current;
     setLoadingMore(true);
     try {
-      const res = await searchEntries(trimmed, buildOptions(entries.length));
+      const res = await searchEntries(trimmed, buildOptions(loadedServerCount));
       if (searchGenRef.current !== gen) return;
       setEntries((prev) => [...prev, ...res.entries]);
       setHasMore(res.hasMore);
@@ -257,7 +272,15 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
     } finally {
       setLoadingMore(false);
     }
-  }, [searching, loadingMore, hasMore, trimmed, entries.length, buildOptions, t]);
+  }, [
+    searching,
+    loadingMore,
+    hasMore,
+    trimmed,
+    loadedServerCount,
+    buildOptions,
+    t,
+  ]);
 
   // 订阅：本地按名称/地址过滤（与 NextFlux 一致）
   const feedResults = useMemo(() => {

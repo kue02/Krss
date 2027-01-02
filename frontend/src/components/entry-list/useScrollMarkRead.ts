@@ -13,7 +13,8 @@ import {
 } from "@/hooks/useEntries";
 import type { Entry } from "@/types/api";
 import type { ScrollSurface } from "./scroll-surface";
-import { clearDeferredRemovals, deferEntryRemoval, deferredRemovalIds as getDeferredRemovalIds } from "./deferred-removal";
+import { clearDeferredRemovals, deferEntryRemoval, deferredRemovalIds as getDeferredRemovalIds, deferredScopeKey } from "./deferred-removal";
+import { getActiveEntryListQueryKey } from "@/components/mobile/mobile-entry-neighbors";
 
 const MARK_READ_ON_SCROLL_BATCH_DELAY_MS = 200;
 const MARK_READ_ON_SCROLL_GRACE_MS = 1000;
@@ -384,12 +385,16 @@ export function useScrollMarkRead({
             const positions = new Map(
               list.map((entry, index) => [entry.id, { entry, index }]),
             );
+            const activeQueryKey = getActiveEntryListQueryKey();
+            const scope = activeQueryKey
+              ? deferredScopeKey(activeQueryKey)
+              : undefined;
             for (const id of ids) {
               deferredRemovalIds.current.add(id);
               const position = positions.get(id);
               if (position) {
                 // 这一批刚被判成已读（缓存的乐观更新也写了 read=true），记已读态那份
-                deferEntryRemoval(id, { ...position.entry, read: true }, position.index);
+                deferEntryRemoval(id, { ...position.entry, read: true }, position.index, scope);
               }
             }
             return;

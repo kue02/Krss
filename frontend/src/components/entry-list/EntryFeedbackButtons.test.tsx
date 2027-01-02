@@ -176,6 +176,26 @@ describe("EntryFeedbackButtons", () => {
     );
   });
 
+  it("提示条点撤销时通过 onOptimisticUpdate 同步本地结果（搜索弹窗等视图不会残留踩高亮）", async () => {
+    const onOptimisticUpdate = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <EntryFeedbackButtons
+          entry={baseEntry}
+          onOptimisticUpdate={onOptimisticUpdate}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByTestId("entry-not-interested-button"));
+    await waitFor(() => screen.getByTestId("entry-feedback-banner"));
+    onOptimisticUpdate.mockClear();
+
+    fireEvent.click(screen.getByTestId("feedback-undo"));
+    expect(onOptimisticUpdate).toHaveBeenCalledWith("e1", {
+      notInterested: false,
+    });
+  });
+
   it("提示条点调整切换该条目的行内面板（不弹任何 dialog），再点收起", async () => {
     renderButtons(baseEntry);
     fireEvent.click(screen.getByTestId("entry-not-interested-button"));

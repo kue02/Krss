@@ -178,8 +178,12 @@ export function PodcastList({
     () => 0,
   );
   const entries = useMemo(
-    () => mergeDeferredRemovals(flattenUniqueEntries(data?.pages)),
-    [data, deferredRemovalVersion],
+    () =>
+      mergeDeferredRemovals(
+        flattenUniqueEntries(data?.pages),
+        entriesListKey,
+      ),
+    [data, deferredRemovalVersion, entriesListKey],
   );
   const feedsMap = useMemo(() => {
     const map = new Map<string, Feed>();

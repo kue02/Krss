@@ -315,6 +315,7 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
         0,
         undefined,
         "picture",
+        true,
       );
       followRender.unmount();
 
@@ -332,6 +333,7 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
         0,
         undefined,
         "recommended",
+        true,
       );
       ownRender.unmount();
     } finally {
@@ -362,6 +364,7 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
         0,
         undefined,
         "allview",
+        true,
       );
       r1.unmount();
 
@@ -385,6 +388,7 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
         0,
         undefined,
         "picture",
+        true,
       );
       r2.unmount();
     } finally {

@@ -134,6 +134,8 @@ export function EntryFeedbackButtons({
   };
 
   const handleUndo = () => {
+    // 搜索弹窗等持本地结果 state 的视图靠它同步撤销态，否则踩图标会一直高亮。
+    onOptimisticUpdate?.(entry.id, { notInterested: false });
     setNotInterested.mutate(
       { id: entry.id, value: false },
       {
@@ -141,7 +143,14 @@ export function EntryFeedbackButtons({
           setBannerOpen(false);
           closeAdjust(adjustKey);
         },
-        onError: () => showToast(t("entry.not_interested_failed")),
+        onError: () => {
+          onOptimisticUpdate?.(entry.id, {
+            read: Boolean(entry.read),
+            interested: Boolean(entry.interested),
+            notInterested: Boolean(entry.notInterested),
+          });
+          showToast(t("entry.not_interested_failed"));
+        },
       },
     );
   };

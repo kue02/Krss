@@ -34,7 +34,8 @@ import { useMobileLongPress } from "@/hooks/useMobileLongPress";
 import { UnreadIndicator, unreadRowClass } from "./unread-indicator";
 import { useMarkAsRead } from "@/hooks/useEntries";
 import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
-import { deferEntryRemoval } from "./deferred-removal";
+import { deferEntryRemoval, deferredScopeKey } from "./deferred-removal";
+import { getActiveEntryListQueryKey } from "@/components/mobile/mobile-entry-neighbors";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { EntryCardBlur } from "@/components/entry-card/EntryCardBlur";
 import { useTranslationStore } from "@/stores/translation-store";
@@ -636,6 +637,8 @@ export interface NotificationCardsProps {
   avatarAside?: boolean;
   /** 是否显示「感兴趣 / 不感兴趣」反馈按钮；默认显示（推荐流可整体关闭） */
   showFeedback?: boolean;
+  /** 当前主列表的 deferred scope（展开自动已读时记账，离开前保持原位） */
+  deferScope?: string;
 }
 
 export function NotificationCards({
@@ -662,6 +665,7 @@ export function NotificationCards({
   readDecisionView,
   avatarAside = false,
   showFeedback = true,
+  deferScope,
 }: NotificationCardsProps) {
   const { t, i18n } = useTranslation();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -757,12 +761,16 @@ export function NotificationCards({
         // embedded 单条在推荐流里 index 恒为 0，deferred-removal 会按 index=0 插回列表顶部；
         // 推荐查询自己会刷新，不需要这条「离列表才摘」的延迟移除，直接跳过。
         if (!embedded) {
-          deferEntryRemoval(entryId, { ...target, read: true }, index);
+          const activeKey = getActiveEntryListQueryKey();
+          const scope =
+            deferScope ??
+            (activeKey ? deferredScopeKey(activeKey) : undefined);
+          deferEntryRemoval(entryId, { ...target, read: true }, index, scope);
         }
       }
       onSelectEntry(entryId);
     },
-    [entries, embedded, markAsRead, onSelectEntry, autoMarkOnOpen],
+    [entries, embedded, markAsRead, onSelectEntry, autoMarkOnOpen, deferScope],
   );
 
   // 24-8：收起 —— 摘掉展开态，并把收起后的卡片拉回视口。

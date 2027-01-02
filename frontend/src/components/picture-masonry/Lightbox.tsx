@@ -35,6 +35,7 @@ export function Lightbox() {
     gallery,
     galleryIndex,
     readDecisionView,
+    preserveReadOnClose,
     updateEntryStarred,
   } = useLightboxStore();
   const { mutate: markAsRead } = useMarkAsRead();
@@ -59,6 +60,12 @@ export function Lightbox() {
 
   // Track which entries have been marked as read to avoid duplicate calls
   const markedAsReadRef = useRef<Set<string>>(new Set());
+  // 打开期间把「关闭时是否保留 deferred」锁住：close() 与 reset() 可能同批触发，
+  // 关闭 effect 运行时 store 里 reset 后的默认值已不可信，必须用打开时捕获的来源语义。
+  const preserveReadOnCloseRef = useRef(false);
+  useEffect(() => {
+    if (isOpen) preserveReadOnCloseRef.current = preserveReadOnClose;
+  }, [isOpen, preserveReadOnClose]);
 
   // Track pointer position to distinguish click from drag in carousel
   const pointerDownPos = useRef<{ x: number; y: number } | null>(null);
@@ -191,8 +198,13 @@ export function Lightbox() {
   // This deferred removal prevents white screen on mobile when unreadOnly is enabled
   useEffect(() => {
     if (!isOpen && markedAsReadRef.current.size > 0) {
-      removeFromUnreadList(markedAsReadRef.current);
+      // 独立图片视图关闭灯箱即摘掉；推荐 / 全部混排（打开时传 preserveReadOnClose=true）
+      // 仍按「先别消失」留在原位（与 EntryList 合并 deferred 一致）。
+      removeFromUnreadList(markedAsReadRef.current, {
+        releaseDeferred: !preserveReadOnCloseRef.current,
+      });
       markedAsReadRef.current.clear();
+      preserveReadOnCloseRef.current = false;
     }
   }, [isOpen, removeFromUnreadList]);
 

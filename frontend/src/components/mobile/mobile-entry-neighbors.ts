@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import {
+  deferredScopeKey,
   getDeferredRemovalsVersion,
   mergeDeferredRemovals,
   subscribeDeferredRemovals,
@@ -9,6 +10,7 @@ import {
   entriesInfiniteQueryKey,
   type EntriesListParams,
 } from "@/lib/entries-query-key";
+import { flattenUniqueEntries } from "@/lib/entry-pagination";
 import type { Entry, EntryListResponse } from "@/types/api";
 
 export interface MobileEntryNeighbors {
@@ -82,7 +84,8 @@ export function useRegisterMobileEntryList(
   }, [queryKey]);
 }
 
-function getActiveListQueryKey(): EntriesListQueryKey | null {
+/** 当前正在展示的主列表查询键（反馈点击后记账「先别消失」时用来定位正确的列表下标） */
+export function getActiveEntryListQueryKey(): EntriesListQueryKey | null {
   return activeListRegistration?.queryKey ?? null;
 }
 
@@ -98,7 +101,7 @@ export function findMobileEntryNeighbors(
   queryClient: Pick<QueryClient, "getQueryCache">,
   entryId: string,
 ): MobileEntryNeighbors | null {
-  const activeQueryKey = getActiveListQueryKey();
+  const activeQueryKey = getActiveEntryListQueryKey();
   if (!activeQueryKey) return null;
   const query = queryClient.getQueryCache().findAll({
     queryKey: activeQueryKey,
@@ -108,7 +111,8 @@ export function findMobileEntryNeighbors(
   // 与 EntryList 同口径：把「已读但先别摘」的 deferred 条目插回后再找当前篇，
   // 否则列表重拉（如只看未读）移除当前已读条目后邻篇计算会直接返回 null。
   const entries = mergeDeferredRemovals(
-    data?.pages?.flatMap((page) => page.entries ?? []) ?? [],
+    flattenUniqueEntries(data?.pages ?? []),
+    deferredScopeKey(activeQueryKey),
   );
 
   const index = entries.findIndex((item) => item.id === entryId);

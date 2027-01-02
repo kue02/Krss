@@ -172,6 +172,7 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
       0,
       pictureGallery,
       lightboxReadDecisionView,
+      true,
     );
   }, [
     entry,

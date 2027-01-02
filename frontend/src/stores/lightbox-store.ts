@@ -22,6 +22,11 @@ interface LightboxState {
   galleryIndex: number;
   /** 已读判定按哪个视图解析（缺省 picture；推荐流打开时传 recommended） */
   readDecisionView: ListViewType | null;
+  /**
+   * 关闭灯箱时是否保留「先别消失」记账（调用方来源列表决定，不能由 readDecisionView 推断：
+   * 推荐 / 全部混排里的图片条目 readDecisionView 也可能是 picture）。
+   */
+  preserveReadOnClose: boolean;
 
   open: (
     entry: Entry,
@@ -30,6 +35,7 @@ interface LightboxState {
     startIndex?: number,
     gallery?: LightboxGalleryItem[],
     readDecisionView?: ListViewType,
+    preserveReadOnClose?: boolean,
   ) => void;
   close: () => void;
   reset: () => void;
@@ -48,12 +54,21 @@ const initialState = {
   gallery: [] as LightboxGalleryItem[],
   galleryIndex: 0,
   readDecisionView: null as ListViewType | null,
+  preserveReadOnClose: false,
 };
 
 export const useLightboxStore = create<LightboxState>((set, get) => ({
   ...initialState,
 
-  open: (entry, feed, images, startIndex = 0, gallery, readDecisionView) => {
+  open: (
+    entry,
+    feed,
+    images,
+    startIndex = 0,
+    gallery,
+    readDecisionView,
+    preserveReadOnClose = false,
+  ) => {
     const list: LightboxGalleryItem[] = gallery?.length
       ? gallery
       : [{ entry, feed, images }];
@@ -67,6 +82,7 @@ export const useLightboxStore = create<LightboxState>((set, get) => ({
       gallery: list,
       galleryIndex: index >= 0 ? index : 0,
       readDecisionView: readDecisionView ?? null,
+      preserveReadOnClose,
     });
   },
 
