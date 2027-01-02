@@ -30,6 +30,7 @@ import {
   Compass,
   Download,
   ExternalLink,
+  Filter,
   FolderOpen,
   FolderPlus,
   MoreHorizontal,
@@ -118,7 +119,9 @@ import { SYNC_ADD_POLICY_QUERY_KEY } from "@/plugins/syncSourceKeys";
 import { PLUGIN_CATALOG_QUERY_KEY } from "@/plugins/usePluginCatalog";
 import { queryClient } from "@/lib/queryClient";
 import { parseHtml } from "@/lib/parse-html";
+import { ArticleImage, ArticleLinkContext } from "@/components/ui/article-image";
 import { HeroSwitch } from "@/components/ui/hero-switch";
+import { showToast } from "@/stores/toast-store";
 import { ApiError } from "@/api";
 import { cn } from "@/lib/utils";
 
@@ -1300,15 +1303,35 @@ const README_COMPONENTS: Components = {
       target: "_blank",
       rel: "noopener noreferrer",
     }),
+  // README 截图统一走宿主的 ArticleImage：相对路径按 ArticleLinkContext 的 README
+  // 源地址解析，并经后端 /api/proxy/image 抓取，避免依赖浏览器直连 GitHub。
+  img: ({ node: _node, src, alt, width, height }) => (
+    <ArticleImage
+      src={typeof src === "string" ? src : undefined}
+      alt={typeof alt === "string" ? alt : ""}
+      width={
+        typeof width === "string" || typeof width === "number"
+          ? width
+          : undefined
+      }
+      height={
+        typeof height === "string" || typeof height === "number"
+          ? height
+          : undefined
+      }
+    />
+  ),
 };
 
 /** 插件详情里的 README：HTML 直接消毒渲染；Markdown 原文交给后端 goldmark 渲染后再消毒展示。 */
 function PluginReadme({
   content,
   markdown,
+  baseUrl,
 }: {
   content: string;
   markdown: boolean;
+  baseUrl?: string;
 }) {
   const { t } = useTranslation();
   const [renderedHtml, setRenderedHtml] = useState<string | null>(null);
@@ -1378,43 +1401,148 @@ function PluginReadme({
     );
   }
   return (
-    <div className="prose prose-sm max-w-none text-foreground dark:prose-invert">
-      {parsed}
-    </div>
+    <ArticleLinkContext.Provider value={baseUrl}>
+      <div className="prose prose-sm max-w-none text-foreground dark:prose-invert">
+        {parsed}
+      </div>
+    </ArticleLinkContext.Provider>
   );
 }
 
-/** 行尾「⋯」菜单：把卸载这类破坏性操作收起来，卡片上只留开关。 */
+/**
+ * 行尾「⋯」菜单：把诊断与卸载这类次级/破坏性操作收起来，卡片上只留开关。
+ * 内置插件也保留诊断入口（不能卸载，所以不渲染卸载项）。
+ */
 function PluginRowMenu({
   label,
+  testId,
+  onDiagnostics,
   onUninstall,
 }: {
   label: string;
-  onUninstall: () => void;
+  testId?: string;
+  onDiagnostics: () => void;
+  onUninstall?: () => void;
 }) {
   const { t } = useTranslation();
   return (
     <Dropdown>
       <Dropdown.Trigger
         aria-label={label}
+        data-testid={testId}
         className="inline-flex size-7 items-center justify-center rounded-[var(--radius)] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground data-[pressed]:bg-secondary"
       >
         <MoreHorizontal className="size-4" />
       </Dropdown.Trigger>
       <Dropdown.Popover placement="bottom end">
-        <Dropdown.Menu aria-label={label} onAction={() => onUninstall()}>
+        <Dropdown.Menu
+          aria-label={label}
+          onAction={(key) => {
+            if (key === "diagnostics") onDiagnostics();
+            else if (key === "uninstall") onUninstall?.();
+          }}
+        >
           <Dropdown.Item
-            key="uninstall"
-            id="uninstall"
-            textValue={t("plugins.uninstall")}
-            variant="danger"
+            key="diagnostics"
+            id="diagnostics"
+            textValue={t("plugins.diag_open")}
+            data-testid="plugin-row-diagnostics"
           >
-            <Trash2 className="size-4" aria-hidden />
-            <Label>{t("plugins.uninstall")}</Label>
+            <Stethoscope className="size-4" aria-hidden />
+            <Label>{t("plugins.diag_open")}</Label>
           </Dropdown.Item>
+          {onUninstall && (
+            <Dropdown.Item
+              key="uninstall"
+              id="uninstall"
+              textValue={t("plugins.uninstall")}
+              variant="danger"
+              data-testid="plugin-row-uninstall"
+            >
+              <Trash2 className="size-4 text-destructive" aria-hidden />
+              <Label>{t("plugins.uninstall")}</Label>
+            </Dropdown.Item>
+          )}
         </Dropdown.Menu>
       </Dropdown.Popover>
     </Dropdown>
+  );
+}
+
+type MarketFilter = "all" | "uninstalled" | "bundle" | "official" | "community";
+
+const MARKET_FILTER_OPTIONS: { value: MarketFilter; labelKey: string }[] = [
+  { value: "all", labelKey: "plugins.market_filter_all" },
+  { value: "uninstalled", labelKey: "plugins.market_hide_installed" },
+  { value: "bundle", labelKey: "plugins.bundle_badge" },
+  { value: "official", labelKey: "plugins.tier_official" },
+  { value: "community", labelKey: "plugins.tier_community" },
+];
+
+/**
+ * 安装/更新/添加记录按钮统一形态：安装中保留按钮宽度，用按钮内填充表示进度
+ * （单个插件为流动填充，插件包可按已完成成员数填充），不再显示「处理中」文案。
+ */
+function InstallActionButton({
+  label,
+  installingLabel,
+  installing,
+  disabled = false,
+  variant = "primary",
+  className,
+  progress,
+  icon = <Download className="size-3.5" aria-hidden />,
+  testId,
+  onPress,
+}: {
+  label: ReactNode;
+  installingLabel: ReactNode;
+  installing: boolean;
+  disabled?: boolean;
+  variant?: "primary" | "secondary" | "outline";
+  className?: string;
+  progress?: number;
+  icon?: ReactNode;
+  testId?: string;
+  onPress: () => void;
+}) {
+  const pct =
+    progress === undefined
+      ? undefined
+      : Math.max(4, Math.min(100, Math.round(progress * 100)));
+  return (
+    <Button
+      size="sm"
+      variant={variant}
+      className={cn("relative overflow-hidden", className)}
+      style={installing ? { opacity: 1 } : undefined}
+      isDisabled={disabled || installing}
+      aria-busy={installing || undefined}
+      data-installing={installing ? "true" : undefined}
+      data-testid={testId}
+      onPress={onPress}
+    >
+      {installing && (
+        <span
+          aria-hidden
+          data-slot="install-progress-fill"
+          className={cn(
+            "pointer-events-none absolute inset-y-0 left-0 bg-current/25",
+            pct === undefined
+              ? "plugin-install-fill w-full"
+              : "transition-[width] duration-300 ease-out",
+          )}
+          style={pct !== undefined ? { width: `${pct}%` } : undefined}
+        />
+      )}
+      <span
+        className="relative z-10 inline-flex items-center gap-1.5"
+        aria-busy={installing || undefined}
+      >
+        {!installing && icon}
+        {installing ? installingLabel : label}
+      </span>
+    </Button>
   );
 }
 
@@ -1461,12 +1589,16 @@ export function PluginsSettings() {
   const [diagnosticsPlugin, setDiagnosticsPlugin] = useState<PluginMeta | null>(
     null,
   );
-  // 发现页：当前展示的市场清单（搜索时是过滤结果）、搜索词、正在安装的插件 id
+  // 发现页：当前展示的市场清单（搜索时是过滤结果）、搜索词、正在安装的插件 id 集合
   const [market, setMarket] = useState<MarketPlugin[] | null>(null);
   const [marketQuery, setMarketQuery] = useState("");
-  // 发现页默认忽略已安装（留着的只有可更新项）；关掉后市场全量列出，方便用户翻看。
-  const [hideInstalled, setHideInstalled] = useState(true);
-  const [installingId, setInstallingId] = useState<string | null>(null);
+  // 发现页漏斗筛选：默认忽略已安装（留着的只有可更新项）；也可按插件包 / 官方 / 社区筛。
+  const [marketFilter, setMarketFilter] = useState<MarketFilter>("uninstalled");
+  // 每个插件独立跟踪安装中状态：装 A 时仍可继续点 B，互不阻塞。
+  const [installingIds, setInstallingIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const installingIdsRef = useRef<Set<string>>(new Set());
   // 安装前先确认：把插件申请的权限与代抓主机亮出来，用户点头再装（对应契约 v2 §1.1）。
   const [pendingInstall, setPendingInstall] = useState<MarketPlugin | null>(null);
   // 启用前权限确认：需要确认的插件点启用时先落这里，允许后全量授权再启用。
@@ -1687,11 +1819,33 @@ export function PluginsSettings() {
     }
   }, [pendingUpload, refreshMarket, t]);
 
+  const beginInstalling = useCallback((id: string) => {
+    if (installingIdsRef.current.has(id)) return false;
+    installingIdsRef.current.add(id);
+    setInstallingIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+    return true;
+  }, []);
+
+  const endInstalling = useCallback((id: string) => {
+    installingIdsRef.current.delete(id);
+    setInstallingIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+
   // 安装 / 更新一个市场插件：后端下载→校验→安装；完成后刷新本地清单与市场状态。
+  // 每个插件 id 独立记录安装中，多个插件可同时安装；完成的插件在底部弹 toast。
   // 新装保持停用；更新若新增了声明权限也保持停用 —— 这里看它是否需要权限确认，需要就弹同一确认弹窗。
   const installFromMarketItem = useCallback(
     async (item: MarketPlugin) => {
-      setInstallingId(item.id);
+      if (!beginInstalling(item.id)) return;
       setMarketError(null);
       try {
         const list = item.source
@@ -1705,8 +1859,21 @@ export function PluginsSettings() {
           queryKey: PLUGIN_VIEWS_QUERY_KEY,
         });
         invalidateEntryCardDecorations();
+        showToast(
+          t(
+            item.installed || item.updateAvailable
+              ? "plugins.update_success"
+              : "plugins.install_success",
+            { name: item.name },
+          ),
+        );
+        // 安装本身已完成：先释放该插件的安装中状态（按钮不再保持填充），
+        // 市场清单刷新继续在后台跑；刷新失败只报错，不影响本次安装结果。
+        endInstalling(item.id);
         // 重新拉市场，更新「已安装 / 可更新」标记
-        await refreshMarket();
+        await refreshMarket().catch((e: unknown) => {
+          setMarketError(e instanceof Error ? e.message : String(e));
+        });
         // 更新后若新增了声明权限：插件保持停用，直接弹同一确认弹窗。
         // 新装不弹：下载完保持停用，用户去已安装页点「启用」时再弹权限确认（计划里的目标流程）。
         const installedItem = list.find((p) => p.id === item.id);
@@ -1727,10 +1894,10 @@ export function PluginsSettings() {
           }),
         );
       } finally {
-        setInstallingId(null);
+        endInstalling(item.id);
       }
     },
-    [refreshMarket, t],
+    [beginInstalling, endInstalling, refreshMarket, t],
   );
 
   const runMarketSearch = useCallback(async () => {
@@ -1917,6 +2084,7 @@ export function PluginsSettings() {
       });
       setBundleBusy((prev) => ({ ...prev, [bundleId]: {} }));
       let installedAny = false;
+      const installedNames: string[] = [];
       try {
         if (addRecord) {
           setBundleRecordBusyId(bundleId);
@@ -1954,6 +2122,7 @@ export function PluginsSettings() {
               : await installFromMarket(plugin.id, plugin.version);
             setPlugins(list);
             installedAny = true;
+            installedNames.push(plugin.name || plugin.id);
             setBundleMemberError(bundleId, memberKey);
           } catch (e: unknown) {
             setBundleMemberError(
@@ -1962,6 +2131,13 @@ export function PluginsSettings() {
               e instanceof Error ? e.message : String(e),
             );
           }
+        }
+        if (installedNames.length > 0) {
+          showToast(
+            t("plugins.install_success", {
+              name: installedNames.join(t("plugins.dep_list_sep")),
+            }),
+          );
         }
       } finally {
         setBundleBusy((prev) => {
@@ -2231,36 +2407,35 @@ export function PluginsSettings() {
             count: progress.pending.length,
           });
       mainAction = (
-        <Button
-          size="sm"
+        <InstallActionButton
           variant="primary"
           className="h-11 sm:h-8"
-          isDisabled={actionsDisabled}
+          installing={installing}
+          installingLabel={t("plugins.bundle_installing_progress", {
+            done: progress.done,
+            total: progress.total,
+          })}
+          progress={
+            progress.total > 0 ? progress.done / progress.total : undefined
+          }
+          disabled={actionsDisabled}
+          label={installLabel}
           onPress={() => requestBundleInstall(item, progress.pending, true)}
-        >
-          <Download className="size-4" />
-          {installing
-            ? t("plugins.bundle_installing_progress", {
-                done: progress.done,
-                total: progress.total,
-              })
-            : installLabel}
-        </Button>
+        />
       );
     } else if (progress.allInstalled) {
       if (!hasRecord) {
         mainAction = (
-          <Button
-            size="sm"
+          <InstallActionButton
             variant="primary"
             className="h-11 sm:h-8"
-            isDisabled={actionsDisabled}
+            installing={recordBusy}
+            installingLabel={t("plugins.market_adding")}
+            disabled={actionsDisabled}
+            icon={null}
+            label={t("plugins.bundle_add_installed")}
             onPress={() => void addBundleToInstalled(item)}
-          >
-            {recordBusy
-              ? t("plugins.market_updating")
-              : t("plugins.bundle_add_installed")}
-          </Button>
+          />
         );
       }
       // 已装齐且有安装记录：头部已显示「全部已安装」，底部不再放一个不可点的重复按钮。
@@ -2492,24 +2667,27 @@ export function PluginsSettings() {
                               {t(reasonLabel)}
                             </span>
                           ) : res.installable ? (
-                            <Button
-                              size="sm"
+                            <InstallActionButton
                               variant={
                                 res.needsUpdate ? "secondary" : "primary"
                               }
                               className="h-11 px-3 sm:h-8"
-                              isDisabled={actionsDisabled}
+                              installing={memberInstalling}
+                              installingLabel={
+                                res.needsUpdate
+                                  ? t("plugins.market_updating")
+                                  : t("plugins.market_installing")
+                              }
+                              disabled={actionsDisabled}
+                              label={
+                                res.needsUpdate
+                                  ? t("plugins.market_update")
+                                  : t("plugins.market_install")
+                              }
                               onPress={() =>
                                 requestBundleInstall(item, [res], false)
                               }
-                            >
-                              <Download className="size-3.5" aria-hidden />
-                              {memberInstalling
-                                ? t("plugins.market_updating")
-                                : res.needsUpdate
-                                  ? t("plugins.market_update")
-                                  : t("plugins.market_install")}
-                            </Button>
+                            />
                           ) : (
                             <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                               <Check className="size-3.5" aria-hidden />
@@ -2560,7 +2738,7 @@ export function PluginsSettings() {
                         });
                       }}
                     >
-                      <Trash2 className="size-3.5" aria-hidden />
+                      <Trash2 className="size-3.5 text-destructive" aria-hidden />
                       {t("plugins.bundle_uninstall")}
                     </Button>
                   )}
@@ -2660,14 +2838,59 @@ export function PluginsSettings() {
               </>
             ) : (
               <>
-                <HeroSwitch
-                  isSelected={hideInstalled}
-                  onChange={setHideInstalled}
-                  aria-label={t("plugins.market_hide_installed")}
-                  className="text-xs text-muted-foreground"
-                >
-                  {t("plugins.market_hide_installed")}
-                </HeroSwitch>
+                <Dropdown>
+                  <Dropdown.Trigger
+                    aria-label={t("plugins.market_filter")}
+                    data-testid="plugin-market-filter"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground outline-none transition-colors hover:bg-default/40 data-[pressed]:bg-default/60"
+                  >
+                    <Filter
+                      className={cn(
+                        "size-3.5 shrink-0",
+                        marketFilter !== "all" && "fill-current",
+                      )}
+                      aria-hidden
+                    />
+                    <span>
+                      {t(
+                        MARKET_FILTER_OPTIONS.find(
+                          (option) => option.value === marketFilter,
+                        )?.labelKey ?? "plugins.market_hide_installed",
+                      )}
+                    </span>
+                    <ChevronDown
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden
+                    />
+                  </Dropdown.Trigger>
+                  <Dropdown.Popover placement="bottom end" className="min-w-[10rem]">
+                    <Dropdown.Menu
+                      aria-label={t("plugins.market_filter")}
+                      onAction={(key) => {
+                        if (typeof key === "string") {
+                          setMarketFilter(key as MarketFilter);
+                        }
+                      }}
+                    >
+                      {MARKET_FILTER_OPTIONS.map((option) => (
+                        <Dropdown.Item
+                          key={option.value}
+                          id={option.value}
+                          textValue={t(option.labelKey)}
+                          data-testid={`plugin-market-filter-${option.value}`}
+                        >
+                          <Label>{t(option.labelKey)}</Label>
+                          {marketFilter === option.value && (
+                            <Check
+                              className="ms-auto size-4 text-primary"
+                              aria-hidden
+                            />
+                          )}
+                        </Dropdown.Item>
+                      ))}
+                    </Dropdown.Menu>
+                  </Dropdown.Popover>
+                </Dropdown>
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <input
@@ -2850,24 +3073,9 @@ export function PluginsSettings() {
                             </span>
                           </button>
 
-                          {/* 开关常驻；卸载是破坏性操作，收进行尾「⋯」菜单。
+                          {/* 开关常驻；诊断与卸载收进行尾「⋯」菜单（内置插件保留诊断但没有卸载）。
                               窄屏时操作区另起一行右对齐，避免把标题和规格挤成竖排 */}
                           <div className="flex shrink-0 items-center justify-end gap-1 px-3.5 pb-2.5 md:px-0 md:pb-0">
-                            <Tooltip>
-                              <TooltipTrigger>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  isIconOnly
-                                  aria-label={t("plugins.diag_open")}
-                                  data-testid={`plugin-diagnostics-button-${plugin.id}`}
-                                  onPress={() => setDiagnosticsPlugin(plugin)}
-                                >
-                                  <Stethoscope className="size-4" aria-hidden />
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>{t("plugins.diag_open")}</TooltipContent>
-                            </Tooltip>
                             <HeroSwitch
                               aria-label={plugin.name}
                               isSelected={plugin.enabled}
@@ -2881,16 +3089,19 @@ export function PluginsSettings() {
                                 : t("plugins.disabled")}
                             </HeroSwitch>
 
-                            {/* 只有外部进程插件能卸载：编译进二进制的内置插件不给入口 */}
-                            {plugin.transport === "http" && (
-                              <PluginRowMenu
-                                label={t("automation.more_actions")}
-                                onUninstall={() => {
-                                  setListError(null);
-                                  setPendingUninstall(plugin);
-                                }}
-                              />
-                            )}
+                            <PluginRowMenu
+                              label={t("automation.more_actions")}
+                              testId={`plugin-menu-button-${plugin.id}`}
+                              onDiagnostics={() => setDiagnosticsPlugin(plugin)}
+                              onUninstall={
+                                plugin.transport === "http"
+                                  ? () => {
+                                      setListError(null);
+                                      setPendingUninstall(plugin);
+                                    }
+                                  : undefined
+                              }
+                            />
                           </div>
                         </div>
 
@@ -2972,13 +3183,22 @@ export function PluginsSettings() {
               ) : (
                 (() => {
                   const rows = market.filter((item) => {
-                    // 插件包始终留在发现列表（「忽略已安装」只针对单个插件，不隐藏包本身）。
+                    if (marketFilter === "all") return true;
+                    if (marketFilter === "bundle") return item.kind === "bundle";
+                    if (
+                      marketFilter === "official" ||
+                      marketFilter === "community"
+                    ) {
+                      return (
+                        item.kind !== "bundle" && item.tier === marketFilter
+                      );
+                    }
+                    // 默认「忽略已安装」：插件包始终留在发现列表，只隐藏已装且最新的单插件；
+                    // 搜索时用户主动找名字，已装的也要能搜到，可更新项也保留。
                     if (item.kind === "bundle") return true;
-                    // 搜索时用户主动找名字，已装的也要能搜到；
-                    // 否则「忽略已安装」开启时隐藏已装且最新的，可更新项仍保留。
                     if (discovering || item.updateAvailable) return true;
                     const isInstalled = installed.has(item.id) || item.installed;
-                    return !(hideInstalled && isInstalled);
+                    return !isInstalled;
                   });
                   if (rows.length === 0) {
                     return (
@@ -3074,19 +3294,26 @@ export function PluginsSettings() {
                                   issues={incompatIssues}
                                 />
                               ) : (
-                                <Button
-                                  size="sm"
-                                  variant={item.updateAvailable ? "secondary" : "primary"}
-                                  isDisabled={installingId !== null}
-                                  onPress={() => setPendingInstall(item)}
-                                >
-                                  <Download className="size-4" />
-                                  {installingId === item.id
-                                    ? t("plugins.market_updating")
-                                    : item.updateAvailable
+                                <InstallActionButton
+                                  variant={
+                                    item.updateAvailable
+                                      ? "secondary"
+                                      : "primary"
+                                  }
+                                  testId={`plugin-market-action-${item.id}`}
+                                  installing={installingIds.has(item.id)}
+                                  installingLabel={
+                                    item.updateAvailable
+                                      ? t("plugins.market_updating")
+                                      : t("plugins.market_installing")
+                                  }
+                                  label={
+                                    item.updateAvailable
                                       ? t("plugins.market_update")
-                                      : t("plugins.market_install")}
-                                </Button>
+                                      : t("plugins.market_install")
+                                  }
+                                  onPress={() => setPendingInstall(item)}
+                                />
                               )
                             }
                           />
@@ -3290,7 +3517,11 @@ export function PluginsSettings() {
                 <Button
                   size="sm"
                   variant="primary"
-                  isDisabled={installingId !== null}
+                  isDisabled={
+                    pendingInstall
+                      ? installingIds.has(pendingInstall.id)
+                      : false
+                  }
                   onPress={() => {
                     const item = pendingInstall;
                     setPendingInstall(null);
@@ -3386,6 +3617,7 @@ export function PluginsSettings() {
                     <PluginReadme
                       content={detailReadme.content}
                       markdown={detailReadme.markdown}
+                      baseUrl={detailItem?.readmeUrl}
                     />
                   )}
                 </div>
@@ -3576,8 +3808,11 @@ export function PluginsSettings() {
                   variant="primary"
                   className="h-11 sm:h-8"
                   isDisabled={
-                    Object.keys(bundleBusy).length > 0 ||
-                    bundleRecordBusyId !== null
+                    pendingBundleInstall
+                      ? bundleBusy[pendingBundleInstall.bundle.id] !==
+                          undefined ||
+                        bundleRecordBusyId === pendingBundleInstall.bundle.id
+                      : false
                   }
                   onPress={confirmBundleInstall}
                 >

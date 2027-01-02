@@ -21,7 +21,9 @@ import (
 	"time"
 
 	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/text"
 
 	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/repository"
@@ -337,7 +339,7 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 			Homepage:       it.Homepage,
 			ReadmeURL:      it.ReadmeURL,
 			Readme:         it.Readme,
-			ReadmeHTML:     renderReadme(it.Readme),
+			ReadmeHTML:     renderReadmeWithBase(it.Readme, it.ReadmeURL),
 			Tier:           tier,
 			Permissions:    it.Permissions,
 			Hosts:          marketHosts(it),
@@ -904,14 +906,58 @@ func isDownloadTimeout(attemptCtx context.Context, err error) bool {
 var readmeRenderer = goldmark.New(goldmark.WithExtensions(extension.GFM))
 
 func renderReadme(src string) string {
+	return renderReadmeWithBase(src, "")
+}
+
+// renderReadmeWithBase 按 README 的源地址把相对图片/链接补成绝对地址。
+// 插件仓 README 里的截图大多是 `docs/screenshots/xxx.png` 这类相对路径；
+// 不解析的话浏览器会把它拼到 Krss 自己的页面上，全部 404。
+func renderReadmeWithBase(src, baseURL string) string {
 	if strings.TrimSpace(src) == "" {
 		return ""
 	}
+	source := []byte(src)
+	doc := readmeRenderer.Parser().Parse(text.NewReader(source))
+	base, baseErr := url.Parse(strings.TrimSpace(baseURL))
+	if baseErr == nil && base != nil && base.Scheme != "" && base.Host != "" {
+		_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+			if !entering {
+				return ast.WalkContinue, nil
+			}
+			switch node := n.(type) {
+			case *ast.Image:
+				node.Destination = resolveReadmeRelativeURL(base, node.Destination)
+			case *ast.Link:
+				node.Destination = resolveReadmeRelativeURL(base, node.Destination)
+			}
+			return ast.WalkContinue, nil
+		})
+	}
 	var buf bytes.Buffer
-	if err := readmeRenderer.Convert([]byte(src), &buf); err != nil {
+	if err := readmeRenderer.Renderer().Render(&buf, source, doc); err != nil {
 		return ""
 	}
 	return buf.String()
+}
+
+// resolveReadmeRelativeURL 只改写相对路径；绝对地址、协议相对地址、页内锚点保持原样。
+func resolveReadmeRelativeURL(base *url.URL, dest []byte) []byte {
+	if len(dest) == 0 {
+		return dest
+	}
+	raw := strings.TrimSpace(string(dest))
+	if raw == "" || strings.HasPrefix(raw, "#") || strings.HasPrefix(raw, "//") {
+		return dest
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.IsAbs() {
+		return dest
+	}
+	resolved := base.ResolveReference(u)
+	if resolved.Scheme != "http" && resolved.Scheme != "https" {
+		return dest
+	}
+	return []byte(resolved.String())
 }
 
 // RenderPluginReadme 把一段 Markdown 原文渲染成 HTML。
@@ -998,7 +1044,7 @@ func (s *pluginService) FetchPluginReadme(ctx context.Context, rawURL string) (s
 	if err != nil || int64(len(body)) > readmeMaxBytes {
 		return "", ErrPluginReadmeUnavailable
 	}
-	html := renderReadme(string(body))
+	html := renderReadmeWithBase(string(body), u.String())
 	readmeCache.mu.Lock()
 	readmeCache.m[u.String()] = readmeCacheEntry{html: html, fetched: time.Now()}
 	readmeCache.mu.Unlock()

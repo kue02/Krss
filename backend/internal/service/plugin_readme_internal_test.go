@@ -41,3 +41,24 @@ func TestRenderReadme_RawHTMLEscaped(t *testing.T) {
 	// goldmark 对不安全 HTML 要么转义成实体，要么整体替换为注释，二者都不产生真实标签。
 	require.True(t, strings.Contains(html, "&lt;script&gt;") || strings.Contains(html, "raw HTML omitted"))
 }
+
+// 插件仓 README 常用相对路径引用截图和文档；按 README 源地址补成绝对地址，
+// 否则浏览器会把 `docs/screenshots/x.png` 拼到 Krss 页面上而 404。
+func TestRenderReadmeWithBase_ResolvesRelativeURLs(t *testing.T) {
+	base := "https://raw.githubusercontent.com/kue02/krss-plugins/main/plugins/paper-screen/README.md"
+	src := strings.Join([]string{
+		"![截图](docs/screenshots/linen.png)",
+		"![绝对地址](https://cdn.example.com/a.png)",
+		"[说明](../guide.md)",
+		"[页内](#安装)",
+	}, "\n\n")
+	html := renderReadmeWithBase(src, base)
+	require.Contains(t, html, `src="https://raw.githubusercontent.com/kue02/krss-plugins/main/plugins/paper-screen/docs/screenshots/linen.png"`)
+	require.Contains(t, html, `src="https://cdn.example.com/a.png"`)
+	require.Contains(t, html, `href="https://raw.githubusercontent.com/kue02/krss-plugins/main/plugins/guide.md"`)
+	require.Contains(t, html, `href="#%E5%AE%89%E8%A3%85"`)
+
+	// 没有基准地址时保持旧行为（相对地址字符串原样透传）。
+	plain := renderReadme("![截图](docs/screenshots/linen.png)")
+	require.Contains(t, plain, `src="docs/screenshots/linen.png"`)
+}
