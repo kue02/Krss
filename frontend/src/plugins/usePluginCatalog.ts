@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchPlugins } from "./api";
 import {
@@ -38,10 +38,20 @@ export function findPluginById(
 /**
  * 脱离 react-query Provider 的轻量目录读取（图标角标等普遍挂在侧栏/条目里的小组件用）：
  * 订阅同一份目录快照，按需拉取一次并在各组件间共享；无 Provider 的单测直接拿到 undefined 回退。
+ *
+ * `enabled=false` 时不订阅、不触发拉取（未登录 / 效果关闭时避免多余请求）；
+ * 快照仍可读，调用方自行决定是否使用。
  */
-export function usePluginCatalogLite(): PluginMeta[] | undefined {
+export function usePluginCatalogLite(enabled = true): PluginMeta[] | undefined {
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!enabled) return () => undefined;
+      return subscribePluginCatalog(listener);
+    },
+    [enabled],
+  );
   return useSyncExternalStore(
-    subscribePluginCatalog,
+    subscribe,
     getPluginCatalogSnapshot,
     getPluginCatalogSnapshot,
   );

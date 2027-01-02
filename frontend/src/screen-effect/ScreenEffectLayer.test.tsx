@@ -1,6 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 
+const ownerGate = vi.hoisted(() => ({
+  active: true,
+  call: vi.fn(),
+}));
+
+vi.mock("@/plugins/useHostEffectOwnerActive", () => ({
+  useHostEffectOwnerActive: (owner: string | undefined, capability: string, enabled: boolean) => {
+    ownerGate.call(owner, capability, enabled);
+    return ownerGate.active;
+  },
+}));
+
 vi.mock("@/api", () => ({
   getAuthToken: vi.fn(() => "test-token"),
   getUISettings: vi.fn(),
@@ -34,6 +46,8 @@ describe("ScreenEffectLayer", () => {
   beforeEach(() => {
     localStorage.clear();
     resetUISettingsToDefaults();
+    ownerGate.active = true;
+    ownerGate.call.mockReset();
   });
 
   afterEach(() => {
@@ -117,6 +131,26 @@ describe("ScreenEffectLayer", () => {
     const layer = document.body.querySelector<HTMLElement>('[data-screen-effect-layer="grayscale"]');
     expect(layer).toBeDefined();
     expect(layer?.parentElement).toBe(document.body);
+  });
+
+  it("owner 生效门控关闭时即使设置启用也不渲染（停用/撤权/卸载/跨设备无插件）", () => {
+    setUISetting("screenEffect", {
+      ...BASE,
+      owner: "paper-screen",
+      grayscale: true,
+      dim: 0.3,
+    });
+    ownerGate.active = false;
+    render(<ScreenEffectLayer />);
+    expect(layers()).toHaveLength(0);
+    expect(ownerGate.call).toHaveBeenCalledWith("paper-screen", "screen.write", true);
+  });
+
+  it("把 owner 与启用态传给宿主效果门控", () => {
+    setUISetting("screenEffect", { ...BASE, owner: "paper-screen", grayscale: true });
+    render(<ScreenEffectLayer />);
+    expect(layers().length).toBeGreaterThan(0);
+    expect(ownerGate.call).toHaveBeenCalledWith("paper-screen", "screen.write", true);
   });
 
   it("染色强度为 0（计算后纯白）时不渲染染色层", () => {
