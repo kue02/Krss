@@ -48,6 +48,10 @@ func newCommunityCatalogTestService(
 func TestCommunityCatalog_PreferredOverTopicAndResolvesInstallOnDemand(t *testing.T) {
 	var topicHits atomic.Int32
 	platform := platformKey()
+	otherPlatform := "linux-amd64"
+	if platform == otherPlatform {
+		otherPlatform = "windows-amd64"
+	}
 	var ts *httptest.Server
 	ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -65,7 +69,7 @@ func TestCommunityCatalog_PreferredOverTopicAndResolvesInstallOnDemand(t *testin
 						"id":"hello","name":"Hello","description":"社区插件","version":"2.0.0","author":"alice",
 						"homepage":"https://github.com/alice/community","readmeUrl":"https://raw.githubusercontent.com/alice/community/main/README.md",
 						"repo":"alice/community","branch":"main","permissions":["net.fetch"],"hosts":["api.example.com"],
-						"sdkVersion":"0.1.8","minHostVersion":"1.5.0","platforms":["`+platform+`","linux-amd64"]
+						"sdkVersion":"0.1.8","minHostVersion":"1.5.0","platforms":["`+platform+`","`+otherPlatform+`"]
 					},
 					{"placeholder":true,"name":"没索引的仓","description":"仓库占位","repo":"bob/placeholder","branch":"main"},
 					{"id":"evil","name":"Bad","repo":"../evil","branch":"main"}
