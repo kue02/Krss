@@ -171,6 +171,8 @@ func (e *persistentBundleEnv) rebuildService(t *testing.T) {
 		service.WithPluginHost(e.host),
 		service.WithPluginMarket(e.market.server.URL+"/registry.json", e.market.server.Client()),
 		service.WithPluginTopic("off"),
+		service.WithPluginCommunityCatalog("off"),
+		service.WithPluginCommunitySeed(false),
 		service.WithPluginDataRepo(repository.NewPluginDataRepository(e.db)),
 		service.WithPluginGrantRepo(e.grantRepo),
 	}

@@ -34,6 +34,8 @@ func newBundleTestServiceOnDB(t *testing.T, db *sql.DB, marketURL string, client
 		repository.NewSettingsRepository(db),
 		WithPluginMarket(marketURL, client),
 		WithPluginTopic("off"),
+		WithPluginCommunityCatalog("off"),
+		WithPluginCommunitySeed(false),
 	)
 	return svc.(*pluginService)
 }
