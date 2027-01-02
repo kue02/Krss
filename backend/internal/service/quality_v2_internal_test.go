@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -93,6 +94,15 @@ func TestTruncateQualityBody_TailPreserved(t *testing.T) {
 	require.NotEmpty(t, truncated)
 	require.LessOrEqual(t, utf8.RuneCountInString(truncated), qualityTruncateRunes)
 	require.Contains(t, truncated, "最终结论：本方案在压测下达到了预期的稳定性目标")
+
+	// 单段无标点超长正文：头尾都保留且不超预算。
+	longSingle := strings.Repeat("甲", 4000) + "末尾结论标记" + strings.Repeat("乙", 2000)
+	outSingle, okSingle, strategySingle := truncateQualityBody(longSingle, qualityTruncateRunes)
+	require.True(t, okSingle)
+	require.NotEqual(t, "full", strategySingle)
+	require.LessOrEqual(t, utf8.RuneCountInString(outSingle), qualityTruncateRunes)
+	require.Contains(t, outSingle, "甲")
+	require.Contains(t, outSingle, "末尾结论标记")
 
 	// 短文全文保留。
 	short := "一段很短的正文，不需要截断。"

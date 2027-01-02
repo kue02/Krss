@@ -538,9 +538,9 @@ func classifyError(msg string) string {
 	switch {
 	case strings.Contains(msg, "context deadline exceeded"):
 		return "timeout"
-	case strings.Contains(msg, "未抓取到可用正文"):
+	case strings.Contains(msg, "entry content unavailable or error page"), strings.Contains(msg, "未抓取到可用正文"):
 		return "content-unavailable"
-	case strings.Contains(msg, "no valid signal"):
+	case strings.Contains(msg, "no valid dimension or overall signal"), strings.Contains(msg, "no valid signal"):
 		return "no-valid-signal"
 	case strings.Contains(msg, "解析质量打分 JSON 失败"):
 		return "json-parse"
