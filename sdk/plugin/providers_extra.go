@@ -110,12 +110,19 @@ type QualityRequest struct {
 	Content    string `json:"content"`
 }
 
-// QualityResponse 质量打分结果。Score 口径由宿主场景约定（0–1 或 0–100 均可，标签为准）。
+// QualityResponse 质量打分结果。
+//
+// ScoreScale 显式声明 Score 的量纲：`"0-1"` 表示 0–1 区间（宿主线性 ×100 归一到 0–100），
+// `"0-100"` 表示 0–100 区间（宿主原样使用）；字段缺省按 `"0-100"` 处理（兼容旧插件，
+// 宿主不再按数值阈值猜测）。未知量纲或非有限 / 越界分数宿主会拒绝该结果并回落内置模型。
+// Label 必须是宿主固定的 5 个内容形态分类之一（货真价实的干货 / 新闻资讯 / 教程 / 评测 /
+// 观点评论），非法值宿主归一到「未分类」并保留原始值。
 type QualityResponse struct {
-	Score  float64 `json:"score"`
-	Label  string  `json:"label,omitempty"`
-	Reason string  `json:"reason,omitempty"`
-	Error  string  `json:"error,omitempty"`
+	Score      float64 `json:"score"`
+	ScoreScale string  `json:"scoreScale,omitempty"`
+	Label      string  `json:"label,omitempty"`
+	Reason     string  `json:"reason,omitempty"`
+	Error      string  `json:"error,omitempty"`
 }
 
 // ---- 分类 classify.tag ----

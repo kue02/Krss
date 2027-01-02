@@ -466,7 +466,19 @@ type Invoker      interface { Invoke(ctx context.Context, req InvokeRequest) (In
 | `ProviderKindNotify` | `notify.send` | `NotifyRequest` / `NotifyResponse` | 过滤规则命中条目后转发给选中通知通道；未选 / 失败只记日志，既有 webhook 与插件动作路径不变 |
 | `ProviderKindEmbedding` | `embedding.generate` | `EmbeddingRequest` / `EmbeddingResponse` | 语义检索（issue #23）：AI 设置未单独指定 embedding 模型时，回退使用选中 embedding Provider 生成条目 / 查询向量 |
 
-请求载荷经 `CapabilityRequest.Payload`（JSON）派发；响应 `CapabilityResult{Payload, ErrorCode?}` 反序列化对应类型。`CapabilityResult.ErrorCode` 是派发链上的附加引导码，只取四码名单（`plugin.ValidErrorCode`），不替代契约自身的错误对象（如 `TranslateResponse` 无错误码字段，`FavoriteError` / `SyncError` 自带 Code）。`QualityResponse.Score` 兼容 0–1 与 0–100 口径。读路径单调用超时 3s，通知 10s，转写 30s；插件 panic / 超时 / 报文坏由宿主隔离记日志，不中断主流程。
+请求载荷经 `CapabilityRequest.Payload`（JSON）派发；响应 `CapabilityResult{Payload, ErrorCode?}` 反序列化对应类型。`CapabilityResult.ErrorCode` 是派发链上的附加引导码，只取四码名单（`plugin.ValidErrorCode`），不替代契约自身的错误对象（如 `TranslateResponse` 无错误码字段，`FavoriteError` / `SyncError` 自带 Code）。读路径单调用超时 3s，通知 10s，转写 / 质量打分 30s；插件 panic / 超时 / 报文坏由宿主隔离记日志，不中断主流程。
+
+### 质量打分（`ProviderKindQuality` / `quality.judge`）
+
+`QualityRequest` 里的 `Content` 是宿主已经做过正文清洗 + 结构感知截断（≤6000 rune）后的纯文本，插件不要再收到原始 HTML。`QualityResponse` 字段口径：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `score` | number | 质量分。量纲由 `scoreScale` 显式声明，宿主不按数值阈值猜测 |
+| `scoreScale` | string | `"0-1"`：`score` 为 0–1，宿主线性 ×100 归一到 0–100；`"0-100"`：`score` 为 0–100，原样使用；**字段缺省按 `"0-100"` 处理**（兼容旧插件）。未知量纲、非有限分数或换算后越界（<0 / >100）宿主拒绝该结果并回落内置模型 |
+| `label` | string | 内容形态分类，只能是固定 5 类：`货真价实的干货` / `新闻资讯` / `教程` / `评测` / `观点评论`；非法或空值宿主归一到 `未分类` 并保留原始值，不再存在「推广软文」分类 |
+| `reason` | string | 一句话理由（可选） |
+| `error` | string | 非空表示本次打分失败，宿主回落内置模型 |
 
 ## 宿主事件订阅
 

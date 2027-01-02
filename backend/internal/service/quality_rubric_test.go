@@ -174,9 +174,9 @@ func TestAIService_JudgeQuality_TypeSafeRubric_WeightedCalc(t *testing.T) {
 			"readability":{"type":"score","score":0.0},
 			"relevance":{"type":"score","score":0.0},
 			"promotion":{"type":"score","score":0.0},
-			"category":{"type":"choice","choice":"推广软文"},
-			"is_ad":{"type":"noul","noul":0.9},
-			"is_clickbait":{"type":"noul","noul":0.8}
+			"category":{"type":"choice","choice":"教程"},
+			"is_ad":{"type":"noul","noul":0.1},
+			"is_clickbait":{"type":"noul","noul":0.1}
 		}}`,
 		check: func(t *testing.T, score *service.QualityScore, _ map[string]rubricQuestion, _ map[string]any) {
 			// 其余四维 0，推广反向 1.0 × 0.15 = 15。
@@ -184,13 +184,45 @@ func TestAIService_JudgeQuality_TypeSafeRubric_WeightedCalc(t *testing.T) {
 			// overall = 1/5*100 = 20 → final = round((15+20)/2) = round(17.5) = 18
 			require.Equal(t, 20, score.Details["overall"])
 			require.Equal(t, 18, score.Quality)
-			require.True(t, score.IsAd)
-			require.True(t, score.IsClickbait)
+			require.False(t, score.IsAd)
+			require.False(t, score.IsClickbait)
 
 			dims, ok := score.Details["dimensions"].(map[string]float64)
 			require.True(t, ok, "details.dimensions 应为 map[string]float64，实际 %T", score.Details["dimensions"])
 			require.Len(t, dims, 5)
 			require.Equal(t, float64(0), dims["value"])
+		},
+	})
+
+	// 广告护栏：is_ad 命中但 promotion=0（模型认为几乎不推广）→ promotion 提到 3 并重算。
+	runRubricCase(t, rubricCase{
+		name:    "weighted-calc-ad-guard",
+		title:   "学好英语的十个技巧",
+		content: "每天坚持打卡，你也可以……",
+		response: `{"answers":{
+			"quality":{"type":"score","score":1.0,"confidence":0.6},
+			"value":{"type":"score","score":0.0},
+			"originality":{"type":"score","score":0.0},
+			"readability":{"type":"score","score":0.0},
+			"relevance":{"type":"score","score":0.0},
+			"promotion":{"type":"score","score":0.0},
+			"category":{"type":"choice","choice":"推广软文"},
+			"is_ad":{"type":"noul","noul":0.9},
+			"is_clickbait":{"type":"noul","noul":0.8}
+		}}`,
+		check: func(t *testing.T, score *service.QualityScore, _ map[string]rubricQuestion, _ map[string]any) {
+			// 护栏把 promotion 提到 3（反向 ratio 0.25）→ weighted = 0.15*0.25 ≈ 4；
+			// 旧「推广软文」分类归一到未分类，原始值进 categoryRaw。
+			require.Equal(t, 4, score.Details["weighted"])
+			require.Equal(t, 20, score.Details["overall"])
+			require.Equal(t, 12, score.Quality)
+			require.True(t, score.IsAd)
+			require.True(t, score.IsClickbait)
+			require.Equal(t, "未分类", score.Category)
+			require.Equal(t, "推广软文", score.Details["categoryRaw"])
+			guards, ok := score.Details["guardrails"].([]string)
+			require.True(t, ok)
+			require.Contains(t, guards, "promotion-raised-ad")
 		},
 	})
 
@@ -318,7 +350,8 @@ const rubricModelJSON = `{
   "reason": "一手探店、信息密集"
 }`
 
-// TestAIService_JudgeQuality_ModelRubric_Details 真实形状 JSON → 维度明细 / evidence / weighted 进 details。
+// TestAIService_JudgeQuality_ModelRubric_Details 真实形状 JSON → 维度明细 / evidence / 版本字段进 details。
+// rubric v2：模型返回的 weighted 被忽略（记 modelWeightedIgnored），不参与 overall 或 final 计算。
 func TestAIService_JudgeQuality_ModelRubric_Details(t *testing.T) {
 	score, systemPrompt := runModelCase(t, "```json\n"+rubricModelJSON+"\n```")
 
@@ -328,6 +361,7 @@ func TestAIService_JudgeQuality_ModelRubric_Details(t *testing.T) {
 	}
 	require.Contains(t, systemPrompt, "信息价值与密度")
 	require.Contains(t, systemPrompt, "evidence")
+	require.Contains(t, systemPrompt, "不要输出 weighted")
 
 	require.Equal(t, "评测", score.Category)
 	require.False(t, score.IsAd)
@@ -335,13 +369,15 @@ func TestAIService_JudgeQuality_ModelRubric_Details(t *testing.T) {
 	require.Equal(t, "一手探店、信息密集", score.Details["reason"])
 
 	// 维度分：value 1 / orig .75 / read 1 / rel 1 / promo .75（反向，因为 score=1 记了 0.25 扣分）→
-	// weighted = .35 + .2*.75 + .15 + .15 + .15*.75 = .91 → 91；模型自己给了 weighted=80，
-	// 以它为整体分做校准：final = round((91+80)/2) = round(85.5) = 86。
+	// weighted = .35 + .2*.75 + .15 + .15 + .15*.75 = .91 → 91；模型自报的 weighted=80 被忽略，
+	// 无有效 overall，final=weighted=91。
 	require.Equal(t, 91, score.Details["weighted"])
-	require.Equal(t, 80, score.Details["modelWeighted"])
-	require.Equal(t, 80, score.Details["overall"])
-	require.Equal(t, 86, score.Details["final"])
-	require.Equal(t, 86, score.Quality)
+	require.Equal(t, float64(80), score.Details["modelWeightedIgnored"])
+	require.NotContains(t, score.Details, "overall")
+	require.Equal(t, 91, score.Details["final"])
+	require.Equal(t, 91, score.Quality)
+	require.Equal(t, "krss-quality-rubric-v2", score.Details["rubric"])
+	require.NotEmpty(t, score.Details["scoreVersion"])
 
 	dims, ok := score.Details["dimensions"].(map[string]any)
 	require.True(t, ok, "details.dimensions 应为 map，实际 %T", score.Details["dimensions"])
@@ -350,13 +386,19 @@ func TestAIService_JudgeQuality_ModelRubric_Details(t *testing.T) {
 	require.Equal(t, float64(4), valueDim["score"])
 	require.Equal(t, "给出了 37 家店的实测数据", valueDim["why"])
 
-	// evidence 去空白、去重后保留一条。
-	evidence, ok := score.Details["evidence"].([]string)
-	require.True(t, ok, "details.evidence 应为 []string，实际 %T", score.Details["evidence"])
-	require.Equal(t, []string{"我在广州排了两小时队，实测了 37 家店"}, evidence)
+	// 送模型的正文只有「正文」，引文无法落地 → 进 evidenceRejected，evidenceGrounded=false。
+	rejected, ok := score.Details["evidenceRejected"].([]string)
+	require.True(t, ok, "details.evidenceRejected 应为 []string，实际 %T", score.Details["evidenceRejected"])
+	require.Contains(t, rejected, "我在广州排了两小时队，实测了 37 家店")
+	require.Equal(t, false, score.Details["evidenceGrounded"])
+	stats, ok := score.Details["evidenceStats"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, 0, stats["supported"])
+	require.Equal(t, 1, stats["rejected"])
 }
 
 // TestAIService_JudgeQuality_ModelRubric_Clamp 越界分数裁剪到 0..4；裸数字/字符串形状也接受。
+// is_ad 命中触发保守护栏：promotion 0 提到 3，纯推广 final 上限 40。
 func TestAIService_JudgeQuality_ModelRubric_Clamp(t *testing.T) {
 	score, _ := runModelCase(t, `{"dimensions":{
 		"value":{"score":9,"why":"越界上限"},
@@ -373,12 +415,16 @@ func TestAIService_JudgeQuality_ModelRubric_Clamp(t *testing.T) {
 	require.Equal(t, float64(0), dims["originality"].(map[string]any)["score"], "-3 应裁剪到 0")
 	require.Equal(t, float64(4), dims["readability"].(map[string]any)["score"], "裸数字 5 应裁剪到 4")
 	require.Equal(t, float64(2), dims["relevance"].(map[string]any)["score"], "字符串 \"2\" 应解析为 2")
-
-	// value 4 / orig 0 / read 4 / rel 2 / promo 0（反向满分）→
-	// weighted = .35 + .15 + .15*(2/4) + .15 = .35+.15+.075+.15 = .725 → 73（四舍五入）
-	require.Equal(t, 73, score.Details["weighted"])
-	// overall = 100 → final = round(86.5) = 87
-	require.Equal(t, 87, score.Quality)
+	// 护栏把 promotion 0 → 3（反向 ratio 0.25），重算 weighted ≈ 61。
+	require.Equal(t, float64(3), dims["promotion"].(map[string]any)["score"])
+	require.Equal(t, 61, score.Details["weighted"])
+	// 纯推广护栏把 final 压到上限 40；模型自报 weighted=100 被忽略。
+	require.Equal(t, 40, score.Quality)
+	require.Equal(t, float64(100), score.Details["modelWeightedIgnored"])
+	guards, ok := score.Details["guardrails"].([]string)
+	require.True(t, ok)
+	require.Contains(t, guards, "promotion-raised-ad")
+	require.Contains(t, guards, "promotion-ad-final-cap")
 	require.True(t, score.IsAd)
 	require.InDelta(t, 1.0, score.AdProb, 1e-9)
 	require.False(t, score.IsClickbait)
@@ -461,20 +507,24 @@ func TestAIService_JudgeQuality_RealShape_AdAndClickbait(t *testing.T) {
 			"is_clickbait":{"type":"noul","noul":0.3,"confidence":0.6}
 		}}`,
 		check: func(t *testing.T, score *service.QualityScore, _ map[string]rubricQuestion, _ map[string]any) {
-			// 5 维：1/0.5/3/4 分 + 推广 0.5 分 → weighted = (1+0.5+3+4)/4*0.85 + (1-0.5/4)*0.15 折算
-			// overall = 2.4/5*100 = 48；final = round((weighted+48)/2)。
+			// overall = 2.4/5*100 = 48；is_ad 命中触发 promotion 护栏（0.5 → 3），重算 weighted/final。
 			require.Equal(t, 48, score.Details["overall"])
-			require.Equal(t, "推广软文", score.Category)
+			require.Equal(t, "未分类", score.Category)
+			require.Equal(t, "推广软文", score.Details["categoryRaw"])
 			require.Equal(t, true, score.IsAd)
 			require.Equal(t, false, score.IsClickbait)
 			require.InDelta(t, 0.92, score.AdProb, 0.001)
 			require.InDelta(t, 0.3, score.ClickbaitProb, 0.001)
 			require.InDelta(t, 0.82, score.Confidence, 0.001)
-			_, hasRubric := score.Details["rubric"]
-			require.True(t, hasRubric, "details 应带 rubric 版本等元信息，实际 %v", score.Details)
+			require.Equal(t, "krss-quality-rubric-v2", score.Details["rubric"])
+			require.NotEmpty(t, score.Details["scoreVersion"])
 			dims, ok := score.Details["dimensions"].(map[string]float64)
 			require.True(t, ok)
-			require.InDelta(t, 0.5, dims["promotion"], 0.001)
+			require.InDelta(t, 3, dims["promotion"], 0.001)
+			guards, ok := score.Details["guardrails"].([]string)
+			require.True(t, ok)
+			require.Contains(t, guards, "promotion-raised-ad")
+			require.Contains(t, guards, "promotion-ad-final-cap")
 		},
 	})
 

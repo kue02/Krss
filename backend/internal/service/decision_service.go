@@ -386,7 +386,7 @@ func (s *readingDecisionScorer) judgeAndSave(ctx context.Context, entry model.En
 	if entry.Title != nil {
 		title = *entry.Title
 	}
-	content := scoringContent(entry)
+	content, _ := scoringContent(entry)
 	if IsErrorOrEmptyContent(title, content) {
 		return
 	}
