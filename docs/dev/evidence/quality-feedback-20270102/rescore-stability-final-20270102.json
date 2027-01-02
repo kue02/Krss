@@ -1,0 +1,74 @@
+[
+  {
+    "entryId": "2138955781695868928",
+    "run": 1,
+    "quality": 46,
+    "category": "观点评论",
+    "corrected": true,
+    "guidanceCount": 1
+  },
+  {
+    "entryId": "2138955781695868928",
+    "run": 2,
+    "quality": 46,
+    "category": "观点评论",
+    "corrected": true,
+    "guidanceCount": 1
+  },
+  {
+    "entryId": "2138955781695868928",
+    "run": 3,
+    "quality": 46,
+    "category": "观点评论",
+    "corrected": true,
+    "guidanceCount": 1
+  },
+  {
+    "entryId": "2139283823848853504",
+    "run": 1,
+    "quality": 50,
+    "category": "观点评论",
+    "corrected": true,
+    "guidanceCount": 1
+  },
+  {
+    "entryId": "2139283823848853504",
+    "run": 2,
+    "quality": 50,
+    "category": "观点评论",
+    "corrected": true,
+    "guidanceCount": 1
+  },
+  {
+    "entryId": "2139283823848853504",
+    "run": 3,
+    "quality": 49,
+    "category": "观点评论",
+    "corrected": true,
+    "guidanceCount": 1
+  },
+  {
+    "entryId": "2139338995207770113",
+    "run": 1,
+    "quality": 70,
+    "category": "新闻资讯",
+    "corrected": false,
+    "guidanceCount": 2
+  },
+  {
+    "entryId": "2139338995207770113",
+    "run": 2,
+    "quality": 69,
+    "category": "新闻资讯",
+    "corrected": false,
+    "guidanceCount": 2
+  },
+  {
+    "entryId": "2139338995207770113",
+    "run": 3,
+    "quality": 70,
+    "category": "新闻资讯",
+    "corrected": false,
+    "guidanceCount": 2
+  }
+]

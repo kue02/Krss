@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   copyToClipboard,
   dismissToast,
+  showActionToast,
   showKeyedToast,
   showToast,
   useToasts,
@@ -255,5 +256,35 @@ describe("toast-store · showKeyedToast（issue #31）", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+/**
+ * 纠错动作 toast 共用固定槽位：连续点不同纠错时只保留最新一条，
+ * 旧 toast 上的 feedbackId 已过期，不能叠多个带「撤销」的 toast。
+ */
+describe("toast-store · showActionToast 动作按钮", () => {
+  beforeEach(() => {
+    const { result, unmount } = renderHook(() => useToasts());
+    act(() => {
+      for (const toast of [...result.current]) dismissToast(toast.id);
+    });
+    unmount();
+  });
+
+  it("带 actionLabel 与 onClick；连续动作共用槽位只留最新一条", () => {
+    const { result } = renderHook(() => useToasts());
+    const first = vi.fn();
+    const second = vi.fn();
+
+    act(() => showActionToast("第一条纠错", "撤销", first));
+    act(() => showActionToast("第二条纠错", "撤销", second));
+
+    expect(result.current).toHaveLength(1);
+    expect(result.current[0]?.message).toBe("第二条纠错");
+    expect(result.current[0]?.actionLabel).toBe("撤销");
+    result.current[0]!.onClick?.();
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(first).not.toHaveBeenCalled();
   });
 });

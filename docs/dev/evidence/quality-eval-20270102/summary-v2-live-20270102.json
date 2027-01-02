@@ -1,0 +1,94 @@
+{
+  "generatedAt": "2027-01-02T15:05:46+08:00",
+  "samplesFile": "../docs/dev/evidence/quality-eval-20270102/samples-240.jsonl",
+  "total": 240,
+  "ok": 227,
+  "failed": 13,
+  "errorCounts": {
+    "content-unavailable": 13
+  },
+  "score": {
+    "min": 10,
+    "max": 96,
+    "mean": 62.44,
+    "median": 67,
+    "buckets": {
+      "40-59": 70,
+      "60-69": 34,
+      "70-85": 84,
+      "<40": 22,
+      ">85": 17
+    }
+  },
+  "categories": {
+    "教程": 12,
+    "新闻资讯": 97,
+    "观点评论": 58,
+    "评测": 28,
+    "货真价实的干货": 32
+  },
+  "flags": {
+    "is_ad": 30,
+    "is_clickbait": 4
+  },
+  "input": {
+    "avgRawChars": 3761.2,
+    "avgCleanedChars": 1213.6,
+    "avgInputChars": 1128.5,
+    "truncatedCount": 8,
+    "strategyCounts": {
+      "full": 219,
+      "head-tail-middle": 8
+    },
+    "inputSources": {
+      "content": 227,
+      "readable": 13
+    }
+  },
+  "latency": {
+    "avgMs": 1745.95,
+    "p50Ms": 1464,
+    "p95Ms": 3892,
+    "maxMs": 6920
+  },
+  "v1Comparison": {
+    "count": 47,
+    "v1Mean": 73.87,
+    "v2Mean": 67.53,
+    "meanAbsDiff": 7.06,
+    "medianAbsDiff": 5,
+    "meanSignedDiff": -6.34,
+    "sameBucket": 30,
+    "bucketCounts": {
+      "v2:40-59": 5,
+      "v2:60-69": 13,
+      "v2:70-85": 27,
+      "v2:<40": 2
+    },
+    "categorySame": 36,
+    "categoryChanged": {
+      "推广软文 -> 新闻资讯": 2,
+      "推广软文 -> 评测": 1,
+      "推广软文 -> 货真价实的干货": 2,
+      "新闻资讯 -> 评测": 1,
+      "新闻资讯 -> 货真价实的干货": 1,
+      "评测 -> 新闻资讯": 1,
+      "货真价实的干货 -> 新闻资讯": 3
+    },
+    "adAgreement": 43,
+    "clickbaitAgreement": 47
+  },
+  "humanLabels": {
+    "labeledQuality": 0,
+    "labeledCategory": 0,
+    "labeledAd": 0,
+    "labeledClickbait": 0
+  },
+  "labelsNote": "仅统计 human_* 已填写的人工标注；空模板不产生准确率/相关性数字，模型输出不冒充人标。",
+  "providerBreakdown": {
+    "xxx": {
+      "count": 227,
+      "model": "jev-latest"
+    }
+  }
+}

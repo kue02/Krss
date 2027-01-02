@@ -614,6 +614,7 @@ PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manif
 
 - 流水线阶段 key 为 `pipeline.<stage>`；请求 / 响应载荷是 `PipelineContext`（`feed` / `entry` / `payload` 及阶段回填字段）。宿主逐阶段调度，超时 / 错误隔离。
 - Provider 类别 key 与权限词同名（`summary.generate` / `quality.judge` / `classify.tag` / `asr.transcribe` / `theme.write` / `notify.send`）；请求载荷是对应 `*Request` JSON，响应反序列化 `*Response`。宿主只调用当前选中且已授权的 Provider，未选中 / 失败回落内置逻辑。
+- 质量打分响应 `QualityResponse.scoreScale` 显式声明分量纲：`"0-1"`（0–1，宿主 ×100）或 `"0-100"`（0–100 原样）；缺省按 `"0-100"`，宿主不按数值猜测。未知量纲 / 非有限 / 越界分数宿主拒绝并回落内置。`label` 只能是固定 5 个内容形态（`货真价实的干货` / `新闻资讯` / `教程` / `评测` / `观点评论`），非法值归一到 `未分类`。质量打分为单次 30s 超时，与内置模型路径共用同一超时。
 - `CapabilityResult.errorCode` 是派发链上的附加引导码，只取四码名单（`plugin.ValidErrorCode`）；它不替代契约自身的错误对象（`TranslateResponse` 无错误码字段，`FavoriteError` / `SyncError` 自带 Code）。
 
 ## 界面资源

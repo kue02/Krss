@@ -12,6 +12,7 @@ import (
 
 	"github.com/kue02/krss/sdk/model"
 	"github.com/kue02/krss/sdk/plugin"
+	"krss/backend/internal/repository"
 	"krss/backend/internal/service"
 	"krss/backend/pkg/logger"
 )
@@ -22,6 +23,7 @@ type EntryHandler struct {
 	service            service.EntryService
 	readabilityService service.ReadabilityService
 	qualityScorer      service.QualityAutoScorer
+	qualityRepo        repository.EntryAIQualityRepository
 	recommend          service.RecommendService
 	// profileLearner 自动画像归纳器：进入推荐视图且无画像时后台触发一次；可空。
 	profileLearner service.ProfileLearner
@@ -42,6 +44,13 @@ func NewEntryHandler(service service.EntryService, readabilityService service.Re
 	if len(qualityScorer) > 0 {
 		h.qualityScorer = qualityScorer[0]
 	}
+	return h
+}
+
+// WithQualityRepository 装配质量仓储：手动重新评分完成后同步回读有效结果随响应返回，
+// 让详情/列表徽章立即使用同一份落库有效分。
+func (h *EntryHandler) WithQualityRepository(qualityRepo repository.EntryAIQualityRepository) *EntryHandler {
+	h.qualityRepo = qualityRepo
 	return h
 }
 
@@ -1006,16 +1015,34 @@ func (h *EntryHandler) FetchReadable(c echo.Context) error {
 // @Success 202 {object} map[string]string
 // @Failure 400 {object} errorResponse
 // @Router /entries/{id}/quality/rescore [post]
+type rescoreQualityResponse struct {
+	Status string       `json:"status"`
+	Item   *qualityItem `json:"item,omitempty"`
+}
+
 func (h *EntryHandler) RescoreQuality(c echo.Context) error {
 	id, err := parseIDParam(c, "id")
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid id"})
 	}
+	status := "accepted"
 	if h.qualityScorer != nil {
+		// 当前实现同步跑完重打分再返回；随后回读落库有效结果，前端可直接写回标签缓存。
 		h.qualityScorer.RescoreEntryNowAsync(context.WithoutCancel(c.Request().Context()), id)
+		status = "completed"
 	}
-	logger.Info("entry manual rescore requested", "module", "handler", "action", "rescore", "resource", "ai_quality", "result", "triggered", "entry_id", id)
-	return c.JSON(http.StatusAccepted, map[string]string{"status": "accepted"})
+	resp := rescoreQualityResponse{Status: status}
+	if h.qualityRepo != nil {
+		if rows, getErr := h.qualityRepo.GetBatch(c.Request().Context(), []int64{id}); getErr == nil {
+			if q, ok := rows[id]; ok {
+				item := qualityItemFromQuality(q, "")
+				resp.Item = &item
+				resp.Status = "completed"
+			}
+		}
+	}
+	logger.Info("entry manual rescore requested", "module", "handler", "action", "rescore", "resource", "ai_quality", "result", "triggered", "entry_id", id, "synced", resp.Item != nil)
+	return c.JSON(http.StatusAccepted, resp)
 }
 
 // OriginalSite 返回一份可由 Krss 同源托管的原站 HTML（仅插件声明接管的站点）。

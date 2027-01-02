@@ -1,0 +1,92 @@
+{
+  "generatedAt": "2027-01-02T15:06:10+08:00",
+  "samplesFile": "/tmp/quality-repeat30.jsonl",
+  "total": 30,
+  "ok": 29,
+  "failed": 1,
+  "errorCounts": {
+    "other": 1
+  },
+  "score": {
+    "min": 10,
+    "max": 88,
+    "mean": 62.38,
+    "median": 66,
+    "buckets": {
+      "40-59": 5,
+      "60-69": 5,
+      "70-85": 13,
+      "\u003c40": 5,
+      "\u003e85": 1
+    }
+  },
+  "categories": {
+    "教程": 2,
+    "新闻资讯": 14,
+    "观点评论": 8,
+    "评测": 3,
+    "货真价实的干货": 2
+  },
+  "flags": {
+    "is_ad": 2,
+    "is_clickbait": 1
+  },
+  "input": {
+    "avgRawChars": 3490.66,
+    "avgCleanedChars": 1214.1,
+    "avgInputChars": 1132.52,
+    "truncatedCount": 1,
+    "strategyCounts": {
+      "full": 28,
+      "head-tail-middle": 1
+    },
+    "inputSources": {
+      "content": 29,
+      "readable": 1
+    }
+  },
+  "latency": {
+    "avgMs": 2260.47,
+    "p50Ms": 1883,
+    "p95Ms": 4572,
+    "maxMs": 4806
+  },
+  "v1Comparison": {
+    "count": 5,
+    "v1Mean": 78.6,
+    "v2Mean": 75,
+    "meanAbsDiff": 3.6,
+    "medianAbsDiff": 3,
+    "meanSignedDiff": -3.6,
+    "sameBucket": 4,
+    "bucketCounts": {
+      "v2:60-69": 1,
+      "v2:70-85": 4
+    },
+    "categorySame": 5,
+    "categoryChanged": {},
+    "adAgreement": 5,
+    "clickbaitAgreement": 5
+  },
+  "repeatStability": {
+    "sampleCount": 29,
+    "repeat": 2,
+    "exactMatchPct": 58.62,
+    "within5Pct": 100,
+    "meanMaxDiff": 0.45,
+    "maxDiff": 2
+  },
+  "humanLabels": {
+    "labeledQuality": 0,
+    "labeledCategory": 0,
+    "labeledAd": 0,
+    "labeledClickbait": 0
+  },
+  "labelsNote": "仅统计 human_* 已填写的人工标注；空模板不产生准确率/相关性数字，模型输出不冒充人标。",
+  "providerBreakdown": {
+    "xxx": {
+      "count": 29,
+      "model": "jev-latest"
+    }
+  }
+}

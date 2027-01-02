@@ -32,27 +32,56 @@ export function Toaster() {
       ref={containerRef}
       className="pointer-events-none fixed inset-x-0 bottom-20 z-[100010] flex flex-col items-center gap-2"
     >
-      {toasts.map((toast) => (
-        <button
-          key={toast.id}
-          type="button"
-          onClick={() => {
-            // 58-3：带动作的 Toast（如「新增 N 条」）点了先执行动作再关掉；
-            // 普通 Toast 仍然只是「点一下立即关闭」。
-            toast.onClick?.();
-            dismissToast(toast.id);
-          }}
-          className="nf-enter pointer-events-auto inline-flex max-w-[80vw] items-center gap-1.5 rounded-full border border-border/60 bg-overlay/90 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-nf backdrop-blur-xl transition-colors duration-200 hover:bg-overlay"
-        >
-          {toast.tone === "danger" && (
-            <TriangleAlert
-              className="size-3.5 shrink-0 text-destructive"
-              aria-hidden="true"
-            />
-          )}
-          <span className="min-w-0 truncate">{toast.message}</span>
-        </button>
-      ))}
+      {toasts.map((toast) => {
+        const dismiss = () => dismissToast(toast.id);
+        return (
+          <div
+            key={toast.id}
+            className="nf-enter pointer-events-auto inline-flex max-w-[80vw] items-center gap-1.5 rounded-full border border-border/60 bg-overlay/90 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-nf backdrop-blur-xl transition-colors duration-200 hover:bg-overlay"
+          >
+            {toast.tone === "danger" && (
+              <TriangleAlert
+                className="size-3.5 shrink-0 text-destructive"
+                aria-hidden="true"
+              />
+            )}
+            {toast.actionLabel ? (
+              <>
+                <button
+                  type="button"
+                  onClick={dismiss}
+                  className="min-w-0 truncate"
+                >
+                  {toast.message}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    toast.onClick?.();
+                    dismiss();
+                  }}
+                  className="shrink-0 font-medium text-primary underline-offset-2 hover:underline"
+                >
+                  {toast.actionLabel}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  // 58-3：带动作的 Toast（如「新增 N 条」）点了先执行动作再关掉；
+                  // 普通 Toast 仍然只是「点一下立即关闭」。
+                  toast.onClick?.();
+                  dismiss();
+                }}
+                className="min-w-0 truncate"
+              >
+                {toast.message}
+              </button>
+            )}
+          </div>
+        );
+      })}
     </div>,
     document.body,
   );

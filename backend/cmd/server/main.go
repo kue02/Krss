@@ -237,6 +237,9 @@ func main() {
 		configurable.WithTagRepository(tagRepo)
 		configurable.WithConstraints(recommendConstraintRepo)
 	}
+	if inv, ok := recommendService.(service.QualityRecommendInvalidator); ok {
+		qualityAutoScorer = qualityAutoScorer.WithRecommendCacheInvalidator(inv)
+	}
 	recommendationSignals := service.NewRecommendationSignalService(recommendationRepo, entryRepo)
 	entryService := service.NewEntryService(entryRepo, feedRepo, folderRepo, filterRepo).
 		WithPlugins(pluginRegistry).
@@ -277,6 +280,7 @@ func main() {
 	folderHandler := handler.NewFolderHandler(folderService, proxySourceService)
 	feedHandler := handler.NewFeedHandler(feedService, refreshService, proxySourceService)
 	entryHandler := handler.NewEntryHandler(entryService, readabilityService, qualityAutoScorer).
+		WithQualityRepository(aiQualityRepo).
 		WithRecommend(recommendService).
 		WithEmbedding(embeddingService).
 		WithRecommendationSignals(recommendationSignals)
@@ -291,7 +295,15 @@ func main() {
 	proxyRuleService := service.NewProxyRuleService(proxyRuleRepo)
 	proxyRuleHandler := handler.NewProxyRuleHandler(proxyRuleService)
 	aiHandler := handler.NewAIHandler(aiService).WithEmbedding(embeddingService)
-	aiQualityHandler := handler.NewAIQualityHandler(aiService, aiQualityRepo, entryRepo)
+	// 质量判定人工纠错：单条有效结果 + 本地纠错流水；下游立即重算质量规则并失效推荐排序缓存。
+	qualityFeedbackService := service.NewQualityFeedbackService(aiQualityRepo, repository.NewQualityFeedbackRepository(dbConn))
+	if r, ok := filterService.(service.QualityRuleReconciler); ok {
+		qualityFeedbackService = qualityFeedbackService.WithRuleReconciler(r)
+	}
+	if inv, ok := recommendService.(service.QualityRecommendInvalidator); ok {
+		qualityFeedbackService = qualityFeedbackService.WithRecommendCacheInvalidator(inv)
+	}
+	aiQualityHandler := handler.NewAIQualityHandler(aiService, aiQualityRepo, entryRepo).WithQualityFeedback(qualityFeedbackService)
 	// 推荐视图 v1 · P：行为偏好归纳器（rescore 入队前 best-effort 调一次）。
 	profileLearner := service.NewProfileLearner(settingsService, entryRepo, aiService)
 	if withHistory, ok := profileLearner.(interface {
@@ -584,6 +596,8 @@ func main() {
 	sched.Start()
 	// 语义检索后台 worker（入库队列消费 + pending 兜底扫描）：随进程启停。
 	embeddingService.Start(context.Background())
+	// 旧版 rubric/score 打分后台刷新：启动后把版本过旧的已落库分数按当前版本重算（保留生效纠错）。
+	qualityAutoScorer.RefreshStaleScoresAsync(context.Background())
 
 	// Handle graceful shutdown
 	go func() {

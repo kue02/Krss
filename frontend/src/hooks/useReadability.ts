@@ -5,6 +5,7 @@ import {
   getQualityLabels,
   rescoreEntryQuality,
 } from "@/api";
+import { queryClient } from "@/lib/queryClient";
 import { useQualityStore } from "@/stores/quality-store";
 import { showToast } from "@/stores/toast-store";
 import type { Entry } from "@/types/api";
@@ -274,8 +275,18 @@ export function useReadability({
     if (!entry || isRescoringQuality) return;
     setIsRescoringQuality(true);
     try {
-      await rescoreEntryQuality(entry.id);
-      refreshQualityLabel(entry.id);
+      const result = await rescoreEntryQuality(entry.id);
+      if (result?.item) {
+        // 后端已同步返回落库后的有效结果：立即写回共享标签仓库，列表/详情徽章同时更新，
+        // 不依赖延迟轮询；并让依赖条目的列表/计数查询刷新（质量规则可能刚刚改变折叠/静音等）。
+        useQualityStore.getState().setLabel(entry.id, result.item);
+        void queryClient.invalidateQueries({ queryKey: ["entries"] });
+        void queryClient.invalidateQueries({ queryKey: ["entries", "count"] });
+        void queryClient.invalidateQueries({ queryKey: ["unreadCounts"] });
+        void queryClient.invalidateQueries({ queryKey: ["viewCounts"] });
+      } else {
+        refreshQualityLabel(entry.id);
+      }
       showToast(t("entry.rescore_quality_started"));
     } catch (err) {
       const message =

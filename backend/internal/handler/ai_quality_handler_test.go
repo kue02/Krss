@@ -3,6 +3,7 @@ package handler_test
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -244,4 +245,28 @@ func TestAIQualityHandler_GetHistory(t *testing.T) {
 	c, rec = newTestContext(e, req)
 	require.NoError(t, h.GetHistory(c))
 	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+// TestAIQualityHandler_GetLabels_PreservesCorrectionGuidanceIDs 19 位纠错 id 经 details JSON 解码后不能丢精度。
+func TestAIQualityHandler_GetLabels_PreservesCorrectionGuidanceIDs(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockAI := mock.NewMockAIService(ctrl)
+	mockEntry := repomock.NewMockEntryRepository(ctrl)
+	mockQuality := repomock.NewMockEntryAIQualityRepository(ctrl)
+	h := handler.NewAIQualityHandler(mockAI, mockQuality, mockEntry)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodGet, "/ai/quality/labels?entryIds=2138849947586400256", nil)
+	c, rec := newTestContext(e, req)
+	details := `{"correctionGuidance":{"version":"krss-quality-correction-guide-v1","applied":true,"count":2,"ids":[7,12],"entryIds":[2139283823848853504,2138955781695868928],"promptChars":462}}`
+	mockQuality.EXPECT().GetBatch(gomock.Any(), []int64{2138849947586400256}).Return(map[int64]model.EntryAIQuality{
+		2138849947586400256: {EntryID: 2138849947586400256, Quality: 19, Category: "教程", Details: details},
+	}, nil)
+	require.NoError(t, h.GetLabels(c))
+	body := rec.Body.String()
+	require.Contains(t, body, `"ids":[7,12]`)
+	require.Contains(t, body, `2139283823848853504`)
+	require.Contains(t, body, `2138955781695868928`)
+	require.Contains(t, body, strings.Trim(`"version":"krss-quality-correction-guide-v1"`, `"`))
 }

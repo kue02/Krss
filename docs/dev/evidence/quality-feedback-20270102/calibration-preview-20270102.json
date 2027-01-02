@@ -1,0 +1,213 @@
+{
+  "reportVersion": "krss-quality-calibration-v1",
+  "generatedAt": "2027-01-02T20:54:08+08:00",
+  "guidanceVersion": "krss-quality-correction-guide-v1",
+  "baseRubricVersion": "krss-quality-rubric-v2",
+  "baseScoreVersion": "krss-quality-score-v2",
+  "activeCorrectionCount": 2,
+  "skippedInvalidSnapshot": 0,
+  "directionCounts": {
+    "lower": 2
+  },
+  "reasonCounts": {
+    "low_info": 2
+  },
+  "actionCounts": {
+    "too_high": 2
+  },
+  "categoryTransitions": {},
+  "scoreChanged": 2,
+  "categoryChanged": 0,
+  "adChanged": 0,
+  "clickbaitChanged": 0,
+  "feedPatterns": [
+    {
+      "scope": "feed",
+      "key": "feed:2102570001511747587",
+      "label": "Twitter @黄赟",
+      "count": 2,
+      "repeated": true,
+      "directions": {
+        "lower": 2
+      },
+      "avgQualityDelta": -10,
+      "dominantReason": "low_info",
+      "reasons": {
+        "low_info": 2
+      },
+      "entryIds": [
+        2138955781695868928,
+        2139283823848853504
+      ],
+      "feedbackIds": [
+        12,
+        7
+      ],
+      "sampleNotes": [
+        "预览验证：同来源连续两篇被判高",
+        "只是演示片段"
+      ],
+      "candidateHint": "来源「Twitter @黄赟」累计 2 条生效纠错（判高下调×2；主因「信息量低(low_info)」，均分差 -10.0）：建议在全局 rubric/提示词中补充该来源同类内容的校准说明或复核实例边界，先离线验证再升版本。"
+    }
+  ],
+  "categoryPatterns": [
+    {
+      "scope": "category",
+      "key": "category:观点评论",
+      "label": "观点评论",
+      "count": 1,
+      "repeated": false,
+      "directions": {
+        "lower": 1
+      },
+      "avgQualityDelta": -10,
+      "dominantReason": "low_info",
+      "reasons": {
+        "low_info": 1
+      },
+      "entryIds": [
+        2138955781695868928
+      ],
+      "feedbackIds": [
+        12
+      ],
+      "sampleNotes": [
+        "预览验证：同来源连续两篇被判高"
+      ]
+    },
+    {
+      "scope": "category",
+      "key": "category:评测",
+      "label": "评测",
+      "count": 1,
+      "repeated": false,
+      "directions": {
+        "lower": 1
+      },
+      "avgQualityDelta": -10,
+      "dominantReason": "low_info",
+      "reasons": {
+        "low_info": 1
+      },
+      "entryIds": [
+        2139283823848853504
+      ],
+      "feedbackIds": [
+        7
+      ],
+      "sampleNotes": [
+        "只是演示片段"
+      ]
+    }
+  ],
+  "reasonPatterns": [
+    {
+      "scope": "reason",
+      "key": "reason:low_info",
+      "label": "信息量低(low_info)",
+      "count": 2,
+      "repeated": true,
+      "directions": {
+        "lower": 2
+      },
+      "avgQualityDelta": -10,
+      "dominantReason": "low_info",
+      "reasons": {
+        "low_info": 2
+      },
+      "entryIds": [
+        2138955781695868928,
+        2139283823848853504
+      ],
+      "feedbackIds": [
+        12,
+        7
+      ],
+      "sampleNotes": [
+        "预览验证：同来源连续两篇被判高",
+        "只是演示片段"
+      ],
+      "candidateHint": "纠错原因「信息量低(low_info)」累计 2 条（判高下调×2；主因「信息量低(low_info)」，均分差 -10.0）：建议复核对应维度/题面的锚点描述，先离线验证再升版本。"
+    }
+  ],
+  "candidates": [
+    {
+      "id": "feed:feed:2102570001511747587:dc0ac6f2",
+      "version": "krss-quality-calibration-candidate-dc0ac6f2",
+      "baseRubricVersion": "krss-quality-rubric-v2",
+      "scope": "feed",
+      "patternKey": "feed:2102570001511747587",
+      "patternLabel": "Twitter @黄赟",
+      "status": "candidate_only_not_applied",
+      "changeType": "rubric_prompt_candidate",
+      "proposedText": "来源「Twitter @黄赟」累计 2 条生效纠错（判高下调×2；主因「信息量低(low_info)」，均分差 -10.0）：建议在全局 rubric/提示词中补充该来源同类内容的校准说明或复核实例边界，先离线验证再升版本。",
+      "evidenceCount": 2,
+      "evidenceEntryIds": [
+        2138955781695868928,
+        2139283823848853504
+      ],
+      "evidenceFeedbackIds": [
+        12,
+        7
+      ],
+      "requiresValidation": [
+        "correction_set_evaluation",
+        "fixed_regression_samples_evaluation",
+        "manual_approval"
+      ],
+      "applied": false
+    },
+    {
+      "id": "reason:reason:low_info:081bc2f8",
+      "version": "krss-quality-calibration-candidate-081bc2f8",
+      "baseRubricVersion": "krss-quality-rubric-v2",
+      "scope": "reason",
+      "patternKey": "reason:low_info",
+      "patternLabel": "信息量低(low_info)",
+      "status": "candidate_only_not_applied",
+      "changeType": "rubric_prompt_candidate",
+      "proposedText": "纠错原因「信息量低(low_info)」累计 2 条（判高下调×2；主因「信息量低(low_info)」，均分差 -10.0）：建议复核对应维度/题面的锚点描述，先离线验证再升版本。",
+      "evidenceCount": 2,
+      "evidenceEntryIds": [
+        2138955781695868928,
+        2139283823848853504
+      ],
+      "evidenceFeedbackIds": [
+        12,
+        7
+      ],
+      "requiresValidation": [
+        "correction_set_evaluation",
+        "fixed_regression_samples_evaluation",
+        "manual_approval"
+      ],
+      "applied": false
+    }
+  ],
+  "validationGate": {
+    "globalRubricOrPromptChanged": false,
+    "candidatesApplied": false,
+    "baseRubricVersion": "krss-quality-rubric-v2",
+    "baseScoreVersion": "krss-quality-score-v2",
+    "status": "candidate_only_not_applied",
+    "requiredChecks": [
+      "递增全局 rubric / 提示词版本号与引导版本（禁止原地静默改常量）",
+      "在纠错集上跑 qualityeval --correction-eval-out，对比 AI 原判/当前打分与人工纠正目标",
+      "在固定回归样本（samples-240.jsonl）上跑 qualityeval 并使用 --compare-baseline 对比基线",
+      "校验 TypeSafe 与普通模型两条路径与保守护栏无回归后人工确认"
+    ],
+    "activeCorrectionCount": 2,
+    "fixedRegressionSamples": {
+      "path": "docs/dev/evidence/quality-eval-20270102/samples-240.jsonl",
+      "count": 240,
+      "sha256": "5fdd1e9ae1df0e8daf7abe28e154070cf64cdc2bb7a8a7f7c904adfc3e3ef25e"
+    },
+    "passed": false,
+    "note": "候选修正仅为离线建议（applied=false）；本命令不修改数据库、设置或全局 rubric/提示词。"
+  },
+  "notes": [
+    "只统计当前生效中的纠错（entry_ai_quality.corrected=1）；已撤销、已恢复 AI 原判的条目不计入。",
+    "离线校准只读数据库并输出候选修正/评测入口；不会写设置、不会静默改全局 rubric 或提示词，也不做模型重训。",
+    "全局 rubric/提示词升级必须带新版本号，先在纠错集与固定回归样本上验证并人工确认后再改代码常量。"
+  ]
+}

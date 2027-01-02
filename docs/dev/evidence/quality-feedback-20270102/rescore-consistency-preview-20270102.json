@@ -1,0 +1,236 @@
+{
+  "date": "2027-01-02",
+  "scope": "集成树 integration/quality-score-20270102 预览 15220/18120，不动 main",
+  "rootCauses": [
+    {
+      "type": "legacy_v1_rubric_scores",
+      "description": "预览库沿用主树旧版 v1 rubric 落库分，列表/详情直接读旧 quality 字段；详情「重新打分」走当前 v2 rubric，导致同一篇旧分与新分差 10-31 分。",
+      "examples": [
+        {
+          "entryId": "2138185549079384064",
+          "title": "微信聊天截图打码新方式",
+          "mainV1": {
+            "quality": 71,
+            "category": "推广软文"
+          },
+          "previewV2": {
+            "quality": 40,
+            "category": "评测"
+          }
+        },
+        {
+          "entryId": "2131674941773320192",
+          "title": "腾讯云双 12 秒杀",
+          "mainV1": {
+            "quality": 69,
+            "category": "推广软文"
+          },
+          "previewV2": {
+            "quality": 40,
+            "category": "新闻资讯"
+          }
+        },
+        {
+          "entryId": "2131356328038240256",
+          "title": "26款软件免费拿！VideoProc 圣诞狂欢",
+          "mainV1": {
+            "quality": 60,
+            "category": "推广软文"
+          },
+          "previewV2": {
+            "quality": 40,
+            "category": "新闻资讯"
+          }
+        },
+        {
+          "entryId": "2131356367439532032",
+          "title": "本周看什么 | 最近值得一看的 11 部作品",
+          "mainV1": {
+            "quality": 56,
+            "category": "货真价实的干货"
+          },
+          "previewV2": {
+            "quality": 72,
+            "category": "货真价实的干货"
+          }
+        },
+        {
+          "entryId": "2137811544531013632",
+          "title": "《仙剑奇侠传 98 柔情版》第三方高清重制版",
+          "mainV1": {
+            "quality": 76,
+            "category": "货真价实的干货"
+          }
+        }
+      ]
+    },
+    {
+      "type": "rescore_reset_correction",
+      "description": "旧实现 ScoreEntryToRepo 的新鲜 AI 分落库时清空人工纠错（corrected=false）。用户把 2137811544531013632 分类纠正为新闻资讯并标 low_info 后点重新评分，纠错被清、分从 76 掉到 61/教程；21:05:16 重评 2138173404681867264 也清掉了它的纠错，导致同来源其他文章 guidance 样例从 1 条变 0 条。",
+      "evidence": {
+        "entryId": "2137811544531013632",
+        "effectiveBeforeRescore": {
+          "quality": 76,
+          "category": "新闻资讯",
+          "corrected": true
+        },
+        "oldRescoreResult": {
+          "quality": 61,
+          "category": "教程",
+          "corrected": false
+        }
+      }
+    },
+    {
+      "type": "frontend_sync_delay_and_race",
+      "description": "旧 /quality/rescore 响应只有 status=accepted，前端随后分 0/1.5s/4s 轮询 labels；列表轮询也可能晚到覆盖新值。现改为后端同步返回落库有效 item+updatedAt，前端直接 setLabel 并让 store 丢弃更旧 updatedAt。"
+    }
+  ],
+  "afterFix": {
+    "startupBackfill": {
+      "requested": 40,
+      "scored": 40,
+      "remainingStale": 0,
+      "rubric": "krss-quality-rubric-v2",
+      "scoreVersion": "krss-quality-score-v2"
+    },
+    "correctedEntryRescore": {
+      "entryId": "2137811544531013632",
+      "beforeCorrectionRescore": {
+        "quality": 50,
+        "category": "教程",
+        "corrected": true
+      },
+      "rescoreResponse": {
+        "quality": 50,
+        "category": "教程",
+        "corrected": true,
+        "original": {
+          "quality": 60,
+          "category": "新闻资讯"
+        },
+        "actions": [
+          "too_high",
+          "set_category"
+        ]
+      },
+      "labelsAfter": {
+        "quality": 50,
+        "category": "教程",
+        "corrected": true
+      },
+      "dbAfter": {
+        "quality": 50,
+        "category": "教程",
+        "corrected": true
+      },
+      "note": "新 AI 原判 60/新闻资讯；too_high -10 + set_category 教程保留后有效结果 50/教程，三处一致"
+    },
+    "browserClickRescore": {
+      "entryId": "2139338995207770113",
+      "before": {
+        "listBadge": "71分 新闻资讯",
+        "detailBadge": "71分 新闻资讯"
+      },
+      "afterOneClick": {
+        "listBadge": "70分 新闻资讯",
+        "detailBadge": "70分 新闻资讯"
+      },
+      "observed": "真实内置浏览器点击详情顶部「重新打分」按钮 4 秒内，同一 AX 快照里列表行和详情徽章同时 71→70，未刷新页面"
+    }
+  },
+  "stabilityRuns": [
+    {
+      "entryId": "2131356328038240256",
+      "scores": [
+        40,
+        40,
+        40
+      ],
+      "categories": [
+        "新闻资讯",
+        "新闻资讯",
+        "新闻资讯"
+      ]
+    },
+    {
+      "entryId": "2131356367439532032",
+      "scores": [
+        72,
+        72,
+        72
+      ],
+      "categories": [
+        "货真价实的干货",
+        "货真价实的干货",
+        "货真价实的干货"
+      ]
+    },
+    {
+      "entryId": "2138185549079384064",
+      "scores": [
+        40,
+        40,
+        40
+      ],
+      "categories": [
+        "评测",
+        "评测",
+        "评测"
+      ]
+    },
+    {
+      "entryId": "2138568560497135616",
+      "scores": [
+        70,
+        69,
+        70
+      ],
+      "categories": [
+        "评测",
+        "评测",
+        "评测"
+      ]
+    },
+    {
+      "entryId": "2138955781695868928",
+      "scores": [
+        46,
+        46,
+        46
+      ],
+      "categories": [
+        "观点评论",
+        "观点评论",
+        "观点评论"
+      ],
+      "note": "启用近 tie 分类稳定后的最终 3 次；此前无 tie 稳定时曾出现 44-47 分、观点/干货翻类，已加入 0.08 概率差保留上版 AI 分类"
+    },
+    {
+      "entryId": "2139283823848853504",
+      "scores": [
+        50,
+        50,
+        49
+      ],
+      "categories": [
+        "观点评论",
+        "观点评论",
+        "观点评论"
+      ]
+    },
+    {
+      "entryId": "2139338995207770113",
+      "scores": [
+        70,
+        69,
+        70
+      ],
+      "categories": [
+        "新闻资讯",
+        "新闻资讯",
+        "新闻资讯"
+      ]
+    }
+  ]
+}

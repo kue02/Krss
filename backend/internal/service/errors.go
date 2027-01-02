@@ -16,6 +16,9 @@ var (
 	ErrFeedFetch = errors.New("feed fetch failed")
 	// ErrEntryContentUnavailable 条目正文为空或明显是错误页/验证页，跳过 AI 质量 / 判定 / 标签，避免误标。
 	ErrEntryContentUnavailable = errors.New("entry content unavailable or error page")
+	// ErrQualityNoValidSignal 模型/插件按 rubric 形态返回，但既没有任何有效维度分、也没有有效整体分：
+	// 此时属于「未打分」，不得落库成 0 分记录。
+	ErrQualityNoValidSignal = errors.New("quality scoring: no valid dimension or overall signal")
 	// ErrUpdateCheckFailed 检查自身更新时请求 GitHub 失败（网络/限流/响应异常）—— handler 回 502。
 	ErrUpdateCheckFailed = errors.New("update check failed")
 	// ErrUpdateRateLimited GitHub 限流（匿名接口每小时 60 次）—— handler 回 429，

@@ -1,0 +1,65 @@
+[
+  {
+    "entryId": "2131356328038240256",
+    "run": 1,
+    "quality": 40,
+    "category": "新闻资讯",
+    "guidanceCount": 1,
+    "guidanceIds": [
+      20
+    ]
+  },
+  {
+    "entryId": "2131356328038240256",
+    "run": 2,
+    "quality": 40,
+    "category": "新闻资讯",
+    "guidanceCount": 1,
+    "guidanceIds": [
+      20
+    ]
+  },
+  {
+    "entryId": "2131356328038240256",
+    "run": 3,
+    "quality": 40,
+    "category": "新闻资讯",
+    "guidanceCount": 1,
+    "guidanceIds": [
+      20
+    ]
+  },
+  {
+    "entryId": "2131356367439532032",
+    "run": 1,
+    "quality": 72,
+    "category": "货真价实的干货",
+    "guidanceCount": 2,
+    "guidanceIds": [
+      12,
+      20
+    ]
+  },
+  {
+    "entryId": "2131356367439532032",
+    "run": 2,
+    "quality": 72,
+    "category": "货真价实的干货",
+    "guidanceCount": 2,
+    "guidanceIds": [
+      12,
+      20
+    ]
+  },
+  {
+    "entryId": "2131356367439532032",
+    "run": 3,
+    "quality": 72,
+    "category": "货真价实的干货",
+    "guidanceCount": 2,
+    "guidanceIds": [
+      12,
+      20
+    ]
+  }
+]

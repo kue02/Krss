@@ -20,11 +20,20 @@ export interface Toast {
   key?: string;
   /** 语义色调：失败类提示用 danger，配一个警示图标，避免和普通完成提示混在一起。 */
   tone?: ToastTone;
+  /** 动作按钮文案：存在时 Toast 右侧渲染一个独立动作按钮（如「撤销」），点击执行 onClick。 */
+  actionLabel?: string;
 }
 
 export interface KeyedToastOptions {
   durationMs?: number;
   onClick?: () => void;
+  tone?: ToastTone;
+  /** 动作按钮文案（如「撤销」），存在时 Toast 右侧渲染独立动作按钮。 */
+  actionLabel?: string;
+}
+
+export interface ActionToastOptions {
+  durationMs?: number;
   tone?: ToastTone;
 }
 
@@ -88,20 +97,40 @@ export function showToast(
 }
 
 /**
+ * 带动作按钮的 Toast：消息 + 右侧动作按钮（如「撤销」）。
+ * 纠错动作共用同一个固定槽位：连续点不同纠错时只保留最新一条，
+ * 旧 toast 上的 feedbackId 已过期（再点会 409），不能叠多个带「撤销」的 toast。
+ * undo 产生的反馈本身不要再带动作，避免撤销套娃。
+ */
+export function showActionToast(
+  message: string,
+  actionLabel: string,
+  onAction: () => void,
+  { durationMs = 5000, tone = "default" }: ActionToastOptions = {},
+): void {
+  showKeyedToast("quality-feedback-action", message, {
+    actionLabel,
+    onClick: onAction,
+    durationMs,
+    tone,
+  });
+}
+
+/**
  * 同 key 的 Toast 互相替换（issue #31）：刷新从「正在刷新 N 个订阅」到结果只保留一条，
  * 换文案时复用原胶囊（不重新播入场动画、不叠第二条）。成果提示仍按同文案去重。
  */
 export function showKeyedToast(
   key: string,
   message: string,
-  { durationMs = DURATION_MS, onClick, tone = "default" }: KeyedToastOptions = {},
+  { durationMs = DURATION_MS, onClick, tone = "default", actionLabel }: KeyedToastOptions = {},
 ): void {
   const existing = toasts.find((toast) => toast.key === key);
   if (existing) {
     resetDismissTimer(existing.id, durationMs);
     toasts = [
       ...toasts.filter((toast) => toast.id !== existing.id),
-      { ...existing, message, onClick, tone },
+      { ...existing, message, onClick, tone, actionLabel },
     ];
     emit();
     return;
@@ -113,7 +142,7 @@ export function showKeyedToast(
   }
 
   const id = nextId++;
-  toasts = [...toasts, { id, message, onClick, key, tone }];
+  toasts = [...toasts, { id, message, onClick, key, tone, actionLabel }];
   emit();
   resetDismissTimer(id, durationMs);
 }

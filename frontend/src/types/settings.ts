@@ -114,6 +114,25 @@ export interface EmbeddingRebuildResult {
   model: string;
 }
 
+/** 人工纠错记录：AI 原判被用户调整后的结果与可回溯的原始值。 */
+export interface EntryQualityCorrection {
+  corrected: boolean;
+  /** 已应用的纠错动作，如 ["too_high", "not_ad"]。 */
+  actions?: string[];
+  /** 纠错原因 code：low_info / clickbait / soft_ad / category_mismatch / other。 */
+  reason?: string;
+  /** 用户补充的短文本说明。 */
+  note?: string;
+  updatedAt?: string;
+  /** AI 原始判定（纠正前）。 */
+  original?: {
+    quality: number;
+    category: string;
+    isAd: boolean;
+    isClickbait: boolean;
+  };
+}
+
 /** 单条条目的 AI 质量打分结果（issue #12） */
 export interface EntryQualityItem {
   title: string;
@@ -126,13 +145,59 @@ export interface EntryQualityItem {
   confidence: number;
   model: string;
   providerName: string;
+  /** 最近一次落库时间（RFC3339）；用于丢弃乱序返回的旧标签轮询结果 */
+  updatedAt?: string;
   error?: string;
   details?: EntryQualityDetails;
+  correction?: EntryQualityCorrection;
+}
+
+/** 纠错动作类型（与后端 POST /api/ai/quality/feedback 的 action 对齐）。 */
+export type QualityFeedbackAction =
+  | "too_high"
+  | "too_low"
+  | "not_ad"
+  | "not_clickbait"
+  | "set_category"
+  | "annotate"
+  | "undo"
+  | "restore_ai";
+
+/** 纠错请求体。 */
+export interface QualityFeedbackRequest {
+  entryId: string;
+  action: QualityFeedbackAction;
+  /** action=set_category 时必填，固定五类之一。 */
+  category?: string;
+  reason?: string;
+  note?: string;
+  /** action=undo 时传上一次响应里的 feedbackId。 */
+  feedbackId?: number;
+}
+
+/** 纠错响应：更新后的有效结果 + 本次写入的纠错记录 id。 */
+export interface QualityFeedbackResponse {
+  item: EntryQualityItem;
+  feedbackId: number;
+  appliedAction: string;
+}
+
+/** 推广 / 标题党判定明细：noul 为显式概率（0–1 或 0–100），confidence 为答案置信度。 */
+export interface EntryQualityFlagEvidence {
+  noul?: number;
+  confidence?: number;
+}
+
+/** 分类判定明细：各选项概率与置信度。 */
+export interface EntryQualityCategoryEvidence {
+  choice?: string;
+  confidence?: number;
+  probabilities?: Record<string, number>;
 }
 
 /** 打分明细：各维分/权重/整体档/证据，用于悬浮解释「为什么是这个分」。 */
 export interface EntryQualityDetails {
-  dimensions?: Record<string, number>;
+  dimensions?: Record<string, number | { score?: number; why?: string }>;
   weights?: Record<string, number>;
   dimensionsMax?: number;
   weighted?: number;
@@ -143,13 +208,39 @@ export interface EntryQualityDetails {
   confidence?: number;
   evidence?: string[];
   reason?: string;
-  categoryEvidence?: {
-    choice?: string;
-    confidence?: number;
-    probabilities?: Record<string, number>;
+  /** 未通过正文核对的引文（不计入依据）。 */
+  evidenceRejected?: string[];
+  /** 引文核对统计（如总数、已核对、未核对条数）。 */
+  evidenceStats?: Record<string, number>;
+  /** 引文是否都在正文中落地核对；false 表示存在未核对引文。 */
+  evidenceGrounded?: boolean;
+  /** 引文未核对时是否已封顶（未按整体印象加分）。 */
+  evidenceCapApplied?: boolean;
+  /** 判定概率来源：model / boolean-only / invalid 等（按判定字段分列，兼容旧版纯字符串）。 */
+  probSource?: string | Record<string, string>;
+  /** 分类原始返回（后端归一化前的原文）。 */
+  categoryRaw?: string;
+  /** 评分规则名称 / 版本标识。 */
+  rubric?: string;
+  scoreVersion?: string;
+  input?: {
+    rawChars?: number;
+    cleanedChars?: number;
+    inputChars?: number;
+    truncated?: boolean;
+    truncation?: string;
   };
-  adEvidence?: { noul?: number; confidence?: number };
-  clickbaitEvidence?: { noul?: number; confidence?: number };
+  inputSource?: string;
+  guardrails?: string[];
+  categoryEvidence?: EntryQualityCategoryEvidence;
+  adEvidence?: EntryQualityFlagEvidence;
+  clickbaitEvidence?: EntryQualityFlagEvidence;
+}
+
+/** POST /api/entries/:id/quality/rescore 的返回：后端同步重评后直接带回有效结果 */
+export interface RescoreQualityResponse {
+  status: string;
+  item?: EntryQualityItem;
 }
 
 /** GET /api/ai/quality/labels 与批量打分接口的返回：entryId(字符串) → 结果 */

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sync/errgroup"
 
@@ -1666,21 +1667,185 @@ const (
 )
 
 // qualityCategoryOptions 质量打分的固定分类选项（choice 类型 criteria：值→说明）。
+// 口径见 normalizeQualityCategory / qualityCategoryOrder；旧「推广软文」已删除，
+// 是否推广由 is_ad 独立判断。
 var qualityCategoryOptions = map[string]string{
 	"货真价实的干货": "实打实的内容，有信息量",
 	"新闻资讯":    "报道发生了什么",
 	"教程":      "手把手教怎么做",
 	"评测":      "产品/工具的体验与对比",
 	"观点评论":    "作者的主观看法",
-	"推广软文":    "带营销目的软文",
 }
 
-// JudgeQuality 对一篇文章做质量打分/分类（issue #12）。只计算、不落库。
-// 场景配置指向 TypeSafe 时走 Jev System One 的四个类型化问题；否则用普通提供商的 Complete()
-// 发 JSON 提示词并解析兜底。正文截断约 6000 rune，单次调用 30s 超时。
-// judgeQualityViaProvider 走选中的 quality Provider 打分；未选中或插件失败返回 ok=false。
-// 插件返回的 Score 口径兼容 0–1 与 0–100：≤1 时线性放大到 0–100。
-func (s *aiService) judgeQualityViaProvider(ctx context.Context, title, content string) (*QualityScore, bool) {
+// qualityPreparedInput JudgeQuality 入口统一准备好的打分输入：标题单独传，正文已清洗 + 结构感知截断。
+type qualityPreparedInput struct {
+	Title        string
+	Content      string
+	RawChars     int
+	CleanedChars int
+	InputChars   int
+	Truncated    bool
+	Truncation   string
+}
+
+// qualityInputDetails 把输入元数据写成 Details.input（原/清洗后/截断后字符数、是否截断、策略）。
+func qualityInputDetails(p qualityPreparedInput) map[string]any {
+	return map[string]any{
+		"rawChars":     p.RawChars,
+		"cleanedChars": p.CleanedChars,
+		"inputChars":   p.InputChars,
+		"truncated":    p.Truncated,
+		"truncation":   p.Truncation,
+	}
+}
+
+// prepareQualityInput 评分入口统一准备输入：与摘要同源清洗（CleanText 先去脚本/样式/导航/页脚等非正文块，
+// 再 HTMLToText 去残余标签），再按预算做结构感知截断。两条内置路径与插件路径共用。
+func prepareQualityInput(title, content string) qualityPreparedInput {
+	rawChars := utf8.RuneCountInString(content)
+	cleaned := localsummary.CleanText(content)
+	cleaned = ai.HTMLToText(cleaned)
+	cleanedChars := utf8.RuneCountInString(cleaned)
+	body, truncated, strategy := truncateQualityBody(cleaned, qualityTruncateRunes)
+	return qualityPreparedInput{
+		Title:        strings.TrimSpace(title),
+		Content:      body,
+		RawChars:     rawChars,
+		CleanedChars: cleanedChars,
+		InputChars:   utf8.RuneCountInString(body),
+		Truncated:    truncated,
+		Truncation:   strategy,
+	}
+}
+
+// truncateQualityBody 结构感知截断：短文全文；长文保留开头 + 结尾（结论在末尾也能进输入），
+// 中间优先保留小标题 / 段落首句等代表片段，按 rune 安全切分，总长度不超过 budget。
+func truncateQualityBody(cleaned string, budget int) (body string, truncated bool, strategy string) {
+	runes := []rune(cleaned)
+	if len(runes) <= budget {
+		return cleaned, false, "full"
+	}
+	const separator = "\n……\n"
+	sepRunes := utf8.RuneCountInString(separator)
+	if budget <= sepRunes*2+3 {
+		return truncateRunes(cleaned, budget), true, "head-only"
+	}
+	// 预留两处省略号分隔符，保证三段拼接后严格不超过预算且不被截掉尾部结论。
+	usable := budget - sepRunes*2
+	headN := usable * 2 / 5
+	tailN := usable * 2 / 5
+	midN := usable - headN - tailN
+
+	head := strings.TrimSpace(string(cutAtSentenceBoundary(runes[:headN], true)))
+	tail := strings.TrimSpace(string(cutAtSentenceBoundary(runes[len(runes)-tailN:], false)))
+	middle := qualityMiddleExcerpts(runes, headN, len(runes)-tailN, midN)
+
+	parts := make([]string, 0, 3)
+	if head != "" {
+		parts = append(parts, head)
+	}
+	if middle != "" {
+		parts = append(parts, middle)
+	}
+	if tail != "" {
+		parts = append(parts, tail)
+	}
+	out := strings.Join(parts, separator)
+	if utf8.RuneCountInString(out) > budget {
+		// 防御：正常情况下三段各自有上限不会走到这里；若触发也只收中间/头部，保留尾部。
+		out = strings.TrimSpace(head) + separator + strings.TrimSpace(tail)
+		if utf8.RuneCountInString(out) > budget {
+			out = truncateRunes(out, budget)
+		}
+	}
+	return out, true, "head-tail-middle"
+}
+
+// cutAtSentenceBoundary 在预算切片内找最近的句末边界截断；fromStart=true 保留开头到句末，
+// false 保留句末之后到结尾（尾部截断时不留半截句子）。
+func cutAtSentenceBoundary(runes []rune, fromStart bool) []rune {
+	if len(runes) == 0 {
+		return runes
+	}
+	if fromStart {
+		for i := len(runes) - 1; i >= len(runes)/2; i-- {
+			if isSentenceEndRune(runes[i]) {
+				return runes[:i+1]
+			}
+		}
+		return runes
+	}
+	for i := 0; i < len(runes)/2+1; i++ {
+		if isSentenceEndRune(runes[i]) {
+			return runes[i+1:]
+		}
+	}
+	return runes
+}
+
+func isSentenceEndRune(r rune) bool {
+	switch r {
+	case '。', '！', '？', '.', '!', ';', '；':
+		return true
+	}
+	return false
+}
+
+// qualityMiddleExcerpts 取中间区间各段落的首句作为代表片段，直到耗尽 budget。
+func qualityMiddleExcerpts(runes []rune, start, end, budget int) string {
+	if budget <= 0 || start >= end {
+		return ""
+	}
+	middle := strings.Split(string(runes[start:end]), "\n")
+	excerpts := make([]string, 0, 4)
+	n := 0
+	for _, line := range middle {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		sent := firstQualitySentence(line)
+		if sent == "" {
+			continue
+		}
+		remain := budget - n
+		if remain <= 0 {
+			break
+		}
+		if len(excerpts) > 0 {
+			// 换行分隔符也计入预算，避免多条短摘录拼起来略超中段额度后被整体丢弃。
+			remain--
+			if remain <= 0 {
+				break
+			}
+			n++
+		}
+		if utf8.RuneCountInString(sent) > remain {
+			if len(excerpts) == 0 {
+				excerpts = append(excerpts, truncateRunes(sent, remain))
+			}
+			break
+		}
+		excerpts = append(excerpts, sent)
+		n += utf8.RuneCountInString(sent)
+	}
+	return strings.Join(excerpts, "\n")
+}
+
+// firstQualitySentence 取一行的首句（到第一个句末标点为止），过短则整行保留。
+func firstQualitySentence(line string) string {
+	runes := []rune(line)
+	for i, r := range runes {
+		if isSentenceEndRune(r) {
+			return strings.TrimSpace(string(runes[:i+1]))
+		}
+	}
+	return line
+}
+
+// judgeQualityViaProvider 走选中的 quality Provider 打分；未选中或插件失败 / 结果不可信返回 ok=false。
+// 插件返回的 Score 量纲由 ScoreScale 显式声明（缺省按 0-100 兼容旧插件），不按数值阈值猜测。
+func (s *aiService) judgeQualityViaProvider(ctx context.Context, title, content string, prepared qualityPreparedInput) (*QualityScore, bool) {
 	inv := ProviderInvokerFn()
 	if !inv.HasSelected(ctx, plugin.ProviderKindQuality) {
 		return nil, false
@@ -1700,40 +1865,93 @@ func (s *aiService) judgeQualityViaProvider(ctx context.Context, title, content 
 	if strings.TrimSpace(resp.Error) != "" {
 		return nil, false
 	}
-	score := resp.Score
-	if score <= 1 {
-		score = score * 100
+
+	scale := strings.TrimSpace(resp.ScoreScale)
+	scaleDefault := false
+	switch scale {
+	case "":
+		scale = "0-100"
+		scaleDefault = true
+	case "0-1", "0-100":
+	default:
+		logger.Warn("quality provider invalid scoreScale, fallback builtin", "module", "service", "action", "quality", "scoreScale", scale)
+		return nil, false
 	}
-	category := strings.TrimSpace(resp.Label)
-	if category == "" {
-		category = qualityCategoryUnknown
+	raw := resp.Score
+	if math.IsNaN(raw) || math.IsInf(raw, 0) {
+		logger.Warn("quality provider score not finite, fallback builtin", "module", "service", "action", "quality", "score", raw)
+		return nil, false
+	}
+	scoreF := raw
+	if scale == "0-1" {
+		scoreF = raw * 100
+	}
+	if scoreF < 0 || scoreF > 100 {
+		logger.Warn("quality provider score out of range, fallback builtin", "module", "service", "action", "quality", "score", raw, "scale", scale)
+		return nil, false
+	}
+
+	category, rawCategory := normalizeQualityCategory(resp.Label)
+	details := map[string]any{
+		"provider":     "plugin",
+		"rubric":       qualityRubricVersion,
+		"scoreVersion": qualityScoreVersion,
+		"reason":       strings.TrimSpace(resp.Reason),
+		"scoreRaw":     raw,
+		"input":        qualityInputDetails(prepared),
+	}
+	if scaleDefault {
+		details["scoreScale"] = "default-0-100"
+	} else {
+		details["scoreScale"] = scale
+	}
+	if rawCategory != "" {
+		details["categoryRaw"] = rawCategory
 	}
 	return &QualityScore{
-		Quality:      int(math.Round(score)),
+		Quality:      clampQuality(int(math.Round(scoreF))),
 		Category:     category,
 		Confidence:   1,
 		ProviderName: "plugin",
-		Details:      map[string]any{"provider": "plugin", "reason": resp.Reason},
+		Details:      details,
 	}, true
 }
 
+// JudgeQuality 对一篇文章做质量打分/分类（issue #12）。只计算、不落库。
+// 入口统一清洗 + 结构感知截断；30s 超时同时覆盖插件路径与内置模型路径；
+// 选中 quality Provider 时先走插件，未选中 / 失败 / 超时回落内置模型路径（零回归）。
 func (s *aiService) JudgeQuality(ctx context.Context, title, content string) (*QualityScore, error) {
-	// 选中 quality Provider 时先走插件；未选中 / 失败 / 超时回落内置模型路径（零回归）。
-	if score, ok := s.judgeQualityViaProvider(ctx, title, content); ok {
+	return s.JudgeQualityWithGuidance(ctx, title, content, nil)
+}
+
+// JudgeQualityWithGuidance 与 JudgeQuality 相同的清洗/截断/超时/插件回落链路，
+// 额外把打分前构建好的本地纠错引导（可为 nil）接入内置 TypeSafe / 普通模型路径。
+// 插件质量 Provider 的协议只收 title/content，无法注入提示词：不改插件协议，仍按原方式打分，
+// 只在 details.correctionGuidance 记录「plugin 无法注入、未应用」的边界，单条纠错生效链路不受影响。
+func (s *aiService) JudgeQualityWithGuidance(ctx context.Context, title, content string, guidance *QualityCorrectionGuidance) (*QualityScore, error) {
+	prepared := prepareQualityInput(title, content)
+	if IsErrorOrEmptyContent(title, prepared.Content) || localsummary.IsNoiseOnly(prepared.Content) {
+		return nil, ErrEntryContentUnavailable
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, qualityCallTimeout)
+	defer cancel()
+
+	if score, ok := s.judgeQualityViaProvider(reqCtx, prepared.Title, prepared.Content, prepared); ok {
+		if score.Details == nil {
+			score.Details = map[string]any{}
+		}
+		score.Details["correctionGuidance"] = qualityGuidanceDetailsRecord(nil, false, "plugin", "plugin-provider-has-no-guidance-input")
 		return score, nil
 	}
 	cfg, err := s.getAIConfigForScene(ctx, SceneQuality)
 	if err != nil {
 		return nil, err
 	}
-	trimmed := truncateRunes(strings.TrimSpace(content), qualityTruncateRunes)
-	reqCtx, cancel := context.WithTimeout(ctx, qualityCallTimeout)
-	defer cancel()
 
 	if cfg.Provider == ai.ProviderTypeSafe {
-		return s.judgeQualityTypeSafe(reqCtx, cfg, title, trimmed)
+		return s.judgeQualityTypeSafe(reqCtx, cfg, prepared, guidance)
 	}
-	return s.judgeQualityModel(reqCtx, cfg, title, trimmed)
+	return s.judgeQualityModel(reqCtx, cfg, prepared, guidance)
 }
 
 // judgeQualityTypeSafe 用 TypeSafe（Jev / System One）打分：一次 Ask 带一组问题。
@@ -1743,10 +1961,8 @@ func (s *aiService) JudgeQuality(ctx context.Context, title, content string) (*Q
 //   - quality 是整体 score 问题，criteria 是 qualityRubricOverallLevels（6 档，换算 score/5*100）；
 //   - category（choice）、is_ad / is_clickbait（noul）保持原样。
 //
-// 最终 quality = round((加权分 + 整体分) / 2)，加权规则见 weightQualityScore；缺某维时按剩余维度归一权重；
-// 若模型一个维度分都没给、只给了整体分 quality，则直接取整体分（不再与缺省的加权 0 平均）。
-// 分项全部写进 Details（dimensions / weights / overall / overall_raw / legend / weighted / final）。
-func (s *aiService) judgeQualityTypeSafe(ctx context.Context, cfg ai.Config, title, content string) (*QualityScore, error) {
+// 加权与最终分由代码按 weightQualityScore 计算；保守护栏与证据落地口径与普通模型路径共用。
+func (s *aiService) judgeQualityTypeSafe(ctx context.Context, cfg ai.Config, prepared qualityPreparedInput, guidance *QualityCorrectionGuidance) (*QualityScore, error) {
 	target := aiTargetURL(cfg)
 	httpClient := s.aiHTTPClient(ctx, target, 0)
 	provider, err := ai.NewTypeSafeProvider(cfg.APIKey, cfg.BaseURL, cfg.Model, httpClient)
@@ -1754,8 +1970,9 @@ func (s *aiService) judgeQualityTypeSafe(ctx context.Context, cfg ai.Config, tit
 		return nil, err
 	}
 	provider.SetProxyLabel(s.aiProxyLabel(ctx, target, 0))
-	state := map[string]any{"title": title, "content": content}
+	state := map[string]any{"title": prepared.Title, "content": prepared.Content}
 	questions := buildQualityTypeSafeQuestions()
+	guidanceApplied, guidanceReason, guidancePromptChars := applyQualityGuidanceToTypeSafe(questions, state, guidance)
 	resp, err := provider.Ask(ctx, state, questions)
 	if err != nil {
 		return nil, err
@@ -1763,16 +1980,20 @@ func (s *aiService) judgeQualityTypeSafe(ctx context.Context, cfg ai.Config, tit
 	if resp == nil {
 		return nil, fmt.Errorf("TypeSafe 返回空响应")
 	}
-	quality, confidence, details := composeQualityScore(resp.Answers)
-
-	category := strings.TrimSpace(resp.Answers["category"].Choice)
-	if category == "" {
-		category = qualityCategoryUnknown
-	}
 	adProb := noulOf(resp.Answers["is_ad"])
 	clickbaitProb := noulOf(resp.Answers["is_clickbait"])
+	quality, confidence, details, err := composeQualityScore(resp.Answers, adProb >= 0.5, clickbaitProb >= 0.5)
+	if err != nil {
+		return nil, err
+	}
+	category, rawCategory := normalizeQualityCategory(resp.Answers["category"].Choice)
+	if rawCategory != "" {
+		details["categoryRaw"] = rawCategory
+	}
 	details["provider"] = "typesafe"
 	details["answers"] = resp.Answers
+	details["input"] = qualityInputDetails(prepared)
+	details["correctionGuidance"] = qualityGuidanceDetailsRecordWithChars(guidance, guidanceApplied, "typesafe", guidanceReason, guidancePromptChars)
 	return &QualityScore{
 		Quality:       quality,
 		Category:      category,
@@ -1797,10 +2018,10 @@ func buildQualityTypeSafeQuestions() map[string]ai.SystemOneQuestion {
 			instructions += "；注意：分越高代表越差"
 		}
 		if d.Key == qualityDimPromotion {
-			// 明确与本组另一个问题 is_ad 的分工，避免两者互相打架：
-			// promotion 分越高=越不像推广，is_ad 电平越高=越像广告，是否广告以 is_ad 为准。
-			instructions += "；本维度只衡量「推广程度」的轻重（分越高=越不像推广），" +
-				"若需判定是不是广告/软文，以 is_ad 问题为准"
+			// 与锚点方向一致：分越高=推广越重（0=没有推广 … 4=通篇带货），算分时按反向维度扣分；
+			// 本维度只衡量推广程度的轻重，是否广告/软文以 is_ad 问题为准，两者不互相替代。
+			instructions += "；本维度只衡量「推广程度」的轻重（分越高=推广越重），" +
+				"是否广告/软文以 is_ad 问题为准，两者不互相替代"
 		}
 		questions[d.Key] = ai.SystemOneQuestion{
 			Type:         "score",
@@ -1842,8 +2063,9 @@ func buildQualityTypeSafeQuestions() map[string]ai.SystemOneQuestion {
 }
 
 // composeQualityScore 从 System One 答案里取各维分 + 整体分，算最终质量分与 Details。
-// 整体分（quality）缺失时只按加权分；各维全缺时 weighted=0、final=0。
-func composeQualityScore(answers map[string]ai.SystemOneAnswer) (int, float64, map[string]any) {
+// 整体分（quality）缺失时只按加权分；各维全缺且无整体分时返回 ErrQualityNoValidSignal（未打分，
+// 不落 0 分记录）。保守硬护栏在加权之前套用，触发项写进 Details.guardrails。
+func composeQualityScore(answers map[string]ai.SystemOneAnswer, isAd, isClickbait bool) (int, float64, map[string]any, error) {
 	dims := qualityRubricDimensions
 	raw := make(map[string]float64, len(dims))
 	for _, d := range dims {
@@ -1871,11 +2093,16 @@ func composeQualityScore(answers map[string]ai.SystemOneAnswer) (int, float64, m
 			legend = ans.Legend
 		}
 	}
-	weighted, final := weightQualityScore(dims, scores, overall)
-	weights, _ := rescaleQualityWeights(dims, scores)
+	if len(scores) == 0 && overall == nil {
+		return 0, 0, nil, ErrQualityNoValidSignal
+	}
+
+	guards, adjusted, weighted, final := applyQualityGuards(scores, overall, isAd, isClickbait)
+	weights, _ := rescaleQualityWeights(dims, adjusted)
 	details := map[string]any{
 		"rubric":        qualityRubricVersion,
-		"dimensions":    dimensionDetailMap(scores),
+		"scoreVersion":  qualityScoreVersion,
+		"dimensions":    dimensionDetailMap(adjusted),
 		"weights":       weights,
 		"dimensionsMax": 4,
 		"weighted":      weighted,
@@ -1894,23 +2121,36 @@ func composeQualityScore(answers map[string]ai.SystemOneAnswer) (int, float64, m
 		// 一个维度分都没有、直接采用整体分的情形，标明 weighted 的来源。
 		details["source"] = "overall-only"
 	}
+	if len(guards) > 0 {
+		details["guardrails"] = guards
+	}
 	if confidence > 0 {
 		details["confidence"] = confidence
 	}
-	return final, confidence, details
+	return final, confidence, details, nil
 }
 
 // judgeQualityModel 用普通模型提供商（openai / anthropic / compatible）的 Complete() 打分。
 // 提示词直接由 qualityRubric 生成（多维打分 + 理由 + 证据引文），只要求输出一个 JSON；
-// 解析容错：缺维度按剩余维度归一权重、越界分数裁剪、probs 越界裁剪；
-// 若模型完全不按 rubric 返回（解析失败/无任何维度分），回退旧的最小 JSON（quality 0-4 + category ...）。
-func (s *aiService) judgeQualityModel(ctx context.Context, cfg ai.Config, title, content string) (*QualityScore, error) {
+// 解析容错：缺维度按剩余维度归一权重、越界分数裁剪、probs 越界按无效处理。
+// rubric 形态但既无有效维度分也无整体分时返回 ErrQualityNoValidSignal（未打分，不落 0 分记录）；
+// 旧的最小 JSON（仅 quality 0-4）仅在无 dimensions / overall / evidence / weighted 时兜底兼容。
+func (s *aiService) judgeQualityModel(ctx context.Context, cfg ai.Config, prepared qualityPreparedInput, guidance *QualityCorrectionGuidance) (*QualityScore, error) {
 	provider, err := s.newAIProvider(ctx, 0, cfg)
 	if err != nil {
 		return nil, err
 	}
 	systemPrompt := qualityModelSystemPrompt()
-	input := "标题：" + title + "\n正文：\n" + content
+	guidanceApplied := false
+	guidanceReason := "no-similar-active-corrections"
+	if strings.TrimSpace(guidancePrompt(guidance)) != "" {
+		systemPrompt += "\n\n" + guidancePrompt(guidance)
+		guidanceApplied = true
+		guidanceReason = ""
+	} else if guidance != nil {
+		guidanceReason = "empty-guidance"
+	}
+	input := "标题：" + prepared.Title + "\n正文：\n" + prepared.Content
 	raw, err := provider.Complete(ctx, systemPrompt, input)
 	if err != nil {
 		return nil, err
@@ -1924,30 +2164,89 @@ func (s *aiService) judgeQualityModel(ctx context.Context, cfg ai.Config, title,
 		return nil, fmt.Errorf("解析质量打分 JSON 失败: %w", err)
 	}
 
-	category := strings.TrimSpace(payload.Category)
-	if category == "" {
-		category = qualityCategoryUnknown
-	}
-	adProb := payload.probOf("is_ad", payload.IsAd)
-	clickbaitProb := payload.probOf("is_clickbait", payload.IsClickbait)
-	details := map[string]any{
-		"provider": cfg.Provider,
-		"rubric":   qualityRubricVersion,
-		"reason":   strings.TrimSpace(payload.Reason),
-	}
-	quality := 0
+	category, rawCategory := normalizeQualityCategory(payload.Category)
+	adProb, adSource, adEvidence := payload.probResult("is_ad", payload.IsAd)
+	clickbaitProb, cbSource, cbEvidence := payload.probResult("is_clickbait", payload.IsClickbait)
 
 	scores := sanitizeQualityDimensionScores(qualityRubricDimensions, payload.dimensionScores())
-	if len(scores) > 0 || payload.isRubricShaped() {
-		var overall *int
-		if payload.Weighted != nil {
-			v := clampQuality(int(math.Round(*payload.Weighted)))
-			overall = &v
-			details["modelWeighted"] = v
+
+	// overall：0-5 可选；越界 / 非有限按无效忽略，不猜 0-100 口径。
+	var overall *int
+	overallInvalid := false
+	if payload.Overall != nil {
+		v := *payload.Overall
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 5 {
+			overallInvalid = true
+		} else {
+			o := clampQuality(int(math.Round(v / 5 * 100)))
+			overall = &o
 		}
-		weighted, final := weightQualityScore(qualityRubricDimensions, scores, overall)
-		weights, _ := rescaleQualityWeights(qualityRubricDimensions, scores)
-		details["dimensions"] = payload.dimensionDetails(scores)
+	}
+
+	details := map[string]any{
+		"provider":           cfg.Provider,
+		"rubric":             qualityRubricVersion,
+		"scoreVersion":       qualityScoreVersion,
+		"reason":             strings.TrimSpace(payload.Reason),
+		"input":              qualityInputDetails(prepared),
+		"correctionGuidance": qualityGuidanceDetailsRecordWithChars(guidance, guidanceApplied, "model", guidanceReason, utf8.RuneCountInString(guidancePrompt(guidance))),
+	}
+	if overallInvalid {
+		details["overallInvalid"] = true
+	}
+	if payload.Weighted != nil {
+		// rubric v2：模型返回的 weighted 一律忽略，不作为 overall，也不参与 final 取平均。
+		details["modelWeightedIgnored"] = *payload.Weighted
+	}
+	details["probSource"] = map[string]string{"is_ad": adSource, "is_clickbait": cbSource}
+	if adEvidence != nil {
+		details["adEvidence"] = adEvidence
+	}
+	if cbEvidence != nil {
+		details["clickbaitEvidence"] = cbEvidence
+	}
+	if rawCategory != "" {
+		details["categoryRaw"] = rawCategory
+	}
+
+	rubricShaped := payload.Dimensions != nil || len(payload.Evidence) > 0 || payload.Overall != nil || payload.Weighted != nil
+	hasScores := len(scores) > 0
+
+	var quality int
+	switch {
+	case payload.Quality > 0 && !rubricShaped && overall == nil && !hasScores:
+		// 回退：旧的最小 JSON（quality 0-4）。quality=0 视为无有效信号而非合法 0 分，
+		// 避免空响应/脏 JSON 被当成真实 0 分落库（未打分 ≠ 0 分）。
+		quality = clampQuality(payload.Quality * 25)
+		details["fallback"] = "legacy-minimal-json"
+	case hasScores || overall != nil:
+		// 证据落地校验：引文必须能在标题 / 清洗后正文中规范化匹配。
+		evidence := normalizeQualityEvidence(payload.Evidence)
+		supported, rejected, total, supN, rejN := groundQualityEvidence(evidence, prepared.Title, prepared.Content)
+		evidencePresent := len(evidence) > 0
+		if supN > 0 {
+			details["evidence"] = supported
+		}
+		if len(rejected) > 0 {
+			details["evidenceRejected"] = rejected
+		}
+		details["evidenceStats"] = map[string]any{"total": total, "supported": supN, "rejected": rejN}
+		details["evidenceGrounded"] = !evidencePresent || supN > 0
+
+		isAd := adProb >= 0.5
+		isClickbait := clickbaitProb >= 0.5
+		guards, adjusted, weighted, final := applyQualityGuards(scores, overall, isAd, isClickbait)
+		if len(guards) > 0 {
+			details["guardrails"] = guards
+		}
+		// 证据全部未落地时，不允许空口 overall 把 final 抬到 weighted 之上。
+		if evidencePresent && supN == 0 && final > weighted {
+			final = weighted
+			details["evidenceCapApplied"] = true
+		}
+
+		details["dimensions"] = payload.dimensionDetails(adjusted)
+		weights, _ := rescaleQualityWeights(qualityRubricDimensions, adjusted)
 		details["weights"] = weights
 		details["dimensionsMax"] = 4
 		details["weighted"] = weighted
@@ -1955,14 +2254,13 @@ func (s *aiService) judgeQualityModel(ctx context.Context, cfg ai.Config, title,
 		if overall != nil {
 			details["overall"] = *overall
 		}
-		if evidence := normalizeQualityEvidence(payload.Evidence); len(evidence) > 0 {
-			details["evidence"] = evidence
+		if !hasScores && overall != nil {
+			// 与 TypeSafe 路径一致：一个维度分都没有、直接采用整体分时标明来源。
+			details["source"] = "overall-only"
 		}
 		quality = final
-	} else {
-		// 回退：旧的最小 JSON（quality 0-4）。
-		quality = clampQuality(payload.Quality * 25)
-		details["fallback"] = "legacy-minimal-json"
+	default:
+		return nil, ErrQualityNoValidSignal
 	}
 	return &QualityScore{
 		Quality:       quality,
@@ -1987,6 +2285,7 @@ type qualityModelDimension struct {
 // qualityModelPayload 普通模型路径期望的 JSON（全部字段尽量容错，缺了就缺了）。
 type qualityModelPayload struct {
 	Dimensions  map[string]json.RawMessage `json:"dimensions"`
+	Overall     *float64                   `json:"overall"`
 	Weighted    *float64                   `json:"weighted"`
 	Quality     int                        `json:"quality"`
 	Category    string                     `json:"category"`
@@ -2038,13 +2337,10 @@ func (p qualityModelPayload) dimensionDetails(scores map[string]float64) map[str
 	return out
 }
 
-// isRubricShaped 模型是否按 rubric 返回（有 dimensions 字段 / weighted / evidence 之一）。
-func (p qualityModelPayload) isRubricShaped() bool {
-	return p.Dimensions != nil || p.Weighted != nil || len(p.Evidence) > 0
-}
-
-// probOf 取概率：优先显式 probs 字段（裁剪到 0..1），否则按布尔给 1/0。
-func (p qualityModelPayload) probOf(kind string, flag bool) float64 {
+// probResult 取概率：显式 prob 字段存在、有限且在 [0,1] 才采信（source=model，附带 evidence）；
+// 否则回退布尔给 1/0（source=boolean-only），字段存在但越界/非有限记 source=invalid；
+// 不伪造 0/1 概率以外的证据。
+func (p qualityModelPayload) probResult(kind string, flag bool) (prob float64, source string, evidence map[string]any) {
 	var raw *float64
 	switch kind {
 	case "is_ad":
@@ -2052,13 +2348,17 @@ func (p qualityModelPayload) probOf(kind string, flag bool) float64 {
 	case "is_clickbait":
 		raw = p.ClickbaitPr
 	}
-	if raw != nil && !math.IsNaN(*raw) && !math.IsInf(*raw, 0) {
-		return math.Max(0, math.Min(1, *raw))
+	if raw != nil && !math.IsNaN(*raw) && !math.IsInf(*raw, 0) && *raw >= 0 && *raw <= 1 {
+		return *raw, "model", map[string]any{"noul": *raw}
+	}
+	source = "boolean-only"
+	if raw != nil {
+		source = "invalid"
 	}
 	if flag {
-		return 1
+		return 1, source, nil
 	}
-	return 0
+	return 0, source, nil
 }
 
 // qualityModelSystemPrompt 普通模型路径的系统提示词（中文，与 TypeSafe 的 rubric 同源）。
@@ -2068,18 +2368,21 @@ func qualityModelSystemPrompt() string {
 每个维度独立打分，再按权重合成，而不是拍脑袋给一个总分）。
 
 ` + qualityRubricPromptBlock() + `
-类型 category 只能是：「货真价实的干货|新闻资讯|教程|评测|观点评论|推广软文」之一。
+类型 category 只能是：「货真价实的干货|新闻资讯|教程|评测|观点评论」之一。
 is_ad：是否推广/软文/带货；is_clickbait：是否标题党（标题夸大或与正文不符）。
+ad_prob / clickbait_prob 为 0-1 概率，没有把握可省略，由对应布尔字段兜底。
 
 只输出一个 JSON 对象（不要任何多余文字或代码围栏），字段如下：
 {"dimensions":{"` + keys + `":{"score":0-4,"why":"一句话理由"}, ...},
- "weighted":0-100,
+ "overall":0-5,
  "category":"...",
  "is_ad":true/false,
  "is_clickbait":true/false,
+ "ad_prob":0-1,
+ "clickbait_prob":0-1,
  "evidence":["逐字引文1","逐字引文2"],
  "reason":"一句话总评"}
-dimensions 里上述 ` + strconv.Itoa(len(qualityRubricDimensions)) + ` 个 key 必须全部给出；正文过短或缺失时按现有材料保守打分。`
+dimensions 里上述 ` + strconv.Itoa(len(qualityRubricDimensions)) + ` 个 key 必须全部给出；不要输出 weighted 字段；正文过短或缺失时按现有材料保守打分。`
 }
 
 // noulOf 取 noul 答案（缺失当 0）。

@@ -1,0 +1,76 @@
+{
+  "generatedAt": "2027-01-02T20:55:23+08:00",
+  "samplesFile": "/tmp/krss-sample-samefeed.jsonl",
+  "total": 1,
+  "ok": 1,
+  "failed": 0,
+  "errorCounts": {},
+  "score": {
+    "min": 19,
+    "max": 19,
+    "mean": 19,
+    "median": 19,
+    "buckets": {
+      "40-59": 0,
+      "60-69": 0,
+      "70-85": 0,
+      "\u003c40": 1,
+      "\u003e85": 0
+    }
+  },
+  "categories": {
+    "教程": 1
+  },
+  "flags": {
+    "is_clickbait": 1
+  },
+  "input": {
+    "avgRawChars": 2840,
+    "avgCleanedChars": 165,
+    "avgInputChars": 165,
+    "truncatedCount": 0,
+    "strategyCounts": {
+      "full": 1
+    },
+    "inputSources": {
+      "content": 1
+    }
+  },
+  "latency": {
+    "avgMs": 1250,
+    "p50Ms": 1250,
+    "p95Ms": 1250,
+    "maxMs": 1250
+  },
+  "humanLabels": {
+    "labeledQuality": 0,
+    "labeledCategory": 0,
+    "labeledAd": 0,
+    "labeledClickbait": 0
+  },
+  "labelsNote": "仅统计 human_* 已填写的人工标注；空模板不产生准确率/相关性数字，模型输出不冒充人标。",
+  "providerBreakdown": {
+    "xxx": {
+      "count": 1,
+      "model": "jev-latest"
+    }
+  },
+  "comparison": {
+    "baselineFile": "/tmp/krss-baseline-samefeed.jsonl",
+    "baselineCount": 1,
+    "currentCount": 1,
+    "matched": 1,
+    "onlyCurrent": 0,
+    "onlyBaseline": 0,
+    "baselineOk": 1,
+    "currentOk": 1,
+    "baselineMean": 19,
+    "currentMean": 19,
+    "meanSignedDelta": 0,
+    "meanAbsDelta": 0,
+    "maxAbsDelta": 0,
+    "categoryChanged": 0,
+    "adChanged": 0,
+    "clickbaitChanged": 1
+  }
+}

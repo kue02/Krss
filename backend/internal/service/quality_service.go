@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -20,6 +21,12 @@ const (
 	qualityAutoScoreConcurrency = 3
 	qualityAutoScoreMaxEntries  = 20
 	qualityAutoScoreTimeout     = 30 * time.Second
+	// 启动后按当前 rubric/score 版本刷新旧记录的边界：单次最多 100 条、整体 3 分钟，
+	// 并发沿用 3，避免升级后旧 v1 分与重新评分的新 v2 分在同一列表里大幅不一致。
+	qualityStaleRefreshMax     = 100
+	qualityStaleRefreshTimeout = 3 * time.Minute
+	// TypeSafe 分类概率差距不超过该阈值时，沿用上一次 AI 原判分类，避免近 tie 条目重复重评随机翻类。
+	qualityCategoryTieMargin = 0.08
 )
 
 // qualityJudgeAI 是打分对 AI 服务的最小依赖，便于黑盒测试用小替身（不实现整个 AIService）。
@@ -44,6 +51,51 @@ type QualityRuleReapplier interface {
 	ReapplyQualityRules(ctx context.Context, entryIDs []int64) (int, error)
 }
 
+// QualityCorrectionGuidanceJudge 可选增强接口：支持接收本地纠错引导的评分器（*aiService 实现）。
+// 旧测试替身只实现 JudgeQuality 时自动退回无引导调用，保持兼容。
+type QualityCorrectionGuidanceJudge interface {
+	JudgeQualityWithGuidance(ctx context.Context, title, content string, guidance *QualityCorrectionGuidance) (*QualityScore, error)
+}
+
+// JudgeQualityWithGuidance 调用带本地纠错引导的打分入口；评分器未实现增强接口时退回 JudgeQuality。
+func JudgeQualityWithGuidance(ctx context.Context, judge interface {
+	JudgeQuality(ctx context.Context, title, content string) (*QualityScore, error)
+}, title, content string, guidance *QualityCorrectionGuidance) (*QualityScore, error) {
+	if guided, ok := judge.(QualityCorrectionGuidanceJudge); ok {
+		return guided.JudgeQualityWithGuidance(ctx, title, content, guidance)
+	}
+	return judge.JudgeQuality(ctx, title, content)
+}
+
+// judgeEntryQualityWithLocalCorrections 打分前从生效纠错里检索相似样例：
+// 同一订阅 / 同分类（当前条目已有质量记录时）/ 关键词重叠加权，最多 4 条短样例；
+// 插件评分器不能注入提示词时仍走原协议，边界记录在 score.Details.correctionGuidance。
+// 同时返回当前落库行，供新鲜打分落库时保留人工纠错覆盖（不丢用户的纠错）。
+func judgeEntryQualityWithLocalCorrections(ctx context.Context, ai qualityJudgeAI, repo repository.EntryAIQualityRepository, entry model.Entry, title, content string) (*QualityScore, *model.EntryAIQuality, error) {
+	var guidance *QualityCorrectionGuidance
+	var existing *model.EntryAIQuality
+	if reader, ok := repo.(QualityCorrectionReader); ok && repo != nil {
+		category := ""
+		if entry.ID > 0 {
+			if rows, err := repo.GetBatch(ctx, []int64{entry.ID}); err == nil {
+				if q, ok := rows[entry.ID]; ok {
+					existing = &q
+					category = q.Category
+				}
+			}
+		}
+		guidance = BuildQualityCorrectionGuidance(ctx, reader, QualityGuidanceQuery{
+			EntryID:  entry.ID,
+			FeedID:   entry.FeedID,
+			Category: category,
+			Title:    title,
+			Content:  content,
+		})
+	}
+	score, err := JudgeQualityWithGuidance(ctx, ai, title, content, guidance)
+	return score, existing, err
+}
+
 // ScoreEntryToRepo 对单条条目打分并落库。抽出来供「质量打分 handler（手动 batch/recent）」
 // 与「入库自动打分（QualityAutoScorer）」共用，避免两处各写一份算分 + 落库。
 //
@@ -54,22 +106,26 @@ func ScoreEntryToRepo(ctx context.Context, ai qualityJudgeAI, repo repository.En
 	if entry.Title != nil {
 		title = *entry.Title
 	}
-	content := scoringContent(entry)
+	content, inputSource := scoringContent(entry)
 	if IsErrorOrEmptyContent(title, content) {
 		return nil, ErrEntryContentUnavailable
 	}
-	score, err := ai.JudgeQuality(ctx, title, content)
+	score, existing, err := judgeEntryQualityWithLocalCorrections(ctx, ai, repo, entry, title, content)
 	if err != nil {
 		return nil, err
 	}
+	stabilizeNearTieQualityCategory(score, existing)
 	details := ""
 	if len(score.Details) > 0 {
+		if inputSource != "" {
+			score.Details["inputSource"] = inputSource
+		}
 		if raw, marshalErr := json.Marshal(score.Details); marshalErr == nil {
 			details = string(raw)
 		}
 	}
 	if repo != nil {
-		if saveErr := repo.Save(ctx, model.EntryAIQuality{
+		q := model.EntryAIQuality{
 			EntryID:       entry.ID,
 			Quality:       score.Quality,
 			Category:      score.Category,
@@ -81,23 +137,86 @@ func ScoreEntryToRepo(ctx context.Context, ai qualityJudgeAI, repo repository.En
 			Model:         score.Model,
 			ProviderName:  score.ProviderName,
 			Details:       details,
-		}); saveErr != nil {
+		}
+		// 新鲜 AI 打分先形成新的原判快照；如果该条有生效中的人工纠错，再把纠错动作
+		// 重新套到新原判上作为「当前有效结果」，避免重新评分悄悄丢掉用户的纠错。
+		q.AISnapshot = BuildQualityOriginalSnapshot(q)
+		effectiveScore := score
+		if existing != nil && applyQualityCorrectionToFresh(&q, *existing) {
+			effectiveScore = qualityScoreFromEffective(*score, q)
+		}
+		if saveErr := repo.Save(ctx, q); saveErr != nil {
 			logger.Warn("ai quality save failed", "module", "service", "action", "save", "resource", "ai_quality", "result", "failed", "entry_id", entry.ID, "error", saveErr)
 		}
+		return effectiveScore, nil
 	}
 	return score, nil
 }
 
-// scoringContent 取打分用的正文：优先 ReadableContent（抓全文后的干净正文），
-// 否则回退 Content。入库时 ReadableContent 为空，行为与旧版一致（issue #12 阶段三 B）。
-func scoringContent(entry model.Entry) string {
+// stabilizeNearTieQualityCategory 仅对带 TypeSafe 分类概率的新鲜打分做近 tie 稳定：
+// 如果新分类相对上一次 AI 原判分类的概率领先不超过阈值（0.08），沿用上一次原判分类；
+// 领先足够明确时照常接受新分类。只影响原判快照，之后仍会叠加人工纠错的分类覆盖。
+func stabilizeNearTieQualityCategory(score *QualityScore, existing *model.EntryAIQuality) {
+	if score == nil || existing == nil || strings.TrimSpace(existing.AISnapshot) == "" {
+		return
+	}
+	prev := parseOriginalSnapshot(existing.AISnapshot).Category
+	if prev == "" || prev == score.Category || !isFixedQualityCategory(prev) {
+		return
+	}
+	raw, err := json.Marshal(score.Details)
+	if err != nil {
+		return
+	}
+	var payload struct {
+		Answers struct {
+			Category struct {
+				Probabilities map[string]float64 `json:"probabilities"`
+			} `json:"category"`
+		} `json:"answers"`
+	}
+	if json.Unmarshal(raw, &payload) != nil {
+		return
+	}
+	probs := payload.Answers.Category.Probabilities
+	prevProb, ok := probs[prev]
+	if !ok {
+		return
+	}
+	topProb := prevProb
+	for _, p := range probs {
+		if p > topProb {
+			topProb = p
+		}
+	}
+	if topProb-prevProb <= qualityCategoryTieMargin {
+		score.Category = prev
+	}
+}
+
+// qualityScoreFromEffective 把落库后的有效结果映射回 API 返回值，保证批量/手动重评响应
+// 与列表/详情读取的有效分一致（纠错覆盖后不能返回未覆盖的原判分）。
+func qualityScoreFromEffective(fresh QualityScore, q model.EntryAIQuality) *QualityScore {
+	out := fresh
+	out.Quality = q.Quality
+	out.Category = q.Category
+	out.IsAd = q.IsAd
+	out.AdProb = q.AdProb
+	out.IsClickbait = q.IsClickbait
+	out.ClickbaitProb = q.ClickbaitProb
+	return &out
+}
+
+// scoringContent 取打分用的正文及其来源：优先 ReadableContent（抓全文后的干净正文），
+// 否则回退 Content。返回 source 写入 Details.inputSource（readable / content）。
+func scoringContent(entry model.Entry) (content, source string) {
 	if entry.ReadableContent != nil && *entry.ReadableContent != "" {
-		return *entry.ReadableContent
+		return *entry.ReadableContent, "readable"
 	}
 	if entry.Content != nil {
-		return *entry.Content
+		return *entry.Content, "content"
 	}
-	return ""
+	return "", ""
 }
 
 // entryGetter 读单条条目（重打分需要拿到含 ReadableContent 的完整条目）。
@@ -131,6 +250,7 @@ type qualityAutoScorer struct {
 	entries   entryGetter
 	feeds     feedGetter
 	reapplier QualityRuleReapplier
+	recommend QualityRecommendInvalidator
 }
 
 // NewQualityAutoScorer 建自动打分器。依赖都用窄接口，既方便接线也方便黑盒测试替身。
@@ -149,6 +269,80 @@ func (s *qualityAutoScorer) WithQualityRuleReapplier(reapplier QualityRuleReappl
 func (s *qualityAutoScorer) WithFeedGetter(feeds feedGetter) *qualityAutoScorer {
 	s.feeds = feeds
 	return s
+}
+
+// WithRecommendCacheInvalidator 打分结果变化后清空推荐排序快照（重打分完成后推荐也按新有效分重排）。
+func (s *qualityAutoScorer) WithRecommendCacheInvalidator(invalidator QualityRecommendInvalidator) *qualityAutoScorer {
+	s.recommend = invalidator
+	return s
+}
+
+// qualityStaleVersionReader 可选仓储能力：列出 details 版本与当前 rubric/score 版本不一致的条目。
+// 用可选接口而不是扩 EntryAIQualityRepository，保持既有 mock / 测试替身兼容。
+type qualityStaleVersionReader interface {
+	ListStaleQualityEntryIDs(ctx context.Context, rubricVersion, scoreVersion string, limit int) ([]int64, error)
+}
+
+// RefreshStaleScoresAsync 启动后后台把旧版本（如 v1 rubric）打分按当前版本刷新一遍：
+// 只刷新已落库且版本过旧的条目，保留生效纠错；有界并发、限量、失败静默留待下次启动重试。
+func (s *qualityAutoScorer) RefreshStaleScoresAsync(ctx context.Context) {
+	if s == nil || s.ai == nil || s.quality == nil || s.entries == nil {
+		return
+	}
+	reader, ok := s.quality.(qualityStaleVersionReader)
+	if !ok {
+		return
+	}
+	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), qualityStaleRefreshTimeout)
+	go func() {
+		defer cancel()
+		s.refreshStaleScores(bg, reader)
+	}()
+}
+
+func (s *qualityAutoScorer) refreshStaleScores(ctx context.Context, reader qualityStaleVersionReader) {
+	if !s.ai.QualitySceneReady(ctx) {
+		return
+	}
+	ids, err := reader.ListStaleQualityEntryIDs(ctx, qualityRubricVersion, qualityScoreVersion, qualityStaleRefreshMax)
+	if err != nil {
+		logger.Warn("quality stale refresh list failed", "module", "service", "action", "refresh_stale", "resource", "ai_quality", "result", "failed", "error", err)
+		return
+	}
+	if len(ids) == 0 {
+		return
+	}
+	var mu sync.Mutex
+	scoredIDs := make([]int64, 0, len(ids))
+	group, gctx := errgroup.WithContext(ctx)
+	group.SetLimit(qualityAutoScoreConcurrency)
+	for _, id := range ids {
+		id := id
+		group.Go(func() error {
+			entry, getErr := s.entries.GetByID(gctx, id)
+			if getErr != nil {
+				logger.Warn("quality stale refresh load entry failed", "module", "service", "action", "refresh_stale", "resource", "ai_quality", "result", "failed", "entry_id", id, "error", getErr)
+				return nil
+			}
+			if _, scoreErr := ScoreEntryToRepo(gctx, s.ai, s.quality, entry); scoreErr != nil {
+				logger.Warn("quality stale refresh score failed", "module", "service", "action", "refresh_stale", "resource", "ai_quality", "result", "failed", "entry_id", id, "error", scoreErr)
+				return nil
+			}
+			mu.Lock()
+			scoredIDs = append(scoredIDs, id)
+			mu.Unlock()
+			return nil
+		})
+	}
+	_ = group.Wait()
+	if len(scoredIDs) > 0 {
+		logger.Info("quality stale refresh completed", "module", "service", "action", "refresh_stale", "resource", "ai_quality", "result", "ok", "requested", len(ids), "scored", len(scoredIDs), "rubric", qualityRubricVersion, "score_version", qualityScoreVersion)
+		if s.reapplier != nil {
+			if _, reapplyErr := s.reapplier.ReapplyQualityRules(ctx, scoredIDs); reapplyErr != nil {
+				logger.Warn("quality stale refresh reapply rules failed", "module", "service", "action", "refresh_stale", "resource", "filter", "result", "failed", "error", reapplyErr)
+			}
+		}
+	}
 }
 
 // ScoreNewEntriesAsync 见接口注释。整个流程（读设置、解析 id、去重、打分）都放到后台
@@ -187,7 +381,7 @@ func (s *qualityAutoScorer) scoreEntries(ctx context.Context, feed model.Feed, e
 		if e.Title != nil {
 			title = *e.Title
 		}
-		if IsErrorOrEmptyContent(title, scoringContent(e)) {
+		if content, _ := scoringContent(e); IsErrorOrEmptyContent(title, content) {
 			continue
 		}
 		if !needsFullTextBeforeScore(e) {
@@ -368,7 +562,7 @@ func (s *qualityAutoScorer) runRescore(ctx context.Context, entryID int64, respe
 	if entry.Title != nil {
 		rescoreTitle = *entry.Title
 	}
-	if IsErrorOrEmptyContent(rescoreTitle, scoringContent(entry)) {
+	if content, _ := scoringContent(entry); IsErrorOrEmptyContent(rescoreTitle, content) {
 		return
 	}
 	feedEnabled := false
@@ -390,6 +584,9 @@ func (s *qualityAutoScorer) runRescore(ctx context.Context, entryID int64, respe
 	if _, scoreErr := ScoreEntryToRepo(ctx, s.ai, s.quality, entry); scoreErr != nil {
 		logger.Warn("quality rescore failed", "module", "service", "action", "score", "resource", "ai_quality", "result", "failed", "entry_id", entryID, "error", scoreErr)
 		return
+	}
+	if s.recommend != nil {
+		s.recommend.InvalidateOrderCache()
 	}
 	if s.reapplier != nil {
 		if _, reapplyErr := s.reapplier.ReapplyQualityRules(ctx, []int64{entryID}); reapplyErr != nil {
