@@ -1175,11 +1175,11 @@ describe("ContentTypeSwitcher · 长按排序 / 隐藏编辑态", () => {
     );
   });
 
-  it("面板样式：只剩 1 个可见视图时仍能点开触发条直接进入编辑态恢复隐藏视图", () => {
+  it("面板样式：只剩 1 个可见视图时仍能点开触发条直接进入编辑态恢复隐藏视图", async () => {
     uiState.viewSwitcherStyle = "panel";
     const { onUpdateViewLayout } = renderEditableSwitcher(["article"]);
     fireEvent.click(screen.getByTestId("view-switcher-trigger"));
-    const editBoard = screen.getByTestId("view-switcher-board-edit");
+    const editBoard = await screen.findByTestId("view-switcher-board-edit");
     expect(editBoard.querySelectorAll("[data-view-item]").length).toBe(
       ALL_NINE.length,
     );
@@ -1190,7 +1190,10 @@ describe("ContentTypeSwitcher · 长按排序 / 隐藏编辑态", () => {
     fireEvent.click(
       podcastItem.querySelector('[data-action="show"]') as HTMLElement,
     );
-    expect(onUpdateViewLayout).toHaveBeenLastCalledWith(["article"], ALL_NINE);
+    expect(onUpdateViewLayout).toHaveBeenLastCalledWith(
+      ["article", "podcast"],
+      ALL_NINE,
+    );
   });
 
   it("面板样式：长按顶部触发条直接打开面板并进入编辑态", async () => {
