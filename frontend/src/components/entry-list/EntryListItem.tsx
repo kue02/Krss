@@ -7,6 +7,7 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "./EntryFeedbackButtons";
+import { FeedbackAdjustTray } from "./FeedbackAdjustTray";
 import {
   ChevronDown,
   ChevronsUp,
@@ -908,11 +909,11 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
               className={cn(
                 avatarAside
                   ? // 推荐流（avatarAside）：外壳与文章 / 视频 / 播客 / 通知 / 图片卡同一套（移动纸面行 + 桌面圆角卡）
-                    "group relative flex cursor-pointer flex-row items-start overflow-hidden [contain:layout] border-0 border-b border-border/45 px-4 py-3.5 sm:mx-2 sm:mb-1.5 sm:rounded-[10px] sm:border sm:p-2 transition-[background-color,border-color,box-shadow,opacity] duration-200"
+                    "group relative flex cursor-pointer flex-row flex-wrap items-start overflow-hidden [contain:layout] border-0 border-b border-border/45 px-4 py-3.5 sm:mx-2 sm:mb-1.5 sm:rounded-[10px] sm:border sm:p-2 transition-[background-color,border-color,box-shadow,opacity] duration-200"
                   : // 原生社媒视图：Folo 的社交时间线是「居中可读宽度」而不是通栏；
                     // contain:layout 隔离内部布局（卡片自带绝对定位未读点/悬停操作条），
                     // 但不用 paint：paint 会裁掉卡片自绘阴影与 -left-0.5 溢出的未读圆点
-                    "group relative mx-auto mb-1 flex w-full max-w-[clamp(45ch,60vw,65ch)] cursor-pointer rounded-xl border border-transparent px-3 py-4 transition-colors duration-200 [contain:layout]",
+                    "group relative mx-auto mb-1 flex w-full max-w-[clamp(45ch,60vw,65ch)] cursor-pointer flex-wrap rounded-xl border border-transparent px-3 py-4 transition-colors duration-200 [contain:layout]",
                 avatarAside
                   ? isSelected
                     ? "bg-item-hover/60 sm:border-border/60 sm:bg-transparent"
@@ -1343,6 +1344,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                 </div>
               </div>
               </EntryCardBlur>
+              <FeedbackAdjustTray entry={entry} className="mt-1.5 basis-full sm:mt-2" />
             </div>
           </ContextMenuTrigger>
           <EntryContextMenuContent
@@ -1570,7 +1572,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
               // 24-7：上下结构（来源行顶满 + 标题摘要/右图行），大图档保持纵向；
               // avatarAside（推荐视图文章卡）：头像独立左列，其余内容在右侧内容列
               avatarAside
-                ? "flex flex-row"
+                ? "flex flex-row flex-wrap"
                 : isLargeImage
                   ? "flex flex-col gap-3"
                   : "block",
@@ -1629,7 +1631,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
               </>
             )}
             </EntryCardBlur>
-
+            <FeedbackAdjustTray entry={entry} className="mt-1.5 basis-full sm:mt-2" />
           </div>
         </ContextMenuTrigger>
         <EntryContextMenuContent

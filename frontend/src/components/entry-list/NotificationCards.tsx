@@ -12,6 +12,7 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
+import { FeedbackAdjustTray } from "@/components/entry-list/FeedbackAdjustTray";
 import { EntryListPluginActions } from "./EntryListPluginActions";
 import { NotificationBodyPreview } from "./NotificationBodyPreview";
 import { SelectableEntryRow } from "./SelectableEntryRow";
@@ -533,6 +534,7 @@ const TimelineCard = memo(function TimelineCard({
             </>
           )}
           </EntryCardBlur>
+          <FeedbackAdjustTray entry={entry} className="mt-2" />
         </div>
       </ContextMenuTrigger>
       <EntryContextMenuContent

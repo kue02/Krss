@@ -10,6 +10,8 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
+import { FeedbackAdjustTray } from "@/components/entry-list/FeedbackAdjustTray";
+import { useFeedbackAdjustStore } from "@/stores/feedback-adjust-store";
 import { FeedIconBadges } from "@/components/feed/FeedIconBadges";
 import type { Entry, Feed } from "@/types/api";
 import "./picture-hover.css";
@@ -44,6 +46,17 @@ interface PictureHoverListProps {
  *  1. 把 krss 的条目映射成它的 `ProjectItem`（标题 / 来源·时间 / 图片 / 来源图标）；
  *  2. 用 `picture-hover.css` 把它的落地页尺度收成条目列表尺度（不改动效本身）。
  */
+/** 行内调整面板槽位：只有当前展开的条目才渲染占位层（空占位会撑坏 flex 行） */
+function PictureHoverTraySlot({ entry }: { entry: Entry }) {
+  const active = useFeedbackAdjustStore((state) => state.activeEntryId === entry.id);
+  if (!active) return null;
+  return (
+    <div className="hover-img-project-footer">
+      <FeedbackAdjustTray entry={entry} />
+    </div>
+  );
+}
+
 export function PictureHoverList({
   items,
   onSelectEntry,
@@ -82,6 +95,15 @@ export function PictureHoverList({
           className={entryFeedbackHoverClass}
         />
       );
+    },
+    [items],
+  );
+
+  const renderProjectFooter = useCallback(
+    (index: number) => {
+      const entry = items[index]?.entry;
+      if (!entry) return null;
+      return <PictureHoverTraySlot entry={entry} />;
     },
     [items],
   );
@@ -159,6 +181,7 @@ export function PictureHoverList({
           className="krss-hover-img"
           multiImageConfig={multiImageConfig}
           renderProjectActions={renderProjectActions}
+          renderProjectFooter={renderProjectFooter}
         />
       </div>
     );
@@ -188,6 +211,7 @@ export function PictureHoverList({
         className="krss-hover-img"
         multiImageConfig={multiImageConfig}
         renderProjectActions={renderProjectActions}
+        renderProjectFooter={renderProjectFooter}
       />
     </div>
   );

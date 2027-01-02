@@ -3445,11 +3445,14 @@
     "adjust_title": "Adjust what to reduce",
     "options_loading": "Loading options…",
     "options_load_failed": "Failed to load options",
-    "adjust_tags": "Show fewer of these tags",
+    "adjust_tray_default": "Just this entry",
+    "adjust_tray_default_hint": "Reduce only this entry; no long-term rule is added",
+    "adjust_tray_more": "Also reduce",
+    "adjust_tag": "Less of tag {{tag}}",
     "adjust_author": "Show fewer from {{author}}",
     "adjust_feed": "Show fewer from {{feed}}",
-    "adjust_only_this": "Just this entry (no long-term rule)",
-    "adjust_confirm": "Apply",
+    "adjust_chip_hint": "Click to add a 30-day reduce rule",
+    "adjust_chip_applied_hint": "Click again to revoke this rule",
     "adjust_applied": "Preference updated",
     "adjust_failed": "Failed to save adjustment"
   }

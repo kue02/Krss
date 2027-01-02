@@ -1,18 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { useSetInterested, useSetNotInterested } from "@/hooks/useEntries";
 import { showToast } from "@/stores/toast-store";
+import { useFeedbackAdjustStore } from "@/stores/feedback-adjust-store";
 import { cn } from "@/lib/utils";
 import type { Entry } from "@/types/api";
-import { FeedbackAdjustDialog } from "./FeedbackAdjustDialog";
 
 /**
  * 条目行 / 卡片上的「感兴趣 / 不感兴趣」图标按钮。
  * 桌面端默认收起、悬停 / 聚焦卡片时浮现；移动端（< sm）常显可用。
  *
- * 点「不感兴趣」一键生效后出现带「撤销 / 调整」的提示条；「调整」打开反馈弹窗，
- * 把选中的标签 / 作者 / 订阅写成少看约束。
+ * 点「不感兴趣」一键生效后出现带「撤销 / 调整」的提示条；「调整」不再弹窗，
+ * 改为切换该条目底部行内展开的 `FeedbackAdjustTray`（见 `feedback-adjust-store`）。
  */
 export const entryFeedbackHoverClass =
   "sm:pointer-events-none sm:opacity-0 sm:transition-opacity sm:group-hover:pointer-events-auto sm:group-hover:opacity-100 sm:group-focus-within:pointer-events-auto sm:group-focus-within:opacity-100";
@@ -46,7 +46,16 @@ export function EntryFeedbackButtons({
   const setInterested = useSetInterested();
   const setNotInterested = useSetNotInterested();
   const [bannerOpen, setBannerOpen] = useState(false);
-  const [adjustOpen, setAdjustOpen] = useState(false);
+  const adjustOpen = useFeedbackAdjustStore(
+    (state) => state.activeEntryId === entry.id,
+  );
+  const toggleAdjust = useFeedbackAdjustStore((state) => state.toggle);
+  const closeAdjust = useFeedbackAdjustStore((state) => state.close);
+
+  // 提示条不在（撤销 / 组件重挂载）时收起本条目可能残留的行内面板
+  useEffect(() => {
+    if (!bannerOpen && adjustOpen) closeAdjust(entry.id);
+  }, [bannerOpen, adjustOpen, closeAdjust, entry.id]);
 
   const handleInterested = () => {
     const value = !entry.interested;
@@ -82,7 +91,10 @@ export function EntryFeedbackButtons({
     setNotInterested.mutate(
       { id: entry.id, value },
       {
-        onSuccess: () => setBannerOpen(value),
+        onSuccess: () => {
+          setBannerOpen(value);
+          if (!value) closeAdjust(entry.id);
+        },
         onError: () => {
           onOptimisticUpdate?.(entry.id, {
             read: Boolean(entry.read),
@@ -99,7 +111,10 @@ export function EntryFeedbackButtons({
     setNotInterested.mutate(
       { id: entry.id, value: false },
       {
-        onSuccess: () => setBannerOpen(false),
+        onSuccess: () => {
+          setBannerOpen(false);
+          closeAdjust(entry.id);
+        },
         onError: () => showToast(t("entry.not_interested_failed")),
       },
     );
@@ -183,9 +198,11 @@ export function EntryFeedbackButtons({
           <button
             type="button"
             data-testid="feedback-adjust"
+            aria-expanded={adjustOpen}
+            aria-controls={`feedback-adjust-tray-${entry.id}`}
             onClick={(event) => {
               event.stopPropagation();
-              setAdjustOpen(true);
+              toggleAdjust(entry.id);
             }}
             className="cursor-pointer text-primary underline-offset-2 hover:underline"
           >
@@ -193,12 +210,6 @@ export function EntryFeedbackButtons({
           </button>
         </div>
       )}
-
-      <FeedbackAdjustDialog
-        entry={entry}
-        open={adjustOpen}
-        onOpenChange={setAdjustOpen}
-      />
     </>
   );
 }

@@ -46,6 +46,7 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
+import { FeedbackAdjustTray } from "@/components/entry-list/FeedbackAdjustTray";
 import type { Entry, Feed } from "@/types/api";
 
 /**
@@ -417,6 +418,7 @@ const TimelineCard = memo(function TimelineCard({
             </>
           )}
           </EntryCardBlur>
+          <FeedbackAdjustTray entry={entry} className="mt-2" />
         </div>
       </ContextMenuTrigger>
       <EntryContextMenuContent

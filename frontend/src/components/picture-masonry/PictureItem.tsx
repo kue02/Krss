@@ -25,6 +25,7 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
+import { FeedbackAdjustTray } from "@/components/entry-list/FeedbackAdjustTray";
 import { useTranslationStore } from "@/stores/translation-store";
 import { useAISettings } from "@/hooks/useAISettings";
 import type { Entry, Feed } from "@/types/api";
@@ -425,6 +426,7 @@ export const PictureItem = memo(function PictureItem({
             </div>
         )}
         </EntryCardBlur>
+        <FeedbackAdjustTray entry={entry} className="mt-1.5" />
       </div>
     </div>
   );

@@ -21,6 +21,7 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
+import { FeedbackAdjustTray } from "@/components/entry-list/FeedbackAdjustTray";
 import { EntryReasonChips } from "@/components/entry-list/EntryReasonChips";
 import { EntryBriefLine } from "@/components/entry-list/EntryBriefLine";
 import { ContentTypeBadge } from "@/components/ui/content-type-badge";
@@ -467,7 +468,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
       data-testid="podcast-episode-row"
       data-pull-row
       className={cn(
-        "group flex cursor-pointer rounded-2xl border transition-shadow",
+        "group flex cursor-pointer flex-wrap rounded-2xl border transition-shadow",
         "border-transparent bg-transparent",
         !isCurrent && "hover:bg-item-hover",
         "gap-3.5 p-3 sm:gap-4 sm:p-3.5",
@@ -576,6 +577,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
 
       {/* 右侧：加入队列 + 播放钮（同一行、中心对齐；时长在元信息行） */}
       {actionButtons}
+      <FeedbackAdjustTray entry={entry} className="mt-1.5 w-full basis-full" />
     </div>
   );
 

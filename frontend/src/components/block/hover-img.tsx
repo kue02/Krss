@@ -100,6 +100,8 @@ interface HoverImgProps {
     multiImageConfig?: HoverMultiImageTriggers;
     /** 条目行右侧附加操作（krss：感兴趣 / 不感兴趣按钮） */
     renderProjectActions?: (index: number) => ReactNode;
+    /** 条目行下方附加内容（krss：调整少看范围行内面板；仅展开时返回节点，避免空占位撑行） */
+    renderProjectFooter?: (index: number) => ReactNode;
 }
 
 /** 生效的图片列表：imageSrcs 有东西就用它，否则退回单张 imageSrc（= 原来行为） */
@@ -108,7 +110,7 @@ function effectiveImages(project: ProjectItem): string[] {
     return [project.imageSrc];
 }
 
-export function HoverImg({ projects = defaultProjects, className, isContained = false, compact = false, multiImageConfig, renderProjectActions }: HoverImgProps) {
+export function HoverImg({ projects = defaultProjects, className, isContained = false, compact = false, multiImageConfig, renderProjectActions, renderProjectFooter }: HoverImgProps) {
     const triggers = multiImageConfig ?? DEFAULT_TRIGGERS;
     const containerRef = useRef<HTMLDivElement>(null);
     const thumbnailRef = useRef<HTMLDivElement>(null);
@@ -429,6 +431,7 @@ export function HoverImg({ projects = defaultProjects, className, isContained = 
                                 {renderProjectActions(index)}
                             </span>
                         ) : null}
+                        {renderProjectFooter ? renderProjectFooter(index) : null}
                     </div>
                 ))}
             </div>
