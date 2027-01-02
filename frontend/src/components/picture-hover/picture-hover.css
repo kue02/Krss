@@ -41,8 +41,16 @@
 }
 
 .krss-hover-img .hover-img-project {
+  flex-wrap: wrap;
   padding: var(--hi-row-pad-y) 16px;
   border-top-color: var(--border);
+}
+
+/* 行内「调整少看范围」面板：独立占满一行（仅展开时由 JS 挂载，不展开无占位） */
+.krss-hover-img .hover-img-project-footer {
+  flex: 1 0 100%;
+  min-width: 0;
+  margin-top: 8px;
 }
 
 .krss-hover-img .hover-img-project:last-child {

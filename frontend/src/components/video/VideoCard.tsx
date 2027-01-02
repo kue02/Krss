@@ -25,6 +25,7 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
+import { FeedbackAdjustTray } from "@/components/entry-list/FeedbackAdjustTray";
 import { EntryReasonChips } from "@/components/entry-list/EntryReasonChips";
 import { EntryBriefLine } from "@/components/entry-list/EntryBriefLine";
 import { ContentTypeBadge } from "@/components/ui/content-type-badge";
@@ -388,7 +389,7 @@ export const VideoCard = memo(function VideoCard({
           data-layout={layout}
           data-pull-row
           className={cn(
-            "group flex cursor-pointer overflow-hidden rounded-xl border transition-shadow",
+            "group flex cursor-pointer flex-wrap overflow-hidden rounded-xl border transition-shadow",
             "border-transparent bg-transparent hover:bg-item-hover",
             isList ? "flex-row gap-3 p-2.5" : "flex-col",
           )}
@@ -476,6 +477,7 @@ export const VideoCard = memo(function VideoCard({
             )}
           </div>
           </EntryCardBlur>
+          <FeedbackAdjustTray entry={entry} className="mt-1.5 w-full basis-full" />
         </div>
       </ContextMenuTrigger>
       <EntryContextMenuContent

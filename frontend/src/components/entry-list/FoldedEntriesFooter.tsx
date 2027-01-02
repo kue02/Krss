@@ -7,6 +7,7 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "./EntryFeedbackButtons";
+import { FeedbackAdjustTray } from "./FeedbackAdjustTray";
 
 interface FoldedEntriesFooterProps {
   count: number;
@@ -85,7 +86,7 @@ export function FoldedEntriesFooter({
                   <li
                     key={entry.id}
                     className={cn(
-                      "group flex items-start gap-1 transition-colors duration-150 hover:bg-item-hover",
+                      "group flex flex-wrap items-start gap-1 transition-colors duration-150 hover:bg-item-hover",
                       active && "bg-item-hover",
                     )}
                   >
@@ -122,6 +123,10 @@ export function FoldedEntriesFooter({
                         "mr-2 mt-2.5 self-start",
                         entryFeedbackHoverClass,
                       )}
+                    />
+                    <FeedbackAdjustTray
+                      entry={entry}
+                      className="mx-3 mb-2.5 mt-1.5 basis-full"
                     />
                   </li>
                 );

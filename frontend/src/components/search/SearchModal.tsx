@@ -19,6 +19,7 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
+import { FeedbackAdjustTray } from "@/components/entry-list/FeedbackAdjustTray";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import {
   ENTRY_SELECTION_LIMIT,
@@ -530,7 +531,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                         }
                       }}
                       className={cn(
-                        "group flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                        "group flex w-full cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                         isMobile && "min-h-11",
                         index === selectedIndex ? "bg-item-hover" : "hover:bg-item-hover/60",
                       )}
@@ -618,6 +619,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                         }
                       />
                       </EntryCardBlur>
+                      <FeedbackAdjustTray entry={entry} className="w-full basis-full" />
                     </div>
                     </SelectableEntryRow>
                   ))}

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { EntryFeedbackButtons, entryFeedbackHoverClass } from "./EntryFeedbackButtons";
+import { useFeedbackAdjustStore } from "@/stores/feedback-adjust-store";
 import type { Entry } from "@/types/api";
 
 const hoisted = vi.hoisted(() => {
@@ -64,6 +65,7 @@ function renderButtons(entry: Entry) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useFeedbackAdjustStore.setState({ activeEntryId: null });
 });
 
 describe("EntryFeedbackButtons", () => {
@@ -162,15 +164,34 @@ describe("EntryFeedbackButtons", () => {
     );
   });
 
-  it("提示条点调整打开反馈弹窗并加载选项", async () => {
+  it("提示条点调整切换该条目的行内面板（不弹任何 dialog），再点收起", async () => {
     renderButtons(baseEntry);
     fireEvent.click(screen.getByTestId("entry-not-interested-button"));
     await waitFor(() => screen.getByTestId("entry-feedback-banner"));
 
+    const adjust = screen.getByTestId("feedback-adjust");
+    expect(adjust.getAttribute("aria-expanded")).toBe("false");
+    expect(adjust.getAttribute("aria-controls")).toBe("feedback-adjust-tray-e1");
+
+    fireEvent.click(adjust);
+    expect(useFeedbackAdjustStore.getState().activeEntryId).toBe("e1");
+    expect(adjust.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(hoisted.optionsApi.getRecommendFeedbackOptions).not.toHaveBeenCalled();
+
+    fireEvent.click(adjust);
+    expect(useFeedbackAdjustStore.getState().activeEntryId).toBeNull();
+    expect(adjust.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("提示条点撤销收起提示条的同时关闭该条目的行内面板", async () => {
+    renderButtons(baseEntry);
+    fireEvent.click(screen.getByTestId("entry-not-interested-button"));
+    await waitFor(() => screen.getByTestId("entry-feedback-banner"));
     fireEvent.click(screen.getByTestId("feedback-adjust"));
-    await waitFor(() =>
-      expect(screen.getByText("feedback.adjust_title")).toBeTruthy(),
-    );
-    expect(hoisted.optionsApi.getRecommendFeedbackOptions).toHaveBeenCalledWith("e1");
+    expect(useFeedbackAdjustStore.getState().activeEntryId).toBe("e1");
+
+    fireEvent.click(screen.getByTestId("feedback-undo"));
+    expect(useFeedbackAdjustStore.getState().activeEntryId).toBeNull();
   });
 });
