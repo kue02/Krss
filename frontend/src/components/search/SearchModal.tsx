@@ -525,6 +525,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                       tabIndex={0}
                       onClick={() => handleSelect(index)}
                       onKeyDown={(event) => {
+                        if (event.target !== event.currentTarget) return;
                         if (event.key === "Enter" || event.key === " ") {
                           event.preventDefault();
                           handleSelect(index);
@@ -609,7 +610,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                       ) : null}
                       <EntryFeedbackButtons
                         entry={entry}
-                        adjustScope="search-modal"
+                        adjustScope={`search-modal:${index}`}
                         className={entryFeedbackHoverClass}
                         onOptimisticUpdate={(id, patch) =>
                           setEntries((prev) =>
@@ -620,7 +621,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                         }
                       />
                       </EntryCardBlur>
-                      <FeedbackAdjustTray entry={entry} adjustScope="search-modal" className="w-full basis-full" />
+                      <FeedbackAdjustTray entry={entry} adjustScope={`search-modal:${index}`} className="w-full basis-full" />
                     </div>
                     </SelectableEntryRow>
                   ))}

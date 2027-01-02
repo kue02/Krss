@@ -34,6 +34,9 @@ import { cn } from "@/lib/utils";
  *   同一时间只展开一条；无遮罩、不锁焦点、不挡列表其它区域。
  * - `adjustScope` 必须与同一行的 `EntryFeedbackButtons` 一致：同一条目同时出现在
  *   背景列表与搜索弹窗等多处时，面板按实例区分，不会互相关闭或重复渲染。
+ *
+ * 外层 `FeedbackAdjustTray` 只订阅 `activeKey`，未展开的条目不会创建面板状态、
+ * 请求副作用或监听器；只有当前展开的实例才挂载内层内容。
  */
 interface TrayOption {
   key: string;
@@ -106,6 +109,8 @@ function invalidateRecommended() {
  * 卸载关闭必须延后到微任务并确认没有重挂载，否则条件挂载的面板展开即自关。
  */
 const mountedTrayCounts = new Map<string, number>();
+/** 当前实例的刷新入口：旧实例的在途写请求完成后，用它让新展开的面板重新对齐服务端。 */
+const trayReloaders = new Map<string, () => void>();
 
 function retainTray(key: string) {
   mountedTrayCounts.set(key, (mountedTrayCounts.get(key) ?? 0) + 1);
@@ -125,15 +130,21 @@ function releaseTray(key: string) {
   });
 }
 
-function focusAdjustTrigger(key: string) {
+function notifyTrayReload(key: string) {
+  trayReloaders.get(key)?.();
+}
+
+function findAdjustTrigger(key: string): HTMLElement | null {
   const triggers =
     document.querySelectorAll<HTMLElement>("[data-feedback-adjust-trigger]");
   for (const trigger of triggers) {
-    if (trigger.dataset.feedbackAdjustTrigger === key) {
-      trigger.focus({ preventScroll: true });
-      return;
-    }
+    if (trigger.dataset.feedbackAdjustTrigger === key) return trigger;
   }
+  return null;
+}
+
+function focusAdjustTrigger(key: string) {
+  findAdjustTrigger(key)?.focus({ preventScroll: true });
 }
 
 export function FeedbackAdjustTray({
@@ -146,18 +157,39 @@ export function FeedbackAdjustTray({
   /** 与同一行 EntryFeedbackButtons 的 adjustScope 保持一致 */
   adjustScope?: string;
 }) {
+  const adjustKey = makeFeedbackAdjustKey(adjustScope, entry.id);
+  const active = useFeedbackAdjustStore((state) => state.activeKey === adjustKey);
+  if (!active) return null;
+  return (
+    <FeedbackAdjustTrayContent
+      entry={entry}
+      className={className}
+      adjustKey={adjustKey}
+      trayId={feedbackAdjustTrayId(adjustKey)}
+    />
+  );
+}
+
+function FeedbackAdjustTrayContent({
+  entry,
+  className,
+  adjustKey,
+  trayId,
+}: {
+  entry: Entry;
+  className?: string;
+  adjustKey: string;
+  trayId: string;
+}) {
   const { t } = useTranslation();
   const tRef = useRef(t);
   tRef.current = t;
-  const adjustKey = makeFeedbackAdjustKey(adjustScope, entry.id);
-  const trayId = feedbackAdjustTrayId(adjustKey);
-  const active = useFeedbackAdjustStore((state) => state.activeKey === adjustKey);
   const close = useFeedbackAdjustStore((state) => state.close);
   const rootRef = useRef<HTMLDivElement>(null);
   const requestSeqRef = useRef(0);
-  const pendingRef = useRef<Set<string>>(new Set());
+  const pendingTokensRef = useRef<Map<string, symbol>>(new Map());
   const [options, setOptions] = useState<FeedbackOptions | null>(null);
-  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState<string | null>(null);
   const [applied, setApplied] = useState<Record<string, RecommendConstraint>>({});
   const [pendingKeys, setPendingKeys] = useState<Record<string, boolean>>({});
@@ -166,6 +198,7 @@ export function FeedbackAdjustTray({
   // 约束列表失败不能当成「没有已应用约束」，否则点已生效 chip 会把约束续期而不是撤销。
   const load = useCallback(() => {
     const seq = ++requestSeqRef.current;
+    pendingTokensRef.current.clear();
     setStatus("loading");
     setError(null);
     setOptions(null);
@@ -197,23 +230,15 @@ export function FeedbackAdjustTray({
     })();
   }, [entry.id]);
 
-  // 打开时拉取；收起 / 切条目 / 卸载时让在途请求失效，再次展开从 loading 开始（不闪旧数据）
+  // 打开时拉取；卸载时让在途请求失效
   useEffect(() => {
-    if (!active) {
-      requestSeqRef.current += 1;
-      // 只在确有状态时重置，避免未展开的面板每次渲染都触发一次重渲染
-      setOptions((prev) => (prev === null ? prev : null));
-      setError((prev) => (prev === null ? prev : null));
-      setStatus((prev) => (prev === "idle" ? prev : "idle"));
-      setApplied((prev) => (Object.keys(prev).length === 0 ? prev : {}));
-      setPendingKeys((prev) => (Object.keys(prev).length === 0 ? prev : {}));
-      return;
-    }
+    const pendingTokens = pendingTokensRef.current;
     load();
     return () => {
       requestSeqRef.current += 1;
+      pendingTokens.clear();
     };
-  }, [active, load]);
+  }, [load]);
 
   // 面板卸载（虚拟滚动 / 关闭搜索弹窗 / 条目移除）时收起本实例；延后检查以兼容 StrictMode
   useEffect(() => {
@@ -221,51 +246,76 @@ export function FeedbackAdjustTray({
     return () => releaseTray(adjustKey);
   }, [adjustKey]);
 
+  // 旧实例的在途写请求完成后，让当前重新展开的同 key 面板重新对齐服务端状态。
+  useEffect(() => {
+    const reloader = () => load();
+    trayReloaders.set(adjustKey, reloader);
+    return () => {
+      if (trayReloaders.get(adjustKey) === reloader) trayReloaders.delete(adjustKey);
+    };
+  }, [adjustKey, load]);
+
   // 打开后把焦点交给面板（不锁焦点），并把面板滚入视口
   useEffect(() => {
-    if (!active) return;
     const frame = window.requestAnimationFrame(() => {
       rootRef.current?.focus({ preventScroll: true });
       rootRef.current?.scrollIntoView?.({ block: "nearest" });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [active]);
+  }, []);
 
   useEffect(() => {
-    if (!active || status !== "ready") return;
+    if (status !== "ready") return;
     const frame = window.requestAnimationFrame(() => {
       rootRef.current?.scrollIntoView?.({ block: "nearest" });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [active, status]);
+  }, [status]);
 
   const closeAndRestoreFocus = useCallback(() => {
     close(adjustKey);
     focusAdjustTrigger(adjustKey);
   }, [close, adjustKey]);
 
-  // Esc 在焦点仍停留于「调整」按钮 / 面板外时也要能收起当前面板
+  // Esc 在焦点仍停留于「调整」按钮 / 面板内时收起当前面板。
+  // 用冒泡阶段并让出已处理的 Esc（defaultPrevented / 输入法组词）：Radix 弹窗与
+  // 右键菜单会先在 document capture 阶段处理 Esc 并 preventDefault，不能抢它们的 Esc。
   useEffect(() => {
-    if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) {
+        return;
+      }
+      const target = event.target instanceof Node ? event.target : null;
+      const activeElement = document.activeElement;
+      const trigger = findAdjustTrigger(adjustKey);
+      const root = rootRef.current;
+      const inScope = (node: Node | null) =>
+        Boolean(
+          node &&
+            root &&
+            (root === node || root.contains(node)),
+        ) ||
+        Boolean(trigger && node && (trigger === node || trigger.contains(node)));
+      if (!inScope(target) && !inScope(activeElement)) return;
       event.preventDefault();
-      event.stopPropagation();
       closeAndRestoreFocus();
     };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [active, closeAndRestoreFocus]);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [adjustKey, closeAndRestoreFocus]);
 
   const toggleOption = async (option: TrayOption) => {
-    if (pendingRef.current.has(option.key)) return;
+    if (pendingTokensRef.current.has(option.key)) return;
     const seq = requestSeqRef.current;
-    pendingRef.current.add(option.key);
+    const token = Symbol(option.key);
+    pendingTokensRef.current.set(option.key, token);
     setPendingKeys((prev) => ({ ...prev, [option.key]: true }));
+    let committed = false;
     try {
       const existing = applied[option.key];
       if (existing) {
         await deleteRecommendConstraint(existing.id);
+        committed = true;
         if (requestSeqRef.current === seq) {
           setApplied((prev) => {
             const next = { ...prev };
@@ -279,6 +329,7 @@ export function FeedbackAdjustTray({
           value: option.value,
           label: option.label,
         });
+        committed = true;
         if (created && requestSeqRef.current === seq) {
           setApplied((prev) => ({ ...prev, [option.key]: created }));
         }
@@ -291,21 +342,29 @@ export function FeedbackAdjustTray({
           : t("feedback.adjust_failed"),
       );
     } finally {
-      pendingRef.current.delete(option.key);
-      if (requestSeqRef.current === seq) {
-        setPendingKeys((prev) => {
-          const next = { ...prev };
-          delete next[option.key];
-          return next;
-        });
+      if (pendingTokensRef.current.get(option.key) === token) {
+        pendingTokensRef.current.delete(option.key);
+        if (requestSeqRef.current === seq) {
+          setPendingKeys((prev) => {
+            const next = { ...prev };
+            delete next[option.key];
+            return next;
+          });
+        }
+      }
+      // 面板收起/重开后旧请求才落地的，让当前展开的同一面板重新对齐服务端
+      if (committed && requestSeqRef.current !== seq) {
+        notifyTrayReload(adjustKey);
       }
     }
   };
 
-  if (!active) return null;
-
-  const effectiveStatus = status === "idle" ? "loading" : status;
   const trayOptions = buildOptions(options, t);
+  const appliedCount = Object.keys(applied).length;
+  const defaultHint =
+    appliedCount > 0
+      ? t("feedback.adjust_tray_default_with_rules")
+      : t("feedback.adjust_tray_default_hint");
 
   return (
     <div
@@ -314,10 +373,19 @@ export function FeedbackAdjustTray({
       data-testid="feedback-adjust-tray"
       role="region"
       aria-label={t("feedback.adjust_title")}
+      aria-busy={status === "loading"}
       tabIndex={-1}
       onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        // 面板可能嵌在 role="button" 的行内：Enter/Space 不要冒泡触发行激活，
+        // 但 Esc 必须继续冒泡给 document 上的收起监听。
+        if (event.key === "Enter" || event.key === " ") {
+          event.stopPropagation();
+          if (event.target === event.currentTarget) event.preventDefault();
+        }
+      }}
       className={cn(
-        "flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-[10px] border border-border/60 bg-secondary/30 px-2.5 py-2 text-xs text-muted-foreground focus:outline-none",
+        "flex w-full min-w-0 cursor-default flex-wrap items-center gap-x-2 gap-y-1.5 rounded-[10px] border border-border/60 bg-secondary/30 px-2.5 py-2 text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         className,
       )}
     >
@@ -325,41 +393,50 @@ export function FeedbackAdjustTray({
         size="sm"
         variant="soft"
         color="accent"
-        title={t("feedback.adjust_tray_default_hint")}
-        aria-label={`${t("feedback.adjust_tray_default")}：${t("feedback.adjust_tray_default_hint")}`}
+        title={defaultHint}
+        aria-label={`${t("feedback.adjust_tray_default")} · ${defaultHint}`}
         className="h-5 shrink-0 px-2"
       >
         <Chip.Label className="inline-flex items-center gap-1 text-[11px] leading-[14px] font-medium">
           <Check className="size-3" aria-hidden />
           {t("feedback.adjust_tray_default")}
+          <span className="sr-only"> · {defaultHint}</span>
         </Chip.Label>
       </Chip>
 
-      {effectiveStatus === "loading" && (
-        <span className="inline-flex items-center gap-1.5">
+      {status === "loading" && (
+        <span role="status" className="inline-flex items-center gap-1.5">
           <Spinner size="sm" className="size-3.5" aria-hidden />
           {t("feedback.options_loading")}
         </span>
       )}
 
-      {effectiveStatus === "error" && (
-        <span role="alert" className="inline-flex min-w-0 items-center gap-2 text-destructive">
-          <span className="min-w-0 break-words">{error}</span>
+      {status === "error" && (
+        <span className="inline-flex min-w-0 flex-wrap items-center gap-2 text-destructive">
+          <span role="alert" className="min-w-0 break-words">
+            {error}
+          </span>
           <Button
             type="button"
             variant="ghost"
             size="sm"
             data-testid="feedback-adjust-retry"
-            onPress={() => load()}
-            className="h-5 min-h-0 shrink-0 rounded-full border border-border/60 px-2 py-0 text-[11px] font-normal text-primary hover:bg-item-hover"
+            onPress={() => {
+              rootRef.current?.focus({ preventScroll: true });
+              load();
+            }}
+            className="h-5 min-h-0 shrink-0 rounded-full border border-border/60 px-2 py-0 text-[11px] font-normal text-primary hover:bg-item-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             {t("actions.retry")}
           </Button>
         </span>
       )}
 
-      {effectiveStatus === "ready" && (
+      {status === "ready" && (
         <>
+          <span className="sr-only" role="status" aria-live="polite">
+            {t("feedback.adjust_tray_ready")}
+          </span>
           {trayOptions.length === 0 ? (
             <span className="text-muted-foreground/80">
               {t("feedback.adjust_tray_empty")}
@@ -392,12 +469,14 @@ export function FeedbackAdjustTray({
                       data-testid={`feedback-adjust-option-${option.dimension}-${option.value}`}
                       aria-pressed={isApplied}
                       aria-label={accessibleLabel}
-                      isDisabled={isPending}
+                      aria-disabled={isPending ? "true" : undefined}
+                      data-pending={isPending ? "true" : undefined}
                       onPress={() => {
-                        void toggleOption(option);
+                        if (!isPending) void toggleOption(option);
                       }}
                       className={cn(
-                        "h-6 min-h-0 min-w-0 max-w-full shrink gap-1 rounded-full border px-2 py-0 text-[11px] font-normal transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-60",
+                        "h-6 min-h-0 min-w-0 max-w-full shrink gap-1 rounded-full border px-2 py-0 text-[11px] font-normal transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                        isPending && "cursor-wait opacity-60",
                         isApplied
                           ? "border-primary/40 bg-primary/10 text-primary hover:bg-primary/15"
                           : "border-border/60 bg-background/70 text-foreground/85 hover:bg-item-hover hover:text-foreground",

@@ -13,7 +13,11 @@ const hoisted = vi.hoisted(() => {
   const tFn = (key: string) => key;
   return {
     tFn,
-    setInterestedMutate: vi.fn(),
+    setInterestedMutate: vi.fn(
+      (_vars: unknown, opts?: { onSuccess?: () => void; onError?: () => void }) => {
+        opts?.onSuccess?.();
+      },
+    ),
     setNotInterestedMutate: vi.fn(
       (_vars: unknown, opts?: { onSuccess?: () => void; onError?: () => void }) => {
         opts?.onSuccess?.();
@@ -179,15 +183,16 @@ describe("EntryFeedbackButtons", () => {
 
     const adjust = screen.getByTestId("feedback-adjust");
     expect(adjust.getAttribute("aria-expanded")).toBe("false");
-    expect(adjust.getAttribute("aria-controls")).toBe(
-      feedbackAdjustTrayId(makeFeedbackAdjustKey("default", "e1")),
-    );
+    expect(adjust.getAttribute("aria-controls")).toBeNull();
 
     fireEvent.click(adjust);
     expect(useFeedbackAdjustStore.getState().activeKey).toBe(
       makeFeedbackAdjustKey("default", "e1"),
     );
     expect(adjust.getAttribute("aria-expanded")).toBe("true");
+    expect(adjust.getAttribute("aria-controls")).toBe(
+      feedbackAdjustTrayId(makeFeedbackAdjustKey("default", "e1")),
+    );
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(hoisted.optionsApi.getRecommendFeedbackOptions).not.toHaveBeenCalled();
 
@@ -207,6 +212,20 @@ describe("EntryFeedbackButtons", () => {
 
     fireEvent.click(screen.getByTestId("feedback-undo"));
     expect(useFeedbackAdjustStore.getState().activeKey).toBeNull();
+  });
+
+  it("点感兴趣成功后收起提示条并关闭本条目展开的行内面板", async () => {
+    renderButtons(baseEntry);
+    fireEvent.click(screen.getByTestId("entry-not-interested-button"));
+    await waitFor(() => screen.getByTestId("entry-feedback-banner"));
+    fireEvent.click(screen.getByTestId("feedback-adjust"));
+    expect(useFeedbackAdjustStore.getState().activeKey).toBe(
+      makeFeedbackAdjustKey("default", "e1"),
+    );
+
+    fireEvent.click(screen.getByTestId("entry-interested-button"));
+    expect(useFeedbackAdjustStore.getState().activeKey).toBeNull();
+    expect(screen.queryByTestId("entry-feedback-banner")).toBeNull();
   });
 
   it("同一条目多实例按 adjustScope 隔离：互不关闭，各自切换自己的面板", async () => {

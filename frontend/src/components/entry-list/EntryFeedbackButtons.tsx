@@ -80,6 +80,12 @@ export function EntryFeedbackButtons({
     setInterested.mutate(
       { id: entry.id, value },
       {
+        onSuccess: () => {
+          if (value) {
+            setBannerOpen(false);
+            closeAdjust(adjustKey);
+          }
+        },
         onError: () => {
           onOptimisticUpdate?.(entry.id, {
             read: Boolean(entry.read),
@@ -212,7 +218,7 @@ export function EntryFeedbackButtons({
             data-testid="feedback-adjust"
             data-feedback-adjust-trigger={adjustKey}
             aria-expanded={adjustOpen}
-            aria-controls={trayId}
+            aria-controls={adjustOpen ? trayId : undefined}
             onClick={(event) => {
               event.stopPropagation();
               toggleAdjust(adjustKey);

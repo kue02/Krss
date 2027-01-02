@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -28,7 +28,7 @@ vi.mock("@/hooks/useFeedMenuActions", () => ({
 }));
 
 vi.mock("@/hooks/useEntries", () => ({
-    useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useSetNotInterested: () => ({ mutate: mocks.setNotInterestedMutate }),
     useSetInterested: () => ({ mutate: vi.fn() }),
     useMoreLikeEntry: () => ({ mutate: vi.fn(), isPending: false }),
     useRecommendedCount: () => ({ data: { count: 0 } }),
@@ -52,6 +52,25 @@ vi.mock("@/plugins/useInvokePluginAction", () => ({
 
 const mocks = vi.hoisted(() => ({
   invokePluginAction: vi.fn(),
+  setNotInterestedMutate: vi.fn(
+    (_vars: unknown, opts?: { onSuccess?: () => void; onError?: () => void }) => {
+      opts?.onSuccess?.();
+    },
+  ),
+  feedbackApi: {
+    getRecommendFeedbackOptions: vi.fn(),
+    listRecommendConstraints: vi.fn(),
+    createRecommendConstraint: vi.fn(),
+    deleteRecommendConstraint: vi.fn(),
+  },
+}));
+
+vi.mock("@/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api")>()),
+  getRecommendFeedbackOptions: mocks.feedbackApi.getRecommendFeedbackOptions,
+  listRecommendConstraints: mocks.feedbackApi.listRecommendConstraints,
+  createRecommendConstraint: mocks.feedbackApi.createRecommendConstraint,
+  deleteRecommendConstraint: mocks.feedbackApi.deleteRecommendConstraint,
 }));
 vi.mock("@/plugins/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/plugins/api")>()),
@@ -198,6 +217,61 @@ describe("ArticleRowsList 译文标题", () => {
       container.querySelector(`[data-entry-id="${ID}"]`) as Element,
     );
     expect(onSelectEntry).toHaveBeenCalledWith(ID);
+  });
+});
+
+describe("ArticleRowsList 行内调整少看范围联调", () => {
+  it("真实文章行：不感兴趣 → 调整 → 行内面板出现 → 点 chip 创建约束 → 再点撤销（无 dialog）", async () => {
+    mocks.feedbackApi.getRecommendFeedbackOptions.mockResolvedValue({
+      entryId: "e1",
+      feed: { id: "f1", title: "示例来源" },
+      author: { key: "author-key", label: "作者" },
+      tags: [{ id: "t1", name: "营销推广", slug: "marketing" }],
+      notInterested: true,
+      moreLike: false,
+    });
+    mocks.feedbackApi.listRecommendConstraints.mockResolvedValue({ items: [] });
+    mocks.feedbackApi.createRecommendConstraint.mockResolvedValue({
+      id: 9,
+      dimension: "tag",
+      value: "t1",
+      label: "营销推广",
+    });
+    mocks.feedbackApi.deleteRecommendConstraint.mockResolvedValue({ revoked: true });
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TooltipProvider>
+          <ArticleRowsList
+            items={[{ entry: makeEntry({ id: "e1", title: "文章标题" }), feed: makeFeed({}) }]}
+          />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("entry-not-interested-button"));
+    const adjust = await screen.findByTestId("feedback-adjust");
+    fireEvent.click(adjust);
+    const tray = await screen.findByTestId("feedback-adjust-tray");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(tray.getAttribute("role")).toBe("region");
+
+    const chip = await screen.findByTestId("feedback-adjust-option-tag-t1");
+    fireEvent.click(chip);
+    await waitFor(() =>
+      expect(mocks.feedbackApi.createRecommendConstraint).toHaveBeenCalledWith({
+        dimension: "tag",
+        value: "t1",
+        label: "营销推广",
+      }),
+    );
+    await waitFor(() => expect(chip.getAttribute("aria-pressed")).toBe("true"));
+
+    fireEvent.click(chip);
+    await waitFor(() =>
+      expect(mocks.feedbackApi.deleteRecommendConstraint).toHaveBeenCalledWith(9),
+    );
+    await waitFor(() => expect(chip.getAttribute("aria-pressed")).toBe("false"));
   });
 });
 

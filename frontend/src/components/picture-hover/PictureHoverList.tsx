@@ -49,14 +49,24 @@ interface PictureHoverListProps {
  *  1. 把 krss 的条目映射成它的 `ProjectItem`（标题 / 来源·时间 / 图片 / 来源图标）；
  *  2. 用 `picture-hover.css` 把它的落地页尺度收成条目列表尺度（不改动效本身）。
  */
+function pictureHoverAdjustScope(index: number) {
+  return `picture-hover:${index}`;
+}
+
 /** 行内调整面板槽位：只有当前展开的条目才渲染占位层（空占位会撑坏 flex 行） */
-function PictureHoverTraySlot({ entry }: { entry: Entry }) {
-  const key = makeFeedbackAdjustKey("picture-hover", entry.id);
+function PictureHoverTraySlot({
+  entry,
+  adjustScope,
+}: {
+  entry: Entry;
+  adjustScope: string;
+}) {
+  const key = makeFeedbackAdjustKey(adjustScope, entry.id);
   const active = useFeedbackAdjustStore((state) => state.activeKey === key);
   if (!active) return null;
   return (
     <div className="hover-img-project-footer">
-      <FeedbackAdjustTray entry={entry} adjustScope="picture-hover" />
+      <FeedbackAdjustTray entry={entry} adjustScope={adjustScope} />
     </div>
   );
 }
@@ -96,7 +106,7 @@ export function PictureHoverList({
       return (
         <EntryFeedbackButtons
           entry={entry}
-          adjustScope="picture-hover"
+          adjustScope={pictureHoverAdjustScope(index)}
           className={entryFeedbackHoverClass}
         />
       );
@@ -108,7 +118,12 @@ export function PictureHoverList({
     (index: number) => {
       const entry = items[index]?.entry;
       if (!entry) return null;
-      return <PictureHoverTraySlot entry={entry} />;
+      return (
+        <PictureHoverTraySlot
+          entry={entry}
+          adjustScope={pictureHoverAdjustScope(index)}
+        />
+      );
     },
     [items],
   );

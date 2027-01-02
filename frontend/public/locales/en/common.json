@@ -3447,6 +3447,7 @@
     "options_load_failed": "Failed to load options",
     "adjust_tray_default": "Just this entry",
     "adjust_tray_default_hint": "Reduce only this entry; no long-term rule is added",
+    "adjust_tray_default_with_rules": "This entry is reduced; additional rules applied",
     "adjust_tray_more": "Also reduce",
     "adjust_tray_empty": "No additional options for this entry",
     "adjust_tag": "Less of tag {{tag}}",
@@ -3454,7 +3455,7 @@
     "adjust_feed": "Show fewer from {{feed}}",
     "adjust_chip_hint": "Click to add a 30-day reduce rule",
     "adjust_chip_applied_hint": "Click again to revoke this rule",
-    "adjust_applied": "Preference updated",
-    "adjust_failed": "Failed to save adjustment"
+    "adjust_failed": "Failed to save adjustment",
+    "adjust_tray_ready": "Adjust options loaded"
   }
 }

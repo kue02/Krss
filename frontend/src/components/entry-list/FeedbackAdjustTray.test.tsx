@@ -174,17 +174,24 @@ describe("FeedbackAdjustTray 行内调整少看范围", () => {
     await waitFor(() => expect(tagChip.getAttribute("aria-pressed")).toBe("false"));
   });
 
-  it("提交中禁用 chip、aria-busy=true 且重复点击不会重复创建", async () => {
+  it("提交中不原生禁用 chip（aria-disabled + aria-busy，焦点不丢）且重复点击不会重复创建", async () => {
     const pending = deferred<RecommendConstraint>();
     hoisted.createRecommendConstraint.mockReturnValue(pending.promise);
     activate();
     const chip = await screen.findByTestId("feedback-adjust-option-tag-t1");
-
+    // 先让打开面板的 rAF 聚焦落到面板根，再模拟用户把焦点移到 chip
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    chip.focus();
+    expect(document.activeElement).toBe(chip);
     fireEvent.click(chip);
     await waitFor(() =>
       expect(chip.parentElement?.getAttribute("aria-busy")).toBe("true"),
     );
-    expect((chip as HTMLButtonElement).disabled).toBe(true);
+    expect(chip.getAttribute("aria-disabled")).toBe("true");
+    expect((chip as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe(chip);
 
     fireEvent.click(chip);
     expect(hoisted.createRecommendConstraint).toHaveBeenCalledTimes(1);
@@ -194,6 +201,8 @@ describe("FeedbackAdjustTray 行内调整少看范围", () => {
     });
     await waitFor(() => expect(chip.getAttribute("aria-pressed")).toBe("true"));
     expect(chip.parentElement?.getAttribute("aria-busy")).toBe("false");
+    expect(chip.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(chip);
   });
 
   it("打开时回显已有的少看约束；点它直接撤销", async () => {
@@ -218,6 +227,23 @@ describe("FeedbackAdjustTray 行内调整少看范围", () => {
     await waitFor(() => expect(authorChip.getAttribute("aria-pressed")).toBe("false"));
   });
 
+  it("应用追加少看项后，「仅这篇」的说明改为已附加少看规则", async () => {
+    activate();
+    const chip = await screen.findByTestId("feedback-adjust-option-tag-t1");
+    expect(
+      screen.getByTestId("feedback-adjust-tray").querySelector(
+        '[title="feedback.adjust_tray_default_hint"]',
+      ),
+    ).toBeTruthy();
+    fireEvent.click(chip);
+    await waitFor(() => expect(chip.getAttribute("aria-pressed")).toBe("true"));
+    const tray = screen.getByTestId("feedback-adjust-tray");
+    expect(tray.querySelector('[title="feedback.adjust_tray_default_hint"]')).toBeNull();
+    expect(
+      tray.querySelector('[title="feedback.adjust_tray_default_with_rules"]'),
+    ).toBeTruthy();
+  });
+
   it("创建失败时 toast 提示且不把 chip 标成已选", async () => {
     hoisted.createRecommendConstraint.mockRejectedValueOnce(new Error("网络错误"));
     activate();
@@ -227,16 +253,23 @@ describe("FeedbackAdjustTray 行内调整少看范围", () => {
     expect(chip.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("可选项加载失败显示错误与重试，重试成功后正常出 chips", async () => {
+  it("可选项加载失败显示错误与重试（alert 只包错误文本），重试时焦点回到面板并正常出 chips", async () => {
     hoisted.getRecommendFeedbackOptions.mockRejectedValueOnce(new Error("加载失败"));
     activate();
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("加载失败");
+    expect(alert.querySelector("button")).toBeNull();
+    const tray = screen.getByTestId("feedback-adjust-tray");
+    const retry = screen.getByTestId("feedback-adjust-retry");
+    retry.focus();
+    expect(document.activeElement).toBe(retry);
 
-    fireEvent.click(screen.getByTestId("feedback-adjust-retry"));
+    fireEvent.click(retry);
+    expect(document.activeElement).toBe(tray);
     const chip = await screen.findByTestId("feedback-adjust-option-tag-t1");
     expect(chip).toBeTruthy();
     expect(hoisted.getRecommendFeedbackOptions).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(tray);
   });
 
   it("已生效约束列表加载失败也进入错误态（不当作没有已应用约束，避免点 chip 误续期）", async () => {
@@ -282,6 +315,76 @@ describe("FeedbackAdjustTray 行内调整少看范围", () => {
     } finally {
       trigger.remove();
     }
+  });
+
+  it("Esc 遇到已处理的按键 / 输入法组词 / 焦点不在面板作用域时不抢着关闭", async () => {
+    activate();
+    const chip = await screen.findByTestId("feedback-adjust-option-tag-t1");
+    const key = keyFor();
+
+    chip.focus();
+    const prevented = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    prevented.preventDefault();
+    document.dispatchEvent(prevented);
+    expect(useFeedbackAdjustStore.getState().activeKey).toBe(key);
+
+    const composing = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: true });
+    document.dispatchEvent(composing);
+    expect(useFeedbackAdjustStore.getState().activeKey).toBe(key);
+
+    chip.blur();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(useFeedbackAdjustStore.getState().activeKey).toBe(key);
+  });
+
+  it("面板内按 Enter/Space 不冒泡给外层 role=button 行，Esc 继续冒泡由面板收起", async () => {
+    const parentKeyDown = vi.fn();
+    const key = keyFor();
+    useFeedbackAdjustStore.setState({ activeKey: key });
+    render(
+      <div role="button" tabIndex={0} onKeyDown={parentKeyDown}>
+        <FeedbackAdjustTray entry={entry} />
+      </div>,
+    );
+    const tray = await screen.findByTestId("feedback-adjust-tray");
+    fireEvent.keyDown(tray, { key: "Enter" });
+    fireEvent.keyDown(tray, { key: " " });
+    expect(parentKeyDown).not.toHaveBeenCalled();
+    fireEvent.keyDown(tray, { key: "Escape" });
+    expect(parentKeyDown).toHaveBeenCalledTimes(1);
+    expect(useFeedbackAdjustStore.getState().activeKey).toBeNull();
+  });
+
+  it("收起后立即重开时旧写请求完成会触发当前面板重新对齐服务端", async () => {
+    const pending = deferred<RecommendConstraint>();
+    hoisted.createRecommendConstraint.mockReturnValueOnce(pending.promise);
+    const { rerender } = activate();
+    const chip = await screen.findByTestId("feedback-adjust-option-tag-t1");
+    fireEvent.click(chip);
+    await waitFor(() => expect(hoisted.createRecommendConstraint).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      useFeedbackAdjustStore.setState({ activeKey: null });
+    });
+    rerender(<FeedbackAdjustTray entry={entry} adjustScope="default" />);
+    await flushMicrotasks();
+
+    const listCallsBeforeReopen = hoisted.listRecommendConstraints.mock.calls.length;
+    act(() => {
+      useFeedbackAdjustStore.setState({ activeKey: keyFor() });
+    });
+    rerender(<FeedbackAdjustTray entry={entry} adjustScope="default" />);
+    await screen.findByTestId("feedback-adjust-option-tag-t1");
+    const callsAfterReopen = hoisted.listRecommendConstraints.mock.calls.length;
+    expect(callsAfterReopen).toBeGreaterThan(listCallsBeforeReopen);
+
+    await act(async () => {
+      pending.resolve(createdTagConstraint);
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(hoisted.listRecommendConstraints.mock.calls.length).toBeGreaterThan(callsAfterReopen),
+    );
   });
 
   it("条目卸载时延后关闭仍未收起的行内面板", async () => {
