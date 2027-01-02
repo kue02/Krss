@@ -205,9 +205,10 @@ describe("runHostEffects：注册表 + 前端执行门", () => {
 /* ------------------------------------------------------------------ theme.write */
 
 describe("theme.write 执行器：计数、toast 键、主题 id", () => {
-  it("注册在宿主效果表里，能力词是 theme.write", () => {
+  it("注册在宿主效果表里，能力词是 theme.write，生命周期 retained", () => {
     const executor = getHostEffect("theme.write");
     expect(executor?.capability).toBe("theme.write");
+    expect(executor?.lifetime).toBe("retained");
     expect(executor?.isApplied).toBe(isThemeWritten);
   });
 

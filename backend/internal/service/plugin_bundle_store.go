@@ -254,7 +254,11 @@ func (s *pluginService) findCommunityBundle(ctx context.Context, id string) *Mar
 		base := strings.TrimRight(strings.TrimSpace(s.resolveRawBase()), "/")
 		items, err := s.loadCommunityPlugins(ctx, client, topicURL, s.githubToken(ctx), base)
 		if err != nil {
-			slog.Warn("plugin bundle: 社区包解析失败", "id", id, "err", err)
+			if errors.Is(err, errCommunityMarketCacheCooling) {
+				slog.Debug("plugin bundle: 社区发现失败冷却中", "id", id)
+			} else {
+				slog.Warn("plugin bundle: 社区包解析失败", "id", id, "err", err)
+			}
 			return nil
 		}
 		for i := range items {

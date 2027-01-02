@@ -41,6 +41,13 @@ describe("screenEffect 设置：归一 / 同步 / 重置", () => {
     });
   });
 
+  it("sanitizeBag 保留 owner 归属字段", () => {
+    const bag = sanitizeBag({
+      screenEffect: { enabled: true, grain: 0.4, owner: " paper-screen " },
+    });
+    expect((bag.screenEffect as { owner?: string }).owner).toBe("paper-screen");
+  });
+
   it("非对象 / 缺失字段回落中性默认", () => {
     expect(sanitizeBag({ screenEffect: "junk" }).screenEffect).toEqual({
       ...getUISettings().screenEffect,

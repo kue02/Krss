@@ -20,10 +20,31 @@ describe("screen.write 执行器", () => {
     resetUISettingsToDefaults();
   });
 
-  it("注册在宿主效果表里，能力词 screen.write，带 read 回读", () => {
+  it("注册在宿主效果表里，能力词 screen.write，生命周期 owned，带 read 回读", () => {
     const executor = getHostEffect("screen.write");
     expect(executor?.capability).toBe("screen.write");
+    expect(executor?.lifetime).toBe("owned");
     expect(typeof executor?.read).toBe("function");
+  });
+
+  it("执行器 apply 从上下文记录归属插件 id，read 不把 owner 暴露给插件", async () => {
+    const executor = getHostEffect("screen.write");
+    await executor?.apply(
+      { tint: "#808080", grain: 0.3, dim: 0.2 },
+      { pluginId: "paper-screen" },
+    );
+    expect(getUISettings().screenEffect.owner).toBe("paper-screen");
+
+    const read = readScreenEffect();
+    expect("owner" in read).toBe(false);
+    expect(read.tint).toBe("#808080");
+  });
+
+  it("再次 apply 会更新 owner 归属", async () => {
+    const executor = getHostEffect("screen.write");
+    await executor?.apply({ grain: 0.1 }, { pluginId: "paper-screen" });
+    await executor?.apply({ grain: 0.2 }, { pluginId: "other-plugin" });
+    expect(getUISettings().screenEffect.owner).toBe("other-plugin");
   });
 
   it("apply 把归一后的参数写进 screenEffect 设置，回 applied=1", () => {
