@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
@@ -25,6 +26,8 @@ interface PressState {
   startX: number;
   startY: number;
   timer: number | null;
+  /** 长按等待期间挂在 window 上的 pointerup / pointercancel / blur 清理 */
+  cleanup: (() => void) | null;
 }
 
 interface DragState {
@@ -71,6 +74,7 @@ export interface ViewSwitcherEditOptions {
  * - 长按任一视图项（经典瓦片 / 面板面板 / 面板触发条）进入编辑态；
  * - 编辑态内拖动瓦片实时换位（槽位固定，按落点槽位序号重排）；
  * - 右上角按钮隐藏/恢复视图（至少保留一个可见视图），隐藏项留在原位变灰；
+ * - 键盘：F2 / ContextMenu 进入编辑态，编辑瓦片方向键换位；
  * - 点空白处 / Esc 退出编辑态。
  */
 export function useViewSwitcherEdit({
@@ -92,11 +96,17 @@ export function useViewSwitcherEdit({
     onPointerMoveCapture: (event: ReactPointerEvent<HTMLElement>) => void;
     onPointerUpCapture: (event: ReactPointerEvent<HTMLElement>) => void;
     onPointerCancelCapture: (event: ReactPointerEvent<HTMLElement>) => void;
+    onKeyDownCapture: (event: ReactKeyboardEvent<HTMLElement>) => void;
     onClickCapture: (event: ReactMouseEvent<HTMLElement>) => void;
     onContextMenuCapture: (event: ReactMouseEvent<HTMLElement>) => void;
   };
   /** 编辑态瓦片 pointerdown：非 × 按钮返回 true 并由调用方继续冒泡到容器处理 */
   handleEditPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  /** 编辑态瓦片键盘操作：方向键换位 */
+  handleEditTileKeyDown: (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    type: AppearanceViewType,
+  ) => void;
   toggleHidden: (type: AppearanceViewType) => void;
   enterEditing: () => void;
   exitEditing: () => void;
@@ -138,6 +148,8 @@ export function useViewSwitcherEdit({
     if (press?.timer != null) {
       window.clearTimeout(press.timer);
     }
+    press?.cleanup?.();
+    if (press) press.cleanup = null;
     pressRef.current = null;
   }, []);
 
@@ -365,17 +377,49 @@ export function useViewSwitcherEdit({
   // 卸载清理
   useEffect(
     () => () => {
-      const press = pressRef.current;
-      if (press?.timer != null) window.clearTimeout(press.timer);
-      pressRef.current = null;
+      clearPress();
       dragWindowCleanupRef.current?.();
       dragWindowCleanupRef.current = null;
       if (suppressTimerRef.current !== null) {
         window.clearTimeout(suppressTimerRef.current);
       }
     },
-    [],
+    [clearPress],
   );
+
+  // 外部保存失败 / 服务端数据回滚时，编辑态本地草稿跟着回到最新 props，
+  // 避免继续用失败的乐观草稿提交下一次编辑。拖动中不打断。
+  useEffect(() => {
+    if (!editingRef.current || dragRef.current) return;
+    const order = allTypes;
+    const visibleSet = new Set(visibleTypes);
+    const nextHidden = new Set(order.filter((type) => !visibleSet.has(type)));
+    const current = draftOrderRef.current;
+    const sameOrder =
+      current.length === order.length &&
+      current.every((type, index) => type === order[index]);
+    const sameHidden =
+      nextHidden.size === hiddenSetRef.current.size &&
+      Array.from(nextHidden).every((type) => hiddenSetRef.current.has(type));
+    if (sameOrder && sameHidden) return;
+    draftOrderRef.current = [...order];
+    initialOrderRef.current = [...order];
+    hiddenSetRef.current = nextHidden;
+    setEditOrder([...order]);
+    setHiddenSet(nextHidden);
+  }, [visibleTypes, allTypes, editing]);
+
+  // 进入编辑态后把焦点移进编辑组，键盘用户/读屏不会落回 body。
+  useEffect(() => {
+    if (!editing) return;
+    const el = editContainerRef.current;
+    if (!el) return;
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      el.focus();
+    }
+  }, [editing]);
 
   // 点空白处 / Esc 退出编辑态
   useEffect(() => {
@@ -428,9 +472,27 @@ export function useViewSwitcherEdit({
         startX: event.clientX,
         startY: event.clientY,
         timer: null,
+        cleanup: null,
+      };
+      // 长按倒计时期间指针可能移出切换器后才松手：必须在 window 上清理，
+      // 否则 480ms 到点会在指针已抬起的情况下误进编辑态。
+      const onWindowPointerEnd = (pointerEvent: PointerEvent) => {
+        if ((pointerEvent.pointerId ?? 0) !== pointerId) return;
+        clearPress();
+      };
+      const onWindowBlur = () => clearPress();
+      window.addEventListener("pointerup", onWindowPointerEnd, true);
+      window.addEventListener("pointercancel", onWindowPointerEnd, true);
+      window.addEventListener("blur", onWindowBlur);
+      press.cleanup = () => {
+        window.removeEventListener("pointerup", onWindowPointerEnd, true);
+        window.removeEventListener("pointercancel", onWindowPointerEnd, true);
+        window.removeEventListener("blur", onWindowBlur);
       };
       press.timer = window.setTimeout(() => {
         if (pressRef.current !== press) return;
+        press.cleanup?.();
+        press.cleanup = null;
         pressRef.current = null;
         suppressClickRef.current = true;
         if (suppressTimerRef.current !== null) {
@@ -475,6 +537,31 @@ export function useViewSwitcherEdit({
       clearPress();
     },
     [clearPress],
+  );
+
+  const handlePressKeyDownCapture = useCallback(
+    (event: ReactKeyboardEvent<HTMLElement>) => {
+      if (editingRef.current) return;
+      if (event.key !== "F2" && event.key !== "ContextMenu") return;
+      const target = event.target as Element | null;
+      const trigger = target?.closest('[data-testid="view-switcher-trigger"]');
+      const itemEl = target?.closest<HTMLElement>("[data-type]");
+      if (!trigger && !itemEl) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (pressRef.current) clearPress();
+      suppressClickRef.current = true;
+      if (suppressTimerRef.current !== null) {
+        window.clearTimeout(suppressTimerRef.current);
+      }
+      suppressTimerRef.current = window.setTimeout(() => {
+        suppressClickRef.current = false;
+        suppressTimerRef.current = null;
+      }, 1500);
+      enterEditing();
+      if (trigger) onTriggerLongPressRef.current?.();
+    },
+    [clearPress, enterEditing],
   );
 
   const handleClickCapture = useCallback((event: ReactMouseEvent<HTMLElement>) => {
@@ -526,6 +613,40 @@ export function useViewSwitcherEdit({
     [startDrag],
   );
 
+  const moveDraftType = useCallback(
+    (type: AppearanceViewType, delta: number) => {
+      if (!editingRef.current || dragRef.current) return;
+      const order = draftOrderRef.current;
+      const from = order.indexOf(type);
+      const to = from + delta;
+      if (from < 0 || to < 0 || to >= order.length) return;
+      const next = [...order];
+      next.splice(from, 1);
+      next.splice(to, 0, type);
+      draftOrderRef.current = next;
+      initialOrderRef.current = [...next];
+      setEditOrder(next);
+      persistLayout(next, hiddenSetRef.current);
+    },
+    [persistLayout],
+  );
+
+  const handleEditTileKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLButtonElement>, type: AppearanceViewType) => {
+      if (!editingRef.current) return;
+      if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+        event.preventDefault();
+        event.stopPropagation();
+        moveDraftType(type, -1);
+      } else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+        event.preventDefault();
+        event.stopPropagation();
+        moveDraftType(type, 1);
+      }
+    },
+    [moveDraftType],
+  );
+
   const toggleHidden = useCallback(
     (type: AppearanceViewType) => {
       if (!editingRef.current) return;
@@ -560,10 +681,12 @@ export function useViewSwitcherEdit({
       onPointerMoveCapture: handlePressPointerMoveCapture,
       onPointerUpCapture: handlePressPointerEndCapture,
       onPointerCancelCapture: handlePressPointerEndCapture,
+      onKeyDownCapture: handlePressKeyDownCapture,
       onClickCapture: handleClickCapture,
       onContextMenuCapture: handleContextMenuCapture,
     },
     handleEditPointerDown,
+    handleEditTileKeyDown,
     toggleHidden,
     enterEditing,
     exitEditing,

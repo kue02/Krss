@@ -309,8 +309,23 @@ func TestSettingsService_AppearanceSettings_ViewOrderKeepsHiddenSlot(t *testing.
 	settings, err = svc.GetAppearanceSettings(context.Background())
 	require.NoError(t, err)
 	require.NotContains(t, settings.ContentTypes, "podcast")
-	// 可见项顺序改变 → 隐藏项跟到可见项之后，但仍完整保留且不丢失。
-	require.Equal(t, []string{"video", "recommended", "article", "social", "picture", "notification", "allview", "favorites", "podcast"}, settings.ViewOrder)
+	// 可见项顺序改变 → 隐藏的 podcast 仍留在原槽位（recommended、article 之后），其余可见项顺次填入。
+	require.Equal(t, []string{"video", "recommended", "podcast", "article", "social", "picture", "notification", "allview", "favorites"}, settings.ViewOrder)
+
+	// 设置页再隐藏末位视图：新隐藏项原地保留，既有隐藏槽位不动；恢复时只填空槽位。
+	require.NoError(t, svc.SetAppearanceSettings(context.Background(), &service.AppearanceSettings{
+		ContentTypes: []string{"video", "recommended", "article", "social", "picture", "notification", "favorites"},
+	}))
+	settings, err = svc.GetAppearanceSettings(context.Background())
+	require.NoError(t, err)
+	require.NotContains(t, settings.ContentTypes, "allview")
+	require.Equal(t, []string{"video", "recommended", "podcast", "article", "social", "picture", "notification", "allview", "favorites"}, settings.ViewOrder)
+	require.NoError(t, svc.SetAppearanceSettings(context.Background(), &service.AppearanceSettings{
+		ContentTypes: []string{"video", "recommended", "article", "social", "picture", "notification", "allview", "favorites"},
+	}))
+	settings, err = svc.GetAppearanceSettings(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, []string{"video", "recommended", "podcast", "article", "social", "picture", "notification", "allview", "favorites"}, settings.ViewOrder)
 }
 
 func TestSettingsService_AppearanceSettings_ViewOrderReconcilesContentTypes(t *testing.T) {

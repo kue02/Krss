@@ -51,7 +51,8 @@
     "edit_hint": "Drag to reorder · Tap × to hide · Tap outside to finish",
     "edit_hide_view": "Hide {{name}}",
     "edit_show_view": "Show {{name}}",
-    "edit_switcher": "Edit view switcher"
+    "edit_switcher": "Edit view switcher",
+    "edit_tile_hidden": "Hidden"
   },
   "recommended": {
     "empty": "No recommendations",

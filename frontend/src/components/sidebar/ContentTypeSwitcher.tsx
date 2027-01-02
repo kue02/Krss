@@ -209,6 +209,7 @@ export function ContentTypeSwitcher({
     rootRef,
     pressHandlers,
     handleEditPointerDown,
+    handleEditTileKeyDown,
     toggleHidden,
     enterEditing,
     exitEditing,
@@ -294,7 +295,7 @@ export function ContentTypeSwitcher({
       el.removeEventListener("scroll", update);
       ro?.disconnect();
     };
-  }, [classicScrollable, classicRail, isClassic, visibleCount]);
+  }, [classicScrollable, classicRail, isClassic, visibleCount, editing]);
 
   // 桌面端鼠标按住拖动横滑（触屏走原生滚动，不拦截）：
   // 移动超过 4px 才算拖动，松手后吞掉这一下 click，避免拖完误切视图。
@@ -572,7 +573,9 @@ export function ContentTypeSwitcher({
               <div
                 ref={editContainerRef}
                 role="group"
+                tabIndex={-1}
                 aria-label={t("content_type.edit_switcher")}
+                aria-describedby="view-switcher-edit-hint"
                 data-testid="view-switcher-classic-edit"
                 data-editing="true"
                 className="flex w-full flex-wrap items-center gap-x-1 gap-y-2 rounded-xl bg-secondary/50 p-1.5 pt-2"
@@ -600,7 +603,15 @@ export function ContentTypeSwitcher({
                       <button
                         type="button"
                         data-view-tile={type}
-                        aria-label={`${item.label} ${item.count}`}
+                        title={item.label}
+                        aria-label={
+                          hidden
+                            ? `${item.label} ${item.count} ${t("content_type.edit_tile_hidden")}`
+                            : `${item.label} ${item.count}`
+                        }
+                        onKeyDown={(event) =>
+                          handleEditTileKeyDown(event, type)
+                        }
                         onClick={() => {
                           if (hidden) toggleHidden(type);
                         }}
@@ -746,6 +757,7 @@ export function ContentTypeSwitcher({
             ) : null}
             {editing ? (
               <p
+                id="view-switcher-edit-hint"
                 data-testid="view-switcher-edit-hint"
                 className="mt-1.5 px-1 text-[0.625rem] leading-snug text-muted-foreground"
               >
@@ -834,7 +846,9 @@ export function ContentTypeSwitcher({
                   <div
                     ref={editContainerRef}
                     role="group"
+                    tabIndex={-1}
                     aria-labelledby={boardTitleId}
+                    aria-describedby="view-switcher-edit-hint"
                     data-testid="view-switcher-board-edit"
                     data-editing="true"
                     className="grid max-h-[min(60vh,18rem)] grid-cols-2 gap-1 overflow-y-auto overscroll-contain p-0.5"
@@ -862,7 +876,15 @@ export function ContentTypeSwitcher({
                           <button
                             type="button"
                             data-view-tile={type}
-                            aria-label={`${item.label} ${item.count}`}
+                            title={item.label}
+                            aria-label={
+                              hidden
+                                ? `${item.label} ${item.count} ${t("content_type.edit_tile_hidden")}`
+                                : `${item.label} ${item.count}`
+                            }
+                            onKeyDown={(event) =>
+                              handleEditTileKeyDown(event, type)
+                            }
                             onClick={() => {
                               if (hidden) toggleHidden(type);
                             }}
@@ -963,6 +985,7 @@ export function ContentTypeSwitcher({
                 )}
                 {editing ? (
                   <p
+                    id="view-switcher-edit-hint"
                     data-testid="view-switcher-edit-hint"
                     className="px-1.5 pb-0.5 text-[0.625rem] leading-snug text-muted-foreground"
                   >

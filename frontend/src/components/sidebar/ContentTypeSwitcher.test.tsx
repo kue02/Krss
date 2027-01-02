@@ -907,13 +907,14 @@ const ALL_NINE: AppearanceViewType[] = [
 function renderEditableSwitcher(
   visible: AppearanceViewType[],
   onUpdateViewLayout = vi.fn(),
+  onSelect = vi.fn(),
 ) {
   render(
     <ContentTypeSwitcher
       contentType="article"
       counts={counts}
       recommendedCount={77}
-      onSelect={vi.fn()}
+      onSelect={onSelect}
       visibleViewTypes={visible}
       allViewTypes={ALL_NINE}
       onUpdateViewLayout={onUpdateViewLayout}
@@ -922,7 +923,7 @@ function renderEditableSwitcher(
       onSelectFavorites={vi.fn()}
     />,
   );
-  return { onUpdateViewLayout };
+  return { onUpdateViewLayout, onSelect };
 }
 
 function longPress(element: Element, x = 20, y = 20, release = true) {
@@ -976,7 +977,15 @@ describe("ContentTypeSwitcher · 长按排序 / 隐藏编辑态", () => {
     expect(
       hiddenPodcast.querySelector('[data-action="show"]'),
     ).not.toBeNull();
-    expect(screen.getByTestId("view-switcher-edit-hint")).toBeTruthy();
+    expect(hiddenTile.getAttribute("aria-label")).toContain(
+      "content_type.edit_tile_hidden",
+    );
+    expect(hiddenTile.title).toBe("content_type.podcast");
+    const editGridHint = screen.getByTestId("view-switcher-edit-hint");
+    expect(editGridHint.id).toBe("view-switcher-edit-hint");
+    expect(editGrid.getAttribute("aria-describedby")).toBe(
+      "view-switcher-edit-hint",
+    );
   });
 
   it("点 × 隐藏视图并保持隐藏项在原位的完整顺序提交；点 + 或灰色瓦片恢复原位", () => {
@@ -1194,6 +1203,183 @@ describe("ContentTypeSwitcher · 长按排序 / 隐藏编辑态", () => {
       ["article", "podcast"],
       ALL_NINE,
     );
+  });
+
+  it("长按等待期间在切换器外松手或 pointercancel 不会误进入编辑态，也不触发选中", () => {
+    uiState.viewSwitcherStyle = "classic";
+    vi.useFakeTimers();
+    try {
+      const visible = ALL_NINE.filter((type) => type !== "podcast");
+      const { onSelect } = renderEditableSwitcher(visible);
+      const articleTile = within(screen.getByTestId("view-switcher-classic"))
+        .getAllByRole("radio")
+        .find((el) => el.getAttribute("data-type") === "article")!;
+
+      fireEvent.pointerDown(articleTile, {
+        pointerType: "mouse",
+        button: 0,
+        pointerId: 1,
+        clientX: 20,
+        clientY: 20,
+      });
+      // 指针移出切换器后在 window 上松手：清理长按计时，不进入编辑态。
+      fireEvent.pointerMove(document.body, {
+        pointerId: 1,
+        clientX: 300,
+        clientY: 300,
+      });
+      fireEvent.pointerUp(window, { pointerId: 1, clientX: 300, clientY: 300 });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(screen.queryByTestId("view-switcher-classic-edit")).toBeNull();
+
+      fireEvent.pointerDown(articleTile, {
+        pointerType: "mouse",
+        button: 0,
+        pointerId: 2,
+        clientX: 20,
+        clientY: 20,
+      });
+      fireEvent.pointerCancel(window, { pointerId: 2 });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(screen.queryByTestId("view-switcher-classic-edit")).toBeNull();
+      expect(onSelect).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("经典样式 scroll 排布：进入/退出编辑态后横滑箭头监听重新挂到新轨道", () => {
+    uiState.viewSwitcherStyle = "classic";
+    uiState.viewSwitcherOverflow = "scroll";
+    const proto = HTMLDivElement.prototype;
+    Object.defineProperty(proto, "scrollWidth", {
+      configurable: true,
+      get: () => 404,
+    });
+    Object.defineProperty(proto, "clientWidth", {
+      configurable: true,
+      get: () => 248,
+    });
+    try {
+      const visible = ALL_NINE.filter((type) => type !== "podcast");
+      renderEditableSwitcher(visible);
+      let classic = screen.getByTestId("view-switcher-classic");
+      expect(screen.getByTestId("view-switcher-arrow-right")).toBeTruthy();
+      expect(screen.queryByTestId("view-switcher-arrow-left")).toBeNull();
+      Object.defineProperty(classic, "scrollLeft", {
+        value: 78,
+        configurable: true,
+      });
+      fireEvent.scroll(classic);
+      expect(screen.getByTestId("view-switcher-arrow-left")).toBeTruthy();
+
+      const articleTile = within(classic)
+        .getAllByRole("radio")
+        .find((el) => el.getAttribute("data-type") === "article")!;
+      longPress(articleTile);
+      expect(screen.getByTestId("view-switcher-classic-edit")).toBeTruthy();
+      fireEvent.keyDown(window, { key: "Escape" });
+
+      classic = screen.getByTestId("view-switcher-classic");
+      // 新轨道 scrollLeft 回到 0：必须是新监听算出的状态（右箭头显示、左箭头不残留）。
+      expect(screen.getByTestId("view-switcher-arrow-right")).toBeTruthy();
+      expect(screen.queryByTestId("view-switcher-arrow-left")).toBeNull();
+      Object.defineProperty(classic, "scrollLeft", {
+        value: 78,
+        configurable: true,
+      });
+      fireEvent.scroll(classic);
+      expect(screen.getByTestId("view-switcher-arrow-left")).toBeTruthy();
+      expect(screen.getByTestId("view-switcher-arrow-right")).toBeTruthy();
+    } finally {
+      delete (proto as unknown as Record<string, unknown>).scrollWidth;
+      delete (proto as unknown as Record<string, unknown>).clientWidth;
+    }
+  });
+
+  it("保存失败父级数据回滚时，编辑态本地草稿跟着回到最新 props", () => {
+    uiState.viewSwitcherStyle = "classic";
+    const onUpdateViewLayout = vi.fn();
+    const renderTree = (visible: AppearanceViewType[]) => (
+      <ContentTypeSwitcher
+        contentType="article"
+        counts={counts}
+        recommendedCount={77}
+        onSelect={vi.fn()}
+        visibleViewTypes={visible}
+        allViewTypes={[...ALL_NINE]}
+        onUpdateViewLayout={onUpdateViewLayout}
+        favoritesActive={false}
+        favoritesCount={19}
+        onSelectFavorites={vi.fn()}
+      />
+    );
+    const { rerender } = render(renderTree([...ALL_NINE]));
+    const articleTile = within(screen.getByTestId("view-switcher-classic"))
+      .getAllByRole("radio")
+      .find((el) => el.getAttribute("data-type") === "article")!;
+    longPress(articleTile);
+    const editGrid = screen.getByTestId("view-switcher-classic-edit");
+    const podcastItem = editGrid.querySelector<HTMLElement>(
+      '[data-view-item="podcast"]',
+    )!;
+    fireEvent.click(
+      within(podcastItem).getByRole("button", { name: /edit_hide_view/ }),
+    );
+    expect(podcastItem.getAttribute("data-hidden")).toBe("true");
+
+    // 乐观缓存写入后：props 与本地草稿一致。
+    rerender(renderTree(ALL_NINE.filter((type) => type !== "podcast")));
+    expect(podcastItem.getAttribute("data-hidden")).toBe("true");
+    // 保存失败 + invalidate 回滚：props 回到完整列表，本地草稿也要恢复。
+    rerender(renderTree([...ALL_NINE]));
+    expect(podcastItem.getAttribute("data-hidden")).toBeNull();
+    expect(
+      podcastItem.querySelector('[data-action="show"]'),
+    ).toBeNull();
+    expect(
+      within(podcastItem).getByRole("button", { name: /edit_hide_view/ }),
+    ).toBeTruthy();
+  });
+
+  it("键盘 F2 进入编辑态、焦点移入编辑组、方向键换位并提交", () => {
+    uiState.viewSwitcherStyle = "classic";
+    const { onUpdateViewLayout } = renderEditableSwitcher([...ALL_NINE]);
+    const articleTile = within(screen.getByTestId("view-switcher-classic"))
+      .getAllByRole("radio")
+      .find((el) => el.getAttribute("data-type") === "article")!;
+    fireEvent.keyDown(articleTile, { key: "F2" });
+    const editGrid = screen.getByTestId("view-switcher-classic-edit");
+    expect(document.activeElement).toBe(editGrid);
+
+    const recommendedTile = editGrid.querySelector<HTMLButtonElement>(
+      '[data-view-tile="recommended"]',
+    )!;
+    expect(recommendedTile.title).toBe("content_type.recommended");
+    recommendedTile.focus();
+    fireEvent.keyDown(recommendedTile, { key: "ArrowRight" });
+    const swapped: AppearanceViewType[] = [
+      "article",
+      "recommended",
+      "social",
+      "picture",
+      "video",
+      "podcast",
+      "notification",
+      "allview",
+      "favorites",
+    ];
+    expect(onUpdateViewLayout).toHaveBeenLastCalledWith(swapped, swapped);
+    expect(
+      Array.from(editGrid.querySelectorAll<HTMLElement>("[data-view-item]")).map(
+        (el) => el.getAttribute("data-view-item"),
+      ),
+    ).toEqual(swapped);
+    expect(document.activeElement).toBe(recommendedTile);
   });
 
   it("面板样式：长按顶部触发条直接打开面板并进入编辑态", async () => {

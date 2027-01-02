@@ -67,10 +67,10 @@ export function normalizeAppearanceViewOrder(
 }
 
 /**
- * 把「可见顺序 contentTypes + 完整顺序 viewOrder（含隐藏项）」合成规范的完整顺序：
- *   - stored 里的可见项相对顺序与 visible 一致 → 原样保留（隐藏项可夹在中间保持原位）；
- *   - 不一致或缺失（比如老数据 / 设置页只改了可见顺序）→ 可见项按 visible 排在前面，
- *     隐藏项按 stored 的相对顺序跟在后面；
+ * 把「可见顺序 contentTypes + 完整顺序 viewOrder（含隐藏项）」合成规范完整顺序：
+ *   - viewOrder 先补齐缺失视图类型（按默认顺序追加到末尾）；
+ *   - 新可见集合里的隐藏项保留在 viewOrder 中的原槽位；
+ *   - 其余空槽位按 visible 的可见顺序依次填入；
  *   - 最后按默认顺序补齐缺失的视图类型（与后端 reconcileAppearanceViewOrder 同一规则）。
  */
 export function resolveAppearanceViewOrder(
@@ -80,28 +80,29 @@ export function resolveAppearanceViewOrder(
   const visible = normalizeAppearanceViewTypes(visibleViewTypes);
   const visibleSet = new Set<AppearanceViewType>(visible);
   const stored = normalizeAppearanceViewOrder(viewOrder);
-  let matches = true;
-  let nextVisible = 0;
-  for (const type of stored) {
-    if (!visibleSet.has(type)) continue;
-    if (nextVisible >= visible.length || visible[nextVisible] !== type) {
-      matches = false;
-      break;
-    }
-    nextVisible += 1;
-  }
-  let order: AppearanceViewType[];
-  if (!matches || nextVisible !== visible.length) {
-    order = [...visible];
-    for (const type of stored) {
-      if (!visibleSet.has(type)) order.push(type);
-    }
-  } else {
-    order = [...stored];
-  }
-  const present = new Set<AppearanceViewType>(order);
+  const present = new Set<AppearanceViewType>(stored);
   for (const type of DEFAULT_APPEARANCE_VIEW_TYPES) {
-    if (!present.has(type)) order.push(type);
+    if (!present.has(type)) {
+      stored.push(type);
+      present.add(type);
+    }
+  }
+  const order: AppearanceViewType[] = [];
+  let nextVisible = 0;
+  for (const slot of stored) {
+    if (!visibleSet.has(slot)) {
+      order.push(slot);
+      continue;
+    }
+    if (nextVisible < visible.length) {
+      const type = visible[nextVisible];
+      if (type) order.push(type);
+      nextVisible += 1;
+    }
+  }
+  for (; nextVisible < visible.length; nextVisible += 1) {
+    const type = visible[nextVisible];
+    if (type) order.push(type);
   }
   return order;
 }

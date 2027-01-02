@@ -51,7 +51,8 @@
     "edit_hint": "拖动排序 · 点 × 隐藏 · 点空白处完成",
     "edit_hide_view": "隐藏{{name}}",
     "edit_show_view": "显示{{name}}",
-    "edit_switcher": "编辑视图切换"
+    "edit_switcher": "编辑视图切换",
+    "edit_tile_hidden": "已隐藏"
   },
   "recommended": {
     "empty": "暂无推荐",

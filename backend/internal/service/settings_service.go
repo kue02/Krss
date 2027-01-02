@@ -252,12 +252,12 @@ const (
 	// 条目页「一句话摘要」开关（默认开）。
 	keyAIEntryBriefEnabled = "ai.entry_brief_enabled"
 	// 自动生成的阅读画像（推荐视图 v1 · P）：从阅读记录归纳的「想看 / 不想看」文本与时间，唯一画像来源。
-	readingProfileLearnedKey       = "ai.reading_profile_learned"
-	readingProfileLearnedAtKey     = "ai.reading_profile_learned_at"
-	readingProfileShortTermKey     = "ai.reading_profile_short_term"
-	readingProfileShortTermAtKey   = "ai.reading_profile_short_term_at"
-	readingProfileCustomPromptKey  = "ai.reading_profile_custom_prompt"
-	readingProfileReportKey        = "ai.reading_profile_report"
+	readingProfileLearnedKey      = "ai.reading_profile_learned"
+	readingProfileLearnedAtKey    = "ai.reading_profile_learned_at"
+	readingProfileShortTermKey    = "ai.reading_profile_short_term"
+	readingProfileShortTermAtKey  = "ai.reading_profile_short_term_at"
+	readingProfileCustomPromptKey = "ai.reading_profile_custom_prompt"
+	readingProfileReportKey       = "ai.reading_profile_report"
 
 	keyFallbackUserAgent = "general.fallback_user_agent"
 	keyExportDir         = "general.export_dir"
@@ -1717,38 +1717,13 @@ func normalizeAppearanceViewOrder(values []string) []string {
 
 // reconcileAppearanceViewOrder 把「可见项 contentTypes + 已存完整顺序 order」合并成
 // 规范完整顺序（包含全部 9 个一级视图）：
-//   - order 里的可见项相对顺序与 contentTypes 一致 → 原样保留（隐藏项可夹在中间保持原位）；
-//   - 不一致或缺失（例如设置页只改了 contentTypes 顺序）→ 可见项按 contentTypes 排前，
-//     隐藏项按 order 中的相对顺序跟在后面；
-//   - 最后按默认顺序补齐缺失的视图类型。
+//   - order 先补齐缺失视图类型（按默认顺序追加到末尾）；
+//   - 新可见集合里的隐藏项保留在 order 中的原槽位；
+//   - 其余空槽位按 contentTypes 的可见顺序依次填入。
+//
+// 这样切换器长按隐藏、设置页重排/隐藏/恢复都只改可见槽位，隐藏项不会被迫挪到末尾。
 func reconcileAppearanceViewOrder(contentTypes []string, order []string) []string {
-	visibleSet := make(map[string]struct{}, len(contentTypes))
-	for _, value := range contentTypes {
-		visibleSet[value] = struct{}{}
-	}
 	order = normalizeAppearanceViewOrder(order)
-	matches := true
-	nextVisible := 0
-	for _, value := range order {
-		if _, ok := visibleSet[value]; !ok {
-			continue
-		}
-		if nextVisible >= len(contentTypes) || contentTypes[nextVisible] != value {
-			matches = false
-			break
-		}
-		nextVisible++
-	}
-	if !matches || nextVisible != len(contentTypes) {
-		rebuilt := make([]string, 0, len(defaultAppearanceContentTypes))
-		rebuilt = append(rebuilt, contentTypes...)
-		for _, value := range order {
-			if _, ok := visibleSet[value]; !ok {
-				rebuilt = append(rebuilt, value)
-			}
-		}
-		order = rebuilt
-	}
 	present := make(map[string]struct{}, len(order))
 	for _, value := range order {
 		present[value] = struct{}{}
@@ -1758,8 +1733,29 @@ func reconcileAppearanceViewOrder(contentTypes []string, order []string) []strin
 			continue
 		}
 		order = append(order, value)
+		present[value] = struct{}{}
 	}
-	return order
+	visibleSet := make(map[string]struct{}, len(contentTypes))
+	for _, value := range contentTypes {
+		visibleSet[value] = struct{}{}
+	}
+	rebuilt := make([]string, 0, len(order))
+	nextVisible := 0
+	for _, slot := range order {
+		if _, visible := visibleSet[slot]; !visible {
+			rebuilt = append(rebuilt, slot)
+			continue
+		}
+		if nextVisible < len(contentTypes) {
+			rebuilt = append(rebuilt, contentTypes[nextVisible])
+			nextVisible++
+		}
+	}
+	// 理论上槽位数与 contentTypes 等长；异常输入也保证可见项不丢。
+	for ; nextVisible < len(contentTypes); nextVisible++ {
+		rebuilt = append(rebuilt, contentTypes[nextVisible])
+	}
+	return rebuilt
 }
 
 func normalizeContentTypes(values []string) []string {

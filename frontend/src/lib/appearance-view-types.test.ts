@@ -75,7 +75,7 @@ describe("appearance-view-types", () => {
     );
   });
 
-  it("resolveAppearanceViewOrder：没有/不一致的 viewOrder 时可见项在前、隐藏项按旧序跟在后面、缺失项按默认补", () => {
+  it("resolveAppearanceViewOrder：可见顺序变化时隐藏项留原槽位，可见项顺次填入空槽，缺失项按默认补", () => {
     const visible = ["video", "recommended", "article"] as const;
     expect(
       resolveAppearanceViewOrder(
@@ -85,8 +85,8 @@ describe("appearance-view-types", () => {
     ).toEqual([
       "video",
       "recommended",
-      "article",
       "podcast",
+      "article",
       "social",
       "picture",
       "notification",
@@ -94,9 +94,11 @@ describe("appearance-view-types", () => {
       "favorites",
     ]);
     expect(resolveAppearanceViewOrder([...visible], undefined)).toEqual([
-      ...visible,
+      "video",
+      "recommended",
       "social",
       "picture",
+      "article",
       "podcast",
       "notification",
       "allview",
