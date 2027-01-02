@@ -304,7 +304,9 @@ func TestPluginHandler_MarketMirrorsIncludesDefaults(t *testing.T) {
 		Defaults []string `json:"defaults"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	require.GreaterOrEqual(t, len(resp.Defaults), 4)
+	require.GreaterOrEqual(t, len(resp.Defaults), 3)
 	require.Contains(t, resp.Defaults, "https://gh-proxy.com")
+	require.Contains(t, resp.Defaults, "https://gh-proxy.org")
 	require.Contains(t, resp.Defaults, "https://ghfast.top")
+	require.NotContains(t, resp.Defaults, "https://githubproxy.cc", "已停用镜像不应再作为默认源")
 }
