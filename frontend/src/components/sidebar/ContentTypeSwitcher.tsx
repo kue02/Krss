@@ -611,7 +611,7 @@ export function ContentTypeSwitcher({
                             : "text-muted-foreground",
                           !hidden && !item.active && "hover:text-foreground",
                           hidden &&
-                            "bg-secondary/40 text-muted-foreground/60 opacity-60 grayscale",
+                            "bg-secondary/60 text-muted-foreground/50 opacity-50 grayscale",
                           isDragging && "invisible",
                         )}
                       >
@@ -871,7 +871,7 @@ export function ContentTypeSwitcher({
                               item.active && !hidden
                                 ? "bg-secondary/70"
                                 : "hover:bg-item-hover",
-                              hidden && "opacity-60 grayscale",
+                              hidden && "bg-secondary/50 opacity-50 grayscale",
                               isDragging && "invisible",
                             )}
                           >
