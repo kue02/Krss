@@ -133,6 +133,11 @@ type pluginService struct {
 	reviewedInflight chan struct{}
 	// topicURL GitHub topic 发现（社区插件仓）。空=默认接口；"off"=关闭。
 	topicURL string
+	// communityCatalog 静态社区发现目录地址（定时 Action 生成的 community.json）；
+	// 空/"off"=未启用（直连时回退 GitHub topic 搜索）。默认值见 DefaultPluginCommunityCatalogURL。
+	communityCatalog string
+	// communitySeed 表示社区静态目录与 topic 搜索都失败时是否回退到编译进二进制的小型已知社区仓库种子。
+	communitySeed bool
 	// marketRawBase 社区 topic 仓原始文件根地址（显式配置；缺省再回退环境变量 KRSS_PLUGIN_RAW_BASE，
 	// 最后回退 raw.githubusercontent.com；测试 / 自建 GitHub 镜像可覆盖）。
 	// 社区仓 registry.json 与仓库根 bundle.json 探测共用这套基地址。
@@ -287,6 +292,16 @@ func WithPluginTopic(url string) PluginServiceOption {
 	return func(s *pluginService) { s.topicURL = url }
 }
 
+// WithPluginCommunityCatalog 覆盖静态社区发现目录地址（测试 / 自建目录用；空或 "off" 关闭）。
+func WithPluginCommunityCatalog(url string) PluginServiceOption {
+	return func(s *pluginService) { s.communityCatalog = url }
+}
+
+// WithPluginCommunitySeed 控制静态目录与 topic 搜索都失败时是否回退内置社区仓库种子（测试关闭用）。
+func WithPluginCommunitySeed(enabled bool) PluginServiceOption {
+	return func(s *pluginService) { s.communitySeed = enabled }
+}
+
 // WithPluginMarketCacheDir 插件市场持久化缓存目录（生产传 $KRSS_DATA_DIR；空 = 仅内存缓存）。
 // 目前用于持久化社区发现 last-known-good（plugin-market-community.json），跨重启保留社区条目，
 // 避免 Search API 限流 / 暂时失败时发现页只剩官方插件。
@@ -307,7 +322,16 @@ func WithPluginRawBase(base string) PluginServiceOption {
 }
 
 func NewPluginService(registry *plugin.Registry, plugins repository.PluginRepository, settings repository.SettingsRepository, opts ...PluginServiceOption) PluginService {
-	svc := &pluginService{registry: registry, plugins: plugins, settings: settings}
+	svc := &pluginService{
+		registry:         registry,
+		plugins:          plugins,
+		settings:         settings,
+		communityCatalog: DefaultPluginCommunityCatalogURL,
+		communitySeed:    true,
+	}
+	if env := strings.TrimSpace(os.Getenv("KRSS_PLUGIN_COMMUNITY_CATALOG_URL")); env != "" {
+		svc.communityCatalog = env
+	}
 	for _, opt := range opts {
 		opt(svc)
 	}

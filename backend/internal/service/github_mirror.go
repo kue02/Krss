@@ -12,13 +12,19 @@ import (
 )
 
 // defaultGitHubMirrors 内置 GitHub 加速前缀（前缀 + "/" + 完整 GitHub URL）。
-// 2027-01-01 实测可用：小文件与 release 包均能走通；开启镜像时优先逐个尝试，
+// 2027-01-02 实测：gh-proxy.com / gh-proxy.org / ghfast.top 可用；githubproxy.cc 已停用
+// （302 到首页，x-github-proxy-status: discontinued），不再作为默认源。开启镜像时优先逐个尝试，
 // 全部不可用再回退官方直连。可用 KRSS_GITHUB_MIRRORS 覆盖（逗号分隔；off/0/false 关闭）。
 var defaultGitHubMirrors = []string{
 	"https://gh-proxy.com",
 	"https://gh-proxy.org",
-	"https://githubproxy.cc",
 	"https://ghfast.top",
+}
+
+// discontinuedGitHubMirrors 已停用/不可用的旧内置源：候选生成时跳过，避免旧设置继续拖慢请求
+// 甚至把重定向到首页的 200 HTML 当成成功响应。
+var discontinuedGitHubMirrors = map[string]bool{
+	"https://githubproxy.cc": true,
 }
 
 // DefaultGitHubMirrors 返回内置加速源的副本（供设置接口展示与「恢复默认」使用）。
@@ -89,6 +95,9 @@ func githubURLCandidates(raw string) []string {
 	prefixes := githubMirrorPrefixes()
 	out := make([]string, 0, len(prefixes)+1)
 	for _, p := range prefixes {
+		if discontinuedGitHubMirrors[p] {
+			continue
+		}
 		out = append(out, p+"/"+raw)
 	}
 	out = append(out, raw)
@@ -175,6 +184,112 @@ func doWithGitHubMirrors(ctx context.Context, client *http.Client, rawURL string
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("没有可用地址")
+	}
+	return nil, "", lastErr
+}
+
+// doWithGitHubMirrorsBytes 与 doWithGitHubMirrors 同一套候选顺序、超时预算与镜像 404 跳官方策略，
+// 但会把响应体完整读完并交给 validate 校验；校验失败（例如失效镜像 302 到首页后返回的 200 HTML）
+// 视为本次候选失败，继续尝试其它镜像和官方地址，而不是把坏响应当成成功。
+// 成功后返回读到的响应体与实际使用的地址；超过 maxBytes 同样视为该候选失败。
+func doWithGitHubMirrorsBytes(
+	ctx context.Context,
+	client *http.Client,
+	rawURL string,
+	headers map[string]string,
+	maxBytes int64,
+	validate func([]byte) error,
+) ([]byte, string, error) {
+	candidates := githubURLCandidates(rawURL)
+	var lastErr error
+	deadline, hasDeadline := ctx.Deadline()
+	if !hasDeadline {
+		budget := 20 * time.Second
+		if client.Timeout > 0 && client.Timeout < budget {
+			budget = client.Timeout
+		}
+		deadline = time.Now().Add(budget)
+	}
+	for i := 0; i < len(candidates); i++ {
+		if ctx.Err() != nil {
+			return nil, "", ctx.Err()
+		}
+		u := candidates[i]
+		attemptTimeout := 12 * time.Second
+		if len(candidates) == 1 {
+			attemptTimeout = 6 * time.Second
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			if lastErr == nil {
+				lastErr = ctx.Err()
+			}
+			break
+		}
+		if len(candidates) > 1 {
+			if share := remaining / time.Duration(len(candidates)-i); share < attemptTimeout {
+				attemptTimeout = share
+			}
+		} else if remaining < attemptTimeout {
+			attemptTimeout = remaining
+		}
+		if client.Timeout > 0 && client.Timeout < attemptTimeout {
+			attemptTimeout = client.Timeout
+		}
+		if attemptTimeout <= 0 {
+			attemptTimeout = time.Millisecond
+		}
+		attemptClient := *client
+		attemptClient.Timeout = attemptTimeout
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := attemptClient.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			status := resp.StatusCode
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+			_ = resp.Body.Close()
+			lastErr = &httpStatusError{code: status}
+			if (status == http.StatusNotFound || status == http.StatusGone) && u != rawURL && len(candidates) > 1 {
+				i = len(candidates) - 2
+			}
+			continue
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+		_ = resp.Body.Close()
+		if readErr != nil {
+			if ctx.Err() != nil {
+				return nil, "", ctx.Err()
+			}
+			lastErr = readErr
+			continue
+		}
+		if int64(len(body)) > maxBytes {
+			lastErr = fmt.Errorf("响应超过大小上限 %d 字节", maxBytes)
+			continue
+		}
+		if validate != nil {
+			if verr := validate(body); verr != nil {
+				lastErr = fmt.Errorf("响应校验失败: %w", verr)
+				continue
+			}
+		}
+		return body, u, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("没有可用地址")
+	}
+	if ctx.Err() != nil {
+		return nil, "", ctx.Err()
 	}
 	return nil, "", lastErr
 }

@@ -27,6 +27,9 @@ func newCommunityCacheTestService(t *testing.T, client *http.Client, marketURL, 
 		WithPluginMarket(marketURL, client),
 		WithPluginTopic(topicURL),
 		WithPluginRawBase(rawBase),
+		// 既有用例验证 topic 搜索/缓存链路：关闭静态目录与内置种子，避免访问外网 / 改变失败路径。
+		WithPluginCommunityCatalog("off"),
+		WithPluginCommunitySeed(false),
 	}
 	opts = append(opts, extra...)
 	return NewPluginService(
