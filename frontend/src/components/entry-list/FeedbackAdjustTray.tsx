@@ -69,12 +69,13 @@ function buildOptions(
     });
   }
   if (options.feed && options.feed.id) {
+    const feedLabel = options.feed.title?.trim() || options.feed.id;
     result.push({
       key: constraintKey("feed", options.feed.id),
       dimension: "feed",
       value: options.feed.id,
-      label: options.feed.title,
-      text: t("feedback.adjust_feed", { feed: options.feed.title }),
+      label: feedLabel,
+      text: t("feedback.adjust_feed", { feed: feedLabel }),
     });
   }
   for (const tag of options.tags ?? []) {
@@ -198,12 +199,11 @@ function FeedbackAdjustTrayContent({
   // 约束列表失败不能当成「没有已应用约束」，否则点已生效 chip 会把约束续期而不是撤销。
   const load = useCallback(() => {
     const seq = ++requestSeqRef.current;
-    pendingTokensRef.current.clear();
     setStatus("loading");
     setError(null);
     setOptions(null);
     setApplied({});
-    setPendingKeys({});
+    // 保留仍在途的点选写请求（旧面板写完成后触发本面板重载时，不让同一 chip 短暂重新可点）
     void (async () => {
       try {
         const [data, list] = await Promise.all([
@@ -277,9 +277,10 @@ function FeedbackAdjustTrayContent({
     focusAdjustTrigger(adjustKey);
   }, [close, adjustKey]);
 
-  // Esc 在焦点仍停留于「调整」按钮 / 面板内时收起当前面板。
-  // 用冒泡阶段并让出已处理的 Esc（defaultPrevented / 输入法组词）：Radix 弹窗与
-  // 右键菜单会先在 document capture 阶段处理 Esc 并 preventDefault，不能抢它们的 Esc。
+  // Esc 在焦点属于本面板 / 对应「调整」按钮时收起当前面板。
+  // 挂在 window capture：优先于 Radix Dialog 的 document capture（搜索弹窗内先收面板、
+  // 不直接关整个弹窗）；但只在焦点确实位于本面板或本实例触发按钮时才处理，
+  // 背景面板不会抢其它浮层（Radix 弹窗 / 右键菜单）的 Esc，也放行输入法组词。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) {
@@ -290,18 +291,15 @@ function FeedbackAdjustTrayContent({
       const trigger = findAdjustTrigger(adjustKey);
       const root = rootRef.current;
       const inScope = (node: Node | null) =>
-        Boolean(
-          node &&
-            root &&
-            (root === node || root.contains(node)),
-        ) ||
+        Boolean(node && root && (root === node || root.contains(node))) ||
         Boolean(trigger && node && (trigger === node || trigger.contains(node)));
       if (!inScope(target) && !inScope(activeElement)) return;
       event.preventDefault();
+      event.stopPropagation();
       closeAndRestoreFocus();
     };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [adjustKey, closeAndRestoreFocus]);
 
   const toggleOption = async (option: TrayOption) => {
@@ -376,11 +374,14 @@ function FeedbackAdjustTrayContent({
       tabIndex={-1}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
-        // 面板可能嵌在 role="button" 的行内：Enter/Space 不要冒泡触发行激活，
-        // 但 Esc 必须继续冒泡给 document 上的收起监听。
-        if (event.key === "Enter" || event.key === " ") {
-          event.stopPropagation();
-          if (event.target === event.currentTarget) event.preventDefault();
+        // 焦点在面板内时不再把任何按键冒泡给全局/列表快捷键（j/k/m/s/v/f/r）；
+        // Esc 已由 window capture 的收起监听优先处理，这里也兜底阻止继续传播。
+        event.stopPropagation();
+        if (
+          (event.key === "Enter" || event.key === " ") &&
+          event.target === event.currentTarget
+        ) {
+          event.preventDefault();
         }
       }}
       className={cn(
@@ -399,9 +400,11 @@ function FeedbackAdjustTrayContent({
         <Chip.Label className="inline-flex items-center gap-1 text-[11px] leading-[14px] font-medium">
           <Check className="size-3" aria-hidden />
           {t("feedback.adjust_tray_default")}
-          <span className="sr-only"> · {defaultHint}</span>
         </Chip.Label>
       </Chip>
+      <span className="min-w-0 text-[11px] text-muted-foreground/80">
+        {defaultHint}
+      </span>
 
       {status === "loading" && (
         <span role="status" className="inline-flex items-center gap-1.5">
@@ -424,7 +427,7 @@ function FeedbackAdjustTrayContent({
               rootRef.current?.focus({ preventScroll: true });
               load();
             }}
-            className="h-5 min-h-0 shrink-0 rounded-full border border-border/60 px-2 py-0 text-[11px] font-normal text-primary hover:bg-item-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="h-6 min-h-0 shrink-0 rounded-full border border-border/60 px-2 py-0 text-[11px] font-normal text-primary hover:bg-item-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:h-5"
           >
             {t("actions.retry")}
           </Button>
@@ -453,7 +456,9 @@ function FeedbackAdjustTrayContent({
                     ? "feedback.adjust_chip_applied_hint"
                     : "feedback.adjust_chip_hint",
                 );
-                const accessibleLabel = `${option.text} · ${hint}`;
+                const accessibleLabel = isPending
+                  ? `${option.text} · ${t("feedback.options_loading")}`
+                  : `${option.text} · ${hint}`;
                 return (
                   <span
                     key={option.key}
@@ -474,7 +479,7 @@ function FeedbackAdjustTrayContent({
                         if (!isPending) void toggleOption(option);
                       }}
                       className={cn(
-                        "h-6 min-h-0 min-w-0 max-w-full shrink gap-1 rounded-full border px-2 py-0 text-[11px] font-normal transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                        "h-7 min-h-0 min-w-0 max-w-full shrink gap-1 rounded-full border px-2 py-0 text-[11px] font-normal transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:h-6",
                         isPending && "cursor-wait opacity-60",
                         isApplied
                           ? "border-primary/40 bg-primary/10 text-primary hover:bg-primary/15"
@@ -508,7 +513,7 @@ function FeedbackAdjustTrayContent({
         data-testid="feedback-adjust-close"
         aria-label={t("actions.collapse")}
         onPress={closeAndRestoreFocus}
-        className="ml-auto h-6 min-h-0 shrink-0 gap-1 rounded-full px-1.5 py-0 text-[11px] font-normal text-muted-foreground hover:bg-item-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        className="ml-auto h-7 min-h-0 shrink-0 gap-1 rounded-full px-1.5 py-0 text-[11px] font-normal text-muted-foreground hover:bg-item-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:h-6"
       >
         <X className="size-3.5" aria-hidden />
         {t("actions.collapse")}

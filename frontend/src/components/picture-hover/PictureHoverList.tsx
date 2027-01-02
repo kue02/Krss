@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { HoverImg } from "@/components/block/hover-img";
 import { getEntryImages } from "@/lib/extract-images";
@@ -49,8 +49,8 @@ interface PictureHoverListProps {
  *  1. 把 krss 的条目映射成它的 `ProjectItem`（标题 / 来源·时间 / 图片 / 来源图标）；
  *  2. 用 `picture-hover.css` 把它的落地页尺度收成条目列表尺度（不改动效本身）。
  */
-function pictureHoverAdjustScope(index: number) {
-  return `picture-hover:${index}`;
+function pictureHoverAdjustScope(listId: string, entryId: string) {
+  return `picture-hover:${listId}:${entryId}`;
 }
 
 /** 行内调整面板槽位：只有当前展开的条目才渲染占位层（空占位会撑坏 flex 行） */
@@ -80,6 +80,7 @@ export function PictureHoverList({
   imageSize = "small",
 }: PictureHoverListProps) {
   const { t } = useTranslation();
+  const listScopeId = useId();
   /* 29-4：多图切换触发开关（三个独立开关，只读不改键） */
   const multiImageConfig = useUISettingKey("hoverMultiImage");
 
@@ -106,12 +107,12 @@ export function PictureHoverList({
       return (
         <EntryFeedbackButtons
           entry={entry}
-          adjustScope={pictureHoverAdjustScope(index)}
+          adjustScope={pictureHoverAdjustScope(listScopeId, entry.id)}
           className={entryFeedbackHoverClass}
         />
       );
     },
-    [items],
+    [items, listScopeId],
   );
 
   const renderProjectFooter = useCallback(
@@ -121,11 +122,11 @@ export function PictureHoverList({
       return (
         <PictureHoverTraySlot
           entry={entry}
-          adjustScope={pictureHoverAdjustScope(index)}
+          adjustScope={pictureHoverAdjustScope(listScopeId, entry.id)}
         />
       );
     },
-    [items],
+    [items, listScopeId],
   );
 
   const projects = useMemo(

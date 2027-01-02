@@ -418,7 +418,7 @@ export function HoverImg({ projects = defaultProjects, className, isContained = 
             <div className="hover-img-projects">
                 {projects.map((project, index) => (
                     <Fragment key={index}>
-                        <div className="hover-img-project">
+                        <div className="hover-img-project group">
                             {/* krss: 标题前加来源图标（上游只有 h2 + p） */}
                             <h2>
                                 {project.iconNode ?? (project.iconSrc ? (

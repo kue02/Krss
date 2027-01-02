@@ -201,6 +201,51 @@ describe("EntryFeedbackButtons", () => {
     expect(adjust.getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("同一条目在别处撤销（entry.notInterested true→false）时收起本实例提示条", async () => {
+    const { rerender } = renderButtons(baseEntry);
+    fireEvent.click(screen.getByTestId("entry-not-interested-button"));
+    await waitFor(() => screen.getByTestId("entry-feedback-banner"));
+
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <EntryFeedbackButtons entry={{ ...baseEntry, notInterested: true }} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("entry-feedback-banner")).toBeTruthy();
+
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <EntryFeedbackButtons entry={{ ...baseEntry, notInterested: false }} />
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("entry-feedback-banner")).toBeNull(),
+    );
+  });
+
+  it("面板展开时焦点在「调整」按钮上按键不再冒泡到全局/列表快捷键", async () => {
+    const windowKeyDown = vi.fn();
+    window.addEventListener("keydown", windowKeyDown);
+    try {
+      renderButtons(baseEntry);
+      fireEvent.click(screen.getByTestId("entry-not-interested-button"));
+      await waitFor(() => screen.getByTestId("entry-feedback-banner"));
+      const adjust = screen.getByTestId("feedback-adjust");
+      fireEvent.click(adjust);
+      expect(useFeedbackAdjustStore.getState().activeKey).toBe(
+        makeFeedbackAdjustKey("default", "e1"),
+      );
+      fireEvent.keyDown(adjust, { key: "j" });
+      fireEvent.keyDown(adjust, { key: "k" });
+      expect(windowKeyDown).not.toHaveBeenCalled();
+      expect(useFeedbackAdjustStore.getState().activeKey).toBe(
+        makeFeedbackAdjustKey("default", "e1"),
+      );
+    } finally {
+      window.removeEventListener("keydown", windowKeyDown);
+    }
+  });
+
   it("提示条点撤销收起提示条的同时关闭该条目的行内面板", async () => {
     renderButtons(baseEntry);
     fireEvent.click(screen.getByTestId("entry-not-interested-button"));

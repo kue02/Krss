@@ -186,9 +186,10 @@ describe("FeedbackAdjustTray 行内调整少看范围", () => {
     chip.focus();
     expect(document.activeElement).toBe(chip);
     fireEvent.click(chip);
-    await waitFor(() =>
-      expect(chip.parentElement?.getAttribute("aria-busy")).toBe("true"),
-    );
+    await waitFor(() => {
+      expect(chip.parentElement?.getAttribute("aria-busy")).toBe("true");
+      expect(chip.getAttribute("aria-label")).toContain("feedback.options_loading");
+    });
     expect(chip.getAttribute("aria-disabled")).toBe("true");
     expect((chip as HTMLButtonElement).disabled).toBe(false);
     expect(document.activeElement).toBe(chip);
@@ -350,8 +351,10 @@ describe("FeedbackAdjustTray 行内调整少看范围", () => {
     expect(useFeedbackAdjustStore.getState().activeKey).toBe(key);
   });
 
-  it("面板内按 Enter/Space 不冒泡给外层 role=button 行，Esc 继续冒泡由面板收起", async () => {
+  it("面板内按键不再冒泡给外层 role=button 行与全局热键，Esc 由面板优先收起", async () => {
     const parentKeyDown = vi.fn();
+    const windowKeyDown = vi.fn();
+    window.addEventListener("keydown", windowKeyDown);
     const key = keyFor();
     useFeedbackAdjustStore.setState({ activeKey: key });
     render(
@@ -359,13 +362,57 @@ describe("FeedbackAdjustTray 行内调整少看范围", () => {
         <FeedbackAdjustTray entry={entry} />
       </div>,
     );
-    const tray = await screen.findByTestId("feedback-adjust-tray");
-    fireEvent.keyDown(tray, { key: "Enter" });
-    fireEvent.keyDown(tray, { key: " " });
-    expect(parentKeyDown).not.toHaveBeenCalled();
-    fireEvent.keyDown(tray, { key: "Escape" });
-    expect(parentKeyDown).toHaveBeenCalledTimes(1);
-    expect(useFeedbackAdjustStore.getState().activeKey).toBeNull();
+    try {
+      const tray = await screen.findByTestId("feedback-adjust-tray");
+      const chip = await screen.findByTestId("feedback-adjust-option-tag-t1");
+      fireEvent.keyDown(tray, { key: "Enter" });
+      fireEvent.keyDown(tray, { key: " " });
+      fireEvent.keyDown(chip, { key: "j" });
+      fireEvent.keyDown(chip, { key: "r" });
+      expect(parentKeyDown).not.toHaveBeenCalled();
+      expect(windowKeyDown).not.toHaveBeenCalled();
+      fireEvent.keyDown(tray, { key: "Escape" });
+      expect(parentKeyDown).not.toHaveBeenCalled();
+      expect(windowKeyDown).not.toHaveBeenCalled();
+      expect(useFeedbackAdjustStore.getState().activeKey).toBeNull();
+    } finally {
+      window.removeEventListener("keydown", windowKeyDown);
+    }
+  });
+
+  it("SearchModal 宿主内 Esc 先在 window capture 收面板，不落到 Radix 的 document capture 关整个弹窗", async () => {
+    activate();
+    const chip = await screen.findByTestId("feedback-adjust-option-tag-t1");
+    const radixDocumentCapture = vi.fn((event: KeyboardEvent) => {
+      event.preventDefault();
+    });
+    document.addEventListener("keydown", radixDocumentCapture, true);
+    try {
+      chip.focus();
+      fireEvent.keyDown(chip, { key: "Escape" });
+      expect(useFeedbackAdjustStore.getState().activeKey).toBeNull();
+      expect(radixDocumentCapture).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener("keydown", radixDocumentCapture, true);
+    }
+  });
+
+  it("焦点不在本面板作用域时，不抢 document capture 上弹窗的 Esc", async () => {
+    activate();
+    await screen.findByTestId("feedback-adjust-option-tag-t1");
+    const key = keyFor();
+    const documentCapture = vi.fn((event: KeyboardEvent) => {
+      event.preventDefault();
+    });
+    document.addEventListener("keydown", documentCapture, true);
+    try {
+      (document.activeElement as HTMLElement | null)?.blur();
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(documentCapture).toHaveBeenCalledTimes(1);
+      expect(useFeedbackAdjustStore.getState().activeKey).toBe(key);
+    } finally {
+      document.removeEventListener("keydown", documentCapture, true);
+    }
   });
 
   it("收起后立即重开时旧写请求完成会触发当前面板重新对齐服务端", async () => {

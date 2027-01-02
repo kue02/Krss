@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Radar, TriangleAlert, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
@@ -55,6 +55,7 @@ const PAGE_SIZE = 30;
  */
 export function SearchModal({ open, onOpenChange }: SearchModalProps) {
   const { t } = useTranslation();
+  const searchScopeId = useId();
   const isMobile = useIsMobile();
   const { selectEntry, selectFeed, selection } = useSelection();
   /** 页面内选条目模式：搜索/翻页照常，点结果 = 勾选条目、不关弹窗（跨视图累积） */
@@ -520,6 +521,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                       entry={entry}
                       checkboxClassName="ml-0.5 self-center"
                     >
+                    <>
                     <div
                       role="button"
                       tabIndex={0}
@@ -610,7 +612,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                       ) : null}
                       <EntryFeedbackButtons
                         entry={entry}
-                        adjustScope={`search-modal:${index}`}
+                        adjustScope={`search-modal:${searchScopeId}:${entry.id}`}
                         className={entryFeedbackHoverClass}
                         onOptimisticUpdate={(id, patch) =>
                           setEntries((prev) =>
@@ -621,8 +623,13 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                         }
                       />
                       </EntryCardBlur>
-                      <FeedbackAdjustTray entry={entry} adjustScope={`search-modal:${index}`} className="w-full basis-full" />
                     </div>
+                    <FeedbackAdjustTray
+                      entry={entry}
+                      adjustScope={`search-modal:${searchScopeId}:${entry.id}`}
+                      className="mx-3 w-[calc(100%-1.5rem)]"
+                    />
+                    </>
                     </SelectableEntryRow>
                   ))}
                   {hasMore ? (

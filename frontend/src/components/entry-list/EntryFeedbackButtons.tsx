@@ -56,6 +56,14 @@ export function EntryFeedbackButtons({
   const setInterested = useSetInterested();
   const setNotInterested = useSetNotInterested();
   const [bannerOpen, setBannerOpen] = useState(false);
+  // 同一条目在别的视图 / 实例被撤销（entry.notInterested 由 true 变 false）时同步收起本实例提示条；
+  // 自己刚点不感兴趣时 prop 可能还没回来，所以只认 true -> false 的跳变，避免误关刚出现的提示条。
+  // 用受控 prop 的前值状态在渲染期修正（React 官方 prop-change 派生模式），避免 effect 里级联 setState。
+  const [prevNotInterested, setPrevNotInterested] = useState(entry.notInterested);
+  if (prevNotInterested !== entry.notInterested) {
+    setPrevNotInterested(entry.notInterested);
+    if (prevNotInterested && !entry.notInterested) setBannerOpen(false);
+  }
   const adjustKey = makeFeedbackAdjustKey(adjustScope, entry.id);
   const trayId = feedbackAdjustTrayId(adjustKey);
   const adjustOpen = useFeedbackAdjustStore(
@@ -222,6 +230,12 @@ export function EntryFeedbackButtons({
             onClick={(event) => {
               event.stopPropagation();
               toggleAdjust(adjustKey);
+            }}
+            onKeyDown={(event) => {
+              if (!adjustOpen) return;
+              // 面板展开时焦点在「调整」按钮上，不让 j/k/m/s/v/f/r/Esc 冒泡到全局/列表快捷键；
+              // Esc 的收起由面板的 window capture 监听处理。
+              event.stopPropagation();
             }}
             className="cursor-pointer text-primary underline-offset-2 hover:underline"
           >
