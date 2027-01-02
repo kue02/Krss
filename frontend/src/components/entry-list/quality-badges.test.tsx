@@ -1,8 +1,12 @@
-import { render, screen } from "@testing-library/react";
+import { render, renderHook, screen } from "@testing-library/react";
+import { act, fireEvent } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { submitQualityFeedback } from "@/api";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useQualityStore } from "@/stores/quality-store";
-import type { EntryQualityItem } from "@/types/settings";
+import { useToasts } from "@/stores/toast-store";
+import type { EntryQualityItem, QualityFeedbackResponse } from "@/types/settings";
 import {
   CategoryWhy,
   FlagWhy,
@@ -10,6 +14,34 @@ import {
   QualityWhy,
   qualityTone,
 } from "./quality-badges";
+
+vi.mock("@/api", () => ({
+  submitQualityFeedback: vi.fn(),
+}));
+
+// jsdom 不驱动 React Aria Popover 的开合，这里把 Popover 三件套替身成恒渲染内联内容，
+// Chip 等其余 HeroUI 组件保持真实实现（与 AboutSettings.test 同口径）。
+vi.mock("@heroui/react", async () => {
+  const actual = await vi.importActual<typeof import("@heroui/react")>(
+    "@heroui/react",
+  );
+  return {
+    ...actual,
+    Popover: {
+      Root: ({ children }: { children: ReactNode }) => <>{children}</>,
+      Trigger: ({
+        render,
+        children,
+        ...rest
+      }: {
+        render?: (props: Record<string, unknown>) => ReactNode;
+        children?: ReactNode;
+        [key: string]: unknown;
+      }) => <span {...rest}>{render ? render({}) : children}</span>,
+      Content: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+    },
+  };
+});
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -47,6 +79,16 @@ function renderBadges() {
   );
 }
 
+function feedbackResponse(
+  overrides: Partial<EntryQualityItem> = {},
+): QualityFeedbackResponse {
+  return {
+    item: label({ quality: 71, ...overrides }),
+    feedbackId: 42,
+    appliedAction: "too_high",
+  };
+}
+
 describe("qualityTone 分档", () => {
   it("≥75 绿、40–74 黄、<40 红", () => {
     expect(qualityTone(75)).toBe("success");
@@ -71,7 +113,7 @@ describe("QualityBadges 渲染", () => {
     const { container } = renderBadges();
     expect(container.querySelector("[data-entry-quality]")).not.toBeNull();
     expect(screen.getByText("entry.quality_score:score=85")).toBeTruthy();
-    expect(screen.getByText("教程")).toBeTruthy();
+    expect(screen.getAllByText("教程").length).toBeGreaterThan(0);
   });
 
   it("带 error 的未打分条目不渲染徽章", () => {
@@ -288,5 +330,227 @@ describe("QualityWhy 证据落地", () => {
 
     rerender(<QualityWhy item={label({})} />);
     expect(screen.queryByText("entry.quality_why_version")).toBeNull();
+  });
+});
+
+describe("QualityBadges 纠错交互", () => {
+  beforeEach(() => {
+    useQualityStore.setState({ labels: {} });
+    vi.mocked(submitQualityFeedback).mockReset();
+  });
+
+  const original = {
+    quality: 85,
+    category: "教程",
+    isAd: false,
+    isClickbait: false,
+  };
+
+  it("触发按钮仅在已打分且非 error 时显示", () => {
+    const empty = renderBadges();
+    expect(
+      empty.container.querySelector("[data-testid=quality-feedback-trigger]"),
+    ).toBeNull();
+
+    act(() => {
+      useQualityStore.setState({ labels: { e1: label({ error: "boom" }) } });
+    });
+    const errored = renderBadges();
+    expect(
+      errored.container.querySelector("[data-testid=quality-feedback-trigger]"),
+    ).toBeNull();
+
+    act(() => {
+      useQualityStore.setState({ labels: { e1: label({}) } });
+    });
+    const scored = renderBadges();
+    expect(
+      scored.container.querySelector("[data-testid=quality-feedback-trigger]"),
+    ).not.toBeNull();
+  });
+
+  it("点「分偏高」调用 feedback 并写回 store，toast 带撤销且撤销传 feedbackId", async () => {
+    useQualityStore.setState({ labels: { e1: label({ quality: 85, category: "教程" }) } });
+    vi.mocked(submitQualityFeedback).mockResolvedValue(feedbackResponse({ quality: 71 }));
+    renderBadges();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("quality-feedback-too_high"));
+    });
+
+    expect(submitQualityFeedback).toHaveBeenCalledWith({
+      entryId: "e1",
+      action: "too_high",
+    });
+    expect(useQualityStore.getState().labels.e1!.quality).toBe(71);
+
+    const { result } = renderHook(() => useToasts());
+    const actionToast = result.current.find((t) => t.actionLabel === "feedback.undo");
+    expect(actionToast).toBeTruthy();
+    expect(typeof actionToast?.onClick).toBe("function");
+
+    await act(async () => {
+      actionToast?.onClick?.();
+    });
+    expect(submitQualityFeedback).toHaveBeenNthCalledWith(2, {
+      entryId: "e1",
+      action: "undo",
+      feedbackId: 42,
+    });
+  });
+
+  it("连续纠错只保留最新一条带撤销的 toast", async () => {
+    useQualityStore.setState({ labels: { e1: label({ quality: 85 }) } });
+    vi.mocked(submitQualityFeedback)
+      .mockResolvedValueOnce(feedbackResponse({ quality: 71 }))
+      .mockResolvedValueOnce(feedbackResponse({ quality: 60 }));
+    renderBadges();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("quality-feedback-too_high"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("quality-feedback-too_low"));
+    });
+
+    const { result } = renderHook(() => useToasts());
+    expect(
+      result.current.filter((t) => t.actionLabel === "feedback.undo"),
+    ).toHaveLength(1);
+  });
+
+  it("不是推广 / 不是标题党仅在对应 flag 为真时显示", () => {
+    useQualityStore.setState({ labels: { e1: label({ isAd: true, isClickbait: false }) } });
+    renderBadges();
+    expect(screen.getByTestId("quality-feedback-not_ad")).toBeTruthy();
+    expect(screen.queryByTestId("quality-feedback-not_clickbait")).toBeNull();
+  });
+
+  it("isClickbait 为真时显示不是标题党", () => {
+    useQualityStore.setState({ labels: { e1: label({ isAd: false, isClickbait: true }) } });
+    renderBadges();
+    expect(screen.queryByTestId("quality-feedback-not_ad")).toBeNull();
+    expect(screen.getByTestId("quality-feedback-not_clickbait")).toBeTruthy();
+  });
+
+  it("点分类按钮调用 set_category", async () => {
+    useQualityStore.setState({ labels: { e1: label({ category: "教程" }) } });
+    vi.mocked(submitQualityFeedback).mockResolvedValue(feedbackResponse({ category: "评测" }));
+    renderBadges();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("quality-feedback-category-评测"));
+    });
+    expect(submitQualityFeedback).toHaveBeenCalledWith({
+      entryId: "e1",
+      action: "set_category",
+      category: "评测",
+    });
+  });
+
+  it("annotate 原因与备注走 annotate 动作", async () => {
+    useQualityStore.setState({ labels: { e1: label({}) } });
+    vi.mocked(submitQualityFeedback).mockResolvedValue(feedbackResponse());
+    renderBadges();
+
+    // 先一键动作展开补充原因区
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("quality-feedback-too_high"));
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByText("entry.quality_feedback_reason_low_info"));
+    });
+    expect(submitQualityFeedback).toHaveBeenLastCalledWith({
+      entryId: "e1",
+      action: "annotate",
+      reason: "low_info",
+      note: undefined,
+    });
+
+    const input = screen.getByPlaceholderText(
+      "entry.quality_feedback_note_placeholder",
+    ) as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { value: "有点水" } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText("actions.save"));
+    });
+    expect(submitQualityFeedback).toHaveBeenLastCalledWith({
+      entryId: "e1",
+      action: "annotate",
+      reason: "low_info",
+      note: "有点水",
+    });
+  });
+
+  it("已纠正时显示恢复 AI 原判按钮，未纠正时不显示", () => {
+    useQualityStore.setState({
+      labels: { e1: label({ correction: { corrected: true, original } }) },
+    });
+    renderBadges();
+    expect(screen.getByTestId("quality-feedback-restore")).toBeTruthy();
+  });
+
+  it("未纠正时不显示恢复按钮", () => {
+    useQualityStore.setState({ labels: { e1: label({}) } });
+    renderBadges();
+    expect(screen.queryByTestId("quality-feedback-restore")).toBeNull();
+  });
+
+  it("恢复 AI 原判调用 restore_ai", async () => {
+    useQualityStore.setState({
+      labels: { e1: label({ correction: { corrected: true, original } }) },
+    });
+    vi.mocked(submitQualityFeedback).mockResolvedValue(feedbackResponse());
+    renderBadges();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("quality-feedback-restore"));
+    });
+    expect(submitQualityFeedback).toHaveBeenCalledWith({
+      entryId: "e1",
+      action: "restore_ai",
+    });
+  });
+
+  it("失败时弹错误 toast，store 不写回", async () => {
+    useQualityStore.setState({ labels: { e1: label({ quality: 85 }) } });
+    vi.mocked(submitQualityFeedback).mockRejectedValue(new Error("boom"));
+    renderBadges();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("quality-feedback-too_high"));
+    });
+    expect(useQualityStore.getState().labels.e1!.quality).toBe(85);
+
+    const { result } = renderHook(() => useToasts());
+    expect(
+      result.current.some(
+        (t) => t.message === "entry.quality_feedback_failed" && t.tone === "danger",
+      ),
+    ).toBe(true);
+  });
+
+  it("已纠正条目重新打开浮层时展示原因/备注区并回填", () => {
+    useQualityStore.setState({
+      labels: {
+        e1: label({
+          category: "教程",
+          correction: { corrected: true, reason: "soft_ad", note: "有带货链接", original },
+        }),
+      },
+    });
+    renderBadges();
+
+    expect(screen.getByText("entry.quality_feedback_reason_title")).toBeTruthy();
+    const input = screen.getByPlaceholderText(
+      "entry.quality_feedback_note_placeholder",
+    ) as HTMLInputElement;
+    expect(input.value).toBe("有带货链接");
+    expect(
+      screen.getByText("entry.quality_feedback_reason_soft_ad"),
+    ).toBeTruthy();
   });
 });

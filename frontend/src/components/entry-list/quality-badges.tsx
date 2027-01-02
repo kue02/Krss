@@ -1,14 +1,21 @@
-import type { SyntheticEvent } from "react";
+import { useState, type HTMLAttributes, type SyntheticEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Chip } from "@heroui/react";
+import { Chip, Popover } from "@heroui/react";
+import { PencilLine } from "lucide-react";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useQualityStore } from "@/stores/quality-store";
-import type { EntryQualityFlagEvidence, EntryQualityItem } from "@/types/settings";
+import { showActionToast, showKeyedToast, showToast } from "@/stores/toast-store";
+import type {
+  EntryQualityFlagEvidence,
+  EntryQualityItem,
+  QualityFeedbackAction,
+} from "@/types/settings";
 import { cn } from "@/lib/utils";
+import { useQualityFeedback } from "./useQualityFeedback";
 
 /** 质量分 → HeroUI Chip 语义色：≥75 好（绿）/ 40–74 中（黄）/ <40 差（红）。 */
 export type QualityTone = "success" | "warning" | "danger";
@@ -37,6 +44,28 @@ const CATEGORY_DEF_KEYS: Record<string, string> = {
   观点评论: "entry.quality_cat_def_opinion",
   推广软文: "entry.quality_cat_def_promo",
 };
+
+/** 纠错可选的固定五类内容形态（与后端 set_category 对齐，不再含推广软文）。 */
+const QUALITY_CATEGORIES = [
+  "货真价实的干货",
+  "新闻资讯",
+  "教程",
+  "评测",
+  "观点评论",
+] as const;
+
+/** 纠错原因 code → i18n key。 */
+const REASON_OPTIONS: { key: string; labelKey: string }[] = [
+  { key: "low_info", labelKey: "entry.quality_feedback_reason_low_info" },
+  { key: "clickbait", labelKey: "entry.quality_feedback_reason_clickbait" },
+  { key: "soft_ad", labelKey: "entry.quality_feedback_reason_soft_ad" },
+  { key: "category_mismatch", labelKey: "entry.quality_feedback_reason_category_mismatch" },
+  { key: "other", labelKey: "entry.quality_feedback_reason_other" },
+];
+
+function reasonLabelKey(reason?: string): string | undefined {
+  return REASON_OPTIONS.find((option) => option.key === reason)?.labelKey;
+}
 
 /** 悬浮分类标签：为什么归到这一类——定义 + 各选项概率 + 置信度。 */
 export function CategoryWhy({ item }: { item: EntryQualityItem }) {
@@ -211,6 +240,7 @@ export function QualityWhy({ item }: { item: EntryQualityItem }) {
   const rows = QUALITY_DIMENSIONS.filter((dim) => dimScore(dim.key) !== null);
   const rejectedCount = details?.evidenceRejected?.length ?? 0;
   const version = details?.scoreVersion || details?.rubric;
+  const correction = item.correction;
 
   return (
     <div className="space-y-1.5 text-left">
@@ -288,6 +318,290 @@ export function QualityWhy({ item }: { item: EntryQualityItem }) {
           {t("entry.quality_why_version", { version })}
         </div>
       ) : null}
+      {correction?.corrected ? (
+        <div className="text-[11px] leading-relaxed text-primary/90">
+          {t("entry.quality_why_corrected", {
+            score: item.quality,
+            original: correction.original?.quality ?? "—",
+          })}
+        </div>
+      ) : null}
+      {correction?.reason ? (
+        <div className="text-[11px] text-muted-foreground">
+          {reasonLabelKey(correction.reason)
+            ? t(reasonLabelKey(correction.reason)!)
+            : correction.reason}
+        </div>
+      ) : null}
+      {correction?.note ? (
+        <div className="text-[11px] leading-relaxed text-muted-foreground">
+          {correction.note}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** 纠错面板里的紧凑小按钮。 */
+function FeedbackChip({
+  label,
+  active,
+  disabled,
+  testId,
+  onPress,
+}: {
+  label: string;
+  active?: boolean;
+  disabled?: boolean;
+  testId?: string;
+  onPress: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      disabled={disabled}
+      onClick={(event) => {
+        event.stopPropagation();
+        onPress();
+      }}
+      className={cn(
+        "h-6 rounded-full border border-border/60 px-2.5 text-[11px] transition-colors",
+        active
+          ? "border-primary/50 bg-primary/10 text-primary"
+          : "text-muted-foreground hover:bg-item-hover hover:text-foreground",
+        disabled && "cursor-not-allowed opacity-60",
+      )}
+    >
+      {label}
+    </button>
+  );
+}
+
+/** 人工纠错 Popover 面板：一键调整分 / 分类 / 推广标题党，补充原因，撤销或恢复 AI 原判。 */
+function QualityFeedbackPanel({
+  entryId,
+  label,
+}: {
+  entryId: string;
+  label: EntryQualityItem;
+}) {
+  const { t } = useTranslation();
+  const { busy, apply } = useQualityFeedback(entryId);
+  const [annotateVisible, setAnnotateVisible] = useState(false);
+  const [reason, setReason] = useState<string | undefined>(label.correction?.reason);
+  const [note, setNote] = useState(label.correction?.note ?? "");
+  const [noteSaved, setNoteSaved] = useState(false);
+
+  const correction = label.correction;
+  const fail = () =>
+    showKeyedToast("quality-feedback-failed", t("entry.quality_feedback_failed"), {
+      tone: "danger",
+    });
+
+  const undo = async (feedbackId: number) => {
+    const res = await apply("undo", { feedbackId });
+    if (res) showToast(t("entry.quality_feedback_toast_undo"));
+    else fail();
+  };
+
+  const toastMessage = (
+    action: QualityFeedbackAction,
+    category: string | undefined,
+    res: { item: EntryQualityItem },
+    before: number,
+  ): string => {
+    switch (action) {
+      case "too_high":
+        return t("entry.quality_feedback_toast_too_high", {
+          from: before,
+          to: res.item.quality,
+        });
+      case "too_low":
+        return t("entry.quality_feedback_toast_too_low", {
+          from: before,
+          to: res.item.quality,
+        });
+      case "not_ad":
+        return t("entry.quality_feedback_toast_not_ad");
+      case "not_clickbait":
+        return t("entry.quality_feedback_toast_not_clickbait");
+      case "set_category":
+        return t("entry.quality_feedback_toast_category", { category });
+      default:
+        return t("entry.quality_feedback_toast_restore");
+    }
+  };
+
+  const runAction = async (
+    action: QualityFeedbackAction,
+    extra?: { category?: string },
+  ) => {
+    const before = label.quality;
+    const res = await apply(action, extra);
+    if (!res) {
+      fail();
+      return;
+    }
+    setAnnotateVisible(true);
+    setNoteSaved(false);
+    showActionToast(
+      toastMessage(action, extra?.category, res, before),
+      t("feedback.undo"),
+      () => void undo(res.feedbackId),
+    );
+  };
+
+  const restore = async () => {
+    const res = await apply("restore_ai");
+    if (!res) {
+      fail();
+      return;
+    }
+    showActionToast(
+      t("entry.quality_feedback_toast_restore"),
+      t("feedback.undo"),
+      () => void undo(res.feedbackId),
+    );
+  };
+
+  const annotate = async (nextReason: string | undefined, nextNote?: string) => {
+    const res = await apply("annotate", { reason: nextReason, note: nextNote });
+    if (res) setNoteSaved(true);
+    else fail();
+  };
+
+  const pickReason = (key: string) => {
+    const next = reason === key ? undefined : key;
+    setReason(next);
+    void annotate(next, note.trim() || undefined);
+  };
+
+  const saveNote = () => {
+    void annotate(reason, note.trim() || undefined);
+  };
+
+  const oneClickActions = [
+    { action: "too_high" as const, labelKey: "entry.quality_feedback_too_high" },
+    { action: "too_low" as const, labelKey: "entry.quality_feedback_too_low" },
+    ...(label.isAd
+      ? [{ action: "not_ad" as const, labelKey: "entry.quality_feedback_not_ad" }]
+      : []),
+    ...(label.isClickbait
+      ? [
+          {
+            action: "not_clickbait" as const,
+            labelKey: "entry.quality_feedback_not_clickbait",
+          },
+        ]
+      : []),
+  ];
+
+  return (
+    <div
+      className="space-y-2.5 text-left"
+      onClick={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onTouchStart={(event) => event.stopPropagation()}
+    >
+      <div>
+        <div className="text-xs font-semibold">
+          {t("entry.quality_feedback_title")}
+        </div>
+        <div className="mt-0.5 text-[11px] text-muted-foreground">
+          {t("entry.quality_feedback_current", {
+            score: label.quality,
+            category: label.category,
+          })}
+        </div>
+        {correction?.original ? (
+          <div className="mt-0.5 text-[11px] text-muted-foreground">
+            {t("entry.quality_feedback_original", {
+              score: correction.original.quality,
+              category: correction.original.category,
+            })}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="flex flex-wrap gap-1.5">
+        {oneClickActions.map(({ action, labelKey }) => (
+          <FeedbackChip
+            key={action}
+            testId={`quality-feedback-${action}`}
+            label={t(labelKey)}
+            disabled={busy !== null}
+            onPress={() => void runAction(action)}
+          />
+        ))}
+      </div>
+
+      <div className="space-y-1">
+        <div className="text-[11px] font-medium text-muted-foreground">
+          {t("entry.quality_feedback_category_title")}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {QUALITY_CATEGORIES.map((cat) => (
+            <FeedbackChip
+              key={cat}
+              testId={`quality-feedback-category-${cat}`}
+              label={cat}
+              active={cat === label.category}
+              disabled={busy !== null || cat === label.category}
+              onPress={() => void runAction("set_category", { category: cat })}
+            />
+          ))}
+        </div>
+      </div>
+
+      {correction?.corrected ? (
+        <FeedbackChip
+          testId="quality-feedback-restore"
+          label={t("entry.quality_feedback_restore")}
+          disabled={busy !== null}
+          onPress={() => void restore()}
+        />
+      ) : null}
+
+      {annotateVisible || correction?.corrected ? (
+        <div className="space-y-1.5 border-t border-border/50 pt-2">
+          <div className="text-[11px] font-medium text-muted-foreground">
+            {t("entry.quality_feedback_reason_title")}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {REASON_OPTIONS.map((opt) => (
+              <FeedbackChip
+                key={opt.key}
+                label={t(opt.labelKey)}
+                active={reason === opt.key}
+                disabled={busy !== null}
+                onPress={() => pickReason(opt.key)}
+              />
+            ))}
+          </div>
+          <div className="flex gap-1.5">
+            <input
+              value={note}
+              placeholder={t("entry.quality_feedback_note_placeholder")}
+              onChange={(event) => setNote(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") saveNote();
+              }}
+              className="h-6 min-w-0 flex-1 rounded-full border border-border/60 bg-transparent px-2.5 text-[11px] outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-primary/40"
+            />
+            <FeedbackChip
+              label={t("actions.save")}
+              disabled={busy !== null}
+              onPress={saveNote}
+            />
+          </div>
+          {noteSaved ? (
+            <div className="text-[11px] text-success">
+              {t("entry.quality_feedback_note_saved")}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -316,6 +630,7 @@ export function QualityBadges({
 }) {
   const { t } = useTranslation();
   const label = useQualityStore((state) => state.labels[entryId]);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   if (!label || label.error) return null;
 
   const category = label.category?.trim();
@@ -386,6 +701,42 @@ export function QualityBadges({
           probSource={probSourceOf(label.details?.probSource, "is_clickbait")}
         />
       ) : null}
+      <Popover.Root isOpen={feedbackOpen} onOpenChange={setFeedbackOpen}>
+        <Popover.Trigger
+          render={(triggerProps) => {
+            const rest = triggerProps as HTMLAttributes<HTMLButtonElement>;
+            return (
+              <button
+                type="button"
+                data-testid="quality-feedback-trigger"
+                aria-label={t("entry.quality_feedback_trigger")}
+                data-corrected={label.correction?.corrected || undefined}
+                {...rest}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  rest.onClick?.(event);
+                }}
+                className={cn(
+                  "relative inline-flex size-5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-item-hover hover:text-foreground",
+                  label.correction?.corrected && "text-primary",
+                  rest.className,
+                )}
+              >
+                <PencilLine className="size-3" />
+                {label.correction?.corrected ? (
+                  <span className="absolute right-0 top-0 size-1 rounded-full bg-primary" />
+                ) : null}
+              </button>
+            );
+          }}
+        />
+        <Popover.Content
+          placement="bottom start"
+          className="w-72 max-w-[calc(100vw-2rem)] p-3"
+        >
+          <QualityFeedbackPanel entryId={entryId} label={label} />
+        </Popover.Content>
+      </Popover.Root>
     </span>
   );
 }

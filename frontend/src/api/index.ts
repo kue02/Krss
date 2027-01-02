@@ -78,6 +78,8 @@ import type {
   UpdateCheckResult,
   UpdateStatus,
   EntryQualityItemsResponse,
+  QualityFeedbackRequest,
+  QualityFeedbackResponse,
   QualityHistoryResponse,
 } from "@/types/settings";
 import type {
@@ -1446,6 +1448,16 @@ export async function getQualityLabels(
 export async function rescoreEntryQuality(id: string): Promise<void> {
   await request<{ status: string }>(`/api/entries/${id}/quality/rescore`, {
     method: "POST",
+  });
+}
+
+/** 人工纠错：调整质量分 / 分类 / 推广标题党判定，或撤销、恢复 AI 原判。 */
+export async function submitQualityFeedback(
+  body: QualityFeedbackRequest,
+): Promise<QualityFeedbackResponse> {
+  return request<QualityFeedbackResponse>("/api/ai/quality/feedback", {
+    method: "POST",
+    body: JSON.stringify(body),
   });
 }
 

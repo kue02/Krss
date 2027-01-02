@@ -1874,6 +1874,45 @@ func migrateFavoriteSourceRekey(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 102: 质量打分人工纠错（单条、可撤销、可恢复 AI 原判，不回写全局 rubric）。
+	//   entry_ai_quality 仍是「当前有效判定」（列表徽章 / 筛选 / 推荐 / 自动规则都读它）；
+	//   新增 ai_snapshot 保存 AI 原判完整快照，correction 保存当前纠错摘要，corrected 标记是否已人工纠正。
+	//   entry_ai_quality_feedback 是不可变本地纠错流水：每次动作记录 AI 原判、动作前/后有效状态、
+	//   action / reason / note / rubric 与 score 版本 / 时间，供离线评测与后续校准；不自动参与在线训练。
+	for _, stmt := range []struct{ col, sql string }{
+		{"ai_snapshot", `ALTER TABLE entry_ai_quality ADD COLUMN ai_snapshot TEXT NOT NULL DEFAULT ''`},
+		{"corrected", `ALTER TABLE entry_ai_quality ADD COLUMN corrected INTEGER NOT NULL DEFAULT 0`},
+		{"correction", `ALTER TABLE entry_ai_quality ADD COLUMN correction TEXT NOT NULL DEFAULT ''`},
+		{"corrected_at", `ALTER TABLE entry_ai_quality ADD COLUMN corrected_at TEXT NOT NULL DEFAULT ''`},
+	} {
+		if err := addColumnIfMissing(db, "entry_ai_quality", stmt.col, stmt.sql); err != nil {
+			return fmt.Errorf("add entry_ai_quality.%s column: %w", stmt.col, err)
+		}
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS entry_ai_quality_feedback (
+		id             INTEGER PRIMARY KEY AUTOINCREMENT,
+		entry_id       INTEGER NOT NULL,
+		action         TEXT NOT NULL,
+		reason         TEXT NOT NULL DEFAULT '',
+		note           TEXT NOT NULL DEFAULT '',
+		ai_snapshot    TEXT NOT NULL DEFAULT '',
+		before_state   TEXT NOT NULL DEFAULT '',
+		after_state    TEXT NOT NULL DEFAULT '',
+		rubric_version TEXT NOT NULL DEFAULT '',
+		score_version  TEXT NOT NULL DEFAULT '',
+		state_change   INTEGER NOT NULL DEFAULT 0,
+		created_at     TEXT NOT NULL,
+		FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+	)`); err != nil {
+		return fmt.Errorf("create entry_ai_quality_feedback table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_entry_ai_quality_feedback_entry ON entry_ai_quality_feedback(entry_id, id DESC)`); err != nil {
+		return fmt.Errorf("create entry_ai_quality_feedback entry index: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_entry_ai_quality_feedback_created ON entry_ai_quality_feedback(created_at)`); err != nil {
+		return fmt.Errorf("create entry_ai_quality_feedback created index: %w", err)
+	}
+
 	return nil
 }
 

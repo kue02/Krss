@@ -72,7 +72,7 @@ func ScoreEntryToRepo(ctx context.Context, ai qualityJudgeAI, repo repository.En
 		}
 	}
 	if repo != nil {
-		if saveErr := repo.Save(ctx, model.EntryAIQuality{
+		q := model.EntryAIQuality{
 			EntryID:       entry.ID,
 			Quality:       score.Quality,
 			Category:      score.Category,
@@ -84,7 +84,10 @@ func ScoreEntryToRepo(ctx context.Context, ai qualityJudgeAI, repo repository.En
 			Model:         score.Model,
 			ProviderName:  score.ProviderName,
 			Details:       details,
-		}); saveErr != nil {
+		}
+		// 新鲜 AI 打分永远是新的原判：清掉旧纠错覆盖并重建原判快照（旧纠错流水仍保留在本地日志）。
+		q.AISnapshot = BuildQualityOriginalSnapshot(q)
+		if saveErr := repo.Save(ctx, q); saveErr != nil {
 			logger.Warn("ai quality save failed", "module", "service", "action", "save", "resource", "ai_quality", "result", "failed", "entry_id", entry.ID, "error", saveErr)
 		}
 	}

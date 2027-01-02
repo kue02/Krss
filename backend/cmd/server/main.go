@@ -291,7 +291,15 @@ func main() {
 	proxyRuleService := service.NewProxyRuleService(proxyRuleRepo)
 	proxyRuleHandler := handler.NewProxyRuleHandler(proxyRuleService)
 	aiHandler := handler.NewAIHandler(aiService).WithEmbedding(embeddingService)
-	aiQualityHandler := handler.NewAIQualityHandler(aiService, aiQualityRepo, entryRepo)
+	// 质量判定人工纠错：单条有效结果 + 本地纠错流水；下游立即重算质量规则并失效推荐排序缓存。
+	qualityFeedbackService := service.NewQualityFeedbackService(aiQualityRepo, repository.NewQualityFeedbackRepository(dbConn))
+	if r, ok := filterService.(service.QualityRuleReconciler); ok {
+		qualityFeedbackService = qualityFeedbackService.WithRuleReconciler(r)
+	}
+	if inv, ok := recommendService.(service.QualityRecommendInvalidator); ok {
+		qualityFeedbackService = qualityFeedbackService.WithRecommendCacheInvalidator(inv)
+	}
+	aiQualityHandler := handler.NewAIQualityHandler(aiService, aiQualityRepo, entryRepo).WithQualityFeedback(qualityFeedbackService)
 	// 推荐视图 v1 · P：行为偏好归纳器（rescore 入队前 best-effort 调一次）。
 	profileLearner := service.NewProfileLearner(settingsService, entryRepo, aiService)
 	if withHistory, ok := profileLearner.(interface {

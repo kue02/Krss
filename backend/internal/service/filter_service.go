@@ -1081,6 +1081,143 @@ func (s *filterService) ReapplyQualityRules(ctx context.Context, entryIDs []int6
 	return applied, nil
 }
 
+// ReconcileQualityRules 在「用户纠错/撤销/恢复 AI」后，按纠错后的有效质量结果重新判定含 ai_quality_* 条件的规则：
+// 当前命中的质量规则与条目原先归属一致 → 不动；不再命中旧规则 → 撤掉旧规则写入的静音/折叠/已读等并退回未读；
+// 新命中另一条（或原先未命中）→ 执行新规则动作。与 ReapplyQualityRules 的区别是它允许「反向恢复」，
+// 用于单条纠错闭环，不会误动非质量规则写入的状态。
+func (s *filterService) ReconcileQualityRules(ctx context.Context, entryIDs []int64) (int, error) {
+	if len(entryIDs) == 0 || s.quality == nil {
+		return 0, nil
+	}
+	all, err := s.filters.List(ctx)
+	if err != nil {
+		return 0, err
+	}
+	candidates := make([]model.Filter, 0, len(all))
+	candidateByID := make(map[int64]model.Filter)
+	for _, filter := range all {
+		if filter.Kind == model.FilterKindView {
+			continue
+		}
+		if !filter.Enabled || (len(filter.Conditions) == 0 && filter.Actions.IsEmpty()) {
+			continue
+		}
+		if !filterHasQualityCondition(filter) {
+			continue
+		}
+		candidates = append(candidates, filter)
+		candidateByID[filter.ID] = filter
+	}
+	if len(candidates) == 0 {
+		return 0, nil
+	}
+
+	feedByID, folderNames, err := s.loadFeedContext(ctx)
+	if err != nil {
+		return 0, err
+	}
+	entries := make([]model.Entry, 0, len(entryIDs))
+	seen := make(map[int64]struct{}, len(entryIDs))
+	for _, id := range entryIDs {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		entry, getErr := s.entries.GetByID(ctx, id)
+		if getErr != nil {
+			logger.Warn("reconcile quality load entry failed", "module", "service", "action", "load", "resource", "filter", "result", "failed", "entry_id", id, "error", getErr)
+			continue
+		}
+		entries = append(entries, entry)
+	}
+	if len(entries) == 0 {
+		return 0, nil
+	}
+
+	now := time.Now()
+	qualityMap := loadEntryQualityMap(ctx, s.quality, entries)
+	stats := make(map[int64]int64, len(candidates))
+	changed := 0
+
+	for _, entry := range entries {
+		feed, ok := feedByID[entry.FeedID]
+		if !ok {
+			continue
+		}
+		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
+		var (
+			matchedID     int64
+			matchedFilter model.Filter
+			matchedEff    model.FilterActions
+		)
+		for _, filter := range candidates {
+			if !scopeMatchesFilter(filter, feed, s.plugins) {
+				continue
+			}
+			effective, applies := ResolveActions(MatchConditions(entryCtx, filter.Conditions, now, nil), filter.Actions)
+			if !applies {
+				continue
+			}
+			matchedID = filter.ID
+			matchedFilter = filter
+			matchedEff = effective
+			break
+		}
+		oldID := int64(0)
+		if entry.FilterID != nil {
+			if _, ok := candidateByID[*entry.FilterID]; ok {
+				oldID = *entry.FilterID
+			}
+		}
+		if oldID == matchedID {
+			continue
+		}
+		if oldID != 0 {
+			if _, revErr := s.RevertSelected(ctx, oldID, []int64{entry.ID}, false); revErr != nil {
+				logger.Warn("reconcile quality revert old rule failed", "module", "service", "action", "revert", "resource", "filter", "result", "failed", "filter_id", oldID, "entry_id", entry.ID, "error", revErr)
+				continue
+			}
+			changed++
+		}
+		if matchedID == 0 {
+			continue
+		}
+		if applyErr := s.entries.ApplyFilterState(ctx, entry.ID, buildFilterState(matchedEff, matchedFilter.ID)); applyErr != nil {
+			logger.Warn("reconcile quality apply state failed", "module", "service", "action", "apply", "resource", "filter", "result", "failed", "filter_id", matchedID, "entry_id", entry.ID, "error", applyErr)
+			continue
+		}
+		if recErr := s.filters.RecordMatch(ctx, model.FilterMatch{
+			FilterID:  matchedID,
+			EntryID:   entry.ID,
+			Actions:   matchedEff,
+			CreatedAt: now,
+		}); recErr != nil {
+			logger.Warn("reconcile quality record match failed", "module", "service", "action", "record", "resource", "filter", "result", "failed", "filter_id", matchedID, "entry_id", entry.ID, "error", recErr)
+		}
+		s.dispatchWebhook(ctx, matchedFilter, feed, entry, matchedEff, now)
+		s.dispatchPluginActions(ctx, matchedFilter, feed, entry, matchedEff, now)
+		s.dispatchNotifyProvider(ctx, feed, entry)
+		stats[matchedID]++
+		changed++
+	}
+
+	if len(stats) > 0 {
+		if bumpErr := s.filters.BumpMatchStats(ctx, stats, now); bumpErr != nil {
+			logger.Warn("reconcile quality bump stats failed", "module", "service", "action", "update", "resource", "filter", "result", "failed", "error", bumpErr)
+		}
+	}
+	if changed > 0 {
+		if pruneErr := s.filters.PruneMatches(ctx, filterMatchRetention); pruneErr != nil {
+			logger.Warn("reconcile quality prune matches failed", "module", "service", "action", "prune", "resource", "filter", "result", "failed", "error", pruneErr)
+		}
+		logger.Info("filter quality rules reconciled", "module", "service", "action", "reconcile", "resource", "filter", "result", "ok", "changed", changed)
+	}
+	return changed, nil
+}
+
 // Revert 撤销某条规则写入的标记（只影响「当前仍归这条规则」的条目）。
 func (s *filterService) Revert(ctx context.Context, filterID int64) (int64, error) {
 	return s.RevertSelected(ctx, filterID, nil, false)

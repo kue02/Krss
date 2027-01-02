@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 	"strconv"
@@ -24,10 +25,17 @@ type AIQualityHandler struct {
 	service     service.AIService
 	qualityRepo repository.EntryAIQualityRepository
 	entryRepo   repository.EntryRepository
+	feedback    service.QualityFeedbackService
 }
 
 func NewAIQualityHandler(aiService service.AIService, qualityRepo repository.EntryAIQualityRepository, entryRepo repository.EntryRepository) *AIQualityHandler {
 	return &AIQualityHandler{service: aiService, qualityRepo: qualityRepo, entryRepo: entryRepo}
+}
+
+// WithQualityFeedback 注入人工纠错服务；未注入时纠错接口返回 503（旧测试/装配保持兼容）。
+func (h *AIQualityHandler) WithQualityFeedback(feedback service.QualityFeedbackService) *AIQualityHandler {
+	h.feedback = feedback
+	return h
 }
 
 func (h *AIQualityHandler) RegisterRoutes(g *echo.Group) {
@@ -35,6 +43,7 @@ func (h *AIQualityHandler) RegisterRoutes(g *echo.Group) {
 	g.POST("/ai/quality/recent", h.ScoreRecent)
 	g.GET("/ai/quality/labels", h.GetLabels)
 	g.GET("/ai/quality/history", h.GetHistory)
+	g.POST("/ai/quality/feedback", h.SubmitFeedback)
 }
 
 const (
@@ -68,6 +77,25 @@ type qualityItem struct {
 	Error         string  `json:"error,omitempty"`
 	// Details 打分明细（各维分/权重/整体档/证据），供前端悬浮展示「为什么是这个分」。
 	Details map[string]any `json:"details,omitempty"`
+	// Correction 当前人工纠错摘要（含 AI 原判摘要）；未纠错时为 nil，前端据此显示已纠正态/恢复 AI。
+	Correction *service.QualityCorrectionView `json:"correction,omitempty"`
+}
+
+// qualityFeedbackRequest POST /ai/quality/feedback 请求体。
+type qualityFeedbackRequest struct {
+	EntryID    string `json:"entryId"`
+	Action     string `json:"action"`
+	Category   string `json:"category"`
+	Reason     string `json:"reason"`
+	Note       string `json:"note"`
+	FeedbackID int64  `json:"feedbackId"`
+}
+
+// qualityFeedbackResponse POST /ai/quality/feedback 响应体。
+type qualityFeedbackResponse struct {
+	Item          qualityItem `json:"item"`
+	FeedbackID    int64       `json:"feedbackId"`
+	AppliedAction string      `json:"appliedAction"`
 }
 
 type qualityItemsResponse struct {
@@ -299,20 +327,81 @@ func (h *AIQualityHandler) GetLabels(c echo.Context) error {
 	}
 	items := make(map[string]qualityItem, len(cached))
 	for entryID, q := range cached {
-		items[strconv.FormatInt(entryID, 10)] = qualityItem{
-			Quality:       q.Quality,
-			Category:      q.Category,
-			IsAd:          q.IsAd,
-			AdProb:        q.AdProb,
-			IsClickbait:   q.IsClickbait,
-			ClickbaitProb: q.ClickbaitProb,
-			Confidence:    q.Confidence,
-			Model:         q.Model,
-			ProviderName:  q.ProviderName,
-			Details:       parseQualityDetails(q.Details),
-		}
+		items[strconv.FormatInt(entryID, 10)] = h.itemFromQuality(q, "")
 	}
 	return c.JSON(http.StatusOK, qualityItemsResponse{Items: items})
+}
+
+// itemFromQuality 把落库行转成前端 qualityItem（含纠错摘要）；title 可选。
+func (h *AIQualityHandler) itemFromQuality(q model.EntryAIQuality, title string) qualityItem {
+	return qualityItem{
+		Title:         title,
+		Quality:       q.Quality,
+		Category:      q.Category,
+		IsAd:          q.IsAd,
+		AdProb:        q.AdProb,
+		IsClickbait:   q.IsClickbait,
+		ClickbaitProb: q.ClickbaitProb,
+		Confidence:    q.Confidence,
+		Model:         q.Model,
+		ProviderName:  q.ProviderName,
+		Details:       parseQualityDetails(q.Details),
+		Correction:    service.QualityCorrectionFor(q),
+	}
+}
+
+// SubmitFeedback 对某条已打分条目做低侵入纠错：
+// 一键偏高/偏低、不是推广、不是标题党、改固定 5 类，或撤销/恢复 AI 原判/补充原因备注。
+// 只影响这一条条目的有效结果；AI 原判与每次动作完整写入本地纠错流水，不改全局 rubric。
+// @Summary Submit manual correction for an entry quality score
+// @Description Apply a single-entry correction (too_high/too_low/not_ad/not_clickbait/set_category/annotate/undo/restore_ai). Returns updated effective quality item + feedback id for undo.
+// @Tags ai
+// @Accept json
+// @Produce json
+// @Param request body qualityFeedbackRequest true "Correction action"
+// @Success 200 {object} qualityFeedbackResponse
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Failure 409 {object} errorResponse
+// @Router /ai/quality/feedback [post]
+func (h *AIQualityHandler) SubmitFeedback(c echo.Context) error {
+	if h.feedback == nil {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "quality feedback service unavailable"})
+	}
+	var req qualityFeedbackRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request body"})
+	}
+	entryID, err := strconv.ParseInt(strings.TrimSpace(req.EntryID), 10, 64)
+	if err != nil || entryID <= 0 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "entryId is required"})
+	}
+	result, err := h.feedback.Apply(c.Request().Context(), service.QualityFeedbackRequest{
+		EntryID:    entryID,
+		Action:     req.Action,
+		Category:   req.Category,
+		Reason:     req.Reason,
+		Note:       req.Note,
+		FeedbackID: req.FeedbackID,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrInvalid):
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
+		case errors.Is(err, service.ErrNotFound):
+			return c.JSON(http.StatusNotFound, errorResponse{Error: err.Error()})
+		case errors.Is(err, service.ErrConflict):
+			return c.JSON(http.StatusConflict, errorResponse{Error: err.Error()})
+		default:
+			logger.Warn("ai quality feedback failed", "module", "handler", "action", "feedback", "resource", "ai_quality", "result", "failed", "entry_id", entryID, "error", err)
+			return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
+		}
+	}
+	return c.JSON(http.StatusOK, qualityFeedbackResponse{
+		Item:          h.itemFromQuality(result.Quality, ""),
+		FeedbackID:    result.FeedbackID,
+		AppliedAction: result.AppliedAction,
+	})
 }
 
 // scoreOne 对单条条目打分并落库；失败时返回带 error 的项，不中断整单。
@@ -384,6 +473,7 @@ func (h *AIQualityHandler) GetHistory(c echo.Context) error {
 				Model:         q.Model,
 				ProviderName:  q.ProviderName,
 				Details:       parseQualityDetails(q.Details),
+				Correction:    service.QualityCorrectionFor(q),
 			},
 			Feed: record.Feed,
 		}

@@ -1556,6 +1556,17 @@ func applyRecommendSlots(items []scoredEntry, prefs *RecommendPreferences, quali
 	return items
 }
 
+// InvalidateOrderCache 清空推荐会话排序快照：质量判定被人工纠错后，推荐需要立即按新质量结果重排，
+// 不能等 30 分钟会话快照自然过期。可选能力，由质量纠错服务通过接口断言调用。
+func (s *recommendService) InvalidateOrderCache() {
+	if s == nil {
+		return
+	}
+	s.cacheMu.Lock()
+	s.orderCache = nil
+	s.cacheMu.Unlock()
+}
+
 // orderCacheKey 会话排序快照 key：画像 hash + 范围 + 未读口径 + 设置指纹。
 func (s *recommendService) orderCacheKey(profileHash string, query RecommendQuery, prefs *RecommendPreferences) string {
 	var scope string

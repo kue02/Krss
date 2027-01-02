@@ -188,14 +188,15 @@ func main() {
 		outPath     = flag.String("out", "", "results JSONL output path")
 		summaryPath = flag.String("summary", "", "summary JSON output path (stdout if empty)")
 		labelsPath  = flag.String("labels", "", "optional human labels CSV template")
+		feedbackOut = flag.String("feedback-out", "", "export local quality correction feedback JSONL (can run alone without --samples)")
 		limit       = flag.Int("limit", 0, "limit number of samples (0 = all)")
 		concurrency = flag.Int("concurrency", 4, "parallel scoring workers")
 		repeat      = flag.Int("repeat", 1, "score each sample N times for stability")
 		timeout     = flag.Duration("timeout", 45*time.Second, "per-call timeout")
 	)
 	flag.Parse()
-	if strings.TrimSpace(*dbPath) == "" || strings.TrimSpace(*samplesPath) == "" {
-		fmt.Fprintln(os.Stderr, "usage: qualityeval --db <krss.db> --samples <samples.jsonl> [--out results.jsonl] [--summary summary.json] [--labels labels.csv] [--limit N] [--concurrency N] [--repeat N]")
+	if strings.TrimSpace(*dbPath) == "" || (strings.TrimSpace(*samplesPath) == "" && strings.TrimSpace(*feedbackOut) == "") {
+		fmt.Fprintln(os.Stderr, "usage: qualityeval --db <krss.db> --samples <samples.jsonl> [--out results.jsonl] [--summary summary.json] [--labels labels.csv] [--feedback-out feedback.jsonl] [--limit N] [--concurrency N] [--repeat N]\n       qualityeval --db <krss.db> --feedback-out feedback.jsonl   # 仅导出本地质量纠错流水")
 		os.Exit(2)
 	}
 	if *concurrency < 1 {
@@ -205,14 +206,6 @@ func main() {
 		*repeat = 1
 	}
 
-	samples, err := loadSamples(*samplesPath)
-	if err != nil {
-		fatal(err)
-	}
-	if *limit > 0 && len(samples) > *limit {
-		samples = samples[:*limit]
-	}
-
 	sqlDB, err := sql.Open("sqlite", "file:"+*dbPath+"?mode=ro")
 	if err != nil {
 		fatal(fmt.Errorf("open db: %w", err))
@@ -220,6 +213,24 @@ func main() {
 	defer sqlDB.Close()
 	if err := sqlDB.Ping(); err != nil {
 		fatal(fmt.Errorf("ping db: %w", err))
+	}
+	if strings.TrimSpace(*feedbackOut) != "" {
+		count, exportErr := exportQualityFeedback(sqlDB, *feedbackOut)
+		if exportErr != nil {
+			fatal(exportErr)
+		}
+		fmt.Fprintf(os.Stderr, "feedback exported: %d records -> %s\n", count, *feedbackOut)
+		if strings.TrimSpace(*samplesPath) == "" {
+			return
+		}
+	}
+
+	samples, err := loadSamples(*samplesPath)
+	if err != nil {
+		fatal(err)
+	}
+	if *limit > 0 && len(samples) > *limit {
+		samples = samples[:*limit]
 	}
 	settingsRepo := repository.NewSettingsRepository(sqlDB)
 	svc := service.NewAIService(nil, nil, nil, settingsRepo, ai.NewRateLimiter(60))
@@ -276,6 +287,84 @@ func main() {
 	} else {
 		fmt.Println(string(buf))
 	}
+}
+
+// feedbackExportRecord 是离线评测/校准用的导出结构：AI 原判、动作前/后有效状态直接作为 JSON 对象输出。
+type feedbackExportRecord struct {
+	ID            int64           `json:"id"`
+	EntryID       int64           `json:"entryId"`
+	Action        string          `json:"action"`
+	Reason        string          `json:"reason,omitempty"`
+	Note          string          `json:"note,omitempty"`
+	AIOriginal    json.RawMessage `json:"aiOriginal"`
+	BeforeState   json.RawMessage `json:"beforeState"`
+	AfterState    json.RawMessage `json:"afterState"`
+	RubricVersion string          `json:"rubricVersion,omitempty"`
+	ScoreVersion  string          `json:"scoreVersion,omitempty"`
+	StateChange   bool            `json:"stateChange"`
+	CreatedAt     string          `json:"createdAt"`
+}
+
+func rawJSONObject(raw string) json.RawMessage {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !json.Valid([]byte(trimmed)) {
+		return json.RawMessage("null")
+	}
+	return json.RawMessage(trimmed)
+}
+
+// exportQualityFeedback 只读导出 entry_ai_quality_feedback 全量流水为 JSONL（旧→新），
+// 供离线评测与后续校准/回归使用；不修改数据库。
+func exportQualityFeedback(sqlDB *sql.DB, outPath string) (int, error) {
+	repo := repository.NewQualityFeedbackRepository(sqlDB)
+	records, err := repo.ListAllFeedback(context.Background(), 100000)
+	if err != nil {
+		return 0, fmt.Errorf("list quality feedback: %w", err)
+	}
+	if dir := filepathDir(outPath); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return 0, fmt.Errorf("create feedback output dir: %w", err)
+		}
+	}
+	f, err := os.Create(outPath)
+	if err != nil {
+		return 0, fmt.Errorf("create feedback output: %w", err)
+	}
+	defer f.Close()
+	w := bufio.NewWriter(f)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	for _, r := range records {
+		row := feedbackExportRecord{
+			ID:            r.ID,
+			EntryID:       r.EntryID,
+			Action:        r.Action,
+			Reason:        r.Reason,
+			Note:          r.Note,
+			AIOriginal:    rawJSONObject(r.AISnapshot),
+			BeforeState:   rawJSONObject(r.BeforeState),
+			AfterState:    rawJSONObject(r.AfterState),
+			RubricVersion: r.RubricVersion,
+			ScoreVersion:  r.ScoreVersion,
+			StateChange:   r.StateChange,
+			CreatedAt:     r.CreatedAt,
+		}
+		if err := enc.Encode(row); err != nil {
+			return 0, fmt.Errorf("write feedback output: %w", err)
+		}
+	}
+	if err := w.Flush(); err != nil {
+		return 0, fmt.Errorf("flush feedback output: %w", err)
+	}
+	return len(records), nil
+}
+
+func filepathDir(path string) string {
+	idx := strings.LastIndex(path, "/")
+	if idx <= 0 {
+		return ""
+	}
+	return path[:idx]
 }
 
 func fatal(err error) {

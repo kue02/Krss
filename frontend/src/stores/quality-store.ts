@@ -10,10 +10,13 @@ import type { EntryQualityItem } from "@/types/settings";
 interface QualityState {
   labels: Record<string, EntryQualityItem>;
   setLabels: (items: Record<string, EntryQualityItem>) => void;
+  setLabel: (entryId: string, item: EntryQualityItem) => void;
 }
 
 export const useQualityStore = create<QualityState>((set) => ({
   labels: {},
   setLabels: (items) =>
     set((state) => ({ labels: { ...state.labels, ...items } })),
+  setLabel: (entryId, item) =>
+    set((state) => ({ labels: { ...state.labels, [entryId]: item } })),
 }));

@@ -114,6 +114,25 @@ export interface EmbeddingRebuildResult {
   model: string;
 }
 
+/** 人工纠错记录：AI 原判被用户调整后的结果与可回溯的原始值。 */
+export interface EntryQualityCorrection {
+  corrected: boolean;
+  /** 已应用的纠错动作，如 ["too_high", "not_ad"]。 */
+  actions?: string[];
+  /** 纠错原因 code：low_info / clickbait / soft_ad / category_mismatch / other。 */
+  reason?: string;
+  /** 用户补充的短文本说明。 */
+  note?: string;
+  updatedAt?: string;
+  /** AI 原始判定（纠正前）。 */
+  original?: {
+    quality: number;
+    category: string;
+    isAd: boolean;
+    isClickbait: boolean;
+  };
+}
+
 /** 单条条目的 AI 质量打分结果（issue #12） */
 export interface EntryQualityItem {
   title: string;
@@ -128,6 +147,37 @@ export interface EntryQualityItem {
   providerName: string;
   error?: string;
   details?: EntryQualityDetails;
+  correction?: EntryQualityCorrection;
+}
+
+/** 纠错动作类型（与后端 POST /api/ai/quality/feedback 的 action 对齐）。 */
+export type QualityFeedbackAction =
+  | "too_high"
+  | "too_low"
+  | "not_ad"
+  | "not_clickbait"
+  | "set_category"
+  | "annotate"
+  | "undo"
+  | "restore_ai";
+
+/** 纠错请求体。 */
+export interface QualityFeedbackRequest {
+  entryId: string;
+  action: QualityFeedbackAction;
+  /** action=set_category 时必填，固定五类之一。 */
+  category?: string;
+  reason?: string;
+  note?: string;
+  /** action=undo 时传上一次响应里的 feedbackId。 */
+  feedbackId?: number;
+}
+
+/** 纠错响应：更新后的有效结果 + 本次写入的纠错记录 id。 */
+export interface QualityFeedbackResponse {
+  item: EntryQualityItem;
+  feedbackId: number;
+  appliedAction: string;
 }
 
 /** 推广 / 标题党判定明细：noul 为显式概率（0–1 或 0–100），confidence 为答案置信度。 */

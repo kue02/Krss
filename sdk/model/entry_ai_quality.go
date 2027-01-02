@@ -17,6 +17,12 @@ type EntryAIQuality struct {
 	Model         string
 	ProviderName  string
 	Details       string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// AISnapshot 是 AI 原判完整快照 JSON（correction 前保留，用于恢复 AI / 本地纠错流水）。
+	AISnapshot string
+	// Corrected 表示当前有效字段是否已被用户纠错覆盖；Correction 是当前纠错摘要 JSON。
+	Corrected   bool
+	Correction  string
+	CorrectedAt time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
