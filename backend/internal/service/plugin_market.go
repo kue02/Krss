@@ -1515,41 +1515,30 @@ func probeCommunityBundle(ctx context.Context, client *http.Client, rawURL strin
 	return item, true
 }
 
-// communityCacheEntry 缓存社区发现（含 bundle.json 探测）结果，避免每次搜索重复打 topic 与 raw。
-type communityCacheEntry struct {
-	items   []MarketItem
-	fetched time.Time
-}
-
-const communityCacheTTL = 5 * time.Minute
-
-// loadCommunityPlugins 带短缓存地拉取社区发现结果；只缓存成功结果。
+// loadCommunityPlugins 带独立缓存地拉取社区发现结果（含 bundle.json 探测）。
+// 与官方 registry 的 marketCache 分开：成功结果 TTL 30 分钟（stale-while-revalidate），
+// 成功结果落盘为 last-known-good（配置了缓存目录时）；失败 / 限流只记冷却，不覆盖旧社区缓存、
+// 也不把「官方-only」写成成功结果。SearchMarket / findCommunityBundle 都复用这一份缓存。
 func (s *pluginService) loadCommunityPlugins(ctx context.Context, client *http.Client, topicURL, token, rawBase string) ([]MarketItem, error) {
-	key := topicURL + "\x00" + rawBase
-	s.communityMu.Lock()
-	if s.communityCache != nil {
-		if e, ok := s.communityCache[key]; ok && time.Since(e.fetched) < communityCacheTTL {
-			items := append([]MarketItem(nil), e.items...)
-			s.communityMu.Unlock()
-			return items, nil
+	topicURL = strings.TrimSpace(topicURL)
+	if topicURL == "" {
+		return nil, nil
+	}
+	rawBase = strings.TrimRight(strings.TrimSpace(rawBase), "/")
+	if rawBase == "" {
+		rawBase = defaultGitHubRawBase
+	}
+	state := s.communityMarketCacheStateFor(topicURL, rawBase)
+	fetch := func(fctx context.Context) ([]MarketItem, error) {
+		return fetchCommunityPluginsGuarded(fctx, client, topicURL, token, rawBase, s.marketClient == nil)
+	}
+	var persist func([]MarketItem, time.Time)
+	if s.communityStore != nil {
+		persist = func(items []MarketItem, fetched time.Time) {
+			s.communityStore.put(topicURL, rawBase, items, fetched)
 		}
 	}
-	s.communityMu.Unlock()
-
-	items, err := fetchCommunityPluginsGuarded(ctx, client, topicURL, token, rawBase, s.marketClient == nil)
-	if err != nil {
-		return nil, err
-	}
-	s.communityMu.Lock()
-	if s.communityCache == nil {
-		s.communityCache = map[string]communityCacheEntry{}
-	}
-	s.communityCache[key] = communityCacheEntry{
-		items:   append([]MarketItem(nil), items...),
-		fetched: time.Now(),
-	}
-	s.communityMu.Unlock()
-	return items, nil
+	return state.get(ctx, fetch, communityMarketCacheTTL, communityMarketRefreshFailCooldown, persist)
 }
 
 // topicAPIURL 解析 GitHub topic 发现接口（显式配置 > 环境变量 > 设置 market.github_topic > 默认 krss-plugin）。
@@ -1592,21 +1581,6 @@ func (s *pluginService) githubToken(ctx context.Context) string {
 	return ""
 }
 
-// fetchTopicMarketItems 拉取 GitHub topic 社区插件仓（含各仓 registry.json / bundle.json 探测）。
-// topic 发现是尽力而为：关闭时返回 nil，失败只记日志并返回 nil。
-func (s *pluginService) fetchTopicMarketItems(ctx context.Context, client *http.Client, topicURL string) []MarketItem {
-	if topicURL == "" {
-		return nil
-	}
-	rawBase := strings.TrimRight(strings.TrimSpace(s.resolveRawBase()), "/")
-	community, err := fetchCommunityPluginsGuarded(ctx, client, topicURL, s.githubToken(ctx), rawBase, s.marketClient == nil)
-	if err != nil {
-		slog.Warn("plugin market: 社区仓 topic 发现失败，忽略", "err", err)
-		return nil
-	}
-	return community
-}
-
 // mergeTopicMarketItems 把社区 topic 条目并到 registry 清单后面：官方 / 配置源优先，同 id 不覆盖。
 func mergeTopicMarketItems(base, community []MarketItem) []MarketItem {
 	if len(community) == 0 {
@@ -1630,49 +1604,10 @@ func mergeTopicMarketItems(base, community []MarketItem) []MarketItem {
 	return out
 }
 
-// fetchMarketRegistryAndTopic 并行拉官方 / 配置 registry 源与 GitHub topic 社区仓。
-// 官方源失败时直接返回错误（与原来一致）；topic 失败只是忽略，不影响官方清单。
-func (s *pluginService) fetchMarketRegistryAndTopic(ctx context.Context, client *http.Client, urls []string) ([]MarketItem, error) {
-	hasSource := false
-	for _, u := range urls {
-		if strings.TrimSpace(u) != "" {
-			hasSource = true
-			break
-		}
-	}
-	if !hasSource {
-		// 没有市场源就别先把 topic goroutine 起跑白耗 GitHub 请求与额度。
-		return nil, fmt.Errorf("%w: 没有配置任何市场源", ErrPluginMarketUnavailable)
-	}
-	type registryResult struct {
-		items []MarketItem
-		err   error
-	}
-	registryCh := make(chan registryResult, 1)
-	go func() {
-		items, err := FetchPluginMarkets(ctx, client, urls)
-		registryCh <- registryResult{items: items, err: err}
-	}()
-
-	var topicCh chan []MarketItem
-	if topicURL := s.topicAPIURL(ctx); topicURL != "" {
-		topicCh = make(chan []MarketItem, 1)
-		go func() { topicCh <- s.fetchTopicMarketItems(ctx, client, topicURL) }()
-	}
-
-	reg := <-registryCh
-	if reg.err != nil {
-		// 官方源失败不必等 topic；topic goroutine 往带缓冲的通道写，不会泄漏。
-		return nil, reg.err
-	}
-	if topicCh == nil {
-		return reg.items, nil
-	}
-	return mergeTopicMarketItems(reg.items, <-topicCh), nil
-}
-
-// Market 市场清单（官方 / 配置 registry 源 + GitHub topic 社区仓，含本机安装/更新状态），带 5 分钟缓存。
-// 导入包排在市场清单之前，再是仅剩本地快照的已安装包。
+// Market 市场清单（官方 / 配置 registry 源 + GitHub topic 社区仓，含本机安装/更新状态）。
+// 官方 registry 与社区发现各自独立缓存（市场缓存 5 分钟；社区缓存 30 分钟 + last-known-good 持久化），
+// 每次读取时合并：官方 / 配置源优先，同 id 不覆盖。社区失败只降级为无社区增量，不会把官方-only
+// 结果覆盖进社区缓存。导入包排在市场清单之前，再是仅剩本地快照的已安装包。
 // 安装记录与来源解耦：来源失效/移除后仍以「本地」快照出现在列表里。
 func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 	s.applyMirrorSettings(ctx)
@@ -1691,9 +1626,25 @@ func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 	reviewedCh := make(chan reviewedList, 1)
 	go func() { reviewedCh <- s.loadReviewed(context.WithoutCancel(ctx)) }()
 
+	// 社区发现与官方 registry 并行：两者缓存独立，谁先返回都不会覆盖另一方。
+	type communityLoadResult struct {
+		items []MarketItem
+		err   error
+	}
+	var communityCh chan communityLoadResult
+	if topicURL := s.topicAPIURL(ctx); topicURL != "" {
+		communityCh = make(chan communityLoadResult, 1)
+		go func() {
+			client := s.marketHTTPClient(ctx, 20*time.Second)
+			rawBase := strings.TrimRight(strings.TrimSpace(s.resolveRawBase()), "/")
+			items, err := s.loadCommunityPlugins(ctx, client, topicURL, s.githubToken(ctx), rawBase)
+			communityCh <- communityLoadResult{items: items, err: err}
+		}()
+	}
+
 	registryItems, regErr := s.market.get(ctx, func(fctx context.Context) ([]MarketItem, error) {
 		client := s.marketHTTPClient(fctx, 20*time.Second)
-		return s.fetchMarketRegistryAndTopic(fctx, client, urls)
+		return FetchPluginMarkets(fctx, client, urls)
 	}, marketCacheTTL)
 	if regErr != nil {
 		// 来源整体不可用时，只要还有导入包 / 本地安装记录，就降级展示这些条目，
@@ -1703,6 +1654,17 @@ func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 		}
 		slog.Warn("plugin market: 市场源拉取失败，降级为本地插件包视图", "err", regErr)
 		registryItems = nil
+	} else if communityCh != nil {
+		res := <-communityCh
+		if res.err != nil {
+			if errors.Is(res.err, errCommunityMarketCacheCooling) {
+				slog.Debug("plugin market: 社区发现失败冷却中，沿用已有社区缓存（如有）")
+			} else {
+				slog.Warn("plugin market: 社区发现失败，保留已有社区缓存与官方清单", "err", res.err)
+			}
+		} else {
+			registryItems = mergeTopicMarketItems(registryItems, res.items)
+		}
 	}
 
 	merged := make([]MarketItem, 0, len(imported)+len(registryItems)+len(records))
@@ -1789,7 +1751,11 @@ func (s *pluginService) SearchMarket(ctx context.Context, query string) ([]Marke
 		base := strings.TrimRight(strings.TrimSpace(s.resolveRawBase()), "/")
 		got, cerr := s.loadCommunityPlugins(ctx, client, topicURL, s.githubToken(ctx), base)
 		if cerr != nil {
-			slog.Warn("plugin market: 社区发现失败，忽略", "err", cerr)
+			if errors.Is(cerr, errCommunityMarketCacheCooling) {
+				slog.Debug("plugin market: 社区发现失败冷却中，搜索沿用已有社区缓存（如有）")
+			} else {
+				slog.Warn("plugin market: 社区发现失败，搜索保留官方清单与已有社区缓存", "err", cerr)
+			}
 		} else {
 			community = got
 		}
@@ -1932,21 +1898,26 @@ func (s *pluginService) locateMarketTarget(ctx context.Context, id, version, sou
 	}
 	if source == "" {
 		marketGen := s.market.version()
+		communityTopic, communityRawBase := s.communityCacheTarget(ctx)
+		communityGen, _ := s.communityCacheSnapshot(communityTopic, communityRawBase)
 		items, err := s.Market(ctx)
 		if err != nil {
 			return nil, err
 		}
 		// stale-while-revalidate 窗口：Market 可能刚返回过期旧清单（后台刷新进行中，或处理期间已完成）。
-		// 找不到目标 / 版本不匹配时等一次刷新并重查，避免把刚发布的新版本误报成「源里没有该版本」。
+		// 官方 registry 与社区发现各自会后台刷新，两边都要等；找不到目标 / 版本不匹配时等一次刷新并重查，
+		// 避免把刚发布的新版本误报成「源里没有该版本」。
 		if !marketHasTarget(items, id, version) {
 			retried := false
-			if s.market.isRefreshing() {
+			_, communityRefreshing := s.communityCacheSnapshot(communityTopic, communityRawBase)
+			if s.market.isRefreshing() || communityRefreshing {
 				// 等待上限 marketWaitRefreshTimeout：负向查找不该被慢 topic 探测无限拖长。
 				waitCtx, cancel := context.WithTimeout(ctx, marketWaitRefreshTimeout)
 				s.market.waitRefresh(waitCtx)
+				s.waitCommunityCacheRefresh(waitCtx, communityTopic, communityRawBase)
 				cancel()
 				retried = true
-			} else if s.market.version() != marketGen {
+			} else if newCommunityGen, _ := s.communityCacheSnapshot(communityTopic, communityRawBase); s.market.version() != marketGen || newCommunityGen != communityGen {
 				retried = true
 			}
 			if retried {
