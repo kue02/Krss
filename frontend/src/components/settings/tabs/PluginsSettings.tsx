@@ -107,7 +107,7 @@ import { refreshPluginAreas, usePluginAreas } from "@/plugins/useAreas";
 import { invalidateEntryCardDecorations } from "@/plugins/entry-card-decorations";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
 import { createPluginNavigate } from "@/plugins/plugin-navigate";
-import { isSafeHref, pluginLang, resolveText } from "@/plugins/areas";
+import { isSafeHref, isTextRef, pluginLang, resolveText } from "@/plugins/areas";
 import {
   PLUGIN_CONTRIBUTIONS_QUERY_KEY,
   useContributions,
@@ -2693,12 +2693,17 @@ export function PluginsSettings() {
                       <div className="space-y-3">
                   {plugins.map((plugin) => {
                     // 卡片标题走插件字典（manifest 的可选 title：`{"$t":"key"}` 或字符串），缺省回落 name。
+                    // 停用插件后 /api/plugins/areas 不再带该插件的字典，resolveText 对未命中的 $t 会回落成
+                    // 原始 key（如 "title"）——这种未解析结果必须退回 plugin.name，不能把 key 当标题显示。
+                    const resolvedTitle = resolveText(plugin.title, {
+                      dictionaries,
+                      plugin: plugin.id,
+                      lang: pluginLang(i18n?.language),
+                    });
                     const cardTitle =
-                      resolveText(plugin.title, {
-                        dictionaries,
-                        plugin: plugin.id,
-                        lang: pluginLang(i18n?.language),
-                      }) || plugin.name;
+                      (isTextRef(plugin.title) && resolvedTitle === plugin.title.$t
+                        ? ""
+                        : resolvedTitle) || plugin.name;
                     const collapsed = !expandedPlugins[plugin.id];
                     const panelId = `plugin-panel-${plugin.id}`;
                     return (

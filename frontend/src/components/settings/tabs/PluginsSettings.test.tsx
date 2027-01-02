@@ -353,6 +353,25 @@ describe("设置 → 插件（55-8）", () => {
     expect(screen.queryByText("订阅源健康检查")).toBeNull();
   });
 
+  it("停用插件后字典消失：title 引用未命中时回落 plugin.name，不把原始 key「title」当标题", async () => {
+    mocks.dictionaries = {};
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({
+        id: "paper-screen",
+        name: "纸感屏幕",
+        builtin: false,
+        transport: "http",
+        enabled: false,
+        title: { $t: "title" },
+      }),
+    ]);
+
+    const { unmount } = render(<PluginsSettings />);
+    expect(await screen.findByText("纸感屏幕")).toBeTruthy();
+    expect(screen.queryByText("title")).toBeNull();
+    unmount();
+  });
+
   it("已安装页不被市场请求阻塞：市场清单还没回来时，本机插件列表先渲染", async () => {
     // 市场请求一直挂着：旧实现下已安装页会因为 market === null 一直停在「加载中」。
     mocks.fetchPluginMarket.mockImplementation(() => new Promise(() => {}));
