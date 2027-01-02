@@ -11,7 +11,10 @@ import {
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
 import { FeedbackAdjustTray } from "@/components/entry-list/FeedbackAdjustTray";
-import { useFeedbackAdjustStore } from "@/stores/feedback-adjust-store";
+import {
+  makeFeedbackAdjustKey,
+  useFeedbackAdjustStore,
+} from "@/stores/feedback-adjust-store";
 import { FeedIconBadges } from "@/components/feed/FeedIconBadges";
 import type { Entry, Feed } from "@/types/api";
 import "./picture-hover.css";
@@ -48,11 +51,12 @@ interface PictureHoverListProps {
  */
 /** 行内调整面板槽位：只有当前展开的条目才渲染占位层（空占位会撑坏 flex 行） */
 function PictureHoverTraySlot({ entry }: { entry: Entry }) {
-  const active = useFeedbackAdjustStore((state) => state.activeEntryId === entry.id);
+  const key = makeFeedbackAdjustKey("picture-hover", entry.id);
+  const active = useFeedbackAdjustStore((state) => state.activeKey === key);
   if (!active) return null;
   return (
     <div className="hover-img-project-footer">
-      <FeedbackAdjustTray entry={entry} />
+      <FeedbackAdjustTray entry={entry} adjustScope="picture-hover" />
     </div>
   );
 }
@@ -92,6 +96,7 @@ export function PictureHoverList({
       return (
         <EntryFeedbackButtons
           entry={entry}
+          adjustScope="picture-hover"
           className={entryFeedbackHoverClass}
         />
       );
@@ -194,7 +199,11 @@ export function PictureHoverList({
     if (!row) return;
     const container = row.parentElement;
     if (!container) return;
-    const index = Array.prototype.indexOf.call(container.children, row);
+    // 行之间可能夹着行内调整面板（.hover-img-project-footer），只按项目行自身排序取下标
+    const rows = Array.prototype.filter.call(container.children, (child: Element) =>
+      child.classList.contains("hover-img-project"),
+    );
+    const index = Array.prototype.indexOf.call(rows, row);
     const entry = items[index]?.entry;
     if (entry) onSelectEntry(entry.id);
   };

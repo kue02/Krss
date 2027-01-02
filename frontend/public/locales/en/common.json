@@ -3448,6 +3448,7 @@
     "adjust_tray_default": "Just this entry",
     "adjust_tray_default_hint": "Reduce only this entry; no long-term rule is added",
     "adjust_tray_more": "Also reduce",
+    "adjust_tray_empty": "No additional options for this entry",
     "adjust_tag": "Less of tag {{tag}}",
     "adjust_author": "Show fewer from {{author}}",
     "adjust_feed": "Show fewer from {{feed}}",

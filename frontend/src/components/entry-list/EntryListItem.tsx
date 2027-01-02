@@ -1,4 +1,4 @@
-import { forwardRef, memo, useEffect, useRef, useState, useMemo } from "react";
+import { forwardRef, memo, useEffect, useId, useRef, useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { EntryRuleBadge } from "./EntryRuleBadge";
 import { EntryReasonChips } from "./EntryReasonChips";
@@ -416,6 +416,8 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
     ref,
   ) {
     const { t } = useTranslation();
+    // 同一条目可能在背景列表与搜索弹窗同时挂载：行内调整面板按本行实例作用域区分
+    const adjustScope = useId();
     // 内嵌视频小窗宿主：正文里的 `<video>` 据此登记会话、滚出视口切小窗。
     const videoHost = {
       entry,
@@ -1014,6 +1016,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                     showReasonChips
                     showFeedback={showFeedback}
                     onSelectFeedFromEntry={onSelectFeedFromEntry}
+                    adjustScope={adjustScope}
                   />
                 )}
                 {/* 一句话摘要：推荐流放在订阅名那一行下面（不再放到标题下面）；原生社媒视图仍在标题下 */}
@@ -1314,6 +1317,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                     ) : (
                       <EntryFeedbackButtons
                         entry={entry}
+                        adjustScope={adjustScope}
                         className={entryFeedbackHoverClass}
                       />
                     )}
@@ -1344,7 +1348,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                 </div>
               </div>
               </EntryCardBlur>
-              <FeedbackAdjustTray entry={entry} className="mt-1.5 basis-full sm:mt-2" />
+              <FeedbackAdjustTray entry={entry} adjustScope={adjustScope} className="mt-1.5 basis-full sm:mt-2" />
             </div>
           </ContextMenuTrigger>
           <EntryContextMenuContent
@@ -1372,6 +1376,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
         showReasonChips
         showFeedback={showFeedback}
         onSelectFeedFromEntry={onSelectFeedFromEntry}
+        adjustScope={adjustScope}
       />
     ) : (
       <div
@@ -1502,6 +1507,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
             {!avatarAside && (
               <EntryFeedbackButtons
                 entry={entry}
+                adjustScope={adjustScope}
                 className={cn("ml-auto", entryFeedbackHoverClass)}
               />
             )}
@@ -1631,7 +1637,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
               </>
             )}
             </EntryCardBlur>
-            <FeedbackAdjustTray entry={entry} className="mt-1.5 basis-full sm:mt-2" />
+            <FeedbackAdjustTray entry={entry} adjustScope={adjustScope} className="mt-1.5 basis-full sm:mt-2" />
           </div>
         </ContextMenuTrigger>
         <EntryContextMenuContent

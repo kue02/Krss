@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useId, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Captions, Check, ListChecks, ListPlus, Pause, Play } from "lucide-react";
 import { Button, Slider } from "@heroui/react";
@@ -101,6 +101,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
   showFeedback = true,
 }: PodcastEpisodeRowProps) {
   const { t } = useTranslation();
+  const adjustScope = useId();
   const [thumbError, setThumbError] = useState(false);
   const [iconError, setIconError] = useState(false);
   
@@ -502,6 +503,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
             {showFeedback && (
               <EntryFeedbackButtons
                 entry={entry}
+                adjustScope={adjustScope}
                 className={cn("-mt-0.5 shrink-0", entryFeedbackHoverClass)}
               />
             )}
@@ -577,7 +579,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
 
       {/* 右侧：加入队列 + 播放钮（同一行、中心对齐；时长在元信息行） */}
       {actionButtons}
-      <FeedbackAdjustTray entry={entry} className="mt-1.5 w-full basis-full" />
+      <FeedbackAdjustTray entry={entry} adjustScope={adjustScope} className="mt-1.5 w-full basis-full" />
     </div>
   );
 

@@ -2,7 +2,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { EntryFeedbackButtons, entryFeedbackHoverClass } from "./EntryFeedbackButtons";
-import { useFeedbackAdjustStore } from "@/stores/feedback-adjust-store";
+import {
+  feedbackAdjustTrayId,
+  makeFeedbackAdjustKey,
+  useFeedbackAdjustStore,
+} from "@/stores/feedback-adjust-store";
 import type { Entry } from "@/types/api";
 
 const hoisted = vi.hoisted(() => {
@@ -55,17 +59,21 @@ const baseEntry: Entry = {
   updatedAt: "2026-12-24T00:00:00Z",
 };
 
-function renderButtons(entry: Entry) {
+function renderButtons(entry: Entry, adjustScope?: string) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
-      <EntryFeedbackButtons entry={entry} className={entryFeedbackHoverClass} />
+      <EntryFeedbackButtons
+        entry={entry}
+        adjustScope={adjustScope}
+        className={entryFeedbackHoverClass}
+      />
     </QueryClientProvider>,
   );
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  useFeedbackAdjustStore.setState({ activeEntryId: null });
+  useFeedbackAdjustStore.setState({ activeKey: null });
 });
 
 describe("EntryFeedbackButtons", () => {
@@ -171,16 +179,20 @@ describe("EntryFeedbackButtons", () => {
 
     const adjust = screen.getByTestId("feedback-adjust");
     expect(adjust.getAttribute("aria-expanded")).toBe("false");
-    expect(adjust.getAttribute("aria-controls")).toBe("feedback-adjust-tray-e1");
+    expect(adjust.getAttribute("aria-controls")).toBe(
+      feedbackAdjustTrayId(makeFeedbackAdjustKey("default", "e1")),
+    );
 
     fireEvent.click(adjust);
-    expect(useFeedbackAdjustStore.getState().activeEntryId).toBe("e1");
+    expect(useFeedbackAdjustStore.getState().activeKey).toBe(
+      makeFeedbackAdjustKey("default", "e1"),
+    );
     expect(adjust.getAttribute("aria-expanded")).toBe("true");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(hoisted.optionsApi.getRecommendFeedbackOptions).not.toHaveBeenCalled();
 
     fireEvent.click(adjust);
-    expect(useFeedbackAdjustStore.getState().activeEntryId).toBeNull();
+    expect(useFeedbackAdjustStore.getState().activeKey).toBeNull();
     expect(adjust.getAttribute("aria-expanded")).toBe("false");
   });
 
@@ -189,9 +201,49 @@ describe("EntryFeedbackButtons", () => {
     fireEvent.click(screen.getByTestId("entry-not-interested-button"));
     await waitFor(() => screen.getByTestId("entry-feedback-banner"));
     fireEvent.click(screen.getByTestId("feedback-adjust"));
-    expect(useFeedbackAdjustStore.getState().activeEntryId).toBe("e1");
+    expect(useFeedbackAdjustStore.getState().activeKey).toBe(
+      makeFeedbackAdjustKey("default", "e1"),
+    );
 
     fireEvent.click(screen.getByTestId("feedback-undo"));
-    expect(useFeedbackAdjustStore.getState().activeEntryId).toBeNull();
+    expect(useFeedbackAdjustStore.getState().activeKey).toBeNull();
+  });
+
+  it("同一条目多实例按 adjustScope 隔离：互不关闭，各自切换自己的面板", async () => {
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <EntryFeedbackButtons entry={baseEntry} adjustScope="list" />
+        <EntryFeedbackButtons entry={baseEntry} adjustScope="search" />
+      </QueryClientProvider>,
+    );
+    const notInterestedButtons = screen.getAllByTestId("entry-not-interested-button");
+    for (const btn of notInterestedButtons) {
+      fireEvent.click(btn);
+    }
+    await waitFor(() =>
+      expect(screen.getAllByTestId("feedback-adjust")).toHaveLength(2),
+    );
+
+    const adjustButtons = screen.getAllByTestId("feedback-adjust");
+    const listAdjust = adjustButtons[0]!;
+    const searchAdjust = adjustButtons[1]!;
+    fireEvent.click(searchAdjust);
+    await waitFor(() =>
+      expect(useFeedbackAdjustStore.getState().activeKey).toBe(
+        makeFeedbackAdjustKey("search", "e1"),
+      ),
+    );
+    expect(searchAdjust.getAttribute("aria-expanded")).toBe("true");
+    expect(listAdjust.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(listAdjust);
+    await waitFor(() =>
+      expect(useFeedbackAdjustStore.getState().activeKey).toBe(
+        makeFeedbackAdjustKey("list", "e1"),
+      ),
+    );
+    expect(listAdjust.getAttribute("aria-expanded")).toBe("true");
+    expect(searchAdjust.getAttribute("aria-expanded")).toBe("false");
   });
 });

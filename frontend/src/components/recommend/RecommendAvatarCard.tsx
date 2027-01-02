@@ -1,4 +1,4 @@
-import { forwardRef, memo, type ReactNode } from "react";
+import { forwardRef, memo, useId, type ReactNode } from "react";
 import { Ripple } from "m3-ripple";
 import { cn } from "@/lib/utils";
 import { FeedIconBadges } from "@/components/feed/FeedIconBadges";
@@ -117,6 +117,7 @@ export const RecommendAvatarCard = memo(
       ref,
     ) {
   const unreadStyle = useUISettingKey("unreadStyle");
+  const adjustScope = useId();
   const { sourceProps } = useEntrySourceJump(feed, onSelectFeedFromEntry);
 
   const avatarNode = (
@@ -191,6 +192,7 @@ export const RecommendAvatarCard = memo(
                 showPluginActions={showPluginActions}
                 leading={avatarNode}
                 onSelectFeedFromEntry={onSelectFeedFromEntry}
+                adjustScope={adjustScope}
               />
               {showBrief && (
                 <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
@@ -220,6 +222,7 @@ export const RecommendAvatarCard = memo(
               showFeedback={showFeedback}
               showPluginActions={showPluginActions}
               onSelectFeedFromEntry={onSelectFeedFromEntry}
+              adjustScope={adjustScope}
             />
             {showBrief && (
               <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
@@ -229,7 +232,7 @@ export const RecommendAvatarCard = memo(
         </>
       )}
       </EntryCardBlur>
-      <FeedbackAdjustTray entry={entry} className="mt-1.5 basis-full sm:mt-2" />
+      <FeedbackAdjustTray entry={entry} adjustScope={adjustScope} className="mt-1.5 basis-full sm:mt-2" />
     </div>
   );
     },

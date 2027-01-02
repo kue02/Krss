@@ -1,4 +1,4 @@
-import { memo, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { EntryRuleBadge } from "./EntryRuleBadge";
 import { ChevronDown, ChevronUp, Star } from "lucide-react";
@@ -211,6 +211,7 @@ const TimelineCard = memo(function TimelineCard({
   targetLanguage,
 }: TimelineCardProps) {
   const { t } = useTranslation();
+  const adjustScope = useId();
   /**
    * 卡 B：订阅组行为 —— 唯一一份实现（`useFeedMenuActions`），与第一栏/条目列表同一份。
    * folders 按这条订阅的类型过滤（与条目列表同口径）。
@@ -324,6 +325,7 @@ const TimelineCard = memo(function TimelineCard({
             <span className="ml-auto flex shrink-0 items-center gap-1">
               <EntryFeedbackButtons
                 entry={entry}
+                adjustScope={adjustScope}
                 className={entryFeedbackHoverClass}
               />
               {/* issue #12：通知视图卡片也显示质量标签，已打分才占位 */}
@@ -418,7 +420,7 @@ const TimelineCard = memo(function TimelineCard({
             </>
           )}
           </EntryCardBlur>
-          <FeedbackAdjustTray entry={entry} className="mt-2" />
+          <FeedbackAdjustTray entry={entry} adjustScope={adjustScope} className="mt-2" />
         </div>
       </ContextMenuTrigger>
       <EntryContextMenuContent

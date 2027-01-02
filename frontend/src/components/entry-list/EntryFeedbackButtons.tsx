@@ -3,7 +3,11 @@ import { useTranslation } from "react-i18next";
 import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { useSetInterested, useSetNotInterested } from "@/hooks/useEntries";
 import { showToast } from "@/stores/toast-store";
-import { useFeedbackAdjustStore } from "@/stores/feedback-adjust-store";
+import {
+  feedbackAdjustTrayId,
+  makeFeedbackAdjustKey,
+  useFeedbackAdjustStore,
+} from "@/stores/feedback-adjust-store";
 import { cn } from "@/lib/utils";
 import type { Entry } from "@/types/api";
 
@@ -31,6 +35,11 @@ interface EntryFeedbackButtonsProps {
   size?: "md" | "sm";
   /** 乐观更新回调：给本地状态列表（如搜索结果）就地同步；失败时回滚为原状态。 */
   onOptimisticUpdate?: (id: string, patch: Partial<Entry>) => void;
+  /**
+   * 行内面板实例作用域：宿主必须与同一行挂载的 `FeedbackAdjustTray` 传同一个值，
+   * 同一条目同时出现在背景列表与搜索弹窗等多处时才不会互相误关。
+   */
+  adjustScope?: string;
 }
 
 export function EntryFeedbackButtons({
@@ -38,6 +47,7 @@ export function EntryFeedbackButtons({
   className,
   size = "md",
   onOptimisticUpdate,
+  adjustScope = "default",
 }: EntryFeedbackButtonsProps) {
   const compact = size === "sm";
   const btnClass = compact ? compactButtonClass : buttonClass;
@@ -46,16 +56,18 @@ export function EntryFeedbackButtons({
   const setInterested = useSetInterested();
   const setNotInterested = useSetNotInterested();
   const [bannerOpen, setBannerOpen] = useState(false);
+  const adjustKey = makeFeedbackAdjustKey(adjustScope, entry.id);
+  const trayId = feedbackAdjustTrayId(adjustKey);
   const adjustOpen = useFeedbackAdjustStore(
-    (state) => state.activeEntryId === entry.id,
+    (state) => state.activeKey === adjustKey,
   );
   const toggleAdjust = useFeedbackAdjustStore((state) => state.toggle);
   const closeAdjust = useFeedbackAdjustStore((state) => state.close);
 
-  // 提示条不在（撤销 / 组件重挂载）时收起本条目可能残留的行内面板
+  // 提示条不在（撤销 / 组件重挂载）时收起本实例残留的行内面板
   useEffect(() => {
-    if (!bannerOpen && adjustOpen) closeAdjust(entry.id);
-  }, [bannerOpen, adjustOpen, closeAdjust, entry.id]);
+    if (!bannerOpen && adjustOpen) closeAdjust(adjustKey);
+  }, [bannerOpen, adjustOpen, closeAdjust, adjustKey]);
 
   const handleInterested = () => {
     const value = !entry.interested;
@@ -93,7 +105,7 @@ export function EntryFeedbackButtons({
       {
         onSuccess: () => {
           setBannerOpen(value);
-          if (!value) closeAdjust(entry.id);
+          if (!value) closeAdjust(adjustKey);
         },
         onError: () => {
           onOptimisticUpdate?.(entry.id, {
@@ -113,7 +125,7 @@ export function EntryFeedbackButtons({
       {
         onSuccess: () => {
           setBannerOpen(false);
-          closeAdjust(entry.id);
+          closeAdjust(adjustKey);
         },
         onError: () => showToast(t("entry.not_interested_failed")),
       },
@@ -198,11 +210,12 @@ export function EntryFeedbackButtons({
           <button
             type="button"
             data-testid="feedback-adjust"
+            data-feedback-adjust-trigger={adjustKey}
             aria-expanded={adjustOpen}
-            aria-controls={`feedback-adjust-tray-${entry.id}`}
+            aria-controls={trayId}
             onClick={(event) => {
               event.stopPropagation();
-              toggleAdjust(entry.id);
+              toggleAdjust(adjustKey);
             }}
             className="cursor-pointer text-primary underline-offset-2 hover:underline"
           >

@@ -609,6 +609,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                       ) : null}
                       <EntryFeedbackButtons
                         entry={entry}
+                        adjustScope="search-modal"
                         className={entryFeedbackHoverClass}
                         onOptimisticUpdate={(id, patch) =>
                           setEntries((prev) =>
@@ -619,7 +620,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                         }
                       />
                       </EntryCardBlur>
-                      <FeedbackAdjustTray entry={entry} className="w-full basis-full" />
+                      <FeedbackAdjustTray entry={entry} adjustScope="search-modal" className="w-full basis-full" />
                     </div>
                     </SelectableEntryRow>
                   ))}

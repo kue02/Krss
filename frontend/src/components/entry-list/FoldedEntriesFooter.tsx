@@ -119,6 +119,7 @@ export function FoldedEntriesFooter({
                     </button>
                     <EntryFeedbackButtons
                       entry={entry}
+                      adjustScope="folded-footer"
                       className={cn(
                         "mr-2 mt-2.5 self-start",
                         entryFeedbackHoverClass,
@@ -126,6 +127,7 @@ export function FoldedEntriesFooter({
                     />
                     <FeedbackAdjustTray
                       entry={entry}
+                      adjustScope="folded-footer"
                       className="mx-3 mb-2.5 mt-1.5 basis-full"
                     />
                   </li>

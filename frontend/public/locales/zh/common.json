@@ -3448,6 +3448,7 @@
     "adjust_tray_default": "仅这篇",
     "adjust_tray_default_hint": "只减少这一篇，不添加长期少看规则",
     "adjust_tray_more": "还可少看",
+    "adjust_tray_empty": "这篇没有可追加的少看项",
     "adjust_tag": "少看标签 {{tag}}",
     "adjust_author": "少看作者 {{author}}",
     "adjust_feed": "少看订阅 {{feed}}",

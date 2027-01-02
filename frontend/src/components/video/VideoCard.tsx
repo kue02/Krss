@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useId, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Play } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -100,6 +100,7 @@ export const VideoCard = memo(function VideoCard({
   showFeedback = true,
 }: VideoCardProps) {
   const { t } = useTranslation();
+  const adjustScope = useId();
   const isList = layout === "list";
   const feedMenu = useFeedMenuActions();
   const longPress = useMobileLongPress(
@@ -416,7 +417,7 @@ export const VideoCard = memo(function VideoCard({
 
             <div
               className={cn(
-                "flex items-center text-xs text-muted-foreground",
+                "flex min-w-0 flex-wrap items-center gap-y-1 text-xs text-muted-foreground",
                 !isList && "mt-auto",
               )}
             >
@@ -440,7 +441,7 @@ export const VideoCard = memo(function VideoCard({
                   反馈按钮 shrink-0 排在时间之后。不要改回 flex-1，否则时间会被顶到行尾。 */}
               <span
                 {...sourceProps}
-                className={cn("truncate", sourceProps?.className)}
+                className={cn("min-w-0 truncate", sourceProps?.className)}
               >
                 {feed?.title || t("entry.unknown_feed")}
               </span>
@@ -455,6 +456,7 @@ export const VideoCard = memo(function VideoCard({
               {showFeedback && (
                 <EntryFeedbackButtons
                   entry={entry}
+                  adjustScope={adjustScope}
                   className={cn("ml-1", entryFeedbackHoverClass)}
                 />
               )}
@@ -477,7 +479,7 @@ export const VideoCard = memo(function VideoCard({
             )}
           </div>
           </EntryCardBlur>
-          <FeedbackAdjustTray entry={entry} className="mt-1.5 w-full basis-full" />
+          <FeedbackAdjustTray entry={entry} adjustScope={adjustScope} className="mt-1.5 w-full basis-full" />
         </div>
       </ContextMenuTrigger>
       <EntryContextMenuContent

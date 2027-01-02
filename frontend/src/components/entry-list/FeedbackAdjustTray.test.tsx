@@ -1,8 +1,13 @@
+import { StrictMode } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { FeedbackAdjustTray } from "./FeedbackAdjustTray";
-import { useFeedbackAdjustStore } from "@/stores/feedback-adjust-store";
-import type { Entry, RecommendConstraint } from "@/types/api";
+import {
+  feedbackAdjustTrayId,
+  makeFeedbackAdjustKey,
+  useFeedbackAdjustStore,
+} from "@/stores/feedback-adjust-store";
+import type { Entry, FeedbackOptions, RecommendConstraint } from "@/types/api";
 
 const hoisted = vi.hoisted(() => {
   const tFn = (key: string) => key;
@@ -44,7 +49,7 @@ const entry: Entry = {
   updatedAt: "2026-12-31T00:00:00Z",
 };
 
-const options = {
+const options: FeedbackOptions = {
   entryId: "e1",
   feed: { id: "f1", title: "订阅 A" },
   author: { key: "author-key", label: "某作者" },
@@ -63,14 +68,35 @@ const createdTagConstraint: RecommendConstraint = {
   label: "营销推广",
 };
 
-function activate(active = true) {
-  useFeedbackAdjustStore.setState({ activeEntryId: active ? "e1" : null });
-  return render(<FeedbackAdjustTray entry={entry} />);
+function keyFor(scope = "default", entryId = entry.id) {
+  return makeFeedbackAdjustKey(scope, entryId);
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function flushMicrotasks() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+function activate(active = true, scope = "default") {
+  useFeedbackAdjustStore.setState({ activeKey: active ? keyFor(scope) : null });
+  return render(<FeedbackAdjustTray entry={entry} adjustScope={scope} />);
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  useFeedbackAdjustStore.setState({ activeEntryId: null });
+  useFeedbackAdjustStore.setState({ activeKey: null });
   hoisted.getRecommendFeedbackOptions.mockResolvedValue(options);
   hoisted.listRecommendConstraints.mockResolvedValue({ items: [] });
   hoisted.createRecommendConstraint.mockResolvedValue(createdTagConstraint);
@@ -79,7 +105,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  useFeedbackAdjustStore.setState({ activeEntryId: null });
+  useFeedbackAdjustStore.setState({ activeKey: null });
 });
 
 describe("FeedbackAdjustTray 行内调整少看范围", () => {
@@ -89,12 +115,13 @@ describe("FeedbackAdjustTray 行内调整少看范围", () => {
     expect(hoisted.getRecommendFeedbackOptions).not.toHaveBeenCalled();
 
     act(() => {
-      useFeedbackAdjustStore.setState({ activeEntryId: "e1" });
+      useFeedbackAdjustStore.setState({ activeKey: keyFor() });
     });
     rerender(<FeedbackAdjustTray entry={entry} />);
 
     const tray = await screen.findByTestId("feedback-adjust-tray");
     expect(tray.getAttribute("role")).toBe("region");
+    expect(tray.id).toBe(feedbackAdjustTrayId(keyFor()));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(hoisted.getRecommendFeedbackOptions).toHaveBeenCalledWith("e1");
     expect(hoisted.listRecommendConstraints).toHaveBeenCalledTimes(1);
@@ -111,6 +138,18 @@ describe("FeedbackAdjustTray 行内调整少看范围", () => {
     activate();
     await screen.findByTestId("feedback-adjust-option-tag-t1");
     expect(hoisted.createRecommendConstraint).not.toHaveBeenCalled();
+  });
+
+  it("没有任何可追加少看项时给出空态说明", async () => {
+    hoisted.getRecommendFeedbackOptions.mockResolvedValue({
+      ...options,
+      author: null,
+      feed: null,
+      tags: [],
+    });
+    activate();
+    expect(await screen.findByText("feedback.adjust_tray_empty")).toBeTruthy();
+    expect(screen.queryByText("feedback.adjust_tray_more")).toBeNull();
   });
 
   it("点标签 chip 立即创建少看约束并标记已选，再点一次撤销该约束", async () => {
@@ -133,6 +172,28 @@ describe("FeedbackAdjustTray 行内调整少看范围", () => {
       expect(hoisted.deleteRecommendConstraint).toHaveBeenCalledWith("c9"),
     );
     await waitFor(() => expect(tagChip.getAttribute("aria-pressed")).toBe("false"));
+  });
+
+  it("提交中禁用 chip、aria-busy=true 且重复点击不会重复创建", async () => {
+    const pending = deferred<RecommendConstraint>();
+    hoisted.createRecommendConstraint.mockReturnValue(pending.promise);
+    activate();
+    const chip = await screen.findByTestId("feedback-adjust-option-tag-t1");
+
+    fireEvent.click(chip);
+    await waitFor(() =>
+      expect(chip.parentElement?.getAttribute("aria-busy")).toBe("true"),
+    );
+    expect((chip as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(chip);
+    expect(hoisted.createRecommendConstraint).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      pending.resolve(createdTagConstraint);
+    });
+    await waitFor(() => expect(chip.getAttribute("aria-pressed")).toBe("true"));
+    expect(chip.parentElement?.getAttribute("aria-busy")).toBe("false");
   });
 
   it("打开时回显已有的少看约束；点它直接撤销", async () => {
@@ -178,25 +239,155 @@ describe("FeedbackAdjustTray 行内调整少看范围", () => {
     expect(hoisted.getRecommendFeedbackOptions).toHaveBeenCalledTimes(2);
   });
 
-  it("收起按钮与 Esc 都关闭行内面板", async () => {
+  it("已生效约束列表加载失败也进入错误态（不当作没有已应用约束，避免点 chip 误续期）", async () => {
+    hoisted.listRecommendConstraints.mockRejectedValueOnce(new Error("约束列表不可用"));
     activate();
-    await screen.findByTestId("feedback-adjust-option-tag-t1");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("约束列表不可用");
+    expect(screen.queryByTestId("feedback-adjust-option-tag-t1")).toBeNull();
+    expect(hoisted.createRecommendConstraint).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByTestId("feedback-adjust-close"));
-    expect(useFeedbackAdjustStore.getState().activeEntryId).toBeNull();
-
-    act(() => {
-      useFeedbackAdjustStore.setState({ activeEntryId: "e1" });
-    });
-    const tray = await screen.findByTestId("feedback-adjust-tray");
-    fireEvent.keyDown(tray, { key: "Escape" });
-    expect(useFeedbackAdjustStore.getState().activeEntryId).toBeNull();
+    fireEvent.click(screen.getByTestId("feedback-adjust-retry"));
+    expect(await screen.findByTestId("feedback-adjust-option-tag-t1")).toBeTruthy();
+    expect(hoisted.listRecommendConstraints).toHaveBeenCalledTimes(2);
   });
 
-  it("条目卸载时关闭仍未收起的行内面板", async () => {
+  it("收起按钮关闭行内面板，并把焦点还给「调整」入口", async () => {
+    const trigger = document.createElement("button");
+    trigger.dataset.feedbackAdjustTrigger = keyFor();
+    document.body.appendChild(trigger);
+    try {
+      activate();
+      await screen.findByTestId("feedback-adjust-option-tag-t1");
+      fireEvent.click(screen.getByTestId("feedback-adjust-close"));
+      expect(useFeedbackAdjustStore.getState().activeKey).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    } finally {
+      trigger.remove();
+    }
+  });
+
+  it("Esc 在焦点仍停留于「调整」按钮时也能关闭面板并归还焦点", async () => {
+    const trigger = document.createElement("button");
+    trigger.dataset.feedbackAdjustTrigger = keyFor();
+    document.body.appendChild(trigger);
+    try {
+      activate();
+      await screen.findByTestId("feedback-adjust-option-tag-t1");
+      trigger.focus();
+      expect(document.activeElement).toBe(trigger);
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(useFeedbackAdjustStore.getState().activeKey).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    } finally {
+      trigger.remove();
+    }
+  });
+
+  it("条目卸载时延后关闭仍未收起的行内面板", async () => {
     const { unmount } = activate();
     await screen.findByTestId("feedback-adjust-option-tag-t1");
     unmount();
-    expect(useFeedbackAdjustStore.getState().activeEntryId).toBeNull();
+    await waitFor(() => expect(useFeedbackAdjustStore.getState().activeKey).toBeNull());
+  });
+
+  it("StrictMode 下条件挂载不自杀：挂载→清理→重挂载后仍保持展开", async () => {
+    const key = keyFor("hover");
+    useFeedbackAdjustStore.setState({ activeKey: key });
+    render(
+      <StrictMode>
+        <FeedbackAdjustTray entry={entry} adjustScope="hover" />
+      </StrictMode>,
+    );
+    const tray = await screen.findByTestId("feedback-adjust-tray");
+    await flushMicrotasks();
+    await screen.findByTestId("feedback-adjust-option-tag-t1");
+    expect(tray.isConnected).toBe(true);
+    expect(useFeedbackAdjustStore.getState().activeKey).toBe(key);
+  });
+
+  it("实例作用域隔离：另一个实例卸载不会关掉当前展开实例", async () => {
+    const first = render(<FeedbackAdjustTray entry={entry} adjustScope="a" />);
+    const second = render(<FeedbackAdjustTray entry={entry} adjustScope="b" />);
+    act(() => {
+      useFeedbackAdjustStore.setState({ activeKey: keyFor("a") });
+    });
+    await screen.findByTestId("feedback-adjust-tray");
+    await flushMicrotasks();
+
+    second.unmount();
+    await flushMicrotasks();
+    expect(useFeedbackAdjustStore.getState().activeKey).toBe(keyFor("a"));
+    expect(screen.getByTestId("feedback-adjust-tray").id).toBe(
+      feedbackAdjustTrayId(keyFor("a")),
+    );
+
+    first.unmount();
+    await waitFor(() =>
+      expect(useFeedbackAdjustStore.getState().activeKey).toBeNull(),
+    );
+  });
+
+  it("重试后的旧 load 响应不会覆盖新一次打开的数据", async () => {
+    hoisted.getRecommendFeedbackOptions.mockRejectedValueOnce(new Error("首次失败"));
+    const { rerender } = activate();
+    await screen.findByRole("alert");
+
+    const stale = deferred<FeedbackOptions>();
+    hoisted.getRecommendFeedbackOptions.mockReturnValueOnce(stale.promise);
+    fireEvent.click(screen.getByTestId("feedback-adjust-retry"));
+    await flushMicrotasks();
+
+    // 收起再重开：旧重试请求（stale）仍未返回
+    act(() => {
+      useFeedbackAdjustStore.setState({ activeKey: null });
+    });
+    rerender(<FeedbackAdjustTray entry={entry} adjustScope="default" />);
+    await flushMicrotasks();
+
+    const freshOptions: FeedbackOptions = {
+      ...options,
+      tags: [{ id: "t9", name: "新技术", slug: "fresh" }],
+    };
+    hoisted.getRecommendFeedbackOptions.mockResolvedValueOnce(freshOptions);
+    act(() => {
+      useFeedbackAdjustStore.setState({ activeKey: keyFor() });
+    });
+    rerender(<FeedbackAdjustTray entry={entry} adjustScope="default" />);
+    expect(await screen.findByTestId("feedback-adjust-option-tag-t9")).toBeTruthy();
+
+    await act(async () => {
+      stale.resolve(options);
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+    expect(screen.getByTestId("feedback-adjust-option-tag-t9")).toBeTruthy();
+    expect(screen.queryByTestId("feedback-adjust-option-tag-t1")).toBeNull();
+  });
+
+  it("重新展开时先显示 loading（不闪上次的旧 chips）", async () => {
+    const { rerender } = activate();
+    expect(await screen.findByTestId("feedback-adjust-option-tag-t1")).toBeTruthy();
+
+    act(() => {
+      useFeedbackAdjustStore.setState({ activeKey: null });
+    });
+    rerender(<FeedbackAdjustTray entry={entry} adjustScope="default" />);
+    await flushMicrotasks();
+
+    const pending = deferred<FeedbackOptions>();
+    hoisted.getRecommendFeedbackOptions.mockReturnValueOnce(pending.promise);
+    act(() => {
+      useFeedbackAdjustStore.setState({ activeKey: keyFor() });
+    });
+    rerender(<FeedbackAdjustTray entry={entry} adjustScope="default" />);
+
+    expect(screen.getByText("feedback.options_loading")).toBeTruthy();
+    expect(screen.queryByTestId("feedback-adjust-option-tag-t1")).toBeNull();
+
+    await act(async () => {
+      pending.resolve(options);
+    });
+    expect(await screen.findByTestId("feedback-adjust-option-tag-t1")).toBeTruthy();
   });
 });

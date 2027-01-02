@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { FeedIconBadges } from "@/components/feed/FeedIconBadges";
 import {
@@ -66,6 +66,7 @@ export function ArticlePlainListRow({
   targetLanguage,
 }: ArticlePlainListRowProps) {
   const { t } = useTranslation();
+  const adjustScope = useId();
   const longPress = useMobileLongPress(
     isMobile,
     onLongPress ? (point) => onLongPress(entry, point) : undefined,
@@ -203,12 +204,13 @@ export function ArticlePlainListRow({
             )}
           <EntryFeedbackButtons
             entry={entry}
+            adjustScope={adjustScope}
             className={cn("self-center", entryFeedbackHoverClass)}
           />
           {/* 插件行内动作挂点；无贡献时零残留 */}
           <EntryListPluginActions entry={entry} className="self-center" />
           </EntryCardBlur>
-          <FeedbackAdjustTray entry={entry} className="w-full basis-full" />
+          <FeedbackAdjustTray entry={entry} adjustScope={adjustScope} className="w-full basis-full" />
         </div>
       </ContextMenuTrigger>
       <EntryContextMenuContent
