@@ -21,6 +21,12 @@ export interface ScreenEffectState {
   dim: number;
   /** 是否整页灰度。 */
   grayscale: boolean;
+  /**
+   * 效果归属插件 id：由宿主 `screen.write` 执行器在 apply 时写入（来自效果的 pluginId 上下文），
+   * 不是视觉参数、不参与渲染换算。渲染层据此按「owner 插件在当前设备启用且仍持有权限」做生效门控；
+   * 旧数据没有该字段时由门控侧按权限声明回退推断唯一候选。
+   */
+  owner?: string;
 }
 
 /** 中性默认：效果关闭，不染色、无纸纹、不压暗、不去色。 */
@@ -36,6 +42,16 @@ export const SCREEN_EFFECT_DEFAULT: ScreenEffectState = {
 /** 压暗上限：留一条底，绝不压到纯黑。 */
 export const SCREEN_EFFECT_DIM_MAX = 0.85;
 
+/** owner 插件 id 的最大长度（归一时截断，只用于宿主内查表）。 */
+const OWNER_MAX_LEN = 200;
+
+function normalizeOwner(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  return trimmed.slice(0, OWNER_MAX_LEN);
+}
+
 const HEX_6_RE = /^#[0-9a-fA-F]{6}$/;
 
 function clamp01(value: unknown): number {
@@ -50,15 +66,19 @@ function clamp01(value: unknown): number {
  * 非对象返回中性默认（`enabled` 按 `opts.defaultEnabled`：效果入参缺省视为 true，
  * 设置回读缺省视为 false）；`tint` 只接受 6 位 hex，非法回落 `#ffffff`；
  * `intensity` / `grain` 夹到 [0,1]，`dim` 夹到 [0,0.85]；`grayscale` 取布尔；
+ * `owner` 保留非空字符串（`opts.owner` 优先，用于执行器写入归属；否则沿用旧值，便于设置回读/同步）；
  * 缺失字段用中性默认补齐。
  */
 export function normalizeScreenEffect(
   raw: unknown,
-  opts?: { defaultEnabled?: boolean },
+  opts?: { defaultEnabled?: boolean; owner?: string },
 ): ScreenEffectState {
   const defaultEnabled = opts?.defaultEnabled === true;
+  const overrideOwner = normalizeOwner(opts?.owner);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { ...SCREEN_EFFECT_DEFAULT, enabled: defaultEnabled };
+    const base: ScreenEffectState = { ...SCREEN_EFFECT_DEFAULT, enabled: defaultEnabled };
+    if (overrideOwner) base.owner = overrideOwner;
+    return base;
   }
   const record = raw as Record<string, unknown>;
 
@@ -78,7 +98,7 @@ export function normalizeScreenEffect(
       ? 0
       : Math.min(SCREEN_EFFECT_DIM_MAX, Math.max(0, clamp01(record.dim)));
 
-  return {
+  const state: ScreenEffectState = {
     enabled: typeof record.enabled === "boolean" ? record.enabled : defaultEnabled,
     tint,
     intensity,
@@ -86,6 +106,9 @@ export function normalizeScreenEffect(
     dim,
     grayscale: record.grayscale === true,
   };
+  const owner = overrideOwner ?? normalizeOwner(record.owner);
+  if (owner) state.owner = owner;
+  return state;
 }
 
 /** 解析 `#rrggbb` 为 0..255 的三通道；非法值返回 null。 */

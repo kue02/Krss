@@ -269,6 +269,8 @@ if (typeof window !== "undefined") {
 registerHostEffect<ThemeWriteInput>({
   effect: "theme.write",
   capability: "theme.write",
+  // 数据 / 偏好型：导入的主题写入宿主主题库，停用插件后主题库数据保留（不随 owner 失效）。
+  lifetime: "retained",
   async apply(input) {
     const parsed = parseThemeWriteInput(input);
     if (!parsed) return { applied: 0, skipped: 0, failed: 0, messages: [{ key: THEME_WRITE_MESSAGE_KEYS.empty }] };

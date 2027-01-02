@@ -1,5 +1,6 @@
 import { ApiError, request } from "@/api";
 import { setPluginCatalogSnapshot } from "./plugin-catalog-store";
+import { notifyPluginGrantsChanged } from "./grant-events";
 import type {
   PluginCompatibility,
   PluginContribution,
@@ -55,16 +56,15 @@ export function normalize(item: PluginMeta): PluginMeta {
 }
 
 function normalizeList(data: { plugins?: PluginMeta[] | null }): PluginMeta[] {
-  return (data.plugins ?? []).map(normalize);
+  const list = (data.plugins ?? []).map(normalize);
+  // 所有返回整份清单的接口（列表 / 启停 / 卸载 / 安装 / 上传 / 重扫）都同步目录快照，
+  // 依赖快照做生效门控的组件（如整页效果层）才能随启停立刻更新，而不用等目录查询重新拉。
+  setPluginCatalogSnapshot(list);
+  return list;
 }
 
 export function fetchPlugins(): Promise<PluginMeta[]> {
-  return request<{ plugins: PluginMeta[] }>("/api/plugins")
-    .then(normalizeList)
-    .then((list) => {
-      setPluginCatalogSnapshot(list);
-      return list;
-    });
+  return request<{ plugins: PluginMeta[] }>("/api/plugins").then(normalizeList);
 }
 
 /**
@@ -439,7 +439,12 @@ export function savePluginGrants(
   return request<unknown>(`/api/plugins/${encodeURIComponent(id)}/grants`, {
     method: "PUT",
     body: JSON.stringify(input),
-  }).then(normalizeGrants);
+  })
+    .then(normalizeGrants)
+    .then((grants) => {
+      notifyPluginGrantsChanged(id);
+      return grants;
+    });
 }
 
 /**

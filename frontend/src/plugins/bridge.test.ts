@@ -1127,6 +1127,28 @@ describe("plugin:hostEffects.apply/read：宿主效果通用通道", () => {
     );
   });
 
+  it("已声明且已授权 → apply 把 {pluginId} 作为执行器上下文（owner 归属靠它）", async () => {
+    const apply = vi.fn(async (_input: unknown, _ctx: unknown) => ({
+      applied: 1,
+      skipped: 0,
+      failed: 0,
+    }));
+    resetHostEffects();
+    registerHostEffect({
+      effect: EFFECT,
+      capability: CAP,
+      apply,
+      isApplied: () => false,
+    });
+    const { bridge, frame } = setup({ pluginId: "paper-screen", permissions: [CAP] });
+    mocks.fetchPluginGrants.mockResolvedValue(grantsFor(CAP, true));
+    bridge.handleMessage(
+      pluginMessage("plugin:hostEffects.apply", { id: "h0", effect: EFFECT }, frame.win),
+    );
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+    expect(apply.mock.calls[0]?.[1]).toMatchObject({ pluginId: "paper-screen" });
+  });
+
   it("未声明权限 → permission denied，不查 grants", async () => {
     const { bridge, frame } = setup({ permissions: [] });
     bridge.handleMessage(

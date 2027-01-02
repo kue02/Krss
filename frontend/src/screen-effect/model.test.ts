@@ -21,6 +21,15 @@ describe("normalizeScreenEffect：归一分支", () => {
     });
   });
 
+  it("owner：保留非空字符串并截断，opts.owner 覆盖旧值，空白/非字符串丢弃", () => {
+    expect(normalizeScreenEffect({ owner: " paper-screen " }).owner).toBe("paper-screen");
+    expect(normalizeScreenEffect({ owner: "old" }, { owner: "new" }).owner).toBe("new");
+    expect(normalizeScreenEffect({ owner: "  " }).owner).toBeUndefined();
+    expect("owner" in normalizeScreenEffect({ owner: 123 })).toBe(false);
+    expect(normalizeScreenEffect({ owner: "x".repeat(260) }).owner).toHaveLength(200);
+    expect("owner" in normalizeScreenEffect(null)).toBe(false);
+  });
+
   it("tint 只接受 6 位 hex，非法回落 #ffffff；合法值转小写", () => {
     expect(normalizeScreenEffect({ tint: "#808080" }).tint).toBe("#808080");
     expect(normalizeScreenEffect({ tint: "#FF00AA" }).tint).toBe("#ff00aa");

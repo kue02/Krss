@@ -24,9 +24,20 @@ function sameNumber(a: number, b: number): boolean {
   return Math.abs(a - b) < TOLERANCE;
 }
 
-/** 归一并落设置，回三个计数（始终成功 1 条；非法字段在归一内被夹取 / 回落）。 */
-export function applyScreenWrite(raw: unknown): HostEffectResult {
-  const state = normalizeScreenEffect(raw, { defaultEnabled: true });
+/**
+ * 归一并落设置，回三个计数（始终成功 1 条；非法字段在归一内被夹取 / 回落）。
+ *
+ * `ownerPluginId` 由效果执行器从 `HostEffectContext.pluginId` 传入并记进状态：
+ * 渲染层据此判断「归属插件在当前设备启用且仍持有 screen.write」才生效。
+ */
+export function applyScreenWrite(
+  raw: unknown,
+  ownerPluginId?: string,
+): HostEffectResult {
+  const state = normalizeScreenEffect(raw, {
+    defaultEnabled: true,
+    owner: ownerPluginId,
+  });
   setUISetting("screenEffect", state);
   return { applied: 1, skipped: 0, failed: 0 };
 }
@@ -48,16 +59,21 @@ export function isScreenEffectApplied(input: unknown): boolean {
   );
 }
 
-/** 当前持久化的效果入参（纯 JSON 副本，供 bridge `read` 回传）。 */
+/**
+ * 当前持久化的效果入参（纯 JSON 副本，供 bridge `read` 回传）。
+ * `owner` 是宿主内部归属元数据，不暴露给插件。
+ */
 export function readScreenEffect(): ScreenEffectState {
-  return { ...getUISettings().screenEffect };
+  const { owner: _owner, ...visual } = getUISettings().screenEffect;
+  return visual;
 }
 
 registerHostEffect<unknown>({
   effect: "screen.write",
   capability: "screen.write",
-  async apply(input) {
-    return applyScreenWrite(input);
+  lifetime: "owned",
+  async apply(input, ctx) {
+    return applyScreenWrite(input, ctx.pluginId);
   },
   isApplied: isScreenEffectApplied,
   read: readScreenEffect,

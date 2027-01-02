@@ -48,11 +48,26 @@ export interface HostEffectContext {
   pluginId: string;
 }
 
+/**
+ * 宿主效果的生命周期分类：
+ * - `owned`（默认，安全口径）：运行期呈现型效果，写的状态只在归属插件于当前设备
+ *   启用且仍持有对应能力授权时生效；停用 / 撤权 / 卸载即隐藏，参数保留休眠。
+ * - `retained`：数据 / 偏好型效果（如导入主题库），停用插件保留数据，不随 owner 失效。
+ *
+ * 执行器注册时可显式声明；不声明按 `owned` 处理。
+ */
+export type HostEffectLifetime = "owned" | "retained";
+
 export interface HostEffectExecutor<I = unknown> {
   /** 宿主设施词，如 `theme.write` */
   effect: string;
   /** 需要的宿主能力词（与 grants 同一套词） */
   capability: string;
+  /**
+   * 生命周期分类，缺省按 `owned`（生效需 owner 插件启用且授权）。
+   * 数据型效果（停用后应保留数据）显式标 `retained`。
+   */
+  lifetime?: HostEffectLifetime;
   /** 真正写宿主状态 */
   apply(input: I, ctx: HostEffectContext): Promise<HostEffectResult>;
   /** 行态推导（这条入参是否已经生效） */

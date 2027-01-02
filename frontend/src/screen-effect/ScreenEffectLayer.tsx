@@ -12,6 +12,8 @@
  *   - z-index 取 `HOST_LAYER_SLOTS`：灰度 100020 → 纸纹 100021 →（浮层槽 100022）→ 染色 100030 → 压暗 100031，
  *     盖过 HeroUI Modal（100000）/ Toast（100010）/ 其它弹层（100003）；纸纹与染色之间留出的
  *     通用浮层槽让插件模态框能保持本色（见 `@/lib/layer-slots`）；
+ *   - 生效门控：`screen.write` 归 `owned` 生命周期，只有 owner 插件在当前设备启用且仍持有
+ *     `screen.write` 授权时才渲染（停用 / 撤权 / 卸载立即隐藏，参数保留休眠；跨设备没有该插件也不生效）；
  *   - 无任何可见效果时返回 null，不渲染节点。
  */
 import { useMemo } from "react";
@@ -19,6 +21,7 @@ import { createPortal } from "react-dom";
 import type { CSSProperties, ReactNode } from "react";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { HOST_LAYER_SLOTS } from "@/lib/layer-slots";
+import { useHostEffectOwnerActive } from "@/plugins/useHostEffectOwnerActive";
 import { getGrainDataURL } from "./grain";
 import {
   isScreenEffectVisible,
@@ -56,9 +59,14 @@ function EffectLayer({
 
 export function ScreenEffectLayer(): ReactNode {
   const state = useUISettingKey("screenEffect");
+  const ownerActive = useHostEffectOwnerActive(
+    state.owner,
+    "screen.write",
+    state.enabled,
+  );
   const grainURL = useMemo(() => getGrainDataURL(), []);
 
-  if (!isScreenEffectVisible(state)) return null;
+  if (!ownerActive || !isScreenEffectVisible(state)) return null;
 
   const layers: ReactNode[] = [];
 
