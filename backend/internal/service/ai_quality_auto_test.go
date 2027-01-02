@@ -618,3 +618,121 @@ func TestQualityAutoScorer_RescoreSkips(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 40, m[entry.ID].Quality, "旧记录保持不变")
 }
+
+func TestQualityAutoScorer_RefreshStaleScoresUpgradesVersionAndPreservesCorrection(t *testing.T) {
+	fixture := newFilterFixture(t)
+	ctx := context.Background()
+	feed := fixture.seedFeed(t, "F", "article")
+	entry := fixture.seedEntry(t, feed.ID, "stale-1", "旧版分", timePtr(time.Now()))
+	qualityRepo := repository.NewEntryAIQualityRepository(fixture.db)
+	feedbackRepo := repository.NewQualityFeedbackRepository(fixture.db)
+	feedbackSvc := service.NewQualityFeedbackService(qualityRepo, feedbackRepo)
+
+	// 先落一条旧 v1 分，并做人工纠错：81→71（判高）、分类改为教程。
+	require.NoError(t, qualityRepo.Save(ctx, model.EntryAIQuality{
+		EntryID: entry.ID, Quality: 81, Category: "评测", IsAd: true, AdProb: 0.9,
+		Details: `{"rubric":"krss-quality-rubric-v1","scoreVersion":"krss-quality-score-v1","final":81}`,
+	}))
+	_, err := feedbackSvc.Apply(ctx, service.QualityFeedbackRequest{EntryID: entry.ID, Action: service.QualityFeedbackTooHigh})
+	require.NoError(t, err)
+	_, err = feedbackSvc.Apply(ctx, service.QualityFeedbackRequest{EntryID: entry.ID, Action: service.QualityFeedbackSetCategory, Category: "教程"})
+	require.NoError(t, err)
+
+	ai := &fakeQualityAI{ready: true, score: &service.QualityScore{
+		Quality: 88, Category: "评测", Details: map[string]any{"rubric": "krss-quality-rubric-v2", "scoreVersion": "krss-quality-score-v2"},
+	}}
+	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{}, fixture.entries)
+	scorer.RefreshStaleScoresAsync(ctx)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		m, gerr := qualityRepo.GetBatch(ctx, []int64{entry.ID})
+		require.NoError(t, gerr)
+		q, ok := m[entry.ID]
+		if ok && strings.Contains(q.Details, "krss-quality-rubric-v2") {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	m, err := qualityRepo.GetBatch(ctx, []int64{entry.ID})
+	require.NoError(t, err)
+	q := m[entry.ID]
+	require.Contains(t, q.Details, "krss-quality-rubric-v2", "旧 v1 分应刷新为当前版本")
+	require.Equal(t, 78, q.Quality, "新原判 88 套用判高 -10 = 78")
+	require.Equal(t, "教程", q.Category, "人工改的分类保留")
+	require.True(t, q.Corrected)
+	require.Equal(t, int32(1), atomic.LoadInt32(&ai.calls))
+}
+
+func TestQualityAutoScorer_RescorePreservesCorrectionAndInvalidatesRecommend(t *testing.T) {
+	fixture := newFilterFixture(t)
+	ctx := context.Background()
+	feed := fixture.seedFeed(t, "F", "article")
+	entry := fixture.seedEntry(t, feed.ID, "rescore-1", "重评", timePtr(time.Now()))
+	qualityRepo := repository.NewEntryAIQualityRepository(fixture.db)
+	feedbackRepo := repository.NewQualityFeedbackRepository(fixture.db)
+	feedbackSvc := service.NewQualityFeedbackService(qualityRepo, feedbackRepo)
+
+	require.NoError(t, qualityRepo.Save(ctx, model.EntryAIQuality{
+		EntryID: entry.ID, Quality: 80, Category: "评测", Details: `{"rubric":"krss-quality-rubric-v2","scoreVersion":"krss-quality-score-v2"}`,
+	}))
+	_, err := feedbackSvc.Apply(ctx, service.QualityFeedbackRequest{EntryID: entry.ID, Action: service.QualityFeedbackTooHigh})
+	require.NoError(t, err)
+
+	ai := &fakeQualityAI{ready: true, score: &service.QualityScore{
+		Quality: 75, Category: "评测", Details: map[string]any{"rubric": "krss-quality-rubric-v2", "scoreVersion": "krss-quality-score-v2"},
+	}}
+	invalidator := &countingRecommendInvalidator{}
+	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{}, fixture.entries).
+		WithRecommendCacheInvalidator(invalidator)
+	scorer.RescoreEntryNowAsync(ctx, entry.ID)
+
+	m, err := qualityRepo.GetBatch(ctx, []int64{entry.ID})
+	require.NoError(t, err)
+	q := m[entry.ID]
+	require.Equal(t, 65, q.Quality, "重评 75 套用判高 -10 = 65")
+	require.True(t, q.Corrected, "重评保留人工纠错")
+	require.Equal(t, 1, invalidator.calls, "重评改变有效分后应清空推荐排序缓存")
+}
+
+func TestScoreEntryToRepo_StabilizesNearTieCategoryFromPreviousAISnapshot(t *testing.T) {
+	fixture := newFilterFixture(t)
+	ctx := context.Background()
+	feed := fixture.seedFeed(t, "F", "article")
+	entry := fixture.seedEntry(t, feed.ID, "tie-1", "近 tie 分类", timePtr(time.Now()))
+	qualityRepo := repository.NewEntryAIQualityRepository(fixture.db)
+	require.NoError(t, qualityRepo.Save(ctx, model.EntryAIQuality{
+		EntryID: entry.ID, Quality: 56, Category: "观点评论",
+		AISnapshot: `{"quality":56,"category":"观点评论"}`,
+		Details:    `{"rubric":"krss-quality-rubric-v2","scoreVersion":"krss-quality-score-v2"}`,
+	}))
+	ai := &fakeQualityAI{ready: true, score: &service.QualityScore{
+		Quality: 57, Category: "货真价实的干货",
+		Details: map[string]any{
+			"rubric": "krss-quality-rubric-v2", "scoreVersion": "krss-quality-score-v2",
+			"answers": map[string]any{"category": map[string]any{"choice": "货真价实的干货", "probabilities": map[string]any{
+				"观点评论": 0.31, "货真价实的干货": 0.35, "评测": 0.15, "教程": 0.12, "新闻资讯": 0.07,
+			}}},
+		},
+	}}
+	score, err := service.ScoreEntryToRepo(ctx, ai, qualityRepo, entry)
+	require.NoError(t, err)
+	require.Equal(t, "观点评论", score.Category, "概率仅差 0.04 的近 tie 不应随机翻类")
+	got, err := qualityRepo.GetBatch(ctx, []int64{entry.ID})
+	require.NoError(t, err)
+	require.Equal(t, "观点评论", got[entry.ID].Category)
+
+	// 领先足够明确（0.45 vs 0.11）时接受新分类。
+	ai2 := &fakeQualityAI{ready: true, score: &service.QualityScore{
+		Quality: 60, Category: "货真价实的干货",
+		Details: map[string]any{
+			"rubric": "krss-quality-rubric-v2", "scoreVersion": "krss-quality-score-v2",
+			"answers": map[string]any{"category": map[string]any{"choice": "货真价实的干货", "probabilities": map[string]any{
+				"观点评论": 0.11, "货真价实的干货": 0.45, "评测": 0.25, "教程": 0.0, "新闻资讯": 0.19,
+			}}},
+		},
+	}}
+	score2, err := service.ScoreEntryToRepo(ctx, ai2, qualityRepo, entry)
+	require.NoError(t, err)
+	require.Equal(t, "货真价实的干货", score2.Category)
+}

@@ -74,7 +74,9 @@ type qualityItem struct {
 	Confidence    float64 `json:"confidence"`
 	Model         string  `json:"model"`
 	ProviderName  string  `json:"providerName"`
-	Error         string  `json:"error,omitempty"`
+	// UpdatedAt 该条质量结果最近落库时间（RFC3339Nano）；前端据此丢弃乱序返回的旧标签轮询响应。
+	UpdatedAt string `json:"updatedAt,omitempty"`
+	Error     string `json:"error,omitempty"`
 	// Details 打分明细（各维分/权重/整体档/证据），供前端悬浮展示「为什么是这个分」。
 	Details map[string]any `json:"details,omitempty"`
 	// Correction 当前人工纠错摘要（含 AI 原判摘要）；未纠错时为 nil，前端据此显示已纠正态/恢复 AI。
@@ -339,6 +341,16 @@ func (h *AIQualityHandler) GetLabels(c echo.Context) error {
 
 // itemFromQuality 把落库行转成前端 qualityItem（含纠错摘要）；title 可选。
 func (h *AIQualityHandler) itemFromQuality(q model.EntryAIQuality, title string) qualityItem {
+	return qualityItemFromQuality(q, title)
+}
+
+// qualityItemFromQuality 与 AIQualityHandler / EntryHandler 重打分响应共用同一套字段口径，
+// 保证 labels、反馈、重新评分返回和落库有效结果完全一致。
+func qualityItemFromQuality(q model.EntryAIQuality, title string) qualityItem {
+	updatedAt := ""
+	if !q.UpdatedAt.IsZero() {
+		updatedAt = q.UpdatedAt.UTC().Format(time.RFC3339Nano)
+	}
 	return qualityItem{
 		Title:         title,
 		Quality:       q.Quality,
@@ -350,6 +362,7 @@ func (h *AIQualityHandler) itemFromQuality(q model.EntryAIQuality, title string)
 		Confidence:    q.Confidence,
 		Model:         q.Model,
 		ProviderName:  q.ProviderName,
+		UpdatedAt:     updatedAt,
 		Details:       parseQualityDetails(q.Details),
 		Correction:    service.QualityCorrectionFor(q),
 	}

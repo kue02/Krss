@@ -258,3 +258,38 @@ func (r *entryAIQualityRepository) ListActiveCorrections(ctx context.Context, li
 	}
 	return result, nil
 }
+
+// ListStaleQualityEntryIDs 列出 details 里 rubric/scoreVersion 与当前版本不一致的已打分条目（旧版 v1 等），
+// 供启动后的后台版本升级刷新使用；按最后打分时间从旧到新，只读且有上限。
+func (r *entryAIQualityRepository) ListStaleQualityEntryIDs(ctx context.Context, rubricVersion, scoreVersion string, limit int) ([]int64, error) {
+	if limit <= 0 {
+		return []int64{}, nil
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	rubricNeedle := `%"rubric":"` + rubricVersion + `"%`
+	scoreNeedle := `%"scoreVersion":"` + scoreVersion + `"%`
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT q.entry_id
+		   FROM entry_ai_quality q
+		   JOIN entries e ON e.id = q.entry_id
+		  WHERE q.details NOT LIKE ? OR q.details NOT LIKE ?
+		  ORDER BY julianday(q.updated_at) ASC, q.entry_id ASC
+		  LIMIT ?`,
+		rubricNeedle, scoreNeedle, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := make([]int64, 0, limit)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}

@@ -237,6 +237,9 @@ func main() {
 		configurable.WithTagRepository(tagRepo)
 		configurable.WithConstraints(recommendConstraintRepo)
 	}
+	if inv, ok := recommendService.(service.QualityRecommendInvalidator); ok {
+		qualityAutoScorer = qualityAutoScorer.WithRecommendCacheInvalidator(inv)
+	}
 	recommendationSignals := service.NewRecommendationSignalService(recommendationRepo, entryRepo)
 	entryService := service.NewEntryService(entryRepo, feedRepo, folderRepo, filterRepo).
 		WithPlugins(pluginRegistry).
@@ -277,6 +280,7 @@ func main() {
 	folderHandler := handler.NewFolderHandler(folderService, proxySourceService)
 	feedHandler := handler.NewFeedHandler(feedService, refreshService, proxySourceService)
 	entryHandler := handler.NewEntryHandler(entryService, readabilityService, qualityAutoScorer).
+		WithQualityRepository(aiQualityRepo).
 		WithRecommend(recommendService).
 		WithEmbedding(embeddingService).
 		WithRecommendationSignals(recommendationSignals)
@@ -592,6 +596,8 @@ func main() {
 	sched.Start()
 	// 语义检索后台 worker（入库队列消费 + pending 兜底扫描）：随进程启停。
 	embeddingService.Start(context.Background())
+	// 旧版 rubric/score 打分后台刷新：启动后把版本过旧的已落库分数按当前版本重算（保留生效纠错）。
+	qualityAutoScorer.RefreshStaleScoresAsync(context.Background())
 
 	// Handle graceful shutdown
 	go func() {

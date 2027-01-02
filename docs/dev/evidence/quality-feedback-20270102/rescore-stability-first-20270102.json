@@ -1,0 +1,146 @@
+[
+  {
+    "entryId": "2138185549079384064",
+    "label": "无纠错条目/重评带动引导",
+    "run": 1,
+    "quality": 40,
+    "category": "评测",
+    "corrected": false,
+    "guidanceApplied": true,
+    "guidanceCount": 2,
+    "guidanceIds": [
+      20,
+      7
+    ],
+    "seconds": 3.7,
+    "updatedAt": "2027-01-02T13:16:31.855701Z"
+  },
+  {
+    "entryId": "2138185549079384064",
+    "label": "无纠错条目/重评带动引导",
+    "run": 2,
+    "quality": 40,
+    "category": "评测",
+    "corrected": false,
+    "guidanceApplied": true,
+    "guidanceCount": 2,
+    "guidanceIds": [
+      20,
+      7
+    ],
+    "seconds": 1.5,
+    "updatedAt": "2027-01-02T13:16:33.355258Z"
+  },
+  {
+    "entryId": "2138185549079384064",
+    "label": "无纠错条目/重评带动引导",
+    "run": 3,
+    "quality": 40,
+    "category": "评测",
+    "corrected": false,
+    "guidanceApplied": true,
+    "guidanceCount": 2,
+    "guidanceIds": [
+      20,
+      7
+    ],
+    "seconds": 2.48,
+    "updatedAt": "2027-01-02T13:16:35.838103Z"
+  },
+  {
+    "entryId": "2138568560497135616",
+    "label": "同来源无纠错条目",
+    "run": 1,
+    "quality": 70,
+    "category": "评测",
+    "corrected": false,
+    "guidanceApplied": true,
+    "guidanceCount": 3,
+    "guidanceIds": [
+      20,
+      7,
+      12
+    ],
+    "seconds": 1.35,
+    "updatedAt": "2027-01-02T13:16:37.191046Z"
+  },
+  {
+    "entryId": "2138568560497135616",
+    "label": "同来源无纠错条目",
+    "run": 2,
+    "quality": 69,
+    "category": "评测",
+    "corrected": false,
+    "guidanceApplied": true,
+    "guidanceCount": 3,
+    "guidanceIds": [
+      20,
+      7,
+      12
+    ],
+    "seconds": 2.24,
+    "updatedAt": "2027-01-02T13:16:39.426093Z"
+  },
+  {
+    "entryId": "2138568560497135616",
+    "label": "同来源无纠错条目",
+    "run": 3,
+    "quality": 70,
+    "category": "评测",
+    "corrected": false,
+    "guidanceApplied": true,
+    "guidanceCount": 3,
+    "guidanceIds": [
+      20,
+      7,
+      12
+    ],
+    "seconds": 2.93,
+    "updatedAt": "2027-01-02T13:16:42.354127Z"
+  },
+  {
+    "entryId": "2138955781695868928",
+    "label": "已有纠错条目",
+    "run": 1,
+    "quality": 45,
+    "category": "观点评论",
+    "corrected": true,
+    "guidanceApplied": true,
+    "guidanceCount": 1,
+    "guidanceIds": [
+      7
+    ],
+    "seconds": 1.19,
+    "updatedAt": "2027-01-02T13:16:43.546721Z"
+  },
+  {
+    "entryId": "2138955781695868928",
+    "label": "已有纠错条目",
+    "run": 2,
+    "quality": 44,
+    "category": "观点评论",
+    "corrected": true,
+    "guidanceApplied": true,
+    "guidanceCount": 1,
+    "guidanceIds": [
+      7
+    ],
+    "seconds": 1.86,
+    "updatedAt": "2027-01-02T13:16:45.406779Z"
+  },
+  {
+    "entryId": "2138955781695868928",
+    "label": "已有纠错条目",
+    "run": 3,
+    "quality": 46,
+    "category": "货真价实的干货",
+    "corrected": true,
+    "guidanceApplied": true,
+    "guidanceCount": 1,
+    "guidanceIds": [
+      7
+    ],
+    "seconds": 0.9,
+    "updatedAt": "2027-01-02T13:16:46.309932Z"
+  }
+]

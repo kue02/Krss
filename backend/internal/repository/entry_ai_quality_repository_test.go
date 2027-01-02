@@ -218,3 +218,41 @@ func insertQualityFeedbackRow(db *sql.DB, entryID int64, action, reason, created
 	}
 	return res.LastInsertId()
 }
+
+func TestEntryAIQualityRepository_ListStaleQualityEntryIDs(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := repository.NewEntryAIQualityRepository(db)
+	ctx := context.Background()
+	feedID := testutil.SeedFeed(t, db, model.Feed{Title: "F"})
+	reader := repo.(interface {
+		ListStaleQualityEntryIDs(context.Context, string, string, int) ([]int64, error)
+	})
+	mk := func(hash string) int64 {
+		title := "t-" + hash
+		content := "正文 " + hash
+		e := model.Entry{FeedID: feedID, Hash: hash, Title: &title, Content: &content, URL: strPtr("https://example.com/" + hash)}
+		return testutil.SeedEntry(t, db, e)
+	}
+	staleOld := mk("stale-old")
+	staleNew := mk("stale-new")
+	current := mk("current")
+	require.NoError(t, repo.Save(ctx, model.EntryAIQuality{EntryID: staleOld, Quality: 76, Category: "评测", Details: `{"rubric":"krss-quality-rubric-v1","scoreVersion":"krss-quality-score-v1"}`}))
+	require.NoError(t, repo.Save(ctx, model.EntryAIQuality{EntryID: staleNew, Quality: 70, Category: "评测", Details: `{"rubric":"krss-quality-rubric-v2"}`}))
+	require.NoError(t, repo.Save(ctx, model.EntryAIQuality{EntryID: current, Quality: 80, Category: "评测", Details: `{"rubric":"krss-quality-rubric-v2","scoreVersion":"krss-quality-score-v2"}`}))
+	// 手改旧记录时间为更早，验证按最后打分时间从旧到新排序。
+	_, err := db.ExecContext(ctx, `UPDATE entry_ai_quality SET updated_at = ? WHERE entry_id = ?`, "2026-12-01T00:00:00Z", staleOld)
+	require.NoError(t, err)
+
+	ids, err := reader.ListStaleQualityEntryIDs(ctx, "krss-quality-rubric-v2", "krss-quality-score-v2", 10)
+	require.NoError(t, err)
+	require.Equal(t, []int64{staleOld, staleNew}, ids)
+	require.NotContains(t, ids, current)
+
+	limited, err := reader.ListStaleQualityEntryIDs(ctx, "krss-quality-rubric-v2", "krss-quality-score-v2", 1)
+	require.NoError(t, err)
+	require.Equal(t, []int64{staleOld}, limited)
+
+	empty, err := reader.ListStaleQualityEntryIDs(ctx, "krss-quality-rubric-v2", "krss-quality-score-v2", 0)
+	require.NoError(t, err)
+	require.Empty(t, empty)
+}

@@ -118,6 +118,64 @@ type qualityOriginalSnapshot struct {
 	ScoredAt      string  `json:"scoredAt,omitempty"`
 }
 
+// applyQualityCorrectionToFresh 在保留人工纠错的前提下，把旧纠错动作重新套到新的 AI 原判上：
+//   - 分数：保留用户此前调整的净幅度（旧有效分 - 旧 AI 原判分），新原判分同幅平移；
+//   - 分类：用户改过分类（set_category）时沿用旧有效分类；
+//   - 标志：用户点过「不是推广 / 不是标题党」时继续压为 false；
+//   - 原因/备注/动作列表与纠错时间原样保留；新 ai_snapshot 已是本次新鲜原判。
+// 返回是否应用了纠错覆盖。仅在 existing 为生效纠错时生效。
+func applyQualityCorrectionToFresh(fresh *model.EntryAIQuality, existing model.EntryAIQuality) bool {
+	if fresh == nil || !existing.Corrected {
+		return false
+	}
+	state := parseCorrectionState(existing.Correction)
+	if !state.Corrected {
+		// 兼容字段缺失但 corrected=1 的极旧记录：至少保留纠错标记与原因备注，不凭空算分差。
+		state.Corrected = true
+	}
+	hasAction := func(target string) bool {
+		for _, a := range state.Actions {
+			if a == target {
+				return true
+			}
+		}
+		return false
+	}
+	if hasAction(QualityFeedbackTooHigh) || hasAction(QualityFeedbackTooLow) {
+		delta := 0
+		if strings.TrimSpace(existing.AISnapshot) != "" {
+			oldSnap := parseOriginalSnapshot(existing.AISnapshot)
+			delta = existing.Quality - oldSnap.Quality
+		} else {
+			if hasAction(QualityFeedbackTooHigh) {
+				delta -= qualityFeedbackStep
+			}
+			if hasAction(QualityFeedbackTooLow) {
+				delta += qualityFeedbackStep
+			}
+		}
+		fresh.Quality = clampQuality(fresh.Quality + delta)
+	}
+	if hasAction(QualityFeedbackNotAd) {
+		fresh.IsAd = false
+		fresh.AdProb = 0
+	}
+	if hasAction(QualityFeedbackNotCB) {
+		fresh.IsClickbait = false
+		fresh.ClickbaitProb = 0
+	}
+	if hasAction(QualityFeedbackSetCategory) && isFixedQualityCategory(existing.Category) {
+		fresh.Category = existing.Category
+	}
+	fresh.Corrected = true
+	fresh.Correction = marshalCorrection(state)
+	fresh.CorrectedAt = existing.CorrectedAt
+	if fresh.CorrectedAt.IsZero() {
+		fresh.CorrectedAt = time.Now()
+	}
+	return true
+}
+
 // qualityEffectiveState 动作前/后的有效状态快照（用于撤销与流水审计）。
 type qualityEffectiveState struct {
 	Quality       int                    `json:"quality"`

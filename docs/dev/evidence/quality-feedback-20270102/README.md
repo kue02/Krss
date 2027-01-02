@@ -215,3 +215,37 @@ PATH="$HOME/go/bin:$PATH" go run ./cmd/qualityeval \
 
 - 新增：`backend/internal/service/quality_correction_guidance.go`、`quality_calibration.go` 及对应 `_test.go`、`quality_guidance_ai_test.go`、`backend/cmd/qualityeval/main_test.go`；
 - 修改：`backend/internal/repository/entry_ai_quality_repository.go`（`ActiveQualityCorrection` + `ListActiveCorrections`）、`backend/internal/service/quality_service.go`（`ScoreEntryToRepo` 组装引导）、`backend/internal/service/ai_service.go`（`JudgeQualityWithGuidance`；TypeSafe state + 问题后缀；普通模型 systemPrompt；插件边界 details）、`backend/internal/handler/ai_quality_handler.go`（details 白名单 + UseNumber）、`backend/cmd/qualityeval/main.go`（离线校准/纠错集评测/引导开关/基线对比）。
+
+## 十一、验收修复：列表质量分与重新评分数值不一致（2027-01-02）
+
+### 根因（真实条目）
+
+1. **旧 v1 rubric 落库分与当前 v2 重新评分混用**
+   预览库沿用了主树旧版 v1 rubric 打分，列表/详情都直接读 `entry_ai_quality.quality` 的旧值；详情「重新打分」走当前 v2 rubric，导致同一篇出现 16–31 分落差。真实对照片段（主树只读库 v1 → 修复后预览 v2）：
+   - `2138185549079384064` 微信聊天截图打码：71/推广软文 → 40/评测
+   - `2131674941773320192` 腾讯云双 12 秒杀：69/推广软文 → 40/新闻资讯
+   - `2131356328038240256` VideoProc 圣诞狂欢：60/推广软文 → 40/新闻资讯
+   - `2131356367439532032` 本周看什么：56/货真价实的干货 → 72/货真价实的干货
+2. **重新评分清空人工纠错**
+   旧 `ScoreEntryToRepo` 固定「新鲜 AI 分清掉旧纠错」。用户把 `2137811544531013632` 改成新闻资讯并标 `low_info` 后点重新评分，纠错被清、有效分从 76 掉到 61/教程；21:05:16 重评 `2138173404681867264` 也清掉其纠错，连带同来源其他文章 guidance 样例从 1 条变 0 条（日志 21:04:57 guidance id15 → 21:05:16 后无）。
+3. **前端同步靠轮询且可能乱序覆盖**
+   旧接口只回 `status=accepted`，前端等 0/1.5/4s 轮询 labels；列表轮询若晚到可能把新分覆盖回旧分。
+
+### 修复
+
+- **启动后后台刷新旧版本分**：`EntryAIQualityRepository.ListStaleQualityEntryIDs` 找出 `details` 缺当前 `krss-quality-rubric-v2` / `krss-quality-score-v2` 的记录；`qualityAutoScorer.RefreshStaleScoresAsync` 启动后以并发 3、单次上限 100、整体 3 分钟重算，保留生效纠错。本次预览 `requested=40 scored=40`，随后 `stale=0`（53 条全部 v2），日志 `quality stale refresh completed ... requested=40 scored=40 rubric=krss-quality-rubric-v2 score_version=krss-quality-score-v2`。
+- **重新评分保留生效纠错**：`applyQualityCorrectionToFresh` 用新 AI 原判重建 `ai_snapshot`，再把旧纠错重新套上去（分数沿用旧有效分-旧原判净幅度；`set_category` 沿用旧有效分类；`not_ad/not_cb` 保持 false；原因/备注/动作保留）。落库与 `ScoreEntryToRepo` 返回值都使用纠错后的有效值，批量重评响应不再返回原判分。
+- **同一有效口径即时同步**：`RescoreQuality` 同步完成后回读落库行，返回 `{status:"completed", item}`；`qualityItem` 增 `updatedAt`。前端用响应 item 直接 `setLabel` 写共享仓库并刷新列表/计数查询；`quality-store.setLabels` 丢弃 `updatedAt` 更旧的乱序响应。
+- **近 tie 分类稳定**：TypeSafe 新分类相对上一次 AI 原判分类概率领先 ≤0.08 时沿用上一次 AI 原判分类（只影响原判，不覆盖人工分类纠错），避免 2138955781695868928 这类 `观点评论 0.31 vs 货真价实的干货 0.35` 近 tie 重复重评随机翻类。
+- **推荐缓存**：重评分/后台刷新改变有效分后仍调用既有 `InvalidateOrderCache` 与 `ReapplyQualityRules`，纠错即时生效链路未改。
+
+### 修复后实测
+
+- **纠错+重评保留一致**（`rescore-corrected-live-20270102.json`）：`2137811544531013632` 先改 `too_high` + `set_category=教程` + `low_info` 备注，重评响应 / `labels` / DB 三处均为 `50/教程/corrected=true`；新 AI 原判为 `60/新闻资讯`，`too_high -10` 与分类覆盖仍生效，`actions/reason/note` 未丢。
+- **真实浏览器点击重评同步**：内置浏览器打开 `2139338995207770113`，列表行与详情顶部均 `71分 新闻资讯`；点击顶部「重新打分」4 秒内同一 AX 快照里列表 `内容质量 70｜新闻资讯`、列表徽章 `70分`、详情徽章 `70分` 同时更新，未刷新页面。
+- **重复重评稳定性**（详见 `rescore-consistency-preview-20270102.json` 与各 `rescore-stability-*.json`）：
+  - 回填后的旧 v1 条目：`2131356328038240256` 40/40/40 新闻资讯；`2131356367439532032` 72/72/72 干货。
+  - 常规条目：`2138185549079384064` 40/40/40 评测；`2138568560497135616` 70/69/70 评测；`2139338995207770113` 70/69/70 新闻资讯。
+  - 有纠错条目：`2138955781695868928` 启用近 tie 稳定后 46/46/46 观点评论；`2139283823848853504` 50/50/49 观点评论。分数波动均在 1–2 分内、分类保持稳定。
+- **门禁**：后端全量 `go test ./... -count=1` EXIT:0（日志 `/tmp/krss-full-test-rescore.log`）；关键包定向 `go test -race` 绿（repository/service/handler）；`golangci-lint` 0 issues；前端全量 `bun run test` 433 文件 / 4578 用例绿、`bunx tsc -b` 退出 0。
+- **独立审查**：P0 0 · P1 0 · P2 0 · P3 7，结论「可合入」。P3 均为边界/后续整理，例如旧记录 `details` 为空时后台刷新不会捞起（已核对主树 48 条记录 `details` 均非空、48 条均会被刷新）、无快照极旧记录按 ±10 近似、重评与后台刷新无乐观锁（沿用本地单用户 + SQLite 串行决定）、近 tie 阈值后续按真实误分类调优；不阻塞本轮验收。

@@ -2,23 +2,34 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { Entry } from "@/types/api";
 
-const { mockFetchReadableContent, mockGetQualityLabels, mockShowToast } =
-  vi.hoisted(() => ({
-    mockFetchReadableContent: vi.fn(),
-    mockGetQualityLabels: vi.fn(() => Promise.resolve({ items: {} })),
-    mockShowToast: vi.fn(),
-  }));
+const {
+  mockFetchReadableContent,
+  mockGetQualityLabels,
+  mockRescoreEntryQuality,
+  mockSetLabel,
+  mockSetLabels,
+  mockShowToast,
+} = vi.hoisted(() => ({
+  mockFetchReadableContent: vi.fn(),
+  mockGetQualityLabels: vi.fn(() => Promise.resolve({ items: {} })),
+  mockRescoreEntryQuality: vi.fn(),
+  mockSetLabel: vi.fn(),
+  mockSetLabels: vi.fn(),
+  mockShowToast: vi.fn(),
+}));
 
 vi.mock("@/api", () => ({
   fetchReadableContent: mockFetchReadableContent,
   getQualityLabels: mockGetQualityLabels,
-  rescoreEntryQuality: vi.fn(),
+  rescoreEntryQuality: mockRescoreEntryQuality,
 }));
 
 vi.mock("@/stores/toast-store", () => ({ showToast: mockShowToast }));
 
 vi.mock("@/stores/quality-store", () => ({
-  useQualityStore: { getState: () => ({ setLabels: vi.fn() }) },
+  useQualityStore: {
+    getState: () => ({ setLabel: mockSetLabel, setLabels: mockSetLabels }),
+  },
 }));
 
 vi.mock("react-i18next", () => ({
@@ -368,5 +379,33 @@ describe("useReadability 正文打开方式", () => {
     });
     expect(result.current.baseContent).toBe("<p>cached full</p>");
     expect(mockFetchReadableContent).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("useReadability rescore sync", () => {
+  beforeEach(() => {
+    mockRescoreEntryQuality.mockReset();
+    mockSetLabel.mockReset();
+    mockGetQualityLabels.mockReset();
+    mockGetQualityLabels.mockResolvedValue({ items: {} });
+  });
+
+  it("立即用重新评分响应里的有效结果更新徽章，不等待轮询", async () => {
+    mockRescoreEntryQuality.mockResolvedValue({
+      status: "completed",
+      item: { quality: 78, category: "教程", updatedAt: "2027-01-02T13:30:00Z" },
+    });
+    const { result } = renderReadability(makeEntry(), false);
+    await act(async () => {
+      await result.current.handleRescoreQuality();
+    });
+    expect(mockRescoreEntryQuality).toHaveBeenCalledWith("entry-1");
+    expect(mockSetLabel).toHaveBeenCalledWith(
+      "entry-1",
+      expect.objectContaining({ quality: 78, category: "教程" }),
+    );
+    expect(mockSetLabels).not.toHaveBeenCalled();
+    expect(mockGetQualityLabels).not.toHaveBeenCalled();
   });
 });

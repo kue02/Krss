@@ -78,6 +78,7 @@ import type {
   UpdateCheckResult,
   UpdateStatus,
   EntryQualityItemsResponse,
+  RescoreQualityResponse,
   QualityFeedbackRequest,
   QualityFeedbackResponse,
   QualityHistoryResponse,
@@ -1444,11 +1445,16 @@ export async function getQualityLabels(
   );
 }
 
-/** 手动重新打分：后端异步执行，返回 202 后由前端补拉质量标签（issue #12）。 */
-export async function rescoreEntryQuality(id: string): Promise<void> {
-  await request<{ status: string }>(`/api/entries/${id}/quality/rescore`, {
-    method: "POST",
-  });
+/** 手动重新打分：后端完成后直接返回落库有效结果，前端立即写回标签缓存。 */
+export async function rescoreEntryQuality(
+  id: string,
+): Promise<RescoreQualityResponse> {
+  return request<RescoreQualityResponse>(
+    `/api/entries/${id}/quality/rescore`,
+    {
+      method: "POST",
+    },
+  );
 }
 
 /** 人工纠错：调整质量分 / 分类 / 推广标题党判定，或撤销、恢复 AI 原判。 */

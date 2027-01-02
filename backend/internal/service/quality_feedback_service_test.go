@@ -231,7 +231,7 @@ func TestQualityFeedback_InvalidActionsAndBounds(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrInvalid)
 }
 
-func TestQualityFeedback_FreshScoreResetsCorrectionSnapshot(t *testing.T) {
+func TestQualityFeedback_FreshScorePreservesCorrection(t *testing.T) {
 	ctx := context.Background()
 	dbConn := testutil.NewTestDB(t)
 	qualityRepo := repository.NewEntryAIQualityRepository(dbConn)
@@ -240,27 +240,36 @@ func TestQualityFeedback_FreshScoreResetsCorrectionSnapshot(t *testing.T) {
 	row := newQualityRow()
 	entryID := seedEntryForQuality(t, dbConn, qualityRepo, row)
 
+	// 用户先把 81 分判高（-10 到 71），并改分类为「教程」。
 	_, err := svc.Apply(ctx, service.QualityFeedbackRequest{EntryID: entryID, Action: service.QualityFeedbackTooHigh})
 	require.NoError(t, err)
+	_, err = svc.Apply(ctx, service.QualityFeedbackRequest{EntryID: entryID, Action: service.QualityFeedbackSetCategory, Category: "教程"})
+	require.NoError(t, err)
 
-	// 新鲜 AI 打分走 Save（ScoreEntryToRepo 会带新快照、清空纠错覆盖）。
-	fresh := model.EntryAIQuality{EntryID: entryID, Quality: 88, Category: "教程", Details: `{"scoreVersion":"krss-quality-score-v2","rubric":"krss-quality-rubric-v2"}`}
-	fresh.AISnapshot = service.BuildQualityOriginalSnapshot(fresh)
-	require.NoError(t, qualityRepo.Save(ctx, fresh))
+	// 重新评分：AI 新原判 88/评测；人工纠错必须保留并套到新原判上：88-10=78，分类仍是「教程」。
+	title, content := "新评分标题", "一段用于测试重评分保留纠错的正文。"
+	entry := model.Entry{ID: entryID, Title: &title, Content: &content}
+	ai := &fakeQualityAI{ready: true, score: &service.QualityScore{Quality: 88, Category: "评测", Details: map[string]any{"rubric": "krss-quality-rubric-v2"}}}
+	score, err := service.ScoreEntryToRepo(ctx, ai, qualityRepo, entry)
+	require.NoError(t, err)
+	require.Equal(t, 78, score.Quality, "重评响应必须是纠错后的有效分")
+	require.Equal(t, "教程", score.Category, "重评响应分类也必须是纠错后的有效分类")
+
 	got, err := qualityRepo.GetBatch(ctx, []int64{entryID})
 	require.NoError(t, err)
 	q := got[entryID]
-	require.Equal(t, 88, q.Quality)
+	require.Equal(t, 78, q.Quality)
 	require.Equal(t, "教程", q.Category)
-	require.False(t, q.Corrected)
-	require.Empty(t, q.Correction)
+	require.True(t, q.Corrected, "重新评分不应清掉人工纠错")
+	require.NotEmpty(t, q.Correction)
 	snap := map[string]any{}
 	require.NoError(t, json.Unmarshal([]byte(q.AISnapshot), &snap))
-	require.Equal(t, float64(88), snap["quality"])
+	require.Equal(t, float64(88), snap["quality"], "AI 原判快照更新为本次新原判")
+	require.Equal(t, "评测", snap["category"])
 	// 旧纠错流水仍保留供离线回溯。
 	logs, err := feedbackRepo.ListFeedback(ctx, entryID, 50)
 	require.NoError(t, err)
-	require.Len(t, logs, 1)
+	require.Len(t, logs, 2)
 }
 
 func TestQualityFeedback_UndoNoopWithoutHistory(t *testing.T) {

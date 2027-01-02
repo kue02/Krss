@@ -145,6 +145,8 @@ export interface EntryQualityItem {
   confidence: number;
   model: string;
   providerName: string;
+  /** 最近一次落库时间（RFC3339）；用于丢弃乱序返回的旧标签轮询结果 */
+  updatedAt?: string;
   error?: string;
   details?: EntryQualityDetails;
   correction?: EntryQualityCorrection;
@@ -233,6 +235,12 @@ export interface EntryQualityDetails {
   categoryEvidence?: EntryQualityCategoryEvidence;
   adEvidence?: EntryQualityFlagEvidence;
   clickbaitEvidence?: EntryQualityFlagEvidence;
+}
+
+/** POST /api/entries/:id/quality/rescore 的返回：后端同步重评后直接带回有效结果 */
+export interface RescoreQualityResponse {
+  status: string;
+  item?: EntryQualityItem;
 }
 
 /** GET /api/ai/quality/labels 与批量打分接口的返回：entryId(字符串) → 结果 */
