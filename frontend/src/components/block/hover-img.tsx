@@ -16,7 +16,7 @@
  * （本项目 tsconfig 开了 noUnusedLocals）。外观尺寸一律由使用方的 CSS 调，不在这里改。
  */
 
-import { useRef, useEffect, useState } from "react";
+import { Fragment, useRef, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import gsap from "gsap";
 import "@/components/block/hover-img.css";
@@ -100,6 +100,8 @@ interface HoverImgProps {
     multiImageConfig?: HoverMultiImageTriggers;
     /** 条目行右侧附加操作（krss：感兴趣 / 不感兴趣按钮） */
     renderProjectActions?: (index: number) => ReactNode;
+    /** 条目行下方附加内容（krss：调整少看范围行内面板；仅展开时返回节点，避免空占位撑行） */
+    renderProjectFooter?: (index: number) => ReactNode;
 }
 
 /** 生效的图片列表：imageSrcs 有东西就用它，否则退回单张 imageSrc（= 原来行为） */
@@ -108,7 +110,7 @@ function effectiveImages(project: ProjectItem): string[] {
     return [project.imageSrc];
 }
 
-export function HoverImg({ projects = defaultProjects, className, isContained = false, compact = false, multiImageConfig, renderProjectActions }: HoverImgProps) {
+export function HoverImg({ projects = defaultProjects, className, isContained = false, compact = false, multiImageConfig, renderProjectActions, renderProjectFooter }: HoverImgProps) {
     const triggers = multiImageConfig ?? DEFAULT_TRIGGERS;
     const containerRef = useRef<HTMLDivElement>(null);
     const thumbnailRef = useRef<HTMLDivElement>(null);
@@ -415,21 +417,28 @@ export function HoverImg({ projects = defaultProjects, className, isContained = 
         <div className={`hover-img-container ${compact ? "hover-img-compact" : ""} ${className || ""}`} ref={containerRef}>
             <div className="hover-img-projects">
                 {projects.map((project, index) => (
-                    <div className="hover-img-project" key={index}>
-                        {/* krss: 标题前加来源图标（上游只有 h2 + p） */}
-                        <h2>
-                            {project.iconNode ?? (project.iconSrc ? (
-                                <AuthedImage className="hover-img-icon" src={project.iconSrc} alt="" loading="lazy" />
-                            ) : null)}
-                            <span className="hover-img-title">{project.title}</span>
-                        </h2>
-                        <p>{project.label}</p>
-                        {renderProjectActions ? (
-                            <span className="hover-img-project-actions">
-                                {renderProjectActions(index)}
-                            </span>
-                        ) : null}
-                    </div>
+                    <Fragment key={index}>
+                        <div className="hover-img-project group">
+                            {/* krss: 标题前加来源图标（上游只有 h2 + p） */}
+                            <h2>
+                                {project.iconNode ?? (project.iconSrc ? (
+                                    <AuthedImage className="hover-img-icon" src={project.iconSrc} alt="" loading="lazy" />
+                                ) : null)}
+                                <span className="hover-img-title">{project.title}</span>
+                            </h2>
+                            <p>{project.label}</p>
+                            {renderProjectActions ? (
+                                <span className="hover-img-project-actions">
+                                    {renderProjectActions(index)}
+                                </span>
+                            ) : null}
+                        </div>
+                        {/*
+                         * krss E：行内「调整少看范围」面板放在 .hover-img-project 之外，
+                         * 保持原行的 flex 单行布局不动，也不进入行的 mouseenter / wheel 监听区。
+                         */}
+                        {renderProjectFooter ? renderProjectFooter(index) : null}
+                    </Fragment>
                 ))}
             </div>
 

@@ -33,7 +33,7 @@ import {
   requestEntriesHeadSync,
   syncEntriesHeadOnActivate,
 } from "@/lib/entries-head-sync";
-import { entriesFirstPageSize } from "@/lib/entries-query-key";
+import { entriesFirstPageSize, entriesInfiniteQueryKey } from "@/lib/entries-query-key";
 import { getRefreshStatus, isRefreshInProgress, listEntries, refreshAllFeeds, refreshFeeds } from "@/api";
 import { getEntryCardDecorationState } from "@/plugins/entry-card-decorations";
 import { showToast, showKeyedToast } from "@/stores/toast-store";
@@ -95,6 +95,7 @@ import {
 import { usePrependScrollAnchor } from "./usePrependScrollAnchor";
 import {
   deferEntryRemoval,
+  deferredScopeKey,
   getDeferredRemovalsVersion,
   mergeDeferredRemovals,
   subscribeDeferredRemovals,
@@ -446,6 +447,9 @@ function EntryListInner({
   // 走 contentType=recommended + foldedOnly=true 专用查询，不叠加订阅/文件夹/保存视图筛选，也不叠未读。
   // 注意：先调折叠查询、再调主列表查询（让 useEntriesInfinite 最后一次调用始终是主列表，
   // 既有单测据此断言主列表参数）。
+  const entriesListScope = deferredScopeKey(
+    entriesInfiniteQueryKey(entriesListParams),
+  );
   const foldedParams: EntryListParams = isRecommendedFeed
     ? { contentType: "recommended", unreadOnly: false, foldedOnly: true }
     : {
@@ -466,9 +470,19 @@ function EntryListInner({
     foldedParams,
     isActive && !mutedOnly && foldedOpen,
   );
+  const deferredRemovalVersion = useSyncExternalStore(
+    subscribeDeferredRemovals,
+    getDeferredRemovalsVersion,
+    () => 0,
+  );
+  const foldedScope = deferredScopeKey(entriesInfiniteQueryKey(foldedParams));
   const foldedEntries = useMemo(
-    () => flattenUniqueEntries(foldedData?.pages),
-    [foldedData],
+    () =>
+      mergeDeferredRemovals(
+        flattenUniqueEntries(foldedData?.pages),
+        foldedScope,
+      ),
+    [foldedData, deferredRemovalVersion, foldedScope],
   );
 
   // 推荐视图曝光：卡片露出一半即批量上报（一屏一次）；普通视图不启用。
@@ -556,11 +570,22 @@ function EntryListInner({
     activeViewId,
     unreadOnly,
     mutedOnly,
+    starred,
+    starredAll,
   ]);
-  // 折叠条数掉到 0 时同时收起（页脚也不再渲染），避免留着一个空的展开态。
+  // 折叠页脚已展开时，即使条数查询因反馈变 0 也先保留当前折叠条目（含刚被反馈的条目）；
+  // 页脚内的条目由 foldedScope 的 deferred 记账保底，真正收起 / 离开列表后再消失。
+  // 收起时只信服务端计数（foldedEntries 可能还是过期缓存）；展开时才用当前条目数兜底，
+  // 避免刚反馈的折叠条目因计数刷新变 0 被当场收起。
+  const foldedFooterCount = foldedOpen
+    ? Math.max(foldedCount, foldedEntries.length)
+    : foldedCount;
+  const foldedFooterVisible =
+    !mutedOnly &&
+    (foldedCount > 0 || (foldedOpen && foldedEntries.length > 0));
   useEffect(() => {
-    if (foldedCount === 0) setFoldedOpen(false);
-  }, [foldedCount]);
+    if (foldedFooterCount === 0 && foldedOpen) setFoldedOpen(false);
+  }, [foldedFooterCount, foldedOpen]);
 
   // Swipe gesture: Right swipe opens sidebar (only on mobile)
   useSwipeGesture(listWrapperRef, {
@@ -914,16 +939,16 @@ function EntryListInner({
    * 离开这个列表（`resetKey` 变）时 `useScrollMarkRead` 会清空记账 + 从缓存里摘掉，
    * 于是「换订阅再回来它们才消失」这条语义不变。
    */
-  const deferredRemovalVersion = useSyncExternalStore(
-    subscribeDeferredRemovals,
-    getDeferredRemovalsVersion,
-    () => 0,
-  );
   // 22-3 deferred-removal 对推荐视图与普通视图一视同仁：「感兴趣 / 不感兴趣」只打标 + 标已读，
   // 条目留在原位显示已读/标记态，切视图或刷新后再按过滤消失，不即时摘出。
+  // 记账按 queryKey scope 隔离，只合并当前列表的条目，不会把其它视图缓存里的条目插进来。
   const entries = useMemo(
-    () => mergeDeferredRemovals(flattenUniqueEntries(data?.pages)),
-    [data, deferredRemovalVersion],
+    () =>
+      mergeDeferredRemovals(
+        flattenUniqueEntries(data?.pages),
+        entriesListScope,
+      ),
+    [data, deferredRemovalVersion, entriesListScope],
   );
 
   /**
@@ -1232,9 +1257,21 @@ function EntryListInner({
     inlineMarkedRef.current = selectedEntryId;
     if (!target.read) {
       markAsRead({ id: selectedEntryId, read: true, skipInvalidate: true });
-      deferEntryRemoval(selectedEntryId, { ...target, read: true }, index);
+      deferEntryRemoval(
+        selectedEntryId,
+        { ...target, read: true },
+        index,
+        entriesListScope,
+      );
     }
-  }, [inlineActive, selectedEntryId, entries, markAsRead, autoMarkOnOpen]);
+  }, [
+    inlineActive,
+    selectedEntryId,
+    entries,
+    markAsRead,
+    autoMarkOnOpen,
+    entriesListScope,
+  ]);
   /* 打开合列正文期间暂停「内容位移兜底」：pane 插在被点行下会把下方行整体推高，
      兜底拿到的是点击前的锚点，会按旧坐标 scrollBy 把视口甩到正文底部
      （2026-11-24 用户实测）。这里暂停兜底，初始对齐交给上面的 pin-align effect，
@@ -1873,7 +1910,7 @@ function EntryListInner({
     // 之前 resetKey 不含它 ⇒ 切视图不触发 flush，滚动标掉的已读条目留在旧视图缓存里
     // （叠加条目列表 staleTime 5 分钟不重拉，切回来还在）。把 activeViewId 并入 resetKey，
     // 切视图即 flush：把本段记的待摘 id 从 unreadOnly 缓存里摘掉，回来就看不到了。
-    resetKey: `${scrollKey}\u0000${effectiveUnreadOnly}\u0000${scrollReadEnabled}\u0000${recommendFollowReadDecision ? "follow" : ""}\u0000${activeViewId ?? ""}`,
+    resetKey: `${scrollKey}\u0000${effectiveUnreadOnly}\u0000${scrollReadEnabled}\u0000${recommendFollowReadDecision ? "follow" : ""}\u0000${activeViewId ?? ""}\u0000${mutedOnly ? "muted" : ""}`,
     // 已读判定按当前视图本身解析（推荐视图有自己的 readDecisionByView.recommended，
     // 不能走 recordKey=article 的继承口径）；「跟随所属视图」时按条目解析各自时机
     timing: scrollReadTimingFor(contentType),
@@ -2521,9 +2558,9 @@ function EntryListInner({
                   message={t(EMPTY_STATE_MESSAGE_KEYS[contentType])}
                 />
               </div>
-              {!mutedOnly && foldedCount > 0 && (
+              {foldedFooterVisible && (
                 <FoldedEntriesFooter
-                  count={foldedCount}
+                  count={foldedFooterCount}
                   open={foldedOpen}
                   onToggle={() => setFoldedOpen((value) => !value)}
                   entries={foldedEntries}
@@ -2544,6 +2581,7 @@ function EntryListInner({
                   <NotificationCards
                     entries={entries}
                     feeds={feedsMap}
+                    deferScope={entriesListScope}
                     unreadCounts={unreadCounts?.counts}
                     selectedEntryId={selectedEntryId}
                     onSelectEntry={handleSelectEntry}
@@ -2562,6 +2600,7 @@ function EntryListInner({
                   <NotificationTimeline
                     entries={entries}
                     feeds={feedsMap}
+                    deferScope={entriesListScope}
                     unreadCounts={unreadCounts?.counts}
                     selectedEntryId={selectedEntryId}
                     onSelectEntry={handleSelectEntry}
@@ -2876,9 +2915,9 @@ function EntryListInner({
                   </button>
                 </div>
               )}
-              {!mutedOnly && foldedCount > 0 && (
+              {foldedFooterVisible && (
                 <FoldedEntriesFooter
-                  count={foldedCount}
+                  count={foldedFooterCount}
                   open={foldedOpen}
                   onToggle={() => setFoldedOpen((value) => !value)}
                   entries={foldedEntries}

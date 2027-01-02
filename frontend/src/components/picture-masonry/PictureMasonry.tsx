@@ -5,9 +5,16 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useRegisterMobileEntryList } from "@/components/mobile/mobile-entry-neighbors";
+import {
+  deferredScopeKey,
+  getDeferredRemovalsVersion,
+  mergeDeferredRemovals,
+  subscribeDeferredRemovals,
+} from "@/components/entry-list/deferred-removal";
 import { ImageOff } from "lucide-react";
 import { VirtuosoMasonry } from "@virtuoso.dev/masonry";
 import {
@@ -173,15 +180,25 @@ function getCachedEntryImageSources(entry: Entry): EntryImageSourceVariants {
 }
 
 function getSelectionKey(selection: SelectionType): string {
+  let base: string;
   switch (selection.type) {
     case "feed":
-      return selection.feedId;
+      base = selection.feedId;
+      break;
     case "folder":
-      return selection.folderId;
+      base = selection.folderId;
+      break;
     case "all":
     case "favorites":
-      return selection.type;
+      base = selection.type;
+      break;
   }
+  // 星标是叠加在当前列表上的筛选态（同 EntryList 的 selectionScrollKey），
+  // 切换星标必须进入 resetKey，否则上一段列表的 deferred 会插进星标视图。
+  if (selection.starred) {
+    base += selection.starredAll ? ":starred-all" : ":starred";
+  }
+  return base;
 }
 
 function findScrollableElement(root: HTMLElement | null): HTMLElement | null {
@@ -316,7 +333,7 @@ export function PictureMasonry({
     hasThumbnail: true,
     ...(starred ? { includeMuted: true } : {}),
   };
-  const entriesListKey = JSON.stringify(
+  const entriesListKey = deferredScopeKey(
     entriesInfiniteQueryKey(entriesListParams),
   );
   // 切回缓存的列表时（staleTime 内不会自动重拉）补一次刷新后的头部同步
@@ -373,7 +390,21 @@ export function PictureMasonry({
     return map;
   }, [folders]);
 
-  const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
+  // 与 EntryList / VideoGrid / PodcastList 同口径：反馈（或标已读）后条目先别消失，
+  // 列表重拉丢掉它时按原位插回；离开当前图片列表时由 useMasonryScrollMarkRead 清空记账。
+  const deferredRemovalVersion = useSyncExternalStore(
+    subscribeDeferredRemovals,
+    getDeferredRemovalsVersion,
+    () => 0,
+  );
+  const entries = useMemo(
+    () =>
+      mergeDeferredRemovals(
+        flattenUniqueEntries(data?.pages),
+        entriesListKey,
+      ),
+    [data, deferredRemovalVersion, entriesListKey],
+  );
 
   /** 只对网格档（VirtuosoMasonry）生效：悬停大图档仍按「一条目一项」 */
   const stackMultiImage =
@@ -417,8 +448,8 @@ export function PictureMasonry({
   }, [entries, entrySources, resolvedLayout]);
 
   const filterKey = useMemo(
-    () => `${getSelectionKey(selection)}-${unreadOnly}`,
-    [selection, unreadOnly],
+    () => `${getSelectionKey(selection)}-${starred ? false : unreadOnly}`,
+    [selection, starred, unreadOnly],
   );
   /** VirtuosoMasonry 重建键：这些输入变化必须整体重挂载，见渲染处注释 */
   const virtuosoKey = `${filterKey}-${resolvedLayout}-${stackMultiImage ? "stack" : "flat"}`;
@@ -682,7 +713,7 @@ export function PictureMasonry({
       scrollSurface,
       entries,
       enabled: scrollReadEnabled,
-      unreadOnly,
+      unreadOnly: starred ? false : unreadOnly,
       hasNextPage: Boolean(hasNextPage),
       resetKey: `${filterKey}\u0000${scrollReadEnabled}`,
       shouldSkipEntry: shouldSkipScrollRead,

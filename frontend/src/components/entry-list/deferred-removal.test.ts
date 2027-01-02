@@ -5,11 +5,14 @@ import {
   clearDeferredRemovals,
   deferEntryRemoval,
   deferredRemovalIds,
+  deferListedEntryRemoval,
+  deferredScopeKey,
   deferUnreadRemovals,
   getDeferredRemovalsVersion,
   hasDeferredRemovals,
   mergeDeferredRemovals,
   patchDeferredEntry,
+  releaseDeferredRemoval,
   resetDeferredRemovals,
   subscribeDeferredRemovals,
 } from "./deferred-removal";
@@ -106,6 +109,22 @@ describe("deferred-removal", () => {
       return client;
     }
 
+    it("同一条目同时存在于多个未读缓存列表：每个列表各自按自己的 scope 记账，互不覆盖", () => {
+      const a = makeEntry("a");
+      const client = seedClient([
+        { unreadOnly: true, entries: [a] },
+        { unreadOnly: true, entries: [a] },
+      ]);
+      client.setQueryData(["entry", "a"], { ...a, read: true });
+      deferUnreadRemovals(client, new Set(["a"]));
+
+      const scope0 = deferredScopeKey(["entries", { unreadOnly: true, tag: 0 }]);
+      const scope1 = deferredScopeKey(["entries", { unreadOnly: true, tag: 1 }]);
+      expect(idsOf(mergeDeferredRemovals([], scope0))).toEqual(["a"]);
+      expect(idsOf(mergeDeferredRemovals([], scope1))).toEqual(["a"]);
+      expect(deferredRemovalIds()).toEqual(["a"]);
+    });
+
     it("只看未读查询里的已读条目会被记下（带本体 + 下标）", () => {
       const a = makeEntry("a");
       const b = makeEntry("b");
@@ -183,6 +202,158 @@ describe("deferred-removal", () => {
       expect(idsOf(merged)).toEqual(["a", "b", "c"]);
       expect(merged[0]?.read).toBe(true);
       expect(merged[1]?.read).toBe(true);
+    });
+  });
+
+  describe("deferListedEntryRemoval（反馈点击：所有视图都先别消失）", () => {
+    it("非未读查询（推荐全部 / 普通全部）里的条目也会记账，重拉丢掉后按原位插回", () => {
+      const a = makeEntry("a");
+      const b = makeEntry("b", true);
+      const client = new QueryClient();
+      client.setQueryData(
+        ["entries", { contentType: "recommended", unreadOnly: false }],
+        { pages: [{ entries: [a, b], hasMore: false }] },
+      );
+      client.setQueryData(["entry", "b"], { ...b, notInterested: true });
+
+      deferListedEntryRemoval(client, "b");
+
+      expect(deferredRemovalIds()).toEqual(["b"]);
+      const merged = mergeDeferredRemovals([a]);
+      expect(idsOf(merged)).toEqual(["a", "b"]);
+      expect(merged[1]?.read).toBe(true);
+      expect(merged[1]?.notInterested).toBe(true);
+    });
+
+    it("多个缓存列表都含该条时，各按自己的 scope 与展示下标记账，互不污染", () => {
+      const a = makeEntry("a");
+      const b = makeEntry("b", true);
+      const c = makeEntry("c", true);
+      const client = new QueryClient();
+      const feedKey = ["entries", { feedId: "f1" }] as const;
+      client.setQueryData(feedKey, {
+        pages: [{ entries: [b, a], hasMore: false }],
+      });
+      const activeKey = [
+        "entries",
+        { contentType: "recommended", unreadOnly: false },
+      ] as const;
+      client.setQueryData(activeKey, {
+        pages: [{ entries: [a, c, b], hasMore: false }],
+      });
+
+      deferListedEntryRemoval(client, "b", activeKey);
+
+      // active 里 b 在展示位置 2；feed 里 b 在位置 0。两个列表重拉后各自按原位插回。
+      expect(
+        idsOf(mergeDeferredRemovals([a], deferredScopeKey(activeKey))),
+      ).toEqual(["a", "b"]);
+      expect(
+        idsOf(mergeDeferredRemovals([a], deferredScopeKey(feedKey))),
+      ).toEqual(["b", "a"]);
+    });
+
+    it("未带 scope 的旧记录不会插入带 scope 的列表合并（防主列表条目漏进折叠页脚）", () => {
+      const a = makeEntry("a");
+      const b = makeEntry("b", true);
+      const mainKey = ["entries", { feedId: "f1" }] as const;
+      const foldedKey = [
+        "entries",
+        { contentType: "recommended", unreadOnly: false, foldedOnly: true },
+      ] as const;
+      deferEntryRemoval("b", b, 0);
+      deferEntryRemoval("a", a, 0, deferredScopeKey(mainKey));
+
+      expect(
+        idsOf(mergeDeferredRemovals([], deferredScopeKey(foldedKey))),
+      ).toEqual([]);
+      expect(
+        idsOf(mergeDeferredRemovals([], deferredScopeKey(mainKey))),
+      ).toEqual(["a"]);
+    });
+
+    it("foldedOnly 页脚按自己的 scope 记账：只插回折叠页脚，不插进主列表", () => {
+      const a = makeEntry("a");
+      const mainKey = [
+        "entries",
+        { contentType: "recommended", unreadOnly: false },
+      ] as const;
+      const foldedKey = [
+        "entries",
+        { contentType: "recommended", unreadOnly: false, foldedOnly: true },
+      ] as const;
+      const client = new QueryClient();
+      client.setQueryData(foldedKey, {
+        pages: [{ entries: [a], hasMore: false }],
+      });
+
+      deferListedEntryRemoval(client, "a");
+
+      expect(hasDeferredRemovals()).toBe(true);
+      expect(mergeDeferredRemovals([], deferredScopeKey(mainKey))).toEqual([]);
+      expect(
+        idsOf(mergeDeferredRemovals([], deferredScopeKey(foldedKey))),
+      ).toEqual(["a"]);
+    });
+
+    it("当前主列表不含该条、但其它缓存列表含它：按那个列表的 scope 记账，不污染当前列表", () => {
+      const activeEntry = makeEntry("active");
+      const hot = makeEntry("hot", true);
+      const activeKey = ["entries", { feedId: "feed-a" }] as const;
+      const otherKey = [
+        "entries",
+        { contentType: "recommended", unreadOnly: false },
+      ] as const;
+      const client = new QueryClient();
+      client.setQueryData(activeKey, {
+        pages: [{ entries: [activeEntry], hasMore: false }],
+      });
+      client.setQueryData(otherKey, {
+        pages: [{ entries: [hot], hasMore: false }],
+      });
+
+      deferListedEntryRemoval(client, "hot", activeKey);
+
+      expect(hasDeferredRemovals()).toBe(true);
+      expect(idsOf(mergeDeferredRemovals([], deferredScopeKey(activeKey)))).toEqual([]);
+      expect(idsOf(mergeDeferredRemovals([], deferredScopeKey(otherKey)))).toEqual([
+        "hot",
+      ]);
+    });
+
+    it("跨页重复条目先按渲染口径去重再算下标，插回位置不偏移", () => {
+      const a = makeEntry("a");
+      const b = makeEntry("b");
+      const c = makeEntry("c", true);
+      const d = makeEntry("d");
+      const x = makeEntry("x");
+      const queryKey = ["entries", { contentType: "recommended" }] as const;
+      const client = new QueryClient();
+      client.setQueryData(queryKey, {
+        pages: [
+          { entries: [a, b], hasMore: true },
+          { entries: [a, b, c, d], hasMore: false },
+        ],
+      });
+
+      deferListedEntryRemoval(client, "c", queryKey);
+
+      // 渲染去重后的顺序是 [a, b, c, d]；c 应插在 x 之前，而不是按原始 flatMap 下标插到末尾。
+      const merged = mergeDeferredRemovals(
+        [a, b, x, d],
+        deferredScopeKey(queryKey),
+      );
+      expect(idsOf(merged)).toEqual(["a", "b", "c", "x", "d"]);
+    });
+
+    it("显式摘除时 releaseDeferredRemoval 撤销记账", () => {
+      const a = makeEntry("a", true);
+      deferEntryRemoval("a", a, 0);
+      expect(hasDeferredRemovals()).toBe(true);
+
+      releaseDeferredRemoval(["a"]);
+
+      expect(hasDeferredRemovals()).toBe(false);
     });
   });
 

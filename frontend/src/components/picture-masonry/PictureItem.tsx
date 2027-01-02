@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useId, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Layers, Play } from "lucide-react";
 import { Chip } from "@heroui/react";
@@ -25,6 +25,7 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
+import { FeedbackAdjustTray } from "@/components/entry-list/FeedbackAdjustTray";
 import { useTranslationStore } from "@/stores/translation-store";
 import { useAISettings } from "@/hooks/useAISettings";
 import type { Entry, Feed } from "@/types/api";
@@ -152,6 +153,7 @@ export const PictureItem = memo(function PictureItem({
   images: imagesProp,
 }: PictureItemProps) {
   const { t } = useTranslation();
+  const adjustScope = useId();
   const openLightbox = useLightboxStore((state) => state.open);
   const setDimension = useImageDimensionsStore((state) => state.setDimension);
   const markFailed = useImageDimensionsStore((state) => state.markFailed);
@@ -391,7 +393,7 @@ export const PictureItem = memo(function PictureItem({
                   )}
                 </div>
               )}
-              <div className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+              <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
                 {!displayTitle && unreadDot}
                 {feed && (
                   <FeedIconBadges
@@ -406,7 +408,7 @@ export const PictureItem = memo(function PictureItem({
                 )}
                 <span
                   {...sourceProps}
-                  className={cn("truncate", sourceProps?.className)}
+                  className={cn("min-w-0 truncate", sourceProps?.className)}
                 >
                   {feed?.title || t("entry.unknown_feed")}
                 </span>
@@ -419,12 +421,14 @@ export const PictureItem = memo(function PictureItem({
                 {/* main 已在全视图露出反馈按钮：图片视图跟源名时间排在同一行 */}
                 <EntryFeedbackButtons
                   entry={entry}
+                  adjustScope={adjustScope}
                   className={cn("ml-1 self-center", entryFeedbackHoverClass)}
                 />
               </div>
             </div>
         )}
         </EntryCardBlur>
+        <FeedbackAdjustTray entry={entry} adjustScope={adjustScope} className="mt-1.5" />
       </div>
     </div>
   );

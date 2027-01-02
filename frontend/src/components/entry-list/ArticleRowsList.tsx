@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { ImageOff } from "lucide-react";
 import { AuthedImage } from "@/components/ui/authed-image";
@@ -22,6 +22,7 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "./EntryFeedbackButtons";
+import { FeedbackAdjustTray } from "./FeedbackAdjustTray";
 import { UnreadIndicator, unreadRowClass } from "./unread-indicator";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
 import { EntryBriefLine } from "./EntryBriefLine";
@@ -62,6 +63,7 @@ export function ArticleRowsListRow({
   targetLanguage,
 }: ArticleRowsListRowProps) {
   const { t } = useTranslation();
+  const adjustScope = useId();
   const unreadStyle = useUISettingKey("unreadStyle");
   const feedMenu = useFeedMenuActions();
   const feedMenuFolders = useMemo(
@@ -101,6 +103,8 @@ export function ArticleRowsListRow({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild disabled={isMobile}>
+        {/* 面板作为 role="button" 行的兄弟节点，避免交互控件嵌在按钮语义内 */}
+        <div className="mx-2 my-0.5 flex w-[calc(100%-1rem)] flex-col">
         <div
           role="button"
           tabIndex={0}
@@ -116,7 +120,7 @@ export function ArticleRowsListRow({
             }
           }}
           className={cn(
-            "group mx-2 my-0.5 flex w-[calc(100%-1rem)] items-stretch gap-3 rounded-[10px] border border-transparent px-2 py-2.5 text-left transition-[background-color,border-color,box-shadow] duration-150 hover:bg-item-hover [contain:layout]",
+            "group flex w-full flex-wrap items-stretch gap-3 rounded-[10px] border border-transparent px-2 py-2.5 text-left transition-[background-color,border-color,box-shadow] duration-150 hover:bg-item-hover [contain:layout]",
             selected && "bg-item-hover",
             unreadRowClass(isUnread, !!entry.starred, selected, unreadStyle),
           )}
@@ -171,11 +175,18 @@ export function ArticleRowsListRow({
       </div>
         <EntryFeedbackButtons
           entry={entry}
+          adjustScope={adjustScope}
           className={cn("self-center", entryFeedbackHoverClass)}
         />
         {/* 插件行内动作挂点；无贡献时零残留 */}
         <EntryListPluginActions entry={entry} className="self-center" />
       </EntryCardBlur>
+        </div>
+        <FeedbackAdjustTray
+          entry={entry}
+          adjustScope={adjustScope}
+          className="mx-2 w-[calc(100%-1rem)]"
+        />
         </div>
       </ContextMenuTrigger>
       <EntryContextMenuContent

@@ -1,4 +1,4 @@
-import { forwardRef, memo, type ReactNode } from "react";
+import { forwardRef, memo, useId, type ReactNode } from "react";
 import { Ripple } from "m3-ripple";
 import { cn } from "@/lib/utils";
 import { FeedIconBadges } from "@/components/feed/FeedIconBadges";
@@ -12,6 +12,7 @@ import { EntryBriefLine } from "@/components/entry-list/EntryBriefLine";
 import type { Entry, Feed } from "@/types/api";
 import { RecommendSourceRow } from "./RecommendSourceRow";
 import { EntryCardBlur } from "@/components/entry-card/EntryCardBlur";
+import { FeedbackAdjustTray } from "@/components/entry-list/FeedbackAdjustTray";
 
 /**
  * 推荐视图混排流里「视频 / 播客 / 通知 / 图片」四类卡片共用的头像左列外壳。
@@ -116,6 +117,7 @@ export const RecommendAvatarCard = memo(
       ref,
     ) {
   const unreadStyle = useUISettingKey("unreadStyle");
+  const adjustScope = useId();
   const { sourceProps } = useEntrySourceJump(feed, onSelectFeedFromEntry);
 
   const avatarNode = (
@@ -154,7 +156,7 @@ export const RecommendAvatarCard = memo(
       {...rootRest}
       data-entry-id={entry.id}
       className={cn(
-        "group relative flex cursor-pointer flex-row items-start overflow-hidden [contain:layout]",
+        "group relative flex cursor-pointer flex-row flex-wrap items-start overflow-hidden [contain:layout]",
         "border-0 border-b border-border/45 px-4 py-3.5",
         "sm:mx-2 sm:mb-1.5 sm:rounded-[10px] sm:border sm:p-2",
         "transition-[background-color,border-color,box-shadow,opacity] duration-200",
@@ -190,6 +192,7 @@ export const RecommendAvatarCard = memo(
                 showPluginActions={showPluginActions}
                 leading={avatarNode}
                 onSelectFeedFromEntry={onSelectFeedFromEntry}
+                adjustScope={adjustScope}
               />
               {showBrief && (
                 <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
@@ -219,6 +222,7 @@ export const RecommendAvatarCard = memo(
               showFeedback={showFeedback}
               showPluginActions={showPluginActions}
               onSelectFeedFromEntry={onSelectFeedFromEntry}
+              adjustScope={adjustScope}
             />
             {showBrief && (
               <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
@@ -228,6 +232,7 @@ export const RecommendAvatarCard = memo(
         </>
       )}
       </EntryCardBlur>
+      <FeedbackAdjustTray entry={entry} adjustScope={adjustScope} className="mt-1.5 basis-full sm:mt-2" />
     </div>
   );
     },

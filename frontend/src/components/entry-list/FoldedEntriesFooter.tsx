@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronUp, LoaderCircle } from "lucide-react";
 import type { Entry, Feed } from "@/types/api";
@@ -7,6 +8,7 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "./EntryFeedbackButtons";
+import { FeedbackAdjustTray } from "./FeedbackAdjustTray";
 
 interface FoldedEntriesFooterProps {
   count: number;
@@ -36,6 +38,7 @@ export function FoldedEntriesFooter({
   onSelectEntry,
 }: FoldedEntriesFooterProps) {
   const { t } = useTranslation();
+  const adjustScope = useId();
 
   // 折叠条数为 0 时整段不渲染（不留禁用态按钮）；调用方也在 count>0 时才挂本组件。
   if (count <= 0) return null;
@@ -85,7 +88,7 @@ export function FoldedEntriesFooter({
                   <li
                     key={entry.id}
                     className={cn(
-                      "group flex items-start gap-1 transition-colors duration-150 hover:bg-item-hover",
+                      "group flex flex-wrap items-start gap-1 transition-colors duration-150 hover:bg-item-hover",
                       active && "bg-item-hover",
                     )}
                   >
@@ -118,10 +121,16 @@ export function FoldedEntriesFooter({
                     </button>
                     <EntryFeedbackButtons
                       entry={entry}
+                      adjustScope={adjustScope}
                       className={cn(
                         "mr-2 mt-2.5 self-start",
                         entryFeedbackHoverClass,
                       )}
+                    />
+                    <FeedbackAdjustTray
+                      entry={entry}
+                      adjustScope={adjustScope}
+                      className="mx-3 mb-2.5 mt-1.5 basis-full"
                     />
                   </li>
                 );

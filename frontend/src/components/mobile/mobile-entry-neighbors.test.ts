@@ -7,6 +7,7 @@ import {
   clearDeferredRemovals,
   deferEntryRemoval,
   deferUnreadRemovals,
+  deferredScopeKey,
   resetDeferredRemovals,
 } from "@/components/entry-list/deferred-removal";
 import {
@@ -272,7 +273,12 @@ describe("mobile-entry-neighbors", () => {
       expect(probe.dataset.missing).toBe("true");
 
       act(() => {
-        deferEntryRemoval("b", { ...b, read: true }, 1);
+        deferEntryRemoval(
+          "b",
+          { ...b, read: true },
+          1,
+          deferredScopeKey(entriesInfiniteQueryKey(params)),
+        );
       });
       expect(probe.dataset.missing).toBe("false");
       expect(probe.dataset.prev).toBe("a");

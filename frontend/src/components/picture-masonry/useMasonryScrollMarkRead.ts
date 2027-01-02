@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useMarkManyAsRead, useRemoveFromUnreadList } from "@/hooks/useEntries";
+import {
+  useMarkManyAsRead,
+  useRemoveFromUnreadList,
+  useRemoveReadEntriesFromUnreadList,
+} from "@/hooks/useEntries";
+import {
+  clearDeferredRemovals,
+  deferredRemovalIds,
+} from "@/components/entry-list/deferred-removal";
 import type { Entry } from "@/types/api";
 import type {
   ScrollSurface,
@@ -118,6 +126,7 @@ export function useMasonryScrollMarkRead({
 }: UseMasonryScrollMarkReadOptions): UseMasonryScrollMarkReadResult {
   const { mutate: markManyAsRead } = useMarkManyAsRead();
   const removeFromUnreadList = useRemoveFromUnreadList();
+  const removeReadEntriesFromUnreadList = useRemoveReadEntriesFromUnreadList();
   const seenEntryIds = useRef(new Set<string>());
   const markedReadIds = useRef(new Set<string>());
   /** 多格条目里已滚出顶部的格子下标（entryId -> Set<tileIndex>)：虚拟化下未挂载的格子不在 DOM 里也能核对 */
@@ -213,6 +222,13 @@ export function useMasonryScrollMarkRead({
   }, [entriesIdentityKey, enabled, hasNextPage, measureScrollLayout]);
 
   useEffect(() => {
+    // 与 EntryList 的 useScrollMarkRead 同口径：离开这个列表（selection / 未读筛选 /
+    // 已读判定方式变化）时，把「先别消失」记账里的已读条目真正从只看未读缓存摘掉并清空记账，
+    // 避免切到别的图片列表时被 mergeDeferredRemovals 又插回来。
+    const pendingIds = new Set(deferredRemovalIds());
+    if (pendingIds.size > 0) removeFromUnreadList(pendingIds);
+    removeReadEntriesFromUnreadList();
+    clearDeferredRemovals();
     seenEntryIds.current.clear();
     markedReadIds.current.clear();
     scrolledPastTiles.current.clear();
@@ -227,7 +243,7 @@ export function useMasonryScrollMarkRead({
       clearTimeout(graceTimer.current);
       graceTimer.current = null;
     }
-  }, [resetKey]);
+  }, [removeFromUnreadList, removeReadEntriesFromUnreadList, resetKey]);
 
   useEffect(() => {
     seenEntryIds.current.clear();

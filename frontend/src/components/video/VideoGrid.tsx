@@ -185,8 +185,12 @@ export function VideoGrid({
     () => 0,
   );
   const entries = useMemo(
-    () => mergeDeferredRemovals(flattenUniqueEntries(data?.pages)),
-    [data, deferredRemovalVersion],
+    () =>
+      mergeDeferredRemovals(
+        flattenUniqueEntries(data?.pages),
+        entriesListKey,
+      ),
+    [data, deferredRemovalVersion, entriesListKey],
   );
 
   // issue #11：auto = 原版 sm 2 / lg 3 / xl 4 的响应式布局；

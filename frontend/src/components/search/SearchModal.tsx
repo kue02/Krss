@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Radar, TriangleAlert, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
@@ -19,6 +19,7 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
+import { FeedbackAdjustTray } from "@/components/entry-list/FeedbackAdjustTray";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import {
   ENTRY_SELECTION_LIMIT,
@@ -54,6 +55,7 @@ const PAGE_SIZE = 30;
  */
 export function SearchModal({ open, onOpenChange }: SearchModalProps) {
   const { t } = useTranslation();
+  const searchScopeId = useId();
   const isMobile = useIsMobile();
   const { selectEntry, selectFeed, selection } = useSelection();
   /** 页面内选条目模式：搜索/翻页照常，点结果 = 勾选条目、不关弹窗（跨视图累积） */
@@ -233,13 +235,28 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
     };
   }, [open, tab, trimmed, isComposing, buildOptions, t]);
 
-  /** 加载更多：offset = 已有条数，追加到当前列表 */
+  /**
+   * 加载更多的服务端 offset：不能直接用本地 entries.length —— 未读范围里点「不感兴趣 / 感兴趣」
+   * 的条目被标已读后仍留在本地列表（用户要求不消失），但服务端未读查询已不再返回它；
+   * 用本地长度会把下一条正常结果跳过 1 条。按当前范围仍符合服务端条件的条数算 offset。
+   */
+  const loadedServerCount = useMemo(() => {
+    if (effectiveScope === "unread") {
+      return entries.filter((entry) => !entry.read).length;
+    }
+    if (effectiveScope === "starred") {
+      return entries.filter((entry) => entry.starred).length;
+    }
+    return entries.length;
+  }, [effectiveScope, entries]);
+
+  /** 加载更多：offset = 当前本地结果里仍符合服务端范围的条数，追加到当前列表 */
   const handleLoadMore = useCallback(async () => {
     if (searching || loadingMore || !hasMore) return;
     const gen = searchGenRef.current;
     setLoadingMore(true);
     try {
-      const res = await searchEntries(trimmed, buildOptions(entries.length));
+      const res = await searchEntries(trimmed, buildOptions(loadedServerCount));
       if (searchGenRef.current !== gen) return;
       setEntries((prev) => [...prev, ...res.entries]);
       setHasMore(res.hasMore);
@@ -255,7 +272,15 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
     } finally {
       setLoadingMore(false);
     }
-  }, [searching, loadingMore, hasMore, trimmed, entries.length, buildOptions, t]);
+  }, [
+    searching,
+    loadingMore,
+    hasMore,
+    trimmed,
+    loadedServerCount,
+    buildOptions,
+    t,
+  ]);
 
   // 订阅：本地按名称/地址过滤（与 NextFlux 一致）
   const feedResults = useMemo(() => {
@@ -519,18 +544,20 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                       entry={entry}
                       checkboxClassName="ml-0.5 self-center"
                     >
+                    <>
                     <div
                       role="button"
                       tabIndex={0}
                       onClick={() => handleSelect(index)}
                       onKeyDown={(event) => {
+                        if (event.target !== event.currentTarget) return;
                         if (event.key === "Enter" || event.key === " ") {
                           event.preventDefault();
                           handleSelect(index);
                         }
                       }}
                       className={cn(
-                        "group flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                        "group flex w-full cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                         isMobile && "min-h-11",
                         index === selectedIndex ? "bg-item-hover" : "hover:bg-item-hover/60",
                       )}
@@ -608,6 +635,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                       ) : null}
                       <EntryFeedbackButtons
                         entry={entry}
+                        adjustScope={`search-modal:${searchScopeId}:${entry.id}`}
                         className={entryFeedbackHoverClass}
                         onOptimisticUpdate={(id, patch) =>
                           setEntries((prev) =>
@@ -619,6 +647,12 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                       />
                       </EntryCardBlur>
                     </div>
+                    <FeedbackAdjustTray
+                      entry={entry}
+                      adjustScope={`search-modal:${searchScopeId}:${entry.id}`}
+                      className="mx-3 w-[calc(100%-1.5rem)]"
+                    />
+                    </>
                     </SelectableEntryRow>
                   ))}
                   {hasMore ? (

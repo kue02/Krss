@@ -48,4 +48,13 @@ describe("PictureHoverList 订阅图标角标", () => {
     expect(onSelectFeedFromEntry).toHaveBeenCalledWith("10");
     expect(onSelectEntry).not.toHaveBeenCalled();
   });
+
+  it("行节点带 group 类，桌面档悬停/键盘聚焦时才能显示行内反馈与「调整」入口", () => {
+    const { container } = render(
+      <PictureHoverList items={[{ entry, feed }]} onSelectEntry={vi.fn()} />,
+    );
+    const project = container.querySelector(".hover-img-project");
+    expect(project?.classList.contains("group")).toBe(true);
+    expect(project?.querySelector('[data-testid="entry-feedback-actions"]')).not.toBeNull();
+  });
 });

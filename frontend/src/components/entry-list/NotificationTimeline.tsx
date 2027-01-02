@@ -1,4 +1,4 @@
-import { memo, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { EntryRuleBadge } from "./EntryRuleBadge";
 import { ChevronDown, ChevronUp, Star } from "lucide-react";
@@ -24,7 +24,8 @@ import { useFolders } from "@/hooks/useFolders";
 import { UnreadIndicator, unreadRowClass } from "./unread-indicator";
 import { useMarkAsRead } from "@/hooks/useEntries";
 import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
-import { deferEntryRemoval } from "./deferred-removal";
+import { deferEntryRemoval, deferredScopeKey } from "./deferred-removal";
+import { getActiveEntryListQueryKey } from "@/components/mobile/mobile-entry-neighbors";
 import { useUISettingKey } from "@/hooks/useUISettings";
 
 import { EntryCardBlur } from "@/components/entry-card/EntryCardBlur";
@@ -46,6 +47,7 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
+import { FeedbackAdjustTray } from "@/components/entry-list/FeedbackAdjustTray";
 import type { Entry, Feed } from "@/types/api";
 
 /**
@@ -210,6 +212,7 @@ const TimelineCard = memo(function TimelineCard({
   targetLanguage,
 }: TimelineCardProps) {
   const { t } = useTranslation();
+  const adjustScope = useId();
   /**
    * 卡 B：订阅组行为 —— 唯一一份实现（`useFeedMenuActions`），与第一栏/条目列表同一份。
    * folders 按这条订阅的类型过滤（与条目列表同口径）。
@@ -323,6 +326,7 @@ const TimelineCard = memo(function TimelineCard({
             <span className="ml-auto flex shrink-0 items-center gap-1">
               <EntryFeedbackButtons
                 entry={entry}
+                adjustScope={adjustScope}
                 className={entryFeedbackHoverClass}
               />
               {/* issue #12：通知视图卡片也显示质量标签，已打分才占位 */}
@@ -417,6 +421,7 @@ const TimelineCard = memo(function TimelineCard({
             </>
           )}
           </EntryCardBlur>
+          <FeedbackAdjustTray entry={entry} adjustScope={adjustScope} className="mt-2" />
         </div>
       </ContextMenuTrigger>
       <EntryContextMenuContent
@@ -504,6 +509,8 @@ export interface NotificationTimelineProps {
   onSelectableEntriesChange?: (entries: Entry[]) => void;
   /** 暴露命令式句柄：通知视图本身不虚拟整列，j/k 跨段时要先挂载目标段 */
   handleRef?: React.MutableRefObject<NotificationTimelineHandle | null>;
+  /** 当前主列表的 deferred scope（展开自动已读时记账，离开前保持原位） */
+  deferScope?: string;
 }
 
 
@@ -613,6 +620,7 @@ export function NotificationTimeline({
   onSelectableEntriesChange,
   onSelectFeedFromEntry,
   handleRef,
+  deferScope,
 }: NotificationTimelineProps) {
   const { t, i18n } = useTranslation();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -705,11 +713,14 @@ export function NotificationTimeline({
       const target = index >= 0 ? entries[index] : undefined;
       if (autoMarkOnOpen && target && !target.read) {
         markAsRead({ id: entryId, read: true, skipInvalidate: true });
-        deferEntryRemoval(entryId, { ...target, read: true }, index);
+        const activeKey = getActiveEntryListQueryKey();
+        const scope =
+          deferScope ?? (activeKey ? deferredScopeKey(activeKey) : undefined);
+        deferEntryRemoval(entryId, { ...target, read: true }, index, scope);
       }
       onSelectEntry(entryId);
     },
-    [entries, markAsRead, onSelectEntry, autoMarkOnOpen],
+    [entries, markAsRead, onSelectEntry, autoMarkOnOpen, deferScope],
   );
 
   // 24-8：收起 —— 摘掉展开态，并把收起后的卡片拉回视口。

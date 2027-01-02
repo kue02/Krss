@@ -3470,12 +3470,17 @@
     "adjust_title": "调整少看范围",
     "options_loading": "加载可选项…",
     "options_load_failed": "加载可选项失败",
-    "adjust_tags": "少看这些标签",
+    "adjust_tray_default": "仅这篇",
+    "adjust_tray_default_hint": "只减少这一篇，不添加长期少看规则",
+    "adjust_tray_default_with_rules": "已减少这篇，并已附加少看规则",
+    "adjust_tray_more": "还可少看",
+    "adjust_tray_empty": "这篇没有可追加的少看项",
+    "adjust_tag": "少看标签 {{tag}}",
     "adjust_author": "少看作者 {{author}}",
     "adjust_feed": "少看订阅 {{feed}}",
-    "adjust_only_this": "只是这篇（不添加长期少看规则）",
-    "adjust_confirm": "应用",
-    "adjust_applied": "已按调整更新偏好",
-    "adjust_failed": "保存调整失败"
+    "adjust_chip_hint": "点一下添加 30 天少看规则",
+    "adjust_chip_applied_hint": "再点一次撤销这条少看规则",
+    "adjust_failed": "保存调整失败",
+    "adjust_tray_ready": "可追加的少看项已加载"
   }
 }

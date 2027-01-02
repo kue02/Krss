@@ -45,6 +45,18 @@
   border-top-color: var(--border);
 }
 
+/* 行内「调整少看范围」面板：作为 .hover-img-project 的兄弟节点插在该行下方
+   （不参与原行的 flex 单行排布，也不在行的 mouseenter / wheel 监听区内） */
+.krss-hover-img .hover-img-project-footer {
+  min-width: 0;
+  padding: 0 16px var(--hi-row-pad-y);
+}
+
+/* 最后一行挂面板时，原 :last-child 底边框挪到 footer 末尾，面板落在列表底线之内 */
+.krss-hover-img .hover-img-project-footer:last-child {
+  border-bottom: 1px solid var(--border);
+}
+
 .krss-hover-img .hover-img-project:last-child {
   border-bottom-color: var(--border);
 }

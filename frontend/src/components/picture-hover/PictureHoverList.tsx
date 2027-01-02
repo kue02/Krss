@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { HoverImg } from "@/components/block/hover-img";
 import { getEntryImages } from "@/lib/extract-images";
@@ -10,6 +10,11 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
+import { FeedbackAdjustTray } from "@/components/entry-list/FeedbackAdjustTray";
+import {
+  makeFeedbackAdjustKey,
+  useFeedbackAdjustStore,
+} from "@/stores/feedback-adjust-store";
 import { FeedIconBadges } from "@/components/feed/FeedIconBadges";
 import type { Entry, Feed } from "@/types/api";
 import "./picture-hover.css";
@@ -44,6 +49,28 @@ interface PictureHoverListProps {
  *  1. 把 krss 的条目映射成它的 `ProjectItem`（标题 / 来源·时间 / 图片 / 来源图标）；
  *  2. 用 `picture-hover.css` 把它的落地页尺度收成条目列表尺度（不改动效本身）。
  */
+function pictureHoverAdjustScope(listId: string, entryId: string) {
+  return `picture-hover:${listId}:${entryId}`;
+}
+
+/** 行内调整面板槽位：只有当前展开的条目才渲染占位层（空占位会撑坏 flex 行） */
+function PictureHoverTraySlot({
+  entry,
+  adjustScope,
+}: {
+  entry: Entry;
+  adjustScope: string;
+}) {
+  const key = makeFeedbackAdjustKey(adjustScope, entry.id);
+  const active = useFeedbackAdjustStore((state) => state.activeKey === key);
+  if (!active) return null;
+  return (
+    <div className="hover-img-project-footer">
+      <FeedbackAdjustTray entry={entry} adjustScope={adjustScope} />
+    </div>
+  );
+}
+
 export function PictureHoverList({
   items,
   onSelectEntry,
@@ -53,6 +80,7 @@ export function PictureHoverList({
   imageSize = "small",
 }: PictureHoverListProps) {
   const { t } = useTranslation();
+  const listScopeId = useId();
   /* 29-4：多图切换触发开关（三个独立开关，只读不改键） */
   const multiImageConfig = useUISettingKey("hoverMultiImage");
 
@@ -79,11 +107,26 @@ export function PictureHoverList({
       return (
         <EntryFeedbackButtons
           entry={entry}
+          adjustScope={pictureHoverAdjustScope(listScopeId, entry.id)}
           className={entryFeedbackHoverClass}
         />
       );
     },
-    [items],
+    [items, listScopeId],
+  );
+
+  const renderProjectFooter = useCallback(
+    (index: number) => {
+      const entry = items[index]?.entry;
+      if (!entry) return null;
+      return (
+        <PictureHoverTraySlot
+          entry={entry}
+          adjustScope={pictureHoverAdjustScope(listScopeId, entry.id)}
+        />
+      );
+    },
+    [items, listScopeId],
   );
 
   const projects = useMemo(
@@ -159,6 +202,7 @@ export function PictureHoverList({
           className="krss-hover-img"
           multiImageConfig={multiImageConfig}
           renderProjectActions={renderProjectActions}
+          renderProjectFooter={renderProjectFooter}
         />
       </div>
     );
@@ -171,7 +215,11 @@ export function PictureHoverList({
     if (!row) return;
     const container = row.parentElement;
     if (!container) return;
-    const index = Array.prototype.indexOf.call(container.children, row);
+    // 行之间可能夹着行内调整面板（.hover-img-project-footer），只按项目行自身排序取下标
+    const rows = Array.prototype.filter.call(container.children, (child: Element) =>
+      child.classList.contains("hover-img-project"),
+    );
+    const index = Array.prototype.indexOf.call(rows, row);
     const entry = items[index]?.entry;
     if (entry) onSelectEntry(entry.id);
   };
@@ -188,6 +236,7 @@ export function PictureHoverList({
         className="krss-hover-img"
         multiImageConfig={multiImageConfig}
         renderProjectActions={renderProjectActions}
+        renderProjectFooter={renderProjectFooter}
       />
     </div>
   );

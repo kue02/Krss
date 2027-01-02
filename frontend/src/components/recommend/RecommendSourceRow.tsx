@@ -53,6 +53,8 @@ interface RecommendSourceRowProps {
   /** 顶行最左侧的引导元素（仅「顶行放进图片右侧」预览模式用来放 20px 订阅头像） */
   leading?: ReactNode;
   onSelectFeedFromEntry?: (feedId: string) => void;
+  /** 与宿主行底部 FeedbackAdjustTray 一致的实例作用域 */
+  adjustScope?: string;
 }
 
 export function RecommendSourceRow({
@@ -67,6 +69,7 @@ export function RecommendSourceRow({
   showPluginActions = false,
   leading,
   onSelectFeedFromEntry,
+  adjustScope,
 }: RecommendSourceRowProps) {
   const { t } = useTranslation();
   const { sourceProps } = useEntrySourceJump(feed, onSelectFeedFromEntry);
@@ -138,6 +141,7 @@ export function RecommendSourceRow({
           <EntryFeedbackButtons
             entry={entry}
             size="sm"
+            adjustScope={adjustScope}
             className={entryFeedbackHoverClass}
           />
         )}
